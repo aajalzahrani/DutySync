@@ -60,7 +60,7 @@ check('no new export rendering dependency was introduced', !/react-native-view-s
 let ts;
 try {
   ts = require(path.join(root, 'node_modules', 'typescript'));
-} catch (firstError) {
+} catch  {
   ts = require('typescript');
 }
 
@@ -130,7 +130,7 @@ function classifyScheduleCode(code, ctx = {}) {
   };
 }
 
-Module._load = function(request, parent, isMain) {
+Module._load = function(request) {
   if (request === 'expo-file-system/legacy') return { documentDirectory: '/tmp/', EncodingType: { Base64: 'base64' } };
   if (request === 'expo-mail-composer') return {};
   if (request === 'expo-print') return {};

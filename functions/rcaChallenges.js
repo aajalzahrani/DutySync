@@ -20,7 +20,6 @@ const FORMATS = new Set([
   "live_bowl",
 ]);
 const SCORING_MODES = new Set(["accuracy", "accuracy_speed", "first_correct"]);
-const STATUSES = new Set(["draft", "published", "live", "closed", "completed", "archived"]);
 const QUESTION_TYPES = new Set(["single", "multiple", "boolean"]);
 const AUDIENCE_KINDS = new Set(["all", "unit", "specific"]);
 const KNOWN_UNITS = new Set(["critical_care", "general_care", "er", "ambulatory"]);
@@ -486,19 +485,7 @@ function requireOwner(employee, normalizeRole) {
   if (normalizeRole(employee?.data?.role) !== "owner") throw new Error("owner_only");
 }
 
-function resultRowFromAttempt(attempt) {
-  return {
-    employeeId: normalizeEmployeeId(attempt.employeeId),
-    name: text(attempt.employeeName, 120) || "Employee",
-    unit: text(attempt.unit, 40) || "other",
-    unitLabel: text(attempt.unitLabel, 80) || unitLabel(attempt.unit),
-    scorePercent: Number(attempt.scorePercent || 0),
-    durationMs: Number(attempt.durationMs || 0),
-    submittedAtMs: Number(attempt.submittedAtMs || 0),
-    qualified: attempt.qualified === true,
-    reviewStatus: text(attempt.reviewStatus, 40),
-  };
-}
+
 
 function updateTeamStats(existing, row) {
   const source = existing && typeof existing === "object" ? { ...existing } : {};

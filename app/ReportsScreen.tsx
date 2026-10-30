@@ -1,11 +1,12 @@
 import React from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { ui } from './DutySyncUI';
+import { useDutySyncUI } from './DutySyncUI';
 import OperationsPulseContent from './operationsPulse/OperationsPulseContent';
 import { useAppSession } from './session/AppSessionContext';
 
 export default function ReportsScreen({ navigation, route }: any) {
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isPortalPresentation = route?.params?.presentation === 'web';

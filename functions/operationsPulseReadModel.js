@@ -2,6 +2,7 @@
 
 const { classifyScheduleCode, isEducation9DCode, isOrienteeCode } = require("./shared/domain/scheduleCodes");
 const viewAsConfig = require("./shared/viewAsConfig.json");
+const { principalHasCurrentAccess } = require('./employeeDirectoryRead');
 
 const PULSE_SCHEMA_VERSION = 6;
 const PULSE_API_SCHEMA_VERSION = 5;
@@ -12,7 +13,7 @@ const PERIOD_COLLECTION = "operationsPulsePeriods";
 const COVERAGE_TYPES = ["cc", "gc", "admin", "ambulatory"];
 const GROUPS = ["cc", "gc", "er"];
 const SHIFTS = ["day", "night"];
-const LOAD_GROUPS = ["cc", "gc", "er"];
+
 const ACTIVE_EVENT_IMPACT_STATUSES = new Set([
   "pending_operation_review",
   "approved_schedule_pending_update",
@@ -228,6 +229,15 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
     const configuredOwnerEmail = clean(viewAsConfig?.ownerEmail).toLowerCase();
     if (!configuredOwnerEmail || realActor.tokenEmail !== configuredOwnerEmail || realActor.role !== "owner") {
       throw new functions.https.HttpsError("permission-denied", "View As is restricted to the configured Owner account.");
+    }
+
+    const ownerPrincipal = await db.collection('employeeAccessPrincipals').doc(realActor.uid).get();
+    const ownerProfile = await db.collection('employees').doc(realActor.employeeDocumentId).get();
+    if ((ownerPrincipal.exists && !principalHasCurrentAccess(ownerPrincipal.data(), realActor.uid))
+      || !ownerProfile.exists || ownerProfile.data()?.authUid !== realActor.uid
+      || normalizeRole(ownerProfile.data()?.role) !== 'owner'
+      || !evaluateEmployeeAccess(ownerProfile.data(), todayIsoRiyadh()).allowed) {
+      throw new functions.https.HttpsError('permission-denied', 'Preview is unavailable.');
     }
 
     const mode = clean(preview.mode).toLowerCase();
@@ -1425,10 +1435,30 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
   }
 
   async function loadCallable(payload, context) {
-    await assertPulseViewer(payload, context);
+    if (payload?.action === 'operational_slot') {
+      // Separate, bounded, read-only contract. Old period envelopes and their
+      // historical planning metrics keep their original interpretation.
+      try { return await require('./manpowerOperationalReadModel').runRead({db,payload,context}); }
+      catch (error) { throw new functions.https.HttpsError(
+        error.code === 'unauthenticated' ? 'unauthenticated' : error.code === 'permission_denied' ? 'permission-denied'
+          : error.code === 'invalid_request' ? 'invalid-argument' : 'failed-precondition', 'Staffing needs are unavailable.'); }
+    }
+    const actor = await assertPulseViewer(payload, context);
     const anchorDate = clean(payload?.anchorDate || payload?.date || todayIsoRiyadh()).slice(0, 10);
     if (!isIsoDate(anchorDate)) throw new functions.https.HttpsError("invalid-argument", "A valid reporting date is required.");
     const period = periodForDate(anchorDate);
+    if (actor.viewAs) {
+      const snapshot = await db.collection(PERIOD_COLLECTION).doc(period.key).get();
+      const meta = snapshot.exists ? snapshot.data() || {} : {};
+      if (meta.schemaVersion !== PULSE_SCHEMA_VERSION || meta.status !== 'ready') {
+        throw new functions.https.HttpsError('unavailable', 'This report is unavailable in preview.');
+      }
+      // Preview must never acquire build leases, repair shards, or persist a rebuild.
+      const bundle = await readPeriodBundle(period, meta, false);
+      return safeNumber(payload?.clientSchemaVersion, 4) >= PULSE_API_SCHEMA_VERSION
+        ? { ...bundle, schemaVersion: PULSE_API_SCHEMA_VERSION }
+        : { ...bundle, schemaVersion: 4 };
+    }
     let metaData = await ensurePeriod(period);
     const retrySources = payload?.retrySources === true;
     if (retrySources && Object.values(metaData?.sourceState || {}).includes("error")) {
@@ -1509,9 +1539,7 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
     return totalWrites;
   }
 
-  async function updateExistingDay(date, mutator) {
-    return (await updateExistingDays([date], (_date, current) => mutator(current))) > 0;
-  }
+
 
 
   function eventDates(event) {

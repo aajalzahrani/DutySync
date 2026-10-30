@@ -124,15 +124,31 @@ check('Roster Calendar derives timing from canonical schedule contract', () => {
   assert.match(calendar, /scheduleTimingForCode/);
   assert.match(calendar, /classified\.durationHours === 9 \? '16:00'/);
 });
-check('shiftEvents are explicit read-only to authenticated clients and writes are denied', () => {
-  assert.match(rules, /match \/shiftEvents\/\{document=\*\*\}/);
-  assert.match(rules, /match \/shiftEvents\/\{document=\*\*\}[\s\S]*?allow read: if signedIn\(\);[\s\S]*?allow write: if false;/);
-  assert.match(rules, /collectionId != 'shiftEvents'/);
+check('shiftEvents global operational read preserves self-read and denies direct writes', () => {
+  // GlobalRead is permitted only to currently verified Owner/Operation/LM/Supervisor.
+  // This is a SHA-pinned SOURCE contract; the real permission proof remains Emulator.
+  const originalReviewedRules = require('./helpers/reviewed-events-global-read-rules.cjs')
+    .originalRules(Buffer.from(rules, 'utf8'));
+  assert.match(originalReviewedRules.toString('utf8'), /allow read: if rehearsalOperationalReader\(\)/);
+  const shiftEventMarker = '    match /shiftEvents/{eventId} {';
+  assert.equal(rules.split(shiftEventMarker).length, 2, 'There must be exactly one shiftEvents event match');
+  const match = rules.match(/^    match \/shiftEvents\/\{eventId\} \{\r?\n([\s\S]*?)^    \}/m);
+  assert.ok(match, 'Expected an explicit top-level shiftEvents rules block');
+  const eventRules = match[1];
+  assert.match(eventRules,
+    /allow read: if \(rehearsalAccess\(\)\s*&& currentAccessPrincipal\(\)\.data\.role in \['owner', 'operation', 'line_manager', 'supervisor'\]\)\s*\|\| rehearsalManagedOrSelf\(resource\.data\.get\('employeeIdNormalized', resource\.data\.get\('employeeId', ''\)\)\);/);
+  assert.match(eventRules, /^\s*allow write: if false;\s*$/m);
+  assert.equal((eventRules.match(/^\s*allow\s+/gm) || []).length, 2,
+    'No other permissions can be introduced inside shiftEvents');
+  assert.doesNotMatch(eventRules, /rehearsalOperationalReader\(\)/,
+    'Old operational reader is not the approved global-read authority');
+  assert.ok(rules.includes('match /{document=**} {\n      allow read, write: if false;'),
+    'The fallback must deny unknown collections');
+  assert.ok(rules.includes("collectionId != 'shiftEvents'")
+    || require('./helpers/r3-rules-consistency-review.cjs').excludesCollection(rules, 'shiftEvents'));
 });
-check('Firestore composite-index surface remains byte-for-byte unchanged', () => {
-  const crypto = require('node:crypto');
-  const digest = crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'firestore.indexes.json'))).digest('hex').toUpperCase();
-  assert.equal(digest, 'EE26B4A2CBAA61998F9861112599C15EC5F4C9E87B4DEF54AC2D07EF22BCD939');
+check('all original composite indexes survive with only the pending protected Booking addition', () => {
+  require('./helpers/index-evolution-contract.cjs')(JSON.parse(read('firestore.indexes.json')));
 });
 
 console.log(`AMBULATORY CODE CHANGE END-TO-END SMOKE: ${passed} PASS, 0 FAIL`);

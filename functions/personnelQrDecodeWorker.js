@@ -1,4 +1,5 @@
 "use strict";
+const { replaceAsciiControls } = require("./shared/asciiControls");
 
 const fs = require("fs");
 const path = require("path");
@@ -16,7 +17,7 @@ function workerError(code, message) {
 }
 
 function cleanQrValue(value) {
-  return String(value == null ? "" : value).normalize("NFKC").replace(/[\u0000-\u001f\u007f]+/g, "").trim().slice(0, 2000);
+  return replaceAsciiControls(String(value == null ? "" : value).normalize("NFKC"), "", true).trim().slice(0, 2000);
 }
 
 function safeFilePath(root, fileName) {

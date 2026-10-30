@@ -26,7 +26,7 @@ check(calendar.includes('<HeroSignal label="Off days" value={monthSignals.off}')
 check(calendar.includes('<HeroSignal label="Leave" value={monthSignals.leave}'), 'Leave still uses the real monthSignals.leave value.');
 check(calendar.includes("goBackOrFallback(navigation, APP_HOME_FALLBACK)"), 'Calendar Back contract remains preserved.');
 check((calendar.match(/useRosterCalendar\(/g) || []).length === 1, 'Calendar still uses useRosterCalendar exactly once.');
-check(!/from ['\"]firebase\/firestore['\"]/.test(calendar), 'Compact hero adds no direct Firestore dependency.');
+check(!/from ['"]firebase\/firestore['"]/.test(calendar), 'Compact hero adds no direct Firestore dependency.');
 check(!calendar.includes('getDoc(') && !calendar.includes('getDocs(') && !calendar.includes('onSnapshot('), 'Compact hero adds no Firestore read sites.');
 check(calendar.includes('See the month. Understand the day.'), 'Approved Schedule Rhythm identity remains intact.');
 

@@ -1,3 +1,6 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
+import { adaptPremiumAlertTone } from '../appearance/premiumAlertAppearance';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -52,6 +55,8 @@ const TONES: Record<AlertToneName, Tone> = {
  * the visual language used by AppAlertProvider.
  */
 export function useDutySyncModalAlert() {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.modalAlert);
+  const styles = appearance.styles;
   const [state, setState] = useState<AlertState | null>(null);
 
   const showAlert = useCallback((title: string, message = '', buttons?: DutySyncModalAlertButton[], options?: DutySyncModalAlertOptions) => {
@@ -73,7 +78,7 @@ export function useDutySyncModalAlert() {
 
   const element = useMemo(() => {
     if (!state) return null;
-    const tone = TONES[state.tone];
+    const tone = adaptPremiumAlertTone(TONES[state.tone], appearance.palette, appearance.resolved);
     const primaryIndex = getPrimaryButtonIndex(state.buttons);
     const stackActions = state.buttons.length > 2;
     const splitActions = state.buttons.length === 2;
@@ -162,7 +167,7 @@ export function useDutySyncModalAlert() {
         </SafeAreaView>
       </View>
     );
-  }, [state]);
+  }, [state, appearance]);
 
   return { showAlert, dismiss, visible: !!state, element };
 }
@@ -206,7 +211,7 @@ function inferTone(title: string, message: string, buttons: DutySyncModalAlertBu
   return 'info';
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 1000,

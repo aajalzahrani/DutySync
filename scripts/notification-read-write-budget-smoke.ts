@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 
 const ROOT = path.resolve(__dirname, '..');
 const source = (relativePath: string) => fs.readFileSync(path.join(ROOT, relativePath), 'utf8');
@@ -25,13 +26,21 @@ test('routing adds no listener and performs at most one direct entity read', () 
 
 test('schema-v2 push taps do not run employee identity queries', () => {
   const coordinator = source('app/notifications/NotificationResponseCoordinator.tsx');
-  const legacyBlock = coordinator.slice(
-    coordinator.indexOf('if (!responseBelongsToUser && pending.recipientIdentitySchemaVersion < 2)'),
-    coordinator.indexOf('if (!responseBelongsToUser)'),
-  );
-  assert(legacyBlock.includes("where('employeeIdNormalized', '==', employeeId)"));
-  assert(legacyBlock.includes('limit(3)'));
-  assert.equal((coordinator.match(/collection\(db, 'employees'\)/g) || []).length, 1);
+  // Inspect the actual UID-less branch, not an obsolete substring or a comment.
+  // UID-less schema-v2/document/exact-ID taps must also use server recovery.
+  const tree = ts.createSourceFile('NotificationResponseCoordinator.tsx', coordinator, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const branches: ts.IfStatement[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isIfStatement(node) && node.expression.getText(tree).replace(/\s/g, '') === '!pending.recipientAuthUid') branches.push(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(tree);
+  assert.equal(branches.length, 1, 'Exactly one UID-less recovery branch must be inspected');
+  const legacyBlock = branches[0].thenStatement.getText(tree);
+  assert(!legacyBlock.includes('getDocs('), 'Historical tap ownership is resolved on the server, not a client identity LIST');
+  assert(legacyBlock.includes('resolveNotificationResponseRecord(pending.notificationId)'));
+  assert.equal((coordinator.match(/collection\(db, 'employees'\)/g) || []).length, 0);
+  assert.equal((coordinator.match(/collection\(db, 'employeeNotificationIdentities'\)/g) || []).length, 0);
 });
 
 test('mark read is one notification read and at most one notification write', () => {
@@ -57,7 +66,7 @@ test('push tap mark-read requests are single-flight and account-keyed', () => {
   assert.equal((service.match(/httpsCallable\(cloudFunctions, 'markNotificationRead'\)/g) || []).length, 1);
 });
 
-test('direct notification producers use one document builder', () => {
+test('client workflows add zero direct notification document writes', () => {
   const files = [
     'app/BookingsScreen.tsx',
     'app/OperationsPortalScreen.tsx',
@@ -65,8 +74,9 @@ test('direct notification producers use one document builder', () => {
   ];
   files.forEach((file) => {
     const body = source(file);
-    assert(body.includes('buildClientNotificationDocument'), file);
-    assert(!body.includes("collection(db, 'notifications'), {\n"), file);
+    assert(body.includes('mutateTrustedWorkflow'), file);
+    assert(!body.includes("collection(db, 'notifications')"), file);
+    assert(!body.includes('buildClientNotificationDocument'), file);
   });
 });
 

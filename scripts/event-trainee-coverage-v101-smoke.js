@@ -134,22 +134,49 @@ assert(mutation.includes("traineeCoveragePlan"));
 assert(!coverageModule.includes("sendPush"));
 assert(!coverageModule.includes("notifications"));
 assert(rules.includes("match /traineeEventTrainerCoverage/{document=**}"));
-assert(rules.includes("collectionId != 'traineeEventTrainerCoverage'"));
+if (!rules.includes("collectionId != 'traineeEventTrainerCoverage'")) {
+  // The reviewed whitelist Rules have no broad collectionId wildcard at all.
+  // Exact composition proof prevents this alternative from accepting new grants.
+  require('./helpers/r3-rules-consistency-review.cjs')(
+    Buffer.from(rules), fs.readFileSync(path.join(root, 'security/firestore.final-closure-candidate.rules')),
+  );
+  assert(rules.includes('match /{document=**} {\n      allow read, write: if false;'));
+}
 console.log("PASS polished UX + step-scoped preview + no replacement notification + bounded server-only authority");
 
 const indexSource = fs.readFileSync(path.join(root, "functions", "index.js"), "utf8");
-const indexes = JSON.parse(fs.readFileSync(path.join(root, "firestore.indexes.json"), "utf8"));
+const reviewedIndexesBytes = fs.readFileSync(path.join(root, "firestore.indexes.json"));
+const indexes = JSON.parse(reviewedIndexesBytes.toString("utf8"));
 const contract = JSON.parse(fs.readFileSync(path.join(root, "scripts", "firebase-production-release-gate.contract.json"), "utf8"));
-assert.equal((contract.expectedFunctions || []).length, 149);
+const functions = contract.expectedFunctions || [];
+const reviewed = require('./helpers/r3-function-inventory.cjs')(require('./helpers/v7-release-compat.cjs').historicalContract(contract));
+assert.equal(reviewed.preserved155.length,155);
+assert.equal(reviewed.educationReads.length,1);
+assert.equal(reviewed.total-reviewed.dashboard.length,156,'All prior Functions remain; exact R3 Dashboard additions are independently pinned by inventory review');
+assert.equal(reviewed.original.length,149);
+assert.equal(reviewed.history.length,1);
+assert.equal(reviewed.added.length,1);
+assert.equal(reviewed.deferred.length,5);
+assert.equal(reviewed.coverageSaves.length,1);
+assert.deepEqual(reviewed.management.map(x=>x.name).sort(),[
+  'getManpowerFeatureAvailability','manpowerOfficialCalendarApi','mutateManpowerVacationBooking',
+]);
+assert.deepEqual(contract.stagedRelease.newFunctions.slice().sort(),reviewed.added.map(x=>x.name).sort());
+assert.deepEqual(contract.stagedRelease.approvedEndpoints,['getMyNotificationHistory']);
+assert.equal(contract.stagedRelease.productionRulesApproved,false);
+assert.equal(contract.stagedRelease.productionOtaApproved,false);
+assert.equal(contract.stagedRelease.manpowerTriggersApproved,false);
 assert((contract.expectedFunctions || []).some((item) => item.name === "technicalSupportApi" && item.version === "v2" && item.trigger === "callable" && item.runtime === "nodejs22"));
 assert((contract.expectedFunctions || []).some((item) => item.name === "processTraineeAttendanceAutoCheckoutTask" && item.version === "v1" && item.trigger === "taskQueue" && item.runtime === "nodejs22"));
-assert.equal((indexes.indexes || []).length, 45);
+const preserved47 = require('./helpers/v7-release-compat.cjs').historicalIndexes(reviewedIndexesBytes);
+require('./helpers/index-evolution-contract.cjs')(JSON.parse(preserved47.toString('utf8')));
+assert.equal(indexes.indexes.length, 50, 'original 47 + exactly three reviewed v5 Events indexes');
 assert.equal((indexes.indexes || []).filter((item) => item.collectionGroup === "traineeAttendance" && item.fields?.[0]?.fieldPath === "traineeEmployeeId" && item.fields?.[1]?.fieldPath === "date").length, 1);
 assert(indexSource.includes("exports.claimCurrentDeviceAccountBinding"));
 assert(!indexSource.includes("eventTraineeCoverage"));
 assert(rules.includes("match /deviceAccountBindings/{document=**}"));
 assert(attendance.includes("LATE_CHECK_IN_THRESHOLD_MS = 60 * 1000"));
 assert(attendance.includes('latenessReviewStatus: capturedLateness.isLate ? "PENDING" : "NOT_LATE"'));
-console.log("PASS rebase preserves Device Account Binding + Attendance Lateness while allowing only the reviewed Auto Checkout task topology addition / 45 indexes");
+console.log("PASS Device Account Binding and Attendance Lateness remain intact; original index definitions and only the pending protected Booking index are preserved");
 
 console.log("EVENT TRAINEE COVERAGE v1.0.1 REBASE smoke passed: 9 groups.");

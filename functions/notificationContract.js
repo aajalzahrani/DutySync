@@ -23,6 +23,7 @@ const CANONICAL_NOTIFICATION_TYPES = Object.freeze([
   "personnel",
   "broadcast",
   "load_stats_reminder",
+  "manpower_needed",
   "technical_support",
   "schedule_sync",
 ]);
@@ -65,6 +66,7 @@ const TYPE_ALIASES = Object.freeze({
   broadcast: "broadcast",
   load_stats_reminder: "load_stats_reminder",
   load_stats: "load_stats_reminder",
+  manpower_needed: "manpower_needed",
   technical_support: "technical_support",
   schedule_sync: "schedule_sync",
   schedule_sync_log: "schedule_sync",
@@ -95,6 +97,7 @@ const ALLOWED_ROUTES_BY_TYPE = Object.freeze({
   personnel: ["PersonnelFile", "StaffPersonnelFileLookupScreen", "Alerts"],
   broadcast: ["Alerts"],
   load_stats_reminder: ["LoadStats"],
+  manpower_needed: ["Alerts"],
   technical_support: ["ProfileGroupDetail"],
   schedule_sync: [],
 });
@@ -172,6 +175,7 @@ function buildCanonicalNotificationFields({
     "educational_session_reminder",
     "attendance",
     "time_balance",
+    "manpower_needed",
     "technical_support",
     "personnel",
   ]);

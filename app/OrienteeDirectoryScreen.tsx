@@ -1,10 +1,14 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import Ionicons from './icons/DutySyncIonicons';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, useWindowDimensions } from 'react-native';
+import { TextInput } from './components/AppearanceTextInput';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Linking, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 
-import { EmptyBox, PremiumCard, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, useDutySyncUI } from './DutySyncUI';
 import DateTimePicker from './components/SemanticDateTimePicker';
 import {
   OrienteeDirectoryRecord,
@@ -78,6 +82,10 @@ function errorMessage(error: any, fallback: string) {
 }
 
 export default function OrienteeDirectoryScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.orienteeDirectory);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
@@ -165,7 +173,7 @@ export default function OrienteeDirectoryScreen({ navigation, route }: any) {
         />
 
         {!manageAccess.loaded && !staticAllowed ? (
-          <View style={s.accessLoading}><ActivityIndicator color={colors.purple} /><Text style={s.accessLoadingText}>Checking directory access…</Text></View>
+          <View style={s.accessLoading}><ActivityIndicator color={appearanceColor(colors.purple, 'violet')} /><Text style={s.accessLoadingText}>Checking directory access…</Text></View>
         ) : !allowed ? (
           <EmptyBox title="Access restricted" subtitle="You do not have access to this directory." />
         ) : (
@@ -173,13 +181,13 @@ export default function OrienteeDirectoryScreen({ navigation, route }: any) {
             <PremiumCard>
               <View style={s.searchTitleRow}>
                 <View style={{ flex: 1 }}><Text style={s.cardKicker}>ORIENTEE DIRECTORY</Text><Text style={s.cardTitle}>Find an Orientee</Text></View>
-                {canManageProfile ? <TouchableOpacity style={s.compactAdd} onPress={() => setEditor({ mode: 'create' })}><Ionicons name="person-add-outline" size={17} color="#6651C7" /><Text style={s.compactAddText}>ADD NEW</Text></TouchableOpacity> : null}
+                {canManageProfile ? <TouchableOpacity style={s.compactAdd} onPress={() => setEditor({ mode: 'create' })}><Ionicons name="person-add-outline" size={17} color={appearanceColor("#6651C7", 'violet')} /><Text style={s.compactAddText}>ADD NEW</Text></TouchableOpacity> : null}
               </View>
               <TextInput
                 value={searchText}
                 onChangeText={setSearchText}
                 placeholder="Search by name or Orientee ID"
-                placeholderTextColor={colors.mutedText}
+                placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                 style={s.input}
                 autoCapitalize="none"
                 returnKeyType="search"
@@ -207,7 +215,7 @@ export default function OrienteeDirectoryScreen({ navigation, route }: any) {
                         <Text style={[s.statusText, record.orienteeActive ? s.activeText : s.inactiveText]}>{record.orienteeActive ? 'ACTIVE' : 'INACTIVE'}</Text>
                       </View>
                     </View>
-                    <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+                    <Ionicons name="chevron-forward" size={20} color={appearanceColor(colors.mutedText, 'secondary')} />
                   </TouchableOpacity>
                 ))}
               </PremiumCard>
@@ -244,6 +252,8 @@ export default function OrienteeDirectoryScreen({ navigation, route }: any) {
 }
 
 function OrienteeDetails({ record, demo, canManage, canAssign, onEdit, onUpdated }: { record: OrienteeDirectoryRecord; demo: boolean; canManage: boolean; canAssign: boolean; onEdit: () => void; onUpdated: (record: OrienteeDirectoryRecord) => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.orienteeDirectory);
+  const s = appearance.styles;
   const profile = record.orienteeProfile || {};
   const phone = String(record.phoneNumber || profile.phoneNumber || '').trim();
   const email = String(record.kfmcEmail || profile.kfmcEmail || profile.email || '').trim();
@@ -328,6 +338,9 @@ function makeEditorForm(record?: OrienteeDirectoryRecord): EditorForm {
 }
 
 function OrienteeProfileEditor({ visible, mode, record, onClose, onSaved }: { visible: boolean; mode: 'create' | 'edit'; record?: OrienteeDirectoryRecord; onClose: () => void; onSaved: (record: OrienteeDirectoryRecord) => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.orienteeDirectory);
+  const s = appearance.styles;
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const compact = width < 520;
@@ -474,15 +487,15 @@ function OrienteeProfileEditor({ visible, mode, record, onClose, onSaved }: { vi
 
       <KeyboardAvoidingView style={s.editorKeyboard} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={0}>
       <ScrollView contentContainerStyle={[s.editorScroll, { paddingBottom: 28 + Math.max(insets.bottom, 8) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} showsVerticalScrollIndicator={false}>
-        {!!error && <View style={s.editorError}><Ionicons name="alert-circle-outline" size={18} color="#A8473D" /><Text style={s.editorErrorText}>{error}</Text></View>}
+        {!!error && <View style={s.editorError}><Ionicons name="alert-circle-outline" size={18} color={appearanceColor("#A8473D", 'danger')} /><Text style={s.editorErrorText}>{error}</Text></View>}
 
         {step === 0 ? <PremiumCard>
           <Text style={s.cardKicker}>STEP 1 · IDENTITY</Text><Text style={s.editorSectionTitle}>Who is this Orientee?</Text><Text style={s.editorSectionCopy}>Enter the Orientee ID, full name and KFMC email.</Text>
           <FieldLabel label="ORIENTEE ID" required />
-          {mode === 'create' ? <View style={s.idComposer}><View style={s.idPrefix}><Text style={s.idPrefixText}>A</Text></View><TextInput value={form.idDigits} onChangeText={(value) => patch({ idDigits: value.replace(/\D/g, '').slice(0, 20) })} placeholder="260021" placeholderTextColor="#97A1AD" keyboardType="number-pad" style={s.idInput} /></View> : <View style={s.lockedField}><Ionicons name="lock-closed-outline" size={17} color="#52647C" /><Text style={s.lockedFieldValue}>{orienteeId}</Text><Text style={s.lockedTag}>LOCKED</Text></View>}
-          <FieldLabel label="FULL NAME" required /><TextInput value={form.displayName} onChangeText={(value) => patch({ displayName: value })} placeholder="Full name" placeholderTextColor="#97A1AD" autoCapitalize="words" style={s.editorInput} />
+          {mode === 'create' ? <View style={s.idComposer}><View style={s.idPrefix}><Text style={s.idPrefixText}>A</Text></View><TextInput value={form.idDigits} onChangeText={(value) => patch({ idDigits: value.replace(/\D/g, '').slice(0, 20) })} placeholder="260021" placeholderTextColor={appearanceColor("#97A1AD", 'placeholder')} keyboardType="number-pad" style={s.idInput} /></View> : <View style={s.lockedField}><Ionicons name="lock-closed-outline" size={17} color={appearanceColor("#52647C", 'secondary')} /><Text style={s.lockedFieldValue}>{orienteeId}</Text><Text style={s.lockedTag}>LOCKED</Text></View>}
+          <FieldLabel label="FULL NAME" required /><TextInput value={form.displayName} onChangeText={(value) => patch({ displayName: value })} placeholder="Full name" placeholderTextColor={appearanceColor("#97A1AD", 'placeholder')} autoCapitalize="words" style={s.editorInput} />
           <FieldLabel label="KFMC EMAIL" required />
-          {mode === 'create' ? <View style={s.emailComposer}><TextInput value={form.kfmcEmail.replace(new RegExp(`${KFMC_DOMAIN.replace(/\./g, '\\.')}$`, 'i'), '')} onChangeText={(value) => patch({ kfmcEmail: `${value.replace(/\s|@/g, '').toLowerCase()}${KFMC_DOMAIN}` })} placeholder="username" placeholderTextColor="#97A1AD" autoCapitalize="none" keyboardType="email-address" style={s.emailLocalInput} /><View style={s.emailDomain}><Text style={s.emailDomainText}>{KFMC_DOMAIN}</Text></View></View> : <><TextInput value={form.kfmcEmail} onChangeText={(value) => patch({ kfmcEmail: value.toLowerCase().replace(/\s/g, '') })} placeholder="name@kfmc.med.sa" placeholderTextColor="#97A1AD" autoCapitalize="none" keyboardType="email-address" style={s.editorInput} />{emailIsLegacy ? <View style={s.legacyEmailCallout}><Ionicons name="information-circle-outline" size={16} color="#986E3C" /><Text style={s.legacyEmailText}>This email can stay as it is. If you change it, use {KFMC_DOMAIN}.</Text></View> : null}</>}
+          {mode === 'create' ? <View style={s.emailComposer}><TextInput value={form.kfmcEmail.replace(new RegExp(`${KFMC_DOMAIN.replace(/\./g, '\\.')}$`, 'i'), '')} onChangeText={(value) => patch({ kfmcEmail: `${value.replace(/\s|@/g, '').toLowerCase()}${KFMC_DOMAIN}` })} placeholder="username" placeholderTextColor={appearanceColor("#97A1AD", 'placeholder')} autoCapitalize="none" keyboardType="email-address" style={s.emailLocalInput} /><View style={s.emailDomain}><Text style={s.emailDomainText}>{KFMC_DOMAIN}</Text></View></View> : <><TextInput value={form.kfmcEmail} onChangeText={(value) => patch({ kfmcEmail: value.toLowerCase().replace(/\s/g, '') })} placeholder="name@kfmc.med.sa" placeholderTextColor={appearanceColor("#97A1AD", 'placeholder')} autoCapitalize="none" keyboardType="email-address" style={s.editorInput} />{emailIsLegacy ? <View style={s.legacyEmailCallout}><Ionicons name="information-circle-outline" size={16} color={appearanceColor("#986E3C", 'warning')} /><Text style={s.legacyEmailText}>This email can stay as it is. If you change it, use {KFMC_DOMAIN}.</Text></View> : null}</>}
         </PremiumCard> : null}
 
         {step === 1 ? <PremiumCard>
@@ -490,22 +503,22 @@ function OrienteeProfileEditor({ visible, mode, record, onClose, onSaved }: { vi
           <FieldLabel label="LEVEL" required /><View style={s.choiceGrid}>{LEVELS.map((level) => <ChoiceChip key={level} label={level} selected={form.level === level} onPress={() => patch({ level })} icon={level === 'Beginner' ? 'leaf-outline' : level === 'Intermediate' ? 'trending-up-outline' : 'diamond-outline'} />)}</View>
           <FieldLabel label="START DATE" required /><DateField value={form.startDate} placeholder="Choose start date" onPress={() => setDatePicker('startDate')} />
           <FieldLabel label="FINISH DATE" required /><DateField value={form.finishDate} placeholder="Choose finish date" onPress={() => setDatePicker('finishDate')} />
-          {form.startDate && form.finishDate ? <View style={[s.derivedStatus, form.finishDate >= form.startDate ? s.derivedStatusGood : s.derivedStatusBad]}><Ionicons name={form.finishDate >= form.startDate ? 'checkmark-circle-outline' : 'alert-circle-outline'} size={17} color={form.finishDate >= form.startDate ? '#2F7659' : '#A8473D'} /><Text style={[s.derivedStatusText, { color: form.finishDate >= form.startDate ? '#2F7659' : '#A8473D' }]}>{form.finishDate >= form.startDate ? 'Dates look good.' : 'Finish Date must be on or after Start Date.'}</Text></View> : null}
+          {form.startDate && form.finishDate ? <View style={[s.derivedStatus, form.finishDate >= form.startDate ? s.derivedStatusGood : s.derivedStatusBad]}><Ionicons name={form.finishDate >= form.startDate ? 'checkmark-circle-outline' : 'alert-circle-outline'} size={17} color={form.finishDate >= form.startDate ? appearanceColor('#2F7659', 'success') : appearanceColor('#A8473D', 'danger')} /><Text style={[s.derivedStatusText, { color: form.finishDate >= form.startDate ? appearanceColor('#2F7659', 'success') : appearanceColor('#A8473D', 'danger') }]}>{form.finishDate >= form.startDate ? 'Dates look good.' : 'Finish Date must be on or after Start Date.'}</Text></View> : null}
           {datePicker ? <View style={s.datePickerWrap}><DateTimePicker value={dateFromIso(form[datePicker])} mode="date" display={Platform.OS === 'ios' ? 'spinner' : 'default'} onChange={(event: any, nextDate?: Date) => selectDate(datePicker, event, nextDate)} />{Platform.OS === 'ios' ? <TouchableOpacity style={s.dateDone} onPress={() => setDatePicker(null)}><Text style={s.dateDoneText}>Done</Text></TouchableOpacity> : null}</View> : null}
         </PremiumCard> : null}
 
         {step === 2 ? <PremiumCard>
           <Text style={s.cardKicker}>STEP 3 · PROFILE</Text><Text style={s.editorSectionTitle}>Contact Details</Text><Text style={s.editorSectionCopy}>Add the mobile number and select gender.</Text>
           <FieldLabel label="GENDER" required /><View style={s.choiceGrid}>{GENDERS.map((gender) => <ChoiceChip key={gender} label={gender} selected={form.gender === gender} onPress={() => patch({ gender })} icon="person-outline" />)}</View>
-          <FieldLabel label="MOBILE" required /><View style={s.phoneField}><View style={s.phonePrefix}><Ionicons name="call-outline" size={17} color="#17677A" /></View><TextInput value={form.phoneNumber} onChangeText={(value) => patch({ phoneNumber: value })} placeholder="05XXXXXXXX or +9665XXXXXXXX" placeholderTextColor="#97A1AD" keyboardType="phone-pad" style={s.phoneInput} /></View>
+          <FieldLabel label="MOBILE" required /><View style={s.phoneField}><View style={s.phonePrefix}><Ionicons name="call-outline" size={17} color={appearanceColor("#17677A", 'success')} /></View><TextInput value={form.phoneNumber} onChangeText={(value) => patch({ phoneNumber: value })} placeholder="05XXXXXXXX or +9665XXXXXXXX" placeholderTextColor={appearanceColor("#97A1AD", 'placeholder')} keyboardType="phone-pad" style={s.phoneInput} /></View>
           {normalizeSaudiMobileClient(form.phoneNumber) ? <Text style={s.normalizedHint}>Mobile number looks good.</Text> : <Text style={s.fieldHint}>Accepted: 05XXXXXXXX, 5XXXXXXXX or +9665XXXXXXXX.</Text>}
 
-          {mode === 'create' ? <View style={s.optionalEducatorBox}><View style={s.optionalEducatorHeader}><View style={s.optionalEducatorIcon}><Ionicons name="school-outline" size={18} color="#6651C7" /></View><View style={{ flex: 1 }}><Text style={s.optionalEducatorTitle}>Assigned Educator · Optional</Text><Text style={s.optionalEducatorCopy}>{form.assignedEducatorName || 'No Educator selected. You can assign one later.'}</Text></View>{form.assignedEducatorEmployeeId ? <TouchableOpacity onPress={() => patch({ assignedEducatorEmployeeId: '', assignedEducatorName: '' })}><Ionicons name="close-circle" size={20} color="#9A6B62" /></TouchableOpacity> : null}</View><TouchableOpacity style={s.educatorSelectButton} onPress={() => setEmployeeListOpen((value) => !value)}><Ionicons name={form.assignedEducatorEmployeeId ? 'swap-horizontal-outline' : 'person-add-outline'} size={17} color="#6651C7" /><Text style={s.educatorSelectText}>{form.assignedEducatorEmployeeId ? 'Change selection' : 'Choose active employee'}</Text><Ionicons name={employeeListOpen ? 'chevron-up' : 'chevron-down'} size={17} color="#6651C7" /></TouchableOpacity>{employeeListOpen ? <><View style={s.inlineEmployeeSearch}><Ionicons name="search-outline" size={17} color={colors.mutedText} /><TextInput value={employeeQuery} onChangeText={setEmployeeQuery} placeholder="Search employee name or ID" placeholderTextColor={colors.mutedText} style={s.inlineEmployeeInput} /></View>{employeesLoading ? <View style={s.employeeInlineLoading}><ActivityIndicator color="#6651C7" /></View> : <View style={s.inlineEmployeeList}>{filteredEmployees.map((employee) => { const employeeId = String(employee.employeeId || '').trim(); const selected = form.assignedEducatorEmployeeId === employeeId; return <TouchableOpacity key={`${employee.id}:${employeeId}`} style={[s.inlineEmployeeRow, selected && s.inlineEmployeeRowOn]} onPress={() => { patch({ assignedEducatorEmployeeId: employeeId, assignedEducatorName: String(employee.fullName || employee.employeeName || `Employee ${employeeId}`) }); setEmployeeListOpen(false); }}><View style={s.inlineEmployeeAvatar}><Text style={s.inlineEmployeeAvatarText}>{String(employee.fullName || employee.employeeName || employeeId).slice(0, 1).toUpperCase()}</Text></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.inlineEmployeeName} numberOfLines={1}>{employee.fullName || employee.employeeName || `Employee ${employeeId}`}</Text><Text style={s.inlineEmployeeMeta} numberOfLines={1}>{[`ID ${employeeId}`, employee.department].filter(Boolean).join(' · ')}</Text></View>{selected ? <Ionicons name="checkmark-circle" size={20} color="#2F7659" /> : <Ionicons name="chevron-forward" size={18} color="#8C97A5" />}</TouchableOpacity>; })}</View>}</> : null}</View> : <View style={s.editEducatorNote}><Ionicons name="school-outline" size={17} color="#6651C7" /><Text style={s.editEducatorNoteText}>Assigned Educator can be changed from the profile after saving.</Text></View>}
+          {mode === 'create' ? <View style={s.optionalEducatorBox}><View style={s.optionalEducatorHeader}><View style={s.optionalEducatorIcon}><Ionicons name="school-outline" size={18} color={appearanceColor("#6651C7", 'violet')} /></View><View style={{ flex: 1 }}><Text style={s.optionalEducatorTitle}>Assigned Educator · Optional</Text><Text style={s.optionalEducatorCopy}>{form.assignedEducatorName || 'No Educator selected. You can assign one later.'}</Text></View>{form.assignedEducatorEmployeeId ? <TouchableOpacity onPress={() => patch({ assignedEducatorEmployeeId: '', assignedEducatorName: '' })}><Ionicons name="close-circle" size={20} color={appearanceColor("#9A6B62", 'warning')} /></TouchableOpacity> : null}</View><TouchableOpacity style={s.educatorSelectButton} onPress={() => setEmployeeListOpen((value) => !value)}><Ionicons name={form.assignedEducatorEmployeeId ? 'swap-horizontal-outline' : 'person-add-outline'} size={17} color={appearanceColor("#6651C7", 'violet')} /><Text style={s.educatorSelectText}>{form.assignedEducatorEmployeeId ? 'Change selection' : 'Choose active employee'}</Text><Ionicons name={employeeListOpen ? 'chevron-up' : 'chevron-down'} size={17} color={appearanceColor("#6651C7", 'violet')} /></TouchableOpacity>{employeeListOpen ? <><View style={s.inlineEmployeeSearch}><Ionicons name="search-outline" size={17} color={appearanceColor(colors.mutedText, 'secondary')} /><TextInput value={employeeQuery} onChangeText={setEmployeeQuery} placeholder="Search employee name or ID" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.inlineEmployeeInput} /></View>{employeesLoading ? <View style={s.employeeInlineLoading}><ActivityIndicator color={appearanceColor("#6651C7", 'violet')} /></View> : <View style={s.inlineEmployeeList}>{filteredEmployees.map((employee) => { const employeeId = String(employee.employeeId || '').trim(); const selected = form.assignedEducatorEmployeeId === employeeId; return <TouchableOpacity key={`${employee.id}:${employeeId}`} style={[s.inlineEmployeeRow, selected && s.inlineEmployeeRowOn]} onPress={() => { patch({ assignedEducatorEmployeeId: employeeId, assignedEducatorName: String(employee.fullName || employee.employeeName || `Employee ${employeeId}`) }); setEmployeeListOpen(false); }}><View style={s.inlineEmployeeAvatar}><Text style={s.inlineEmployeeAvatarText}>{String(employee.fullName || employee.employeeName || employeeId).slice(0, 1).toUpperCase()}</Text></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.inlineEmployeeName} numberOfLines={1}>{employee.fullName || employee.employeeName || `Employee ${employeeId}`}</Text><Text style={s.inlineEmployeeMeta} numberOfLines={1}>{[`ID ${employeeId}`, employee.department].filter(Boolean).join(' · ')}</Text></View>{selected ? <Ionicons name="checkmark-circle" size={20} color={appearanceColor("#2F7659", 'success')} /> : <Ionicons name="chevron-forward" size={18} color={appearanceColor("#8C97A5", 'secondary')} />}</TouchableOpacity>; })}</View>}</> : null}</View> : <View style={s.editEducatorNote}><Ionicons name="school-outline" size={17} color={appearanceColor("#6651C7", 'violet')} /><Text style={s.editEducatorNoteText}>Assigned Educator can be changed from the profile after saving.</Text></View>}
         </PremiumCard> : null}
 
         {step === 3 ? <>
-          <LinearGradient colors={['#F4F2FF', '#F2F7FA']} style={s.reviewSummary}>
-            <View style={s.reviewSummaryIcon}><Ionicons name="checkmark-done-outline" size={22} color="#6651C7" /></View><View style={{ flex: 1 }}><Text style={s.reviewSummaryTitle}>Review details</Text><Text style={s.reviewSummaryCopy}>Check everything before saving.</Text></View>
+          <LinearGradient colors={[appearance.color('#F4F2FF', 'violetSoft'), appearance.color('#F2F7FA', 'surface')]} style={s.reviewSummary}>
+            <View style={s.reviewSummaryIcon}><Ionicons name="checkmark-done-outline" size={22} color={appearance.color('#6651C7', 'violet')} /></View><View style={{ flex: 1 }}><Text style={s.reviewSummaryTitle}>Review details</Text><Text style={s.reviewSummaryCopy}>Check everything before saving.</Text></View>
           </LinearGradient>
           <PremiumCard>
             <Text style={s.cardKicker}>STEP 4 · REVIEW</Text><Text style={s.editorSectionTitle}>{form.displayName.trim() || 'Orientee profile'}</Text>
@@ -523,7 +536,7 @@ function OrienteeProfileEditor({ visible, mode, record, onClose, onSaved }: { vi
       </ScrollView>
 
       <View style={[s.editorFooter, compact && s.editorFooterCompact, { paddingBottom: Math.max(10, insets.bottom) }]}>
-        <TouchableOpacity style={s.editorBackButton} onPress={back} disabled={saving}><Ionicons name={step === 0 ? 'close-outline' : 'arrow-back-outline'} size={18} color="#52647C" /><Text style={s.editorBackText}>{step === 0 ? 'Cancel' : 'Back'}</Text></TouchableOpacity>
+        <TouchableOpacity style={s.editorBackButton} onPress={back} disabled={saving}><Ionicons name={step === 0 ? 'close-outline' : 'arrow-back-outline'} size={18} color={appearanceColor("#52647C", 'secondary')} /><Text style={s.editorBackText}>{step === 0 ? 'Cancel' : 'Back'}</Text></TouchableOpacity>
         {step < 3 ? <TouchableOpacity style={s.editorNextButton} onPress={next} disabled={saving}><Text style={s.editorNextText}>Continue</Text><Ionicons name="arrow-forward" size={18} color="#FFFFFF" /></TouchableOpacity> : <TouchableOpacity style={[s.editorSaveButton, saving && { opacity: 0.6 }]} onPress={() => void save()} disabled={saving}>{saving ? <ActivityIndicator color="#FFFFFF" /> : <><Ionicons name={mode === 'create' ? 'person-add-outline' : 'checkmark-circle-outline'} size={18} color="#FFFFFF" /><Text style={s.editorSaveText}>{mode === 'create' ? 'Create Orientee' : 'Save Profile'}</Text></>}</TouchableOpacity>}
       </View>
       </KeyboardAvoidingView>
@@ -531,15 +544,29 @@ function OrienteeProfileEditor({ visible, mode, record, onClose, onSaved }: { vi
   </Modal>;
 }
 
-function FieldLabel({ label, required }: { label: string; required?: boolean }) { return <View style={s.fieldLabelRow}><Text style={s.fieldLabel}>{label}</Text>{required ? <Text style={s.requiredLabel}>REQUIRED</Text> : null}</View>; }
+function FieldLabel({ label, required }: { label: string; required?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.orienteeDirectory);
+  const s = appearance.styles; return <View style={s.fieldLabelRow}><Text style={s.fieldLabel}>{label}</Text>{required ? <Text style={s.requiredLabel}>REQUIRED</Text> : null}</View>; }
 
-function ChoiceChip({ label, selected, onPress, icon }: { label: string; selected: boolean; onPress: () => void; icon: any }) { return <TouchableOpacity style={[s.choiceChip, selected && s.choiceChipOn]} onPress={onPress} activeOpacity={0.84}><View style={[s.choiceIcon, selected && s.choiceIconOn]}><Ionicons name={icon} size={17} color={selected ? '#FFFFFF' : '#6651C7'} /></View><Text style={[s.choiceText, selected && s.choiceTextOn]}>{label}</Text>{selected ? <Ionicons name="checkmark-circle" size={18} color="#2F7659" /> : null}</TouchableOpacity>; }
+function ChoiceChip({ label, selected, onPress, icon }: { label: string; selected: boolean; onPress: () => void; icon: any }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.orienteeDirectory);
+  const s = appearance.styles; return <TouchableOpacity style={[s.choiceChip, selected && s.choiceChipOn]} onPress={onPress} activeOpacity={0.84}><View style={[s.choiceIcon, selected && s.choiceIconOn]}><Ionicons name={icon} size={17} color={selected ? '#FFFFFF' : appearanceColor('#6651C7', 'violet')} /></View><Text style={[s.choiceText, selected && s.choiceTextOn]}>{label}</Text>{selected ? <Ionicons name="checkmark-circle" size={18} color={appearanceColor("#2F7659", 'success')} /> : null}</TouchableOpacity>; }
 
-function DateField({ value, placeholder, onPress }: { value: string; placeholder: string; onPress: () => void }) { return <TouchableOpacity style={s.dateField} onPress={onPress} activeOpacity={0.84}><View style={s.dateIcon}><Ionicons name="calendar-outline" size={18} color="#6651C7" /></View><Text style={[s.dateValue, !value && { color: '#97A1AD' }]}>{value ? formatIsoDateForDisplay(value) : placeholder}</Text><Ionicons name="chevron-down" size={17} color="#8A96A4" /></TouchableOpacity>; }
+function DateField({ value, placeholder, onPress }: { value: string; placeholder: string; onPress: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.orienteeDirectory);
+  const s = appearance.styles; return <TouchableOpacity style={s.dateField} onPress={onPress} activeOpacity={0.84}><View style={s.dateIcon}><Ionicons name="calendar-outline" size={18} color={appearanceColor("#6651C7", 'violet')} /></View><Text style={[s.dateValue, !value && { color: appearanceColor('#97A1AD', 'placeholder') }]}>{value ? formatIsoDateForDisplay(value) : placeholder}</Text><Ionicons name="chevron-down" size={17} color={appearanceColor("#8A96A4", 'secondary')} /></TouchableOpacity>; }
 
-function ReviewItem({ label, value, icon, wide }: { label: string; value: any; icon: any; wide?: boolean }) { return <View style={[s.reviewItem, wide && s.reviewItemWide]}><View style={s.reviewItemIcon}><Ionicons name={icon} size={16} color="#6651C7" /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.reviewItemLabel}>{label}</Text><Text style={s.reviewItemValue} numberOfLines={2}>{String(value || 'Not set')}</Text></View></View>; }
+function ReviewItem({ label, value, icon, wide }: { label: string; value: any; icon: any; wide?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.orienteeDirectory);
+  const s = appearance.styles; return <View style={[s.reviewItem, wide && s.reviewItemWide]}><View style={s.reviewItemIcon}><Ionicons name={icon} size={16} color={appearanceColor("#6651C7", 'violet')} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.reviewItemLabel}>{label}</Text><Text style={s.reviewItemValue} numberOfLines={2}>{String(value || 'Not set')}</Text></View></View>; }
 
 function EducatorPickerModal({ visible, orientee, onClose, onUpdated }: { visible: boolean; orientee: OrienteeDirectoryRecord; onClose: () => void; onUpdated: (record: OrienteeDirectoryRecord) => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.orienteeDirectory);
+  const s = appearance.styles;
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(false);
   const [savingId, setSavingId] = useState('');
@@ -585,11 +612,11 @@ function EducatorPickerModal({ visible, orientee, onClose, onUpdated }: { visibl
           <View style={s.modalHandle} />
           <View style={s.modalHeader}>
             <View style={{ flex: 1 }}><Text style={s.modalKicker}>EDUCATOR DIRECTORY</Text><Text style={s.modalTitle}>Assign Educator</Text><Text style={s.modalSubtitle}>{orienteeDisplayName(orientee)}</Text></View>
-            <TouchableOpacity style={s.closeButton} onPress={onClose}><Ionicons name="close" size={20} color={colors.text} /></TouchableOpacity>
+            <TouchableOpacity style={s.closeButton} onPress={onClose}><Ionicons name="close" size={20} color={appearanceColor(colors.text, 'text')} /></TouchableOpacity>
           </View>
-          <View style={s.searchField}><Ionicons name="search-outline" size={18} color={colors.mutedText} /><TextInput value={query} onChangeText={setQuery} placeholder="Search active employees" placeholderTextColor={colors.mutedText} style={s.searchFieldInput} autoCapitalize="none" /></View>
-          {!!error && <View style={s.pickerError}><Ionicons name="alert-circle-outline" size={17} color="#A8473D" /><Text style={s.pickerErrorText}>{error}</Text></View>}
-          {loading ? <View style={s.pickerLoading}><ActivityIndicator color={colors.purple} /><Text style={s.accessLoadingText}>Loading active employees…</Text></View> : (
+          <View style={s.searchField}><Ionicons name="search-outline" size={18} color={appearanceColor(colors.mutedText, 'secondary')} /><TextInput value={query} onChangeText={setQuery} placeholder="Search active employees" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.searchFieldInput} autoCapitalize="none" /></View>
+          {!!error && <View style={s.pickerError}><Ionicons name="alert-circle-outline" size={17} color={appearanceColor("#A8473D", 'danger')} /><Text style={s.pickerErrorText}>{error}</Text></View>}
+          {loading ? <View style={s.pickerLoading}><ActivityIndicator color={appearanceColor(colors.purple, 'violet')} /><Text style={s.accessLoadingText}>Loading active employees…</Text></View> : (
             <ScrollView style={s.employeeList} contentContainerStyle={{ paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
               {filtered.map((employee) => {
                 const employeeId = String(employee.employeeId || '').trim();
@@ -598,7 +625,7 @@ function EducatorPickerModal({ visible, orientee, onClose, onUpdated }: { visibl
                 return <TouchableOpacity key={`${employee.id}:${employeeId}`} style={[s.employeeRow, current && s.employeeRowCurrent]} onPress={() => void choose(employee)} disabled={!!savingId || current} activeOpacity={0.84}>
                   <View style={s.employeeAvatar}><Text style={s.employeeAvatarText}>{String(employee.fullName || employee.employeeName || employeeId).slice(0,1).toUpperCase()}</Text></View>
                   <View style={{ flex:1,minWidth:0 }}><Text style={s.employeeName} numberOfLines={1}>{employee.fullName || employee.employeeName || `Employee ${employeeId}`}</Text><Text style={s.employeeMeta} numberOfLines={1}>{[`ID ${employeeId}`, employee.department].filter(Boolean).join(' · ')}</Text></View>
-                  {saving ? <ActivityIndicator color={colors.purple} /> : current ? <View style={s.currentPill}><Text style={s.currentPillText}>CURRENT</Text></View> : <Ionicons name="chevron-forward" size={19} color="#8692A0" />}
+                  {saving ? <ActivityIndicator color={appearanceColor(colors.purple, 'violet')} /> : current ? <View style={s.currentPill}><Text style={s.currentPillText}>CURRENT</Text></View> : <Ionicons name="chevron-forward" size={19} color={appearanceColor("#8692A0", 'secondary')} />}
                 </TouchableOpacity>;
               })}
               {!filtered.length ? <EmptyBox title="No active employees" subtitle="Try another name or employee ID." /> : null}
@@ -617,10 +644,15 @@ function demoOrienteeDirectory(): OrienteeDirectoryRecord[] {
   ];
 }
 
-function Info({ icon, label, value, wide }: { icon: any; label: string; value: any; wide?: boolean }) { return <View style={[s.infoItem, wide && s.infoItemWide]}><View style={s.infoIcon}><Ionicons name={icon} size={16} color="#6651C7" /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.infoLabel}>{label}</Text><Text style={s.infoValue} numberOfLines={2}>{value ? String(value) : 'Not available'}</Text></View></View>; }
-function ContactButton({ icon, label, disabled, onPress }: { icon: any; label: string; disabled?: boolean; onPress: () => void }) { return <TouchableOpacity style={[s.contactBtn, disabled && { opacity: 0.45 }]} onPress={onPress} disabled={disabled} activeOpacity={0.85}><Ionicons name={icon} size={19} color="#fff" /><Text style={s.contactText}>{label}</Text></TouchableOpacity>; }
+function Info({ icon, label, value, wide }: { icon: any; label: string; value: any; wide?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.orienteeDirectory);
+  const s = appearance.styles; return <View style={[s.infoItem, wide && s.infoItemWide]}><View style={s.infoIcon}><Ionicons name={icon} size={16} color={appearanceColor("#6651C7", 'violet')} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.infoLabel}>{label}</Text><Text style={s.infoValue} numberOfLines={2}>{value ? String(value) : 'Not available'}</Text></View></View>; }
+function ContactButton({ icon, label, disabled, onPress }: { icon: any; label: string; disabled?: boolean; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.orienteeDirectory);
+  const s = appearance.styles; return <TouchableOpacity style={[s.contactBtn, disabled && { opacity: 0.45 }]} onPress={onPress} disabled={disabled} activeOpacity={0.85}><Ionicons name={icon} size={19} color="#fff" /><Text style={s.contactText}>{label}</Text></TouchableOpacity>; }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 8, paddingBottom: 24 },
   accessLoading: { minHeight: 150, alignItems: 'center', justifyContent: 'center', gap: 9 }, accessLoadingText: { color: colors.mutedText, fontSize: 12, fontWeight: '800' },
   manageHero: { borderRadius: 30, padding: 18, minHeight: 235, marginBottom: 13, overflow: 'hidden', ...shadow.soft }, manageOrbA: { position: 'absolute', width: 220, height: 220, borderRadius: 110, right: -80, top: -100, backgroundColor: 'rgba(255,255,255,.08)' }, manageOrbB: { position: 'absolute', width: 150, height: 150, borderRadius: 75, left: -70, bottom: -80, backgroundColor: 'rgba(123,227,207,.09)' }, manageTopRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, manageIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: 'rgba(255,255,255,.13)', alignItems: 'center', justifyContent: 'center' }, appOwnedPill: { minHeight: 30, borderRadius: 999, backgroundColor: 'rgba(255,255,255,.12)', paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 6 }, liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#7CE0C4' }, appOwnedPillText: { color: '#FFFFFF', fontSize: 8.5, fontWeight: '900', letterSpacing: .6 }, manageTitle: { color: '#FFFFFF', fontSize: 24, lineHeight: 29, fontWeight: '900', marginTop: 18 }, manageCopy: { color: 'rgba(255,255,255,.72)', fontSize: 11.5, lineHeight: 17, fontWeight: '700', marginTop: 6, maxWidth: 700 }, addHeroButton: { minHeight: 54, borderRadius: 18, backgroundColor: '#FFFFFF', paddingHorizontal: 12, marginTop: 17, flexDirection: 'row', alignItems: 'center', gap: 9 }, addHeroIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: '#EAF4F2', alignItems: 'center', justifyContent: 'center' }, addHeroText: { flex: 1, color: '#24304D', fontSize: 12.5, fontWeight: '900' },

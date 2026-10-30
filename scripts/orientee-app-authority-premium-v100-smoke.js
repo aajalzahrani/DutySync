@@ -196,8 +196,16 @@ check('Premium directory exposes four-step Add/Edit wizard with end-user-only co
 });
 
 check('Direct Educator clinical ratings and coaching note are optional', () => {
-  assert(hub.includes("const educatorComment = current.requiresTrainer === false"));
-  assert(hub.includes("? dailyProgressOptionalNote(payload?.educatorComment, 'Educator comment')"));
+  // The 2026-10-27 Return correction preserves a prior approval note; only
+  // Approve reads the incoming approval note. For direct Educator routes it
+  // remains optional (Preceptor-required routes retain their approval gate).
+  const start = hub.indexOf('  async function handleDailyProgressEducatorDecision(');
+  const end = hub.indexOf('  async function handleDailyProgressDelete(', start);
+  assert(start >= 0 && end > start, 'Educator decision handler must exist');
+  const educatorDecision = hub.slice(start, end);
+  assert.match(educatorDecision,
+    /const educatorComment = decision === 'return'\s*\? current\.educatorComment\s*: current\.requiresTrainer === false\s*\? dailyProgressOptionalNote\(payload\?\.educatorComment, 'Educator comment'\)\s*: dailyProgressRequiredNote\(payload\?\.educatorComment, 'Educator comment'\)/);
+  assert(educatorDecision.includes("const reason = dailyProgressRequiredNote(payload?.reason, 'Return reason')"));
   assert(!hub.includes('if (!directRatings?.[domain.id])'));
   assert(dailyUi.includes('EDUCATOR CLINICAL EVALUATION · OPTIONAL'));
   assert(dailyUi.includes('EDUCATOR COMMENT · OPTIONAL'));
@@ -205,7 +213,7 @@ check('Direct Educator clinical ratings and coaching note are optional', () => {
 });
 
 check('Selected low direct rating still requires a criterion coaching comment', () => {
-  assert(hub.includes('sanitizeDailyCriterionComments(payload?.criterionComments, directRatings, { requireLowRatings: true })'));
+  assert(hub.includes("sanitizeDailyCriterionComments(payload?.criterionComments, directRatings, { requireLowRatings: decision === 'approve' })"));
   assert(dailyUi.includes('Below Average and Unacceptable ratings require at least'));
   assert(dailyUi.includes('!directLowCommentsComplete'));
 });

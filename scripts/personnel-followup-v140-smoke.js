@@ -17,7 +17,7 @@ const submissionSource = read("functions/personnelSubmission.js");
 const intelligenceSource = read("functions/personnelDocumentIntelligence.js");
 const selfUi = read("app/PersonnelFileScreen.tsx");
 const controlUi = read("app/StaffPersonnelFileLookupScreen.tsx");
-const service = read("app/personnelSubmissionService.ts");
+(read("app/personnelSubmissionService.ts"));
 
 check("Control Center entry is placed before Personnel status metrics", () => {
   assert(selfUi.indexOf('testID="personnel-control-center-entry"') > 0);
@@ -44,7 +44,9 @@ check("Client requires attachment only when server bookingRules require it", () 
   assert(selfUi.includes("requirement.bookingRules?.attachmentRequired === true"));
   assert(selfUi.includes("(!bookingAttachmentRequired || !!evidence)"));
   assert(selfUi.includes("bookingAttachmentRequired ? { documentType: 'image_or_pdf' } : requirement"));
-  assert(service.includes("if (input.evidence)"));
+  // Execute the current payload builder: stale attachment state must not leak
+  // into a date-only Fire booking; credential/Life Support evidence is retained.
+  require('./personnel-booking-payload-behavior-smoke.cjs');
 });
 check("Client date picker uses server-authoritative minimum booking date", () => {
   assert(selfUi.includes("minimumDate={bookingMinimumDate}"));

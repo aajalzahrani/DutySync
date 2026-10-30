@@ -3,6 +3,8 @@
 const crypto = require("crypto");
 const { canonicalEmployeeId, evaluateEmployeeAccess, todayIsoRiyadh } = require("./employeeIdentity");
 const { buildCanonicalNotificationFields } = require("./notificationContract");
+const { resolveNotificationRecipientAuthority } = require("./notificationRecipientAuthority");
+const { readScope, verifyAttestedDevice, attestRegisteredDevice } = require("./r3DeviceAttestation");
 
 const DEVICE_SEEN_WRITE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
 const VALID_PERMISSION_STATUSES = new Set(["granted", "denied", "undetermined"]);
@@ -106,9 +108,15 @@ async function createNotificationOnce({ db, admin, eventKey, recipientEmployeeId
   if (!recipientId || !cleanEventKey) return { id: "", created: false, reason: "missing_identity" };
 
   const ref = db.collection("notifications").doc(notificationDocumentId(cleanEventKey));
-  const result = await db.runTransaction(async (tx) => {
+  let result;
+  try { result = await db.runTransaction(async (tx) => {
     const existing = await tx.get(ref);
     if (existing.exists) return false;
+    // Bind new notifications before the document is committed. Existing
+    // historical records are never rewritten or assigned by alias.
+    const binding = await resolveNotificationRecipientAuthority({
+      db, tx, recipientEmployeeId: recipientId, data,
+    });
     tx.create(ref, buildNotificationDocument({
       admin,
       notificationId: ref.id,
@@ -122,10 +130,18 @@ async function createNotificationOnce({ db, admin, eventKey, recipientEmployeeId
       entityType,
       entityId,
       targetRoute,
-      data,
+      data: { ...data, ...binding },
     }));
     return true;
-  });
+  }); } catch (error) {
+    if (error && error.code === "notification-recipient-unverified") {
+      // Never backfill, guess, or create UID-less notifications. Suppress only
+      // the optional notification, never the associated business transaction.
+      console.warn("R3_NOTIFICATION_QUARANTINED", error.reasonCode || "unknown");
+      return { id: ref.id, created: false, reason: "recipient_unverified" };
+    }
+    throw error;
+  }
   return { id: ref.id, created: result, reason: result ? "created" : "duplicate" };
 }
 
@@ -145,6 +161,24 @@ async function registerDevice({ db, admin, employee, employeeDocId, authUid, pay
 
   const employeeId = canonicalRecipientId(employee, employeeDocId);
   if (!employeeId) throw new Error("missing_employee_id");
+  // This is the only server minting path for device attestations. An SDK
+  // session (or an email fallback in the older resolver) alone is insufficient:
+  // check current Auth revocation and the protected unique principal binding
+  // before ANY registry write, duplicate-token disable, or proof creation.
+  const idToken = typeof payload?.idToken === 'string' ? payload.idToken.trim() : '';
+  let session;
+  try { session = await admin.auth().verifyIdToken(idToken, true); }
+  catch { throw new Error('unverified_device_registration_session'); }
+  if (!authUid || session.uid !== authUid || session.firebase?.tenant
+    || String(employee?.authUid || '').trim() !== authUid) {
+    throw new Error('unverified_device_registration_session');
+  }
+  const binding = await resolveNotificationRecipientAuthority({db,recipientEmployeeId:employeeId,
+    data:{recipientAuthUid:authUid,recipientEmployeeDocumentId:String(employeeDocId || '')}});
+  if (binding.recipientAuthUid !== authUid
+    || binding.recipientEmployeeDocumentId !== String(employeeDocId || '')) {
+    throw new Error('unverified_device_registration_principal');
+  }
   const ref = db.collection("notificationDevices").doc(deviceId);
   const previousSnap = await ref.get();
   const previous = previousSnap.exists ? previousSnap.data() || {} : {};
@@ -169,16 +203,25 @@ async function registerDevice({ db, admin, employee, employeeDocId, authUid, pay
   if (changed) {
     await ref.set({
       ...next,
-      ...(previousSnap.exists ? {} : { createdAt: admin.firestore.FieldValue.serverTimestamp() }),
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      lastSeenAt: admin.firestore.FieldValue.serverTimestamp(),
-      tokenUpdatedAt: previous.expoPushToken === expoPushToken ? previous.tokenUpdatedAt || null : admin.firestore.FieldValue.serverTimestamp(),
-      disabledAt: enabled ? null : previous.disabledAt || admin.firestore.FieldValue.serverTimestamp(),
+      ...(previousSnap.exists ? {} : { createdAt: require('firebase-admin/firestore').FieldValue.serverTimestamp() }),
+      updatedAt: require('firebase-admin/firestore').FieldValue.serverTimestamp(),
+      lastSeenAt: require('firebase-admin/firestore').FieldValue.serverTimestamp(),
+      tokenUpdatedAt: previous.expoPushToken === expoPushToken ? previous.tokenUpdatedAt || null : require('firebase-admin/firestore').FieldValue.serverTimestamp(),
+      disabledAt: enabled ? null : previous.disabledAt || require('firebase-admin/firestore').FieldValue.serverTimestamp(),
       disabledReason: enabled ? null : permissionStatus === "denied" ? "PermissionDenied" : "RegistrationUnavailable",
     }, { merge: true });
   }
 
   let duplicatesDisabled = 0;
+  // Proof is minted by the authenticated Callable only after safe Rules are
+  // LIVE. The old wildcard could forge any notificationDevices field, so no
+  // pre-cutover record may become trusted by merely preserving its UID fields.
+  // Transaction rechecks the current device after registration and any races.
+  if (enabled) await attestRegisteredDevice({
+    db, admin, deviceId, authUid, employeeDocId: String(employeeDocId || ""),
+    employeeId, token: expoPushToken,
+  });
+
   if (expoPushToken) {
     const duplicates = await db.collection("notificationDevices").where("expoPushToken", "==", expoPushToken).limit(20).get();
     const writer = db.bulkWriter();
@@ -189,9 +232,9 @@ async function registerDevice({ db, admin, employee, employeeDocId, authUid, pay
       writer.set(docSnap.ref, {
         enabled: false,
         registrationStatus: "disabled",
-        disabledAt: admin.firestore.FieldValue.serverTimestamp(),
+        disabledAt: require('firebase-admin/firestore').FieldValue.serverTimestamp(),
         disabledReason: "DuplicateToken",
-        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        updatedAt: require('firebase-admin/firestore').FieldValue.serverTimestamp(),
       }, { merge: true });
       duplicatesDisabled += 1;
     });
@@ -249,20 +292,30 @@ async function disableAllNotificationDevicesForEmployee({ db, admin, employeeId,
 
 async function collectDeliveryTargets({ db, employee, employeeDocId }) {
   const employeeId = canonicalRecipientId(employee, employeeDocId);
-  if (!employeeId) return [];
-  const snap = await db.collection("notificationDevices").where("employeeId", "==", employeeId).limit(50).get();
-  const active = snap.docs.map((docSnap) => ({ deviceId: docSnap.id, ...(docSnap.data() || {}) }))
-    .filter((device) => device.enabled === true
-      && device.registrationStatus === "active"
-      && normalizePermissionStatus(device.permissionStatus) === "granted"
-      && isValidExpoPushToken(device.expoPushToken));
-  const byToken = new Map();
-  active.forEach((device) => byToken.set(String(device.expoPushToken), { deviceId: device.deviceId, token: String(device.expoPushToken), legacy: false }));
-  if (!byToken.size && employee?.notificationsEnabled !== false) {
-    const legacyToken = String(employee?.pushToken || employee?.expoPushToken || "").trim();
-    if (isValidExpoPushToken(legacyToken)) byToken.set(legacyToken, { deviceId: "legacy", token: legacyToken, legacy: true });
-  }
-  return Array.from(byToken.values());
+  const authUid = String(employee?.authUid || "").trim();
+  // Old employees.pushToken/expoPushToken has no current UID-bound proof and
+  // must NEVER be used as a fallback for trusted R3 or legacy Push.
+  if (!employeeId || !employeeDocId || !authUid) return [];
+  const scope = await readScope(db);
+  if (!scope) return []; // fail closed until the cutover marker exists
+  const snap = await db.collection("notificationDevices")
+    .where("employeeId", "==", employeeId).limit(50).get();
+  const eligible = snap.docs.filter(docSnap => {
+    const row = docSnap.data() || {};
+    return row.enabled === true && row.registrationStatus === "active"
+      && normalizePermissionStatus(row.permissionStatus) === "granted"
+      && row.authUid === authUid && row.employeeDocId === employeeDocId
+      && isValidExpoPushToken(row.expoPushToken);
+  });
+  const verified = await Promise.all(eligible.map(async docSnap => {
+    const row = docSnap.data() || {};
+    const authorized = await verifyAttestedDevice({
+      db, scope, deviceId:docSnap.id, authUid, employeeDocId,
+      employeeId, token:row.expoPushToken,
+    });
+    return authorized ? {deviceId:docSnap.id,token:row.expoPushToken,legacy:false} : null;
+  }));
+  return Array.from(new Map(verified.filter(Boolean).map(row => [row.token,row])).values());
 }
 
 function maskPushToken(value) {

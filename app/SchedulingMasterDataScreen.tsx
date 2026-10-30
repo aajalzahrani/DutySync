@@ -3,7 +3,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { AppHeader, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import {
   getSchedulingMasterDataStatus,
   seedSchedulingMasterDataDefaults,
@@ -25,6 +25,7 @@ function statusText(status: SchedulingMasterDataStatus | null) {
 }
 
 export default function SchedulingMasterDataScreen({ navigation, route }: any) {
+  const ui = useDutySyncUI();
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
   const allowed = canOwnerPreviewSchedulingEngine(roleKey(user?.role) === 'owner');

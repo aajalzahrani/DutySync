@@ -4,6 +4,29 @@
     "appVersionSource": "local"
   },
   "build": {
+    "premium-store-candidate": {
+      "extends": "production",
+      "node": "22.23.3",
+      "distribution": "store",
+      "channel": "premium-store-candidate",
+      "environment": "production",
+      "autoIncrement": false,
+      "android": { "buildType": "app-bundle" },
+      "ios": { "simulator": false }
+    },
+    "premium-internal": {
+      "extends": "preview",
+      "node": "22.23.3",
+      "channel": "premium-internal",
+      "distribution": "internal",
+      "environment": "preview",
+      "autoIncrement": false,
+      "ios": { "simulator": false },
+      "env": {
+        "EAS_BUILD_DISABLE_NPM_CACHE": "1",
+        "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
+      }
+    },
     "development": {
       "node": "20.19.4",
       "channel": "development",
@@ -27,7 +50,7 @@
       }
     },
     "production": {
-      "node": "20.19.4",
+      "node": "22.23.3",
       "channel": "production",
       "android": {
         "buildType": "app-bundle"

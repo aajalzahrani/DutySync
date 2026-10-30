@@ -88,7 +88,7 @@ function extractSet(source, constantName) {
   const escaped = constantName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const match = source.match(new RegExp(`const\\s+${escaped}\\s*=\\s*new Set\\(\\[([^\\]]*)\\]\\)`));
   assert.ok(match, `Cannot locate ${constantName}`);
-  return [...match[1].matchAll(/['\"]([^'\"]+)['\"]/g)].map((item) => item[1]);
+  return [...match[1].matchAll(/['"]([^'"]+)['"]/g)].map((item) => item[1]);
 }
 
 const expectedExcluded = expectedPolicy.schedulePolicy.excludedExactCodes;

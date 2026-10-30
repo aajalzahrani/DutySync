@@ -21,20 +21,9 @@ const MAX_TEXT = 4000;
 const PRECEPTOR_SEARCH_LIMIT = 20;
 const MAX_REVIEW_HISTORY = 20;
 const MAX_CRITERION_COMMENT = 200;
-const OPERATIONAL_EVENT_LIMIT = 120;
+
 const DUTY_OPERATIONAL_LOCK_LIMIT = 320;
-const ACTIVE_OPERATIONAL_EVENT_STATUSES = [
-  'pending_operation_review',
-  'approved_schedule_pending_update',
-  'pending_line_manager_approval',
-  'line_manager_approved',
-  'schedule_updated_pending_line_manager_followup',
-  'schedule_updated_pending_operation_closure',
-  'schedule_updated_pending_line_manager_closure',
-  'line_manager_followup_completed',
-  'operation_closed',
-  'line_manager_closed',
-];
+
 const SUMMATIVE_NOTIFICATIONS_ENABLED = true;
 const STATUS = Object.freeze({
   PENDING_TRAINEE: 'pending_trainee_review',
@@ -900,7 +889,7 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
     if (reflection.length < 20) throw new HttpsError('invalid-argument', 'Reflection is required.');
     const nowMs = Date.now();
     let evaluatorEmployeeId = '';
-    let evaluatorName = '';
+
     let notificationRound = 0;
     await db.runTransaction(async (tx) => {
       const ref = evaluations().doc(id);
@@ -910,7 +899,7 @@ function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, e
       if (current.traineeKey !== traineeKey) throw new HttpsError('permission-denied', 'This evaluation belongs to another orientee.');
       if (current.status !== STATUS.PENDING_TRAINEE) throw new HttpsError('failed-precondition', 'This evaluation is no longer awaiting your response.');
       const nextStatus = decision === 'accept' ? STATUS.PENDING_FINAL : STATUS.REVIEW_REQUESTED;
-      evaluatorEmployeeId = clean(current.evaluatorEmployeeId, 120); evaluatorName = clean(current.evaluatorName, 250);
+      evaluatorEmployeeId = clean(current.evaluatorEmployeeId, 120); clean(current.evaluatorName, 250);
       const next = { ...current, status: nextStatus, traineeDecision: decision, traineeReflection: reflection, traineeRespondedAtMs: nowMs, reviewRound: decision === 'request_review' ? Number(current.reviewRound || 0) + 1 : Number(current.reviewRound || 0), updatedAtMs: nowMs };
       notificationRound = Number(next.reviewRound || 0);
       const overview = await tx.get(overviewRef());

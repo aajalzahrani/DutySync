@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, ScrollView, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { TextInput } from './components/AppearanceTextInput';
+import { ActivityIndicator, Alert, Linking, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { useFocusEffect } from '@react-navigation/native';
 import Ionicons from './icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -38,10 +39,11 @@ import {
   EducationalAlertModal,
   EducationalErrorState,
   EducationalLoading,
-  educationalStyles,
+  useEducationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
 
 export default function EducationalActivityDetailsScreen({ navigation, route }: any) {
+  const educationalStyles = useEducationalStyles();
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const activityId = String(route?.params?.activityId || '');

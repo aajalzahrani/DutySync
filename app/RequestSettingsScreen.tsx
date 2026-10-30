@@ -1,3 +1,6 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,7 +11,7 @@ import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { ui } from './DutySyncUI';
+import { useDutySyncUI } from './DutySyncUI';
 import { fmtPeriodDate, getCurrentPeriod, getPeriodsForYear } from './usePeriodCalculation';
 import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
 import { setDoc } from './viewAs/guardedFirestore';
@@ -88,6 +91,10 @@ function requestIsOpen(manualClosed: boolean, closeDate: string, legacyEnabled =
 }
 
 export default function RequestSettingsScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestSettings);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const role = normalizeRole(user?.role);
@@ -272,7 +279,7 @@ export default function RequestSettingsScreen({ navigation, route }: any) {
 
         {loading ? (
           <View style={s.loadingBox}>
-            <ActivityIndicator color={colors.coral} />
+            <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
           </View>
         ) : (
           <>
@@ -420,7 +427,7 @@ export default function RequestSettingsScreen({ navigation, route }: any) {
 
             {!canManage && (
               <View style={s.permissionCard}>
-                <Ionicons name="lock-closed-outline" size={17} color={colors.mutedText} />
+                <Ionicons name="lock-closed-outline" size={17} color={appearanceColor(colors.mutedText, 'secondary')} />
                 <Text style={s.permissionNote}>Only Owner and Operation can update these settings.</Text>
               </View>
             )}
@@ -441,6 +448,8 @@ export default function RequestSettingsScreen({ navigation, route }: any) {
 }
 
 function SettingsHero({ selectedPeriod, selectedYear, vacationOpen, daysOffOpen, onBack }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestSettings);
+  const s = appearance.styles;
   return (
     <LinearGradient
       colors={[colors.navy3, colors.navy, '#173E74']}
@@ -490,6 +499,8 @@ function SettingsHero({ selectedPeriod, selectedYear, vacationOpen, daysOffOpen,
 }
 
 function SettingsHeroVisual({ period }: { period: number }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestSettings);
+  const s = appearance.styles;
   return (
     <View style={s.heroVisual}>
       <View style={s.heroVisualOrbitOuter} />
@@ -520,6 +531,8 @@ function SettingsHeroVisual({ period }: { period: number }) {
 }
 
 function HeroStatus({ icon, label, open }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestSettings);
+  const s = appearance.styles;
   return (
     <View style={s.heroStatus}>
       <View style={[s.heroStatusIcon, { backgroundColor: open ? 'rgba(60,155,115,0.18)' : 'rgba(228,82,74,0.18)' }]}>
@@ -534,18 +547,24 @@ function HeroStatus({ icon, label, open }: any) {
 }
 
 function SectionHeader({ eyebrow, title, icon }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestSettings);
+  const s = appearance.styles;
   return (
     <View style={s.sectionHeader}>
       <View>
         <Text style={s.sectionEyebrow}>{eyebrow}</Text>
         <Text style={s.sectionTitle}>{title}</Text>
       </View>
-      <View style={s.sectionIcon}><Ionicons name={icon} size={18} color={colors.coral} /></View>
+      <View style={s.sectionIcon}><Ionicons name={icon} size={18} color={appearanceColor(colors.coral, 'accent')} /></View>
     </View>
   );
 }
 
 function PolicyCard({ kind, title, subtitle, isOpen, manualClosed, closeDate, disabled, onToggle, onDate, onClearDate, footer }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestSettings);
+  const s = appearance.styles;
   const isVacation = kind === 'vacation';
   const tone = isVacation ? colors.sage : colors.blue;
   const soft = isVacation ? colors.sageSoft : colors.blueSoft;
@@ -606,11 +625,11 @@ function PolicyCard({ kind, title, subtitle, isOpen, manualClosed, closeDate, di
         <View style={s.dateActions}>
           {!!closeDate && (
             <TouchableOpacity style={[s.clearDateBtn, disabled && s.disabled]} onPress={onClearDate} hitSlop={REQUEST_TOUCH_HIT_SLOP} accessibilityRole="button" accessibilityLabel={`Clear ${title} close date`} disabled={disabled} activeOpacity={0.86}>
-              <Ionicons name="close" size={17} color={colors.mutedText} />
+              <Ionicons name="close" size={17} color={appearanceColor(colors.mutedText, 'secondary')} />
             </TouchableOpacity>
           )}
           <TouchableOpacity style={[s.dateBtn, disabled && s.disabled]} onPress={onDate} disabled={disabled} activeOpacity={0.86}>
-            <Ionicons name="calendar-outline" size={17} color={tone} />
+            <Ionicons name="calendar-outline" size={17} color={appearance.color(tone, isVacation ? 'success' : 'info')} />
             <Text style={s.dateText}>{closeDate ? formatPolicyDate(closeDate) : 'Not set'}</Text>
           </TouchableOpacity>
         </View>
@@ -622,20 +641,24 @@ function PolicyCard({ kind, title, subtitle, isOpen, manualClosed, closeDate, di
 }
 
 function StatePill({ open }: { open: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestSettings);
+  const s = appearance.styles;
   return (
     <View style={[s.statePill, open ? s.statePillOpen : s.statePillClosed]}>
-      <View style={[s.stateDot, { backgroundColor: open ? requestExperienceColors.sageText : requestExperienceColors.redText }]} />
-      <Text style={[s.stateText, { color: open ? requestExperienceColors.sageText : requestExperienceColors.redText }]}>{open ? 'Open' : 'Closed'}</Text>
+      <View style={[s.stateDot, { backgroundColor: appearance.color(open ? requestExperienceColors.sageText : requestExperienceColors.redText, open ? 'success' : 'danger') }]} />
+      <Text style={[s.stateText, { color: appearance.color(open ? requestExperienceColors.sageText : requestExperienceColors.redText, open ? 'success' : 'danger') }]}>{open ? 'Open' : 'Closed'}</Text>
     </View>
   );
 }
 
 function OutcomeRow({ icon, title, open, detail, tone }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestSettings);
+  const s = appearance.styles;
   const fg = tone === 'sage' ? colors.sage : colors.blue;
   const bg = tone === 'sage' ? colors.sageSoft : colors.blueSoft;
   return (
     <View style={s.outcomeRow}>
-      <View style={[s.outcomeIcon, { backgroundColor: bg }]}><Ionicons name={icon} size={17} color={fg} /></View>
+      <View style={[s.outcomeIcon, { backgroundColor: appearance.color(bg, tone === 'sage' ? 'successSoft' : 'infoSoft') }]}><Ionicons name={icon} size={17} color={appearance.color(fg, tone === 'sage' ? 'success' : 'info')} /></View>
       <View style={s.outcomeCopy}>
         <Text style={s.outcomeName}>{title}</Text>
         <Text numberOfLines={1} style={s.outcomeDetail}>{detail}</Text>
@@ -646,12 +669,15 @@ function OutcomeRow({ icon, title, open, detail, tone }: any) {
 }
 
 function NumberStepper({ value, onChange, disabled }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestSettings);
+  const s = appearance.styles;
   const current = Math.max(0, Number(value) || 0);
   const setNext = (next: number) => onChange(String(Math.max(0, next)));
   return (
     <View style={[s.limitStepper, disabled && s.disabled]}>
       <TouchableOpacity style={s.limitBtn} onPress={() => setNext(current - 1)} disabled={disabled} activeOpacity={0.85} hitSlop={REQUEST_TOUCH_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Decrease maximum days">
-        <Ionicons name="remove" size={18} color={colors.text} />
+        <Ionicons name="remove" size={18} color={appearanceColor(colors.text, 'text')} />
       </TouchableOpacity>
       <View style={s.limitValueBox}>
         <Text style={s.limitValue}>{current}</Text>
@@ -683,7 +709,7 @@ function formatPolicyDate(value: string) {
   return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scrollContent: { paddingBottom: 132 },
   loadingBox: { minHeight: 300, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.5 },

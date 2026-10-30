@@ -1,3 +1,6 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import {
   StyleSheet,
@@ -104,6 +107,8 @@ export function EducationalManagementHero({
   canCreate: boolean;
   onCreate: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   return (
     <LinearGradient
       colors={['#071C38', '#0B2C58', '#4C46A9']}
@@ -151,6 +156,8 @@ export function EducationalManagementHero({
 }
 
 export function EducationalWorkflowGraphic({ stage }: { stage: number }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   const nodes: Array<{ label: string; icon: keyof typeof Ionicons.glyphMap }> = [
     { label: 'Plan', icon: 'document-text-outline' },
     { label: 'Sessions', icon: 'calendar-outline' },
@@ -201,6 +208,8 @@ export function EducationalManagementFilters({
   active: EducationalManagementFilter;
   onChange: (filter: EducationalManagementFilter) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   const filters: Array<{ key: EducationalManagementFilter; label: string }> = [
     { key: 'all', label: 'All' },
     { key: 'drafts', label: 'Drafts' },
@@ -247,6 +256,9 @@ export function EducationalManagementActivityCard({
   draftActionsEnabled?: boolean;
   style?: ViewStyle;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   const [menuOpen, setMenuOpen] = React.useState(false);
   const status = educationalActivityStatusPresentation(activity.status);
   const typeLabel = activity.activityType === 'mandatory' ? 'Mandatory' : 'Optional';
@@ -289,11 +301,11 @@ export function EducationalManagementActivityCard({
           <Ionicons
             name={activity.activityType === 'mandatory' ? 'alert-circle-outline' : 'sparkles-outline'}
             size={13}
-            color={activity.activityType === 'mandatory' ? '#B94E43' : READABLE_SAGE}
+            color={activity.activityType === 'mandatory' ? appearanceColor('#B94E43', 'danger') : appearanceColor(READABLE_SAGE, 'success')}
           />
           <Text style={[
             managementStyles.typeBadgeText,
-            { color: activity.activityType === 'mandatory' ? '#B94E43' : READABLE_SAGE },
+            { color: activity.activityType === 'mandatory' ? appearanceColor('#B94E43', 'danger') : appearanceColor(READABLE_SAGE, 'success') },
           ]}>
             {typeLabel}
           </Text>
@@ -314,7 +326,7 @@ export function EducationalManagementActivityCard({
               accessibilityLabel={`More actions for ${activity.title}`}
               accessibilityState={{ disabled: !draftActionsEnabled, expanded: menuOpen }}
             >
-              <Ionicons name="ellipsis-horizontal" size={20} color={READABLE_PURPLE} />
+              <Ionicons name="ellipsis-horizontal" size={20} color={appearanceColor(READABLE_PURPLE, 'violet')} />
             </TouchableOpacity>
           )}
         </View>
@@ -332,7 +344,7 @@ export function EducationalManagementActivityCard({
             activeOpacity={0.82}
             accessibilityRole="button"
           >
-            <Ionicons name="create-outline" size={18} color={colors.text} />
+            <Ionicons name="create-outline" size={18} color={appearanceColor(colors.text, 'text')} />
             <Text style={managementStyles.activityMenuItemText}>Edit Draft</Text>
           </TouchableOpacity>
           <View style={managementStyles.activityMenuDivider} />
@@ -346,7 +358,7 @@ export function EducationalManagementActivityCard({
             activeOpacity={0.82}
             accessibilityRole="button"
           >
-            <Ionicons name="trash-outline" size={18} color={READABLE_RED} />
+            <Ionicons name="trash-outline" size={18} color={appearanceColor(READABLE_RED, 'danger')} />
             <Text style={[managementStyles.activityMenuItemText, managementStyles.activityMenuDeleteText]}>Delete Draft</Text>
           </TouchableOpacity>
         </View>
@@ -374,7 +386,7 @@ export function EducationalManagementActivityCard({
       <View style={managementStyles.activityActionRow}>
         <Text style={managementStyles.activityAction}>Manage Activity</Text>
         <View style={managementStyles.activityActionIcon}>
-          <Ionicons name="arrow-forward" size={17} color={colors.purple} />
+          <Ionicons name="arrow-forward" size={17} color={appearanceColor(colors.purple, 'violet')} />
         </View>
       </View>
     </TouchableOpacity>
@@ -382,6 +394,8 @@ export function EducationalManagementActivityCard({
 }
 
 export function EducationalStatusPill({ status }: { status: EducationalActivityStatus }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   const presentation = educationalActivityStatusPresentation(status);
   return (
     <View style={[managementStyles.statusPill, { backgroundColor: presentation.background }]}>
@@ -404,11 +418,14 @@ export function EducationalManagementEmpty({
   action?: string;
   onAction?: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   return (
     <View style={managementStyles.emptyCard}>
       <View style={managementStyles.emptyGraphic}>
         <View style={managementStyles.emptyDocument}>
-          <Ionicons name="school-outline" size={27} color={colors.purple} />
+          <Ionicons name="school-outline" size={27} color={appearanceColor(colors.purple, 'violet')} />
         </View>
         <View style={managementStyles.emptyLine} />
         <View style={managementStyles.emptyNode}>
@@ -443,6 +460,8 @@ export function EducationalActivityCommandHero({
   audienceCount?: number;
   registeredCount?: number;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   const status = educationalActivityStatusPresentation(activity.status);
   const period = activity.startDateKey === activity.endDateKey
     ? formatDateKey(activity.startDateKey)
@@ -511,6 +530,9 @@ export function EducationalEditorJourney({
   generatedSessionCount: number;
   activeStep?: number;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   const steps = ['Activity', 'People', 'Schedule', 'Audience', 'Policies', 'Review'];
   const activeIndex = mode === 'published'
     ? steps.length - 1
@@ -520,7 +542,7 @@ export function EducationalEditorJourney({
     <View style={managementStyles.editorJourneyCard}>
       <View style={managementStyles.editorJourneyHeader}>
         <View style={managementStyles.editorJourneyIcon}>
-          <Ionicons name={mode === 'published' ? 'shield-checkmark-outline' : 'create-outline'} size={22} color={colors.purple} />
+          <Ionicons name={mode === 'published' ? 'shield-checkmark-outline' : 'create-outline'} size={22} color={appearanceColor(colors.purple, 'violet')} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={managementStyles.editorJourneyKicker}>
@@ -580,10 +602,13 @@ export function EducationalFormSectionHeader({
   title: string;
   detail?: string;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   return (
     <View style={managementStyles.formSectionHeader}>
       <View style={managementStyles.formSectionIcon}>
-        <Ionicons name={icon} size={20} color={colors.purple} />
+        <Ionicons name={icon} size={20} color={appearanceColor(colors.purple, 'violet')} />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={managementStyles.formSectionKicker}>{kicker}</Text>
@@ -607,11 +632,14 @@ export function EducationalOverviewPanel({
   children: React.ReactNode;
   style?: ViewStyle;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   return (
     <View style={[managementStyles.overviewPanel, style]}>
       <View style={managementStyles.overviewPanelHeader}>
         <View style={managementStyles.overviewPanelIcon}>
-          <Ionicons name={icon} size={19} color={colors.purple} />
+          <Ionicons name={icon} size={19} color={appearanceColor(colors.purple, 'violet')} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={managementStyles.overviewPanelTitle}>{title}</Text>
@@ -632,9 +660,12 @@ function ManagementMeta({
   text: string;
   light?: boolean;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   return (
     <View style={managementStyles.metaItem}>
-      <Ionicons name={icon} size={15} color={light ? 'rgba(255,255,255,0.78)' : READABLE_MUTED} />
+      <Ionicons name={icon} size={15} color={light ? 'rgba(255,255,255,0.78)' : appearanceColor(READABLE_MUTED, 'secondary')} />
       <Text style={[managementStyles.metaText, light && managementStyles.metaTextLight]} numberOfLines={2}>
         {text}
       </Text>
@@ -643,6 +674,8 @@ function ManagementMeta({
 }
 
 function ManagementStat({ value, label }: { value: number | string; label: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   return (
     <View style={managementStyles.statCell}>
       <Text style={managementStyles.statValue}>{value}</Text>
@@ -652,6 +685,8 @@ function ManagementStat({ value, label }: { value: number | string; label: strin
 }
 
 function CommandStat({ value, label }: { value: number | string; label: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagement);
+  const managementStyles = appearance.styles;
   return (
     <View style={managementStyles.commandStat}>
       <Text style={managementStyles.commandStatValue}>{value}</Text>
@@ -672,7 +707,7 @@ function formatDateKey(value: string): string {
   }).format(parsed);
 }
 
-export const managementStyles = StyleSheet.create({
+export const baseReviewedStyles = StyleSheet.create({
   hero: {
     borderRadius: 28,
     overflow: 'hidden',
@@ -763,7 +798,7 @@ export const managementStyles = StyleSheet.create({
   emptyTitle: { color: colors.text, fontSize: 18, fontWeight: '900', textAlign: 'center' },
   emptyDetail: { color: READABLE_MUTED, fontSize: 13.5, fontWeight: '700', lineHeight: 19, textAlign: 'center', marginTop: 6, maxWidth: 460 },
   emptyAction: { minHeight: 48, borderRadius: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 17, backgroundColor: colors.coral, marginTop: 16 },
-  emptyActionText: { color: colors.white, fontSize: 14, fontWeight: '900' },
+  emptyActionText: { color: colors.navy, fontSize: 14, fontWeight: '900' },
 
   commandHero: { borderRadius: 28, padding: 19, overflow: 'hidden', marginBottom: 14, ...shadow.soft },
   commandOrb: { position: 'absolute', width: 210, height: 210, borderRadius: 999, right: -85, top: -120, backgroundColor: 'rgba(255,255,255,0.06)' },
@@ -811,3 +846,7 @@ export const managementStyles = StyleSheet.create({
   overviewPanelTitle: { color: colors.text, fontSize: 17, fontWeight: '900' },
   overviewPanelSubtitle: { color: READABLE_MUTED, fontSize: 12, fontWeight: '700', marginTop: 2, lineHeight: 16 },
 });
+
+// Retain the existing external grid-layout API. Components above use their
+// own reactive sheet; the only external consumer uses managementStyles.grid.
+export const managementStyles = baseReviewedStyles;

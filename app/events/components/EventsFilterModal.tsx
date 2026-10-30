@@ -1,5 +1,8 @@
+import { useReviewedSurface } from '../../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../../appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useState } from 'react';
-import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { TextInput } from '../../components/AppearanceTextInput';
+import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Ionicons from '../../icons/DutySyncIonicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -25,9 +28,11 @@ function Choice({
   icon?: any;
   tone?: 'day' | 'night';
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventFilters);
+  const styles = appearance.styles;
   const day = tone === 'day';
   const night = tone === 'night';
-  const iconColor = night ? eventShiftIdentityColors.night.icon : day ? eventShiftIdentityColors.day.icon : active ? colors.white : colors.text;
+  const iconColor = night ? eventShiftIdentityColors.night.icon : day ? eventShiftIdentityColors.day.icon : active ? appearance.color(colors.white, 'selectedText') : appearance.color(colors.text, 'text');
   return (
     <TouchableOpacity
       style={[
@@ -65,6 +70,8 @@ export function EventsFilterModal({
   onClose: () => void;
   onApply: (filters: EventFilters) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventFilters);
+  const styles = appearance.styles;
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState<EventFilters>(filters);
   useEffect(() => {
@@ -81,7 +88,7 @@ export function EventsFilterModal({
               <Text style={styles.subtitle}>Applied locally to loaded Events</Text>
             </View>
             <TouchableOpacity style={styles.closeButton} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close Event filters">
-              <Ionicons name="close" size={24} color={colors.text} />
+              <Ionicons name="close" size={24} color={appearance.color(colors.text, 'text')} />
             </TouchableOpacity>
           </View>
           <ScrollView
@@ -127,9 +134,9 @@ export function EventsFilterModal({
             </View>
 
             <Text style={styles.label}>Employee ID</Text>
-            <TextInput style={styles.input} value={draft.employeeId} onChangeText={(employeeId) => setDraft((value) => ({ ...value, employeeId }))} placeholder="Original or normalized ID" placeholderTextColor={eventExperienceColors.mutedText} />
+            <TextInput style={styles.input} value={draft.employeeId} onChangeText={(employeeId) => setDraft((value) => ({ ...value, employeeId }))} placeholder="Original or normalized ID" placeholderTextColor={appearance.color(eventExperienceColors.mutedText, 'placeholder')} keyboardAppearance={appearance.resolved === 'dark' ? 'dark' : undefined} selectionColor={appearance.resolved === 'dark' ? appearance.palette.focus : undefined} />
             <Text style={styles.label}>Creator</Text>
-            <TextInput style={styles.input} value={draft.creator} onChangeText={(creator) => setDraft((value) => ({ ...value, creator }))} placeholder="Name or Employee ID" placeholderTextColor={eventExperienceColors.mutedText} />
+            <TextInput style={styles.input} value={draft.creator} onChangeText={(creator) => setDraft((value) => ({ ...value, creator }))} placeholder="Name or Employee ID" placeholderTextColor={appearance.color(eventExperienceColors.mutedText, 'placeholder')} keyboardAppearance={appearance.resolved === 'dark' ? 'dark' : undefined} selectionColor={appearance.resolved === 'dark' ? appearance.palette.focus : undefined} />
 
             <Text style={styles.label}>Shift</Text>
             <View style={styles.wrap}>
@@ -143,7 +150,7 @@ export function EventsFilterModal({
             </View>
 
             <TouchableOpacity style={styles.checkboxRow} onPress={() => setDraft((value) => ({ ...value, includeCancelled: !value.includeCancelled }))}>
-              <Ionicons name={draft.includeCancelled ? 'checkbox' : 'square-outline'} size={24} color={draft.includeCancelled ? colors.coral : eventExperienceColors.mutedText} />
+              <Ionicons name={draft.includeCancelled ? 'checkbox' : 'square-outline'} size={24} color={draft.includeCancelled ? appearance.color(colors.coral, 'accent') : appearance.color(eventExperienceColors.mutedText, 'secondary')} />
               <Text style={styles.checkboxText}>Include cancelled Events</Text>
             </TouchableOpacity>
           </ScrollView>
@@ -162,7 +169,7 @@ export function EventsFilterModal({
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(7,20,38,0.42)', justifyContent: 'flex-end' },
   sheet: { height: '92%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, padding: 18, borderWidth: 1, borderColor: colors.lightBorder },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },

@@ -8,6 +8,7 @@ export type EventDetailsRouteSnapshot = {
   canCancel: boolean;
   canAmend: boolean;
   canCompleteFollowUp: boolean;
+  canOperationClose: boolean;
   reviewMode: 'line_manager' | 'operation';
   openedFromNotification: boolean;
   actionInProgress: boolean;
@@ -19,6 +20,7 @@ type EventDetailsRouteEntry = {
   snapshot: EventDetailsRouteSnapshot;
   runDecision: (event: ShiftEvent, decision: EventDecision) => Promise<boolean>;
   runFollowUp: (event: ShiftEvent) => Promise<boolean>;
+  runOperationClose: (event: ShiftEvent) => Promise<boolean>;
   runAmend: (event: ShiftEvent) => void;
 };
 
@@ -39,10 +41,12 @@ export function registerEventDetailsRoute(input: {
   canCancel: boolean;
   canAmend: boolean;
   canCompleteFollowUp: boolean;
+  canOperationClose: boolean;
   reviewMode: 'line_manager' | 'operation';
   openedFromNotification: boolean;
   runDecision: (event: ShiftEvent, decision: EventDecision) => Promise<boolean>;
   runFollowUp: (event: ShiftEvent) => Promise<boolean>;
+  runOperationClose: (event: ShiftEvent) => Promise<boolean>;
   runAmend: (event: ShiftEvent) => void;
 }) {
   const eventId = normalizedEventId(input.event.id);
@@ -59,6 +63,7 @@ export function registerEventDetailsRoute(input: {
       canCancel: input.canCancel,
       canAmend: input.canAmend,
       canCompleteFollowUp: input.canCompleteFollowUp,
+      canOperationClose: input.canOperationClose,
       reviewMode: input.reviewMode,
       openedFromNotification: input.openedFromNotification,
       actionInProgress: false,
@@ -67,6 +72,7 @@ export function registerEventDetailsRoute(input: {
     },
     runDecision: input.runDecision,
     runFollowUp: input.runFollowUp,
+    runOperationClose: input.runOperationClose,
     runAmend: input.runAmend,
   });
   notify(eventId);
@@ -114,6 +120,13 @@ export async function runEventDetailsRouteFollowUp(eventId: unknown) {
   const entry = entries.get(key);
   if (!entry || !entry.snapshot.canCompleteFollowUp) return false;
   return entry.runFollowUp(entry.snapshot.event);
+}
+
+export async function runEventDetailsRouteOperationClose(eventId: unknown) {
+  const key = normalizedEventId(eventId);
+  const entry = entries.get(key);
+  if (!entry || !entry.snapshot.canOperationClose) return false;
+  return entry.runOperationClose(entry.snapshot.event);
 }
 
 export function runEventDetailsRouteAmend(eventId: unknown) {

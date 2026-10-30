@@ -16,6 +16,7 @@ import {
   shouldPersistProductionSession,
 } from '../demo/demoSessionBoundary';
 import { clearManagedEmployeeScopeCache } from '../managerScope';
+import { resolveViewAsEmployeeSelection } from '../viewAs/viewAsSelectionPolicy';
 import { getRoleCapabilities, normalizeRole, type CanonicalRole, type RoleCapabilities } from '../roles';
 import { hasAcceptedCurrentPolicy } from '../policy';
 import { colors } from '../theme';
@@ -59,6 +60,8 @@ import { setExecutiveShowcaseRuntimeState } from '../showcase/executiveShowcaseR
 
 export type SessionVerificationStatus = 'loading' | 'verified' | 'stale_offline' | 'signed_out' | 'blocked';
 
+export type ViewAsStartResult = { ok: true } | { ok: false; message: string };
+
 type ViewAsState = {
   mode: ViewAsMode;
   role: CanonicalRole;
@@ -94,8 +97,9 @@ type AppSessionValue = {
   resetExecutiveShowcaseData: () => Promise<void>;
   viewAsLabel: string;
   viewAsKey: string;
-  startViewAsRole: (role: CanonicalRole) => void;
-  startViewAsEmployee: (user: any) => void;
+  startViewAsRole: (role: CanonicalRole) => ViewAsStartResult;
+  startViewAsEmployee: (user: any) => ViewAsStartResult;
+  exitViewAs: () => void;
   refreshSession: () => Promise<any | null>;
   setSessionUser: (user: any | null, status?: SessionVerificationStatus) => Promise<void>;
   signOutSafely: (options?: { force?: boolean }) => Promise<void>;
@@ -150,6 +154,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
   const refreshInFlightRef = useRef<Promise<any | null> | null>(null);
   const lastForegroundRefreshRef = useRef(initialStatus === 'verified' ? Date.now() : 0);
   const initialAuthStateHandledRef = useRef(false);
+  const previewOwnerUidRef = useRef('');
 
   useEffect(() => { latestUserRef.current = currentUser; }, [currentUser]);
   useEffect(() => { showcaseStateRef.current = showcaseState; }, [showcaseState]);
@@ -196,8 +201,11 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
   }, [activateShowcaseSession, createFreshAssignedShowcase]);
 
   const exitViewAs = useCallback(() => {
-    setViewAsState(null);
+    previewOwnerUidRef.current = '';
+    // Invalidate viewer-specific scope before restoring the real Owner view.
+    clearManagedEmployeeScopeCache();
     setViewAsRuntimeState(null);
+    setViewAsState(null);
   }, []);
 
   const setSessionUser = useCallback(async (user: any | null, status?: SessionVerificationStatus) => {
@@ -364,6 +372,12 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
   }, [clearShowcaseRuntime, setSessionUser]);
 
   useEffect(() => onAuthStateChanged(auth, (authUser) => {
+    if (previewOwnerUidRef.current && authUser?.uid !== previewOwnerUidRef.current) {
+      exitViewAs();
+      latestUserRef.current = null;
+      setCurrentUser(null);
+      setVerificationStatus(authUser ? 'loading' : 'signed_out');
+    }
     if (!authUser) {
       exitViewAs();
       if (showcaseStateRef.current) void clearShowcaseRuntime(showcaseStateRef.current);
@@ -519,8 +533,10 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     return () => clearInterval(timer);
   }, [clearShowcaseRuntime, rotateAssignedExecutiveShowcase, showcaseState]);
 
-  const startViewAsRole = useCallback((role: CanonicalRole) => {
-    if (!canUseViewAs || !currentUser) return;
+  const startViewAsRole = useCallback((role: CanonicalRole): ViewAsStartResult => {
+    if (!canUseViewAs || !currentUser) return { ok: false, message: 'Preview is unavailable right now.' };
+    if (!auth.currentUser?.uid || currentUser.authUid !== auth.currentUser.uid) return { ok: false, message: 'Preview is unavailable right now.' };
+    previewOwnerUidRef.current = auth.currentUser.uid;
     const normalizedRole = normalizeRole(role);
     const user = { ...currentUser, role: normalizedRole };
     const label = normalizedRole.replace(/_/g, ' ');
@@ -531,7 +547,7 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
       label: label.split(/\s+/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' '),
       employeeDocumentId: String(currentUser?.employeeDocumentId || currentUser?.documentId || currentUser?.id || '').trim(),
     };
-    setViewAsState(next);
+    clearManagedEmployeeScopeCache();
     setViewAsRuntimeState({
       active: true,
       mode: next.mode,
@@ -540,43 +556,48 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
       employeeId,
       label: next.label,
     });
+    setViewAsState(next);
+    return { ok: true };
   }, [canUseViewAs, currentUser, employeeId]);
 
-  const startViewAsEmployee = useCallback((target: any) => {
-    if (!canUseViewAs || !target) return;
-    let targetEmployeeId = '';
-    try {
-      targetEmployeeId = canonicalEmployeeId(target?.employeeIdNormalized || target?.employeeId || target?.id);
-    } catch {
-      return;
+  const startViewAsEmployee = useCallback((target: any): ViewAsStartResult => {
+    if (!canUseViewAs || !target) return { ok: false, message: 'Preview is unavailable right now.' };
+    if (!auth.currentUser?.uid || latestUserRef.current?.authUid !== auth.currentUser.uid) return { ok: false, message: 'Preview is unavailable right now.' };
+    if (!evaluateEffectiveEmployeeAccess(target).allowed) {
+      return { ok: false, message: 'This employee is not available for preview.' };
     }
-    const targetDocumentId = String(target?.employeeDocumentId || target?.documentId || target?.id || '').trim();
-    if (!targetDocumentId || !targetEmployeeId) return;
+    const selection = resolveViewAsEmployeeSelection(target);
+    if (!selection) {
+      return { ok: false, message: 'This employee record needs an ID before it can be previewed.' };
+    }
     const normalizedRole = normalizeRole(target?.role);
+    previewOwnerUidRef.current = auth.currentUser.uid;
     const user = {
       ...target,
-      employeeDocumentId: targetDocumentId,
-      employeeId: targetEmployeeId,
-      employeeIdNormalized: targetEmployeeId,
+      employeeDocumentId: selection.documentId,
+      employeeId: selection.employeeId,
+      employeeIdNormalized: selection.employeeId,
       role: normalizedRole,
     };
-    const label = String(target?.fullName || target?.employeeName || targetEmployeeId).trim();
+    const label = String(target?.fullName || target?.employeeName || selection.employeeId).trim();
     const next: ViewAsState = {
       mode: 'employee',
       role: normalizedRole,
       user,
       label,
-      employeeDocumentId: targetDocumentId,
+      employeeDocumentId: selection.documentId,
     };
-    setViewAsState(next);
+    clearManagedEmployeeScopeCache();
     setViewAsRuntimeState({
       active: true,
       mode: next.mode,
       role: next.role,
       employeeDocumentId: next.employeeDocumentId,
-      employeeId: targetEmployeeId,
+      employeeId: selection.employeeId,
       label: next.label,
     });
+    setViewAsState(next);
+    return { ok: true };
   }, [canUseViewAs]);
 
   const showcaseUser = showcaseState ? { ...DEMO_PERSONAS.line_manager, isShowcase: true } : null;
@@ -614,11 +635,12 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
     viewAsKey: showcaseState ? `executive-showcase:${showcaseState.sessionId}` : viewAsState ? `view-as:${viewAsState.mode}:${viewAsState.employeeDocumentId}:${viewAsState.role}` : 'real-user',
     startViewAsRole,
     startViewAsEmployee,
+    exitViewAs,
     refreshSession,
     setSessionUser,
     signOutSafely,
     completeAccountDeletionLocally,
-  }), [canUseExecutiveShowcase, canUseViewAs, canonicalRole, capabilities, completeAccountDeletionLocally, currentUser, effectiveAccess, employeeId, exitExecutiveShowcase, refreshSession, resetExecutiveShowcaseData, setSessionUser, showcaseNow, showcaseState, signOutSafely, startExecutiveShowcase, startViewAsEmployee, startViewAsRole, verificationStatus, viewAsState, viewerCanonicalRole, viewerEmployeeId, viewerUser]);
+  }), [canUseExecutiveShowcase, canUseViewAs, canonicalRole, capabilities, completeAccountDeletionLocally, currentUser, effectiveAccess, employeeId, exitExecutiveShowcase, refreshSession, resetExecutiveShowcaseData, setSessionUser, showcaseNow, showcaseState, signOutSafely, startExecutiveShowcase, startViewAsEmployee, startViewAsRole, exitViewAs, verificationStatus, viewAsState, viewerCanonicalRole, viewerEmployeeId, viewerUser]);
 
   if (!showcaseHydrated) {
     return (

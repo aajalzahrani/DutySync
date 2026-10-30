@@ -191,14 +191,14 @@ check('trainee reflection requires 50 to 500 characters in client and backend', 
   assert(backend.includes("dailyProgressRequiredNote(current.traineeReflection, 'Orientee comment')"));
 });
 
-check('preceptor comment is mandatory for both approve and return and capped at 500', () => {
+check('preceptor comment is required for approval only and capped at 500', () => {
   assert(trainer.includes('comment.trim().length < MIN_NOTE_CHARACTERS || comment.trim().length > MAX_NOTE_CHARACTERS'));
   assert(trainer.includes('maxLength={MAX_NOTE_CHARACTERS}'));
   assert(trainer.includes('assignment.trim().length > MAX_NOTE_CHARACTERS'));
-  assert(backend.includes("dailyProgressRequiredNote(payload?.preceptorComment, 'Preceptor comment')"));
-  const requiredCommentIndex = backend.indexOf("const preceptorComment = dailyProgressRequiredNote(payload?.preceptorComment, 'Preceptor comment')");
-  assert(requiredCommentIndex >= 0);
-  assert(backend.indexOf("if (decision === 'return')", requiredCommentIndex) > requiredCommentIndex);
+  assert(backend.includes("? dailyProgressRequiredNote(payload?.preceptorComment, 'Preceptor comment')"));
+  assert(backend.includes(': current.preceptorComment;'));
+  assert(trainer.includes("decision === 'approve' && commonInvalid"));
+  assert(trainer.includes("decision === 'approve' && lowCommentInvalid"));
 });
 
 check('trainer return reason requires 50 to 500 characters', () => {
@@ -206,17 +206,20 @@ check('trainer return reason requires 50 to 500 characters', () => {
   assert(backend.includes("dailyProgressRequiredNote(payload?.reason, 'Return reason')"));
 });
 
-check('educator note is optional on direct routes and required on Preceptor routes, capped at 500', () => {
+check('educator note is required on Preceptor-route approval only, capped at 500', () => {
   assert(educator.includes('const commentLength = comment.trim().length'));
   assert(educator.includes('? commentLength > MAX_NOTE_CHARACTERS'));
   assert(educator.includes(': commentLength < MIN_NOTE_CHARACTERS || commentLength > MAX_NOTE_CHARACTERS'));
   assert(educator.includes('maxLength={MAX_NOTE_CHARACTERS}'));
-  assert(educator.includes('decideDailyClinicalEducatorReview({ directoryId: record.directoryId, recordId: record.id, decision, educatorComment: comment, reason, expectedRevision: record.revision,'));
+  assert(educator.includes("decision, ...(decision === 'approve' ? { educatorComment: comment } : {}), reason, expectedRevision: record.revision,"));
   assert(educator.includes('verifiedStatistics: directStatistics'));
   assert(educator.includes('EDUCATOR COMMENT · OPTIONAL'));
-  assert(backend.includes("const educatorComment = current.requiresTrainer === false"));
+  assert(backend.includes("const educatorComment = decision === 'return'"));
+  assert(backend.includes("? current.educatorComment"));
+  assert(educator.includes("decision === 'approve' && commentInvalid"));
   assert(backend.includes("? dailyProgressOptionalNote(payload?.educatorComment, 'Educator comment')"));
   assert(backend.includes(": dailyProgressRequiredNote(payload?.educatorComment, 'Educator comment')"));
+  assert(backend.includes("requireLowRatings: decision === 'approve'"));
 });
 
 check('educator return reason requires 50 to 500 characters', () => {

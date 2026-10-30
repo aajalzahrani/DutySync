@@ -2,12 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, AppState, Platform } from 'react-native';
-import { collection, getDocs, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { onSnapshot } from 'firebase/firestore';
 
 import { auth, db } from '../firebaseConfig';
 import { useDemoMode } from '../demo/DemoModeContext';
-import { evaluateEffectiveEmployeeAccess } from '../employeeAccess';
-import { loadNotificationReadBatch } from '../firestoreReadPolicy';
 import { shouldShowUserAlert } from '../notificationVisibility';
 import { useAppSession } from '../session/AppSessionContext';
 import { dataLoadErrorMessage } from '../dataLoading/dataLoadingCore';
@@ -22,14 +20,17 @@ import {
 } from './deviceRegistration';
 import {
   buildCanonicalNotificationQuery,
+  buildAuthenticatedNotificationQuery,
   buildNotificationIdentityContext,
   CANONICAL_NOTIFICATION_PAGE_SIZE,
   compareNotificationsNewestFirst,
-  exactNotificationEmployeeId,
   notificationMatchesIdentity,
+  notificationHasIdentityConflict,
   type NotificationIdentityContext,
 } from './notificationQuery';
 import { markNotificationReadOnce } from './notificationReadService';
+import { createServerNotificationHistoryPager } from './notificationHistoryService';
+import { canReadNotificationSession, createNotificationCache, readNotificationCache } from './notificationCachePolicy';
 
 export type NotificationItem = {
   id: string;
@@ -52,11 +53,19 @@ export type NotificationItem = {
   eventId: string;
   activityId: string;
   sessionId: string;
+  recordId: string;
+  dateKey: string;
+  dailyClinicalAudience: string;
+  directoryId: string;
+  timeBalanceSubtype: string;
+  timeBackRequestId: string;
+  claimId: string;
   loadStatsDate: string;
   loadStatsShift: string;
   loadStatsGroup: string;
   loadStatsReminderStage: string;
   loadStatsReminderRun: string;
+  manpowerService?: string;
   personnelNotificationKind: string;
   personnelLane: string;
   personnelRequirementKey: string;
@@ -91,7 +100,8 @@ type NotificationContextValue = {
 
 const NotificationContext = createContext<NotificationContextValue | null>(null);
 const PAGE_SIZE = CANONICAL_NOTIFICATION_PAGE_SIZE;
-const CACHE_PREFIX = 'dutysync:notifications:provider:v1';
+// No automatic migration: v1 cache bytes lack a verified reader scope.
+const CACHE_PREFIX = 'dutysync:notifications:provider:v3';
 
 function normalizeNotification(id: string, raw: any): NotificationItem {
   const requestId = String(raw?.requestId || '');
@@ -122,11 +132,19 @@ function normalizeNotification(id: string, raw: any): NotificationItem {
     eventId,
     activityId,
     sessionId,
+    recordId: String(raw?.recordId || raw?.data?.recordId || ''),
+    dateKey: String(raw?.dateKey || raw?.data?.dateKey || ''),
+    dailyClinicalAudience: String(raw?.dailyClinicalAudience || raw?.data?.dailyClinicalAudience || '').trim().toLowerCase(),
+    directoryId: String(raw?.directoryId || raw?.data?.directoryId || ''),
+    timeBalanceSubtype: String(raw?.timeBalanceSubtype || raw?.data?.timeBalanceSubtype || ''),
+    timeBackRequestId: String(raw?.timeBackRequestId || raw?.data?.timeBackRequestId || ''),
+    claimId: String(raw?.claimId || raw?.data?.claimId || ''),
     loadStatsDate: String(raw?.loadStatsDate || ''),
     loadStatsShift: String(raw?.loadStatsShift || '').toUpperCase(),
     loadStatsGroup: String(raw?.loadStatsGroup || '').toLowerCase(),
     loadStatsReminderStage: String(raw?.loadStatsReminderStage || '').toLowerCase(),
     loadStatsReminderRun: String(raw?.loadStatsReminderRun || ''),
+    manpowerService: String(raw?.manpowerService || ''),
     personnelNotificationKind: String(raw?.personnelNotificationKind || '').toLowerCase(),
     personnelLane: String(raw?.personnelLane || '').toLowerCase(),
     personnelRequirementKey: String(raw?.personnelRequirementKey || '').trim().toLowerCase(),
@@ -179,6 +197,11 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
   const promptInFlightRef = useRef(false);
   const popupInFlightRef = useRef(false);
   const [appActiveEpoch, setAppActiveEpoch] = useState(0);
+  const historyPagerRef = useRef<ReturnType<typeof createServerNotificationHistoryPager> | null>(null);
+  const historyModeRef = useRef('');
+  const historyHasMoreRef = useRef(false);
+  const acknowledgedReadIdsRef = useRef(new Set<string>());
+  const identityKeyRef = useRef('');
 
   const notificationUser = viewerUser || currentUser;
   const notificationEmployeeId = viewerEmployeeId || employeeId;
@@ -193,6 +216,15 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     notificationEmployeeId,
     isViewAsActive ? 'view-as' : (isDemo ? 'demo' : 'production'),
   ].join('|');
+  const cacheIdentity = useMemo(() => buildNotificationIdentityContext(
+    notificationUser,notificationAuthUid,notificationEmployeeId,false,
+  ), [identitySourceKey]);
+  identityKeyRef.current = identitySourceKey;
+  useEffect(() => () => {
+    identityKeyRef.current = '';
+    historyPagerRef.current?.reset('');
+  }, []);
+  useEffect(() => { historyModeRef.current = ''; historyPagerRef.current?.reset(''); }, [identitySourceKey]);
 
   useEffect(() => {
     let active = true;
@@ -205,50 +237,31 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       setNotificationIdentity(base);
       return () => { active = false; };
     }
-    setNotificationIdentity(null);
-    const performance = startPerformancePhase('notifications', 'identity-safety-check');
-    void getDocs(query(
-      collection(db, 'employeeNotificationIdentities'),
-      where('employeeIdNormalized', '==', notificationEmployeeId),
-      limit(3),
-    )).then((snapshot) => {
-      if (!active) return;
-      const activeExactIds = new Set(snapshot.docs
-        .filter((item) => evaluateEffectiveEmployeeAccess(item.data()).allowed)
-        .map((item) => exactNotificationEmployeeId(
-          item.data()?.employeeIdExact
-            || item.data()?.employeeIdRaw
-            || item.data()?.staffProfile?.employeeId
-            || item.data()?.employeeId
-            || item.id,
-        ))
-        .filter(Boolean));
-      setNotificationIdentity({
-        ...base,
-        legacyUnique: activeExactIds.size === 1
-          && activeExactIds.has(base.employeeIdExact),
-      });
-      performance.success({ matches: snapshot.size });
-    }).catch((identityError) => {
-      performance.failure(identityError);
-      if (active) setNotificationIdentity({ ...base, legacyUnique: false });
-    });
+    // The server bridge verifies historical uniqueness from protected data.
+    // No client alias lookup is needed for the live UID-only stream.
+    setNotificationIdentity({ ...base, legacyUnique: false });
     return () => { active = false; };
   // The stable identity key prevents a session refresh with unchanged identity
   // from tearing down and recreating the notification listener.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [identitySourceKey]);
 
   const publish = useCallback((canonical = canonicalRowsRef.current, legacy = legacyRowsRef.current) => {
-    const merged = mergeNotifications(canonical, legacy).slice(0, pageLimit);
+    const historyMode = historyModeRef.current === identityKeyRef.current;
+    const merged = (historyMode ? mergeNotifications(legacy, canonical) : mergeNotifications(canonical, legacy))
+      .slice(0, historyMode ? Math.max(PAGE_SIZE, legacy.length) : pageLimit)
+      .map(item => acknowledgedReadIdsRef.current.has(item.id) ? { ...item, isRead: true } : item);
     setNotifications(merged);
-    setHasMore(canonical.length >= pageLimit || legacy.length >= pageLimit);
+    setHasMore(historyMode ? historyHasMoreRef.current : canonical.length >= pageLimit || legacy.length >= pageLimit);
     setLoading(false);
-    if (!isDemo && !isViewAsActive) AsyncStorage.setItem(cacheKey, JSON.stringify({ rows: merged, cachedAt: Date.now() })).catch(() => null);
-  }, [cacheKey, isDemo, isViewAsActive, pageLimit]);
+    if (!isDemo && !isViewAsActive
+      && canReadNotificationSession(verificationStatus,notificationAuthUid,auth.currentUser?.uid || '')) {
+      const cached = createNotificationCache(merged,notificationAuthUid,identitySourceKey,historyMode,Date.now(),cacheIdentity);
+      AsyncStorage.setItem(cacheKey, JSON.stringify(cached)).catch(() => null);
+    }
+  }, [cacheKey, cacheIdentity, identitySourceKey, isDemo, isViewAsActive, notificationAuthUid, pageLimit, verificationStatus]);
 
   const refresh = useCallback(async (options?: { includeCanonical?: boolean }) => {
-    if (!notificationEmployeeId || !notificationIdentity || Platform.OS === 'web') return;
+    if (!notificationEmployeeId || !notificationIdentity || isViewAsActive || Platform.OS === 'web') return;
     if (isDemo) {
       const rows = demoMode.state.notifications
         .filter((item) => item.employeeId === demoMode.activeUser.employeeId)
@@ -258,49 +271,35 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       publish(rows, []);
       return;
     }
+    if (!canReadNotificationSession(verificationStatus,notificationAuthUid,auth.currentUser?.uid || '')) return;
     setError('');
+    const requestedIdentity = identitySourceKey;
     const performance = startPerformancePhase('notifications', 'explicit-refresh');
+    const loadServerHistory = async () => {
+      if (isViewAsActive || !notificationAuthUid || auth.currentUser?.uid !== notificationAuthUid) throw new Error('Sign in required.');
+      if (!historyPagerRef.current) historyPagerRef.current = createServerNotificationHistoryPager();
+      const history = await historyPagerRef.current.load(notificationAuthUid, options?.includeCanonical !== false);
+      if (identityKeyRef.current !== requestedIdentity || auth.currentUser?.uid !== notificationAuthUid) return;
+      const rows = history.rows.filter(row => !notificationHasIdentityConflict(row, notificationIdentity))
+        .map(row => normalizeNotification(row.id, row));
+      canonicalReadyRef.current = true;
+      legacyRowsRef.current = rows;
+      historyModeRef.current = requestedIdentity;
+      historyHasMoreRef.current = history.hasMore;
+      publish();
+      setError(history.historyScope === 'uid-only' ? 'Some notifications may be temporarily unavailable.' : '');
+    };
     try {
-      const loadRows = (docs: any[]) => docs
-        .filter((docSnap) => notificationMatchesIdentity(docSnap.data(), notificationIdentity))
-        .map((docSnap) => normalizeNotification(docSnap.id, docSnap.data()));
-      const readCanonical = () => getDocs(
-        buildCanonicalNotificationQuery(db, notificationIdentity, pageLimit),
-      );
-      let canonical: any;
-      let legacyUser: any = { docs: [] };
-      let legacyEmployee: any = { docs: [] };
-      if (notificationIdentity.legacyUnique) {
-        ({ canonical, legacyUser, legacyEmployee } = await loadNotificationReadBatch({
-          includeCanonical: options?.includeCanonical,
-          readCanonical,
-          readLegacyUser: () => getDocs(query(
-            collection(db, 'notifications'),
-            where('userId', '==', notificationIdentity.employeeIdLegacyNormalized),
-            limit(pageLimit),
-          )),
-          readLegacyEmployee: () => getDocs(query(
-            collection(db, 'notifications'),
-            where('employeeId', '==', notificationIdentity.employeeIdLegacyNormalized),
-            limit(pageLimit),
-          )),
-        }));
-      } else if (options?.includeCanonical !== false) {
-        canonical = await readCanonical();
-      }
-      if (canonical) {
-        canonicalRowsRef.current = loadRows(canonical.docs);
-        canonicalReadyRef.current = true;
-      }
-      legacyRowsRef.current = loadRows([...legacyUser.docs, ...legacyEmployee.docs]);
-      if (canonicalReadyRef.current) publish();
-      performance.success({ canonical: canonicalRowsRef.current.length, legacy: legacyRowsRef.current.length });
+      await loadServerHistory();
+      performance.success({ source: 'history' });
     } catch (refreshError) {
       performance.failure(refreshError);
+      if (identityKeyRef.current !== requestedIdentity) return;
       console.log('Notification refresh error:', refreshError);
       setError(dataLoadErrorMessage(refreshError, 'Could not refresh notifications. Pull to retry.'));
+      setLoading(false);
     }
-  }, [demoMode.activeUser.employeeId, demoMode.state.notifications, isDemo, notificationEmployeeId, notificationIdentity, pageLimit, publish]);
+  }, [demoMode.activeUser.employeeId, demoMode.state.notifications, identitySourceKey, isDemo, isViewAsActive, notificationAuthUid, notificationEmployeeId, notificationIdentity, pageLimit, publish, verificationStatus]);
 
   const refreshCurrentDevice = useCallback(async (requestPermission = false, tokenChangeKey = '') => {
     if (isViewAsActive || !currentUser || isDemo || verificationStatus !== 'verified') return null;
@@ -316,15 +315,23 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
 
   const setDeviceEnabled = useCallback(async (enabled: boolean) => {
     if (isViewAsActive || !currentUser || isDemo || verificationStatus !== 'verified') return null;
+    const requestedIdentity = identitySourceKey;
+    const accountId = String(auth.currentUser?.uid || '').trim();
+    if (!accountId) return null;
     const state = await setCurrentNotificationDeviceEnabled(currentUser, enabled);
-    setCurrentDeviceState(state);
+    if (identityKeyRef.current === requestedIdentity && auth.currentUser?.uid === accountId) {
+      setCurrentDeviceState(state);
+    }
     return state;
-  }, [currentUser, isDemo, isViewAsActive, verificationStatus]);
+  }, [currentUser, identitySourceKey, isDemo, isViewAsActive, verificationStatus]);
 
   useEffect(() => {
     canonicalRowsRef.current = [];
     canonicalReadyRef.current = false;
     legacyRowsRef.current = [];
+    historyHasMoreRef.current = false;
+    acknowledgedReadIdsRef.current.clear();
+    setNotifications([]);
     setPageLimit(PAGE_SIZE);
     setError('');
     if (!notificationEmployeeId) {
@@ -344,56 +351,91 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     }
     setLoading(true);
     if (isViewAsActive) return;
+    if (!canReadNotificationSession(verificationStatus,notificationAuthUid,auth.currentUser?.uid || '')) {
+      setLoading(false);
+      return;
+    }
     let active = true;
+    const requestedIdentity = identitySourceKey;
     const performance = startPerformancePhase('notifications', 'cache-read');
-    AsyncStorage.getItem(cacheKey).then((raw) => {
-      if (!active) return;
+    // Only this authenticated account's known prior namespace is retired.
+    // This runs after the new JS starts, NOT when an OTA is merely published.
+    AsyncStorage.removeItem(`dutysync:notifications:provider:v2:${notificationAuthUid}`)
+      .then(() => AsyncStorage.getItem(cacheKey)).then((raw) => {
+      if (!active || identityKeyRef.current !== requestedIdentity
+        || !canReadNotificationSession(verificationStatus,notificationAuthUid,auth.currentUser?.uid || '')) return;
       if (!raw) {
         performance.success({ hit: false });
         return;
       }
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed?.rows)) {
-        setNotifications(parsed.rows.map((item: any) => normalizeNotification(item.id, item)));
+      const cachedRows = readNotificationCache(parsed,notificationAuthUid,requestedIdentity,cacheIdentity);
+      if (cachedRows.length) {
+        setNotifications(cachedRows.map((item) => normalizeNotification(item.id, item)));
         setLoading(false);
       }
-      performance.success({ hit: Array.isArray(parsed?.rows) });
+      performance.success({ hit: cachedRows.length > 0 });
     }).catch((cacheError) => {
       performance.failure(cacheError);
     });
     return () => { active = false; };
   // Reset only when the account changes. Depending on publish would reset
   // pagination whenever pageLimit changes.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cacheKey, demoMode.activeUser.employeeId, demoMode.state.notifications, isDemo, isViewAsActive, notificationEmployeeId, publish]);
+  }, [cacheKey, demoMode.activeUser.employeeId, demoMode.state.notifications, identitySourceKey, isDemo, isViewAsActive, notificationAuthUid, notificationEmployeeId, verificationStatus]);
 
   useEffect(() => {
     if (!notificationEmployeeId || !notificationIdentity || isDemo || Platform.OS === 'web') return;
+    if (!isViewAsActive && !canReadNotificationSession(verificationStatus,notificationAuthUid,auth.currentUser?.uid || '')) return;
     const performance = startPerformancePhase('notifications', 'canonical-listener-initial');
     let initialSettled = false;
-    const liveQuery = buildCanonicalNotificationQuery(db, notificationIdentity, pageLimit);
-    const unsubscribe = onSnapshot(liveQuery, (snapshot) => {
-      canonicalRowsRef.current = snapshot.docs
-        .filter((docSnap) => notificationMatchesIdentity(docSnap.data(), notificationIdentity))
-        .map((docSnap) => normalizeNotification(docSnap.id, docSnap.data()));
-      canonicalReadyRef.current = true;
-      publish();
-      if (!initialSettled) {
-        initialSettled = true;
-        performance.success({ rows: snapshot.size });
-      }
-    }, (listenerError) => {
-      if (!initialSettled) {
-        initialSettled = true;
-        performance.failure(listenerError);
-      }
-      console.log('Notification listener error:', listenerError);
-      setError(dataLoadErrorMessage(listenerError, 'Notifications are temporarily unavailable.'));
-      setLoading(false);
-    });
+    let active = true;
+    const requestedIdentity = identitySourceKey;
+    let unsubscribe = () => {};
+    let subscriptionEpoch = 0;
+    const subscribe = (authenticatedOnly: boolean) => {
+      if (!active || identityKeyRef.current !== requestedIdentity) return;
+      const requestedEpoch = ++subscriptionEpoch;
+      const liveQuery = authenticatedOnly
+        ? buildAuthenticatedNotificationQuery(db, notificationAuthUid, pageLimit)
+        : buildCanonicalNotificationQuery(db, notificationIdentity, pageLimit);
+      unsubscribe = onSnapshot(liveQuery, (snapshot) => {
+        if (!active || subscriptionEpoch !== requestedEpoch || identityKeyRef.current !== requestedIdentity) return;
+        canonicalRowsRef.current = snapshot.docs
+          .filter((docSnap) => notificationMatchesIdentity(docSnap.data(), notificationIdentity))
+          .map((docSnap) => normalizeNotification(docSnap.id, docSnap.data()));
+        canonicalReadyRef.current = true;
+        publish();
+        if (!initialSettled) {
+          initialSettled = true;
+          performance.success({ rows: snapshot.size });
+        }
+      }, (listenerError) => {
+        if (!active || subscriptionEpoch !== requestedEpoch || identityKeyRef.current !== requestedIdentity) return;
+        if (!initialSettled) {
+          initialSettled = true;
+          performance.failure(listenerError);
+        }
+        console.log('Notification listener error:', listenerError);
+        setError(dataLoadErrorMessage(listenerError, 'Notifications are temporarily unavailable.'));
+        setLoading(false);
+        // A listener error is terminal. Ignore late snapshots/errors from it,
+        // including repeated permission errors; do not fan out subscriptions.
+        subscriptionEpoch += 1;
+        unsubscribe();
+        if (String(listenerError.code || '').includes('permission-denied')) {
+          if (!authenticatedOnly && !isViewAsActive && notificationAuthUid && auth.currentUser?.uid === notificationAuthUid) {
+            // A failed Firestore listener is terminal. Replace it, never add a
+            // parallel subscription, and keep verified historical pages separate.
+            subscribe(true);
+          }
+          void refresh();
+        }
+      });
+    };
+    subscribe(!isViewAsActive && !!notificationAuthUid);
     void refresh({ includeCanonical: false });
-    return unsubscribe;
-  }, [isDemo, notificationEmployeeId, notificationIdentity, pageLimit, publish, refresh]);
+    return () => { active = false; unsubscribe(); };
+  }, [identitySourceKey, isDemo, isViewAsActive, notificationAuthUid, notificationEmployeeId, notificationIdentity, pageLimit, publish, refresh, verificationStatus]);
 
   useEffect(() => {
     if (isViewAsActive || !currentUser || isDemo || verificationStatus !== 'verified' || Platform.OS === 'web') return;
@@ -426,13 +468,20 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
       if (state === 'active') {
         setAppActiveEpoch((current) => current + 1);
         void refreshCurrentDevice(false);
+        // UID-less source-linked writers are intentionally not guessed into a
+        // UID. Refresh their bounded server history on foreground, not a timer.
+        void refresh();
       }
     });
     const tokenSubscription = Notifications.addPushTokenListener((token) => {
       void refreshCurrentDevice(false, notificationTokenChangeKey(token?.data));
     });
-    return () => { active = false; subscription.remove(); tokenSubscription.remove(); };
-  }, [currentUser, isDemo, isViewAsActive, refreshCurrentDevice, verificationStatus]);
+    const receivedSubscription = Notifications.addNotificationReceivedListener((notification) => {
+      if (!active || notification.request.content.data?.recipientAuthUid) return;
+      void refresh();
+    });
+    return () => { active = false; subscription.remove(); tokenSubscription.remove(); receivedSubscription.remove(); };
+  }, [currentUser, isDemo, isViewAsActive, refreshCurrentDevice, refresh, verificationStatus]);
 
   useEffect(() => {
     if (
@@ -499,19 +548,28 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     }
     setNotifications((current) => current.map((item) => item.id === notificationId ? { ...item, isRead: true } : item));
     setError('');
+    const requestedIdentity = identitySourceKey;
     try {
       const marked = await markNotificationReadOnce(notificationId);
+      if (identityKeyRef.current !== requestedIdentity || auth.currentUser?.uid !== notificationAuthUid) return false;
       if (!marked) throw new Error('Notification read state was not updated.');
+      historyPagerRef.current?.markRead(notificationId);
+      acknowledgedReadIdsRef.current.add(notificationId);
+      canonicalRowsRef.current = canonicalRowsRef.current.map(item => item.id === notificationId ? { ...item, isRead: true } : item);
+      legacyRowsRef.current = legacyRowsRef.current.map(item => item.id === notificationId ? { ...item, isRead: true } : item);
       return true;
     } catch (markError) {
+      if (identityKeyRef.current !== requestedIdentity) return false;
       console.log('Mark notification read error:', markError);
       setNotifications((current) => current.map((item) => item.id === notificationId ? target : item));
       setError('Could not mark this notification as read. Tap to retry.');
       return false;
     }
-  }, [demoMode, isDemo, isViewAsActive, notifications]);
+  }, [demoMode, identitySourceKey, isDemo, isViewAsActive, notificationAuthUid, notifications]);
 
-  const loadMore = useCallback(() => setPageLimit((current) => current + PAGE_SIZE), []);
+  // Page the bounded server bridge; never expand the Firestore live listener
+  // on every tap (which re-reads the entire prefix).
+  const loadMore = useCallback(() => { void refresh({ includeCanonical: false }); }, [refresh]);
   const value = useMemo<NotificationContextValue>(() => ({ notifications, unreadCount, loading, error, hasMore, currentDeviceState, markRead, loadMore, refresh, refreshCurrentDevice, setDeviceEnabled }), [currentDeviceState, error, hasMore, loadMore, loading, markRead, notifications, refresh, refreshCurrentDevice, setDeviceEnabled, unreadCount]);
   return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;
 }

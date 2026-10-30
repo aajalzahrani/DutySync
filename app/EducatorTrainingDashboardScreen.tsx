@@ -1,10 +1,12 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 
 import AdaptiveGrid from './components/AdaptiveGrid';
-import { EmptyBox, PremiumCard, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, useDutySyncUI } from './DutySyncUI';
 import Ionicons from './icons/DutySyncIonicons';
 import { formatSummativePercentage, SUMMATIVE_TEMPLATE_V1, summativePercentageFromLegacy } from './educatorHub/summativeTemplateV1';
 import { loadSummativeDashboard } from './educatorHub/summativeService';
@@ -18,6 +20,9 @@ import { useAppSession } from './session/AppSessionContext';
 import { colors } from './theme';
 
 export default function EducatorTrainingDashboardScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.trainingDashboard);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const backUser = session.viewerUser || session.currentUser || route?.params?.user || {};
   useAndroidNoHistoryBackFallback(navigation, { name: 'EducatorEvaluationCenter', params: { user: backUser } });
@@ -58,11 +63,11 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
       <ScrollView
         contentContainerStyle={s.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.purple} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={appearance.color(colors.purple, 'info')} />}
       >
         <View style={s.shell}>
           <TouchableOpacity style={s.back} onPress={() => goBackOrFallback(navigation, { name: 'EducatorEvaluationCenter', params: { user } })} activeOpacity={0.84} accessibilityRole="button">
-            <Ionicons name="chevron-back" size={20} color={colors.navy} />
+            <Ionicons name="chevron-back" size={20} color={appearance.color(colors.navy, 'text')} />
             <Text style={s.backText}>Evaluation Center</Text>
           </TouchableOpacity>
 
@@ -79,9 +84,9 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
             </AdaptiveGrid>
           </LinearGradient>
 
-          {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color="#B4483E" /><Text style={s.errorText}>{error}</Text></View>}
+          {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color={appearance.color("#B4483E", 'danger')} /><Text style={s.errorText}>{error}</Text></View>}
 
-          {loading && !data ? <View style={s.loading}><ActivityIndicator color={colors.purple} /></View> : <>
+          {loading && !data ? <View style={s.loading}><ActivityIndicator color={appearance.color(colors.purple, 'info')} /></View> : <>
             <AdaptiveGrid minItemWidth={108} maxColumns={5} gap={8} style={s.metrics}>
               <MetricTile icon="documents-outline" value={overview?.totalEvaluations || 0} label="Total" tone="blue" />
               <MetricTile icon="hourglass-outline" value={overview?.pendingTraineeReviewCount || 0} label="Awaiting Orientee" tone="blue" />
@@ -91,7 +96,7 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
             </AdaptiveGrid>
 
             <View style={s.sectionHead}>
-              <View style={s.sectionIcon}><Ionicons name="people-outline" size={18} color={colors.navy} /></View>
+              <View style={s.sectionIcon}><Ionicons name="people-outline" size={18} color={appearance.color(colors.navy, 'text')} /></View>
               <View style={{ flex: 1, minWidth: 0 }}><Text style={s.sectionTitle}>Orientee Progress</Text><Text style={s.sectionSub}>Expand an orientee for performance insights.</Text></View>
               <Text style={s.sectionCount}>{trainees.length}</Text>
             </View>
@@ -108,10 +113,14 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
 }
 
 function HeroMetric({ value, label }: { value: number; label: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.trainingDashboard);
+  const s = appearance.styles;
   return <View style={s.heroMetric}><Text style={s.heroMetricValue}>{value}</Text><Text style={s.heroMetricLabel}>{label}</Text></View>;
 }
 
 function ProgressRow({ item, expanded, onToggle }: { item: SummativeTraineeSummary; expanded: boolean; onToggle: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.trainingDashboard);
+  const s = appearance.styles;
   const performance = item.performance;
   const pending = item.pendingTraineeReviewCount + item.reviewRequestedCount + item.pendingFinalApprovalCount;
   const state = item.reviewRequestedCount > 0
@@ -127,7 +136,7 @@ function ProgressRow({ item, expanded, onToggle }: { item: SummativeTraineeSumma
       <View style={s.avatar}><Text style={s.avatarText}>{String(item.traineeName || 'T').slice(0, 1).toUpperCase()}</Text></View>
       <View style={s.progressCopy}><Text numberOfLines={1} style={s.progressName}>{item.traineeName || 'Orientee'}</Text><TraineeEventBadge event={item.activeEvent} compact /><Text numberOfLines={1} style={s.progressMeta}>{[item.orienteeId ? `ID ${item.orienteeId}` : '', item.latestEvaluationDateKey ? `Latest ${formatDate(item.latestEvaluationDateKey)}` : ''].filter(Boolean).join(' · ') || 'Summative evaluation'}</Text></View>
       <View style={[s.statePill, { backgroundColor: state.bg }]}><Text style={[s.stateText, { color: state.fg }]}>{state.label}</Text></View>
-      <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={colors.mutedText} />
+      <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={18} color={appearance.color(colors.mutedText, 'secondary')} />
     </TouchableOpacity>
 
     <AdaptiveGrid minItemWidth={86} maxColumns={5} gap={7} style={s.rowMetrics}>
@@ -141,16 +150,20 @@ function ProgressRow({ item, expanded, onToggle }: { item: SummativeTraineeSumma
     {expanded ? <View style={s.expanded}>
       <View style={s.expandedTitleRow}><View><Text style={s.cardKicker}>PERFORMANCE INSIGHTS</Text><Text style={s.cardTitle}>Finalized evaluations</Text></View><Text style={s.finalizedMeta}>{item.finalizedCount} finalized</Text></View>
       {performance && performance.finalizedCount > 0 ? <PerformanceInsights performance={performance} /> : <Text style={s.emptyInsight}>Performance insights appear after the first finalized evaluation.</Text>}
-      {pending > 0 ? <View style={s.attention}><Ionicons name="time-outline" size={17} color="#6651C7" /><Text style={s.attentionText}>{pending} evaluation{pending === 1 ? '' : 's'} still in progress.</Text></View> : null}
+      {pending > 0 ? <View style={s.attention}><Ionicons name="time-outline" size={17} color={appearance.color("#6651C7", 'info')} /><Text style={s.attentionText}>{pending} evaluation{pending === 1 ? '' : 's'} still in progress.</Text></View> : null}
     </View> : null}
   </View>;
 }
 
 function MiniMetric({ value, label }: { value: number; label: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.trainingDashboard);
+  const s = appearance.styles;
   return <View style={s.miniMetric}><Text style={s.miniValue}>{value || 0}</Text><Text style={s.miniLabel}>{label}</Text></View>;
 }
 
 function PerformanceInsights({ performance }: { performance: NonNullable<SummativeTraineeSummary['performance']> }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.trainingDashboard);
+  const s = appearance.styles;
   const overall = Number(performance.percentageScore ?? summativePercentageFromLegacy(performance));
   const latest = Number(performance.latestScorePercent ?? summativePercentageFromLegacy({ averageScore: performance.latestScore }));
   const previous = Number(performance.previousScorePercent ?? summativePercentageFromLegacy({ averageScore: performance.previousScore }));
@@ -180,7 +193,7 @@ function formatDate(value: string) {
   return new Date(parsed).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 48 },
   shell: { width: '100%', maxWidth: 980, alignSelf: 'center' },
   center: { flex: 1, padding: 18, alignItems: 'center', justifyContent: 'center' },

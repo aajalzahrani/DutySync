@@ -1,3 +1,5 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useRef } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -11,6 +13,8 @@ import {
 import { colors } from './theme';
 
 export default function MobileSchedulingUnavailableScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.mobileSchedulingUnavailable);
+  const s = appearance.styles;
   const user = route?.params?.user || {};
   const redirected = useRef(false);
 
@@ -41,7 +45,7 @@ export default function MobileSchedulingUnavailableScreen({ navigation, route }:
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: {
     flex: 1,
     alignItems: 'center',

@@ -1,5 +1,9 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { TextInput } from './components/AppearanceTextInput';
+import { ActivityIndicator, Alert, KeyboardAvoidingView, Modal, Platform, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 
@@ -67,7 +71,7 @@ import {
   EducationalHubSkeleton,
   EducationalLoading,
   EducationalTabs,
-  educationalStyles,
+  useEducationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
 import {
   EducationalActivityCommandHero,
@@ -84,6 +88,10 @@ type ActionRunOptions = {
 };
 
 export default function EducationalActivityManagementDetailsScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagementDetails);
+  const operationalStyles = appearance.styles;
+  const educationalStyles = useEducationalStyles();
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const activityId = String(route?.params?.activityId || '');
@@ -617,7 +625,7 @@ export default function EducationalActivityManagementDetailsScreen({ navigation,
         />
         {!!busy && (
           <View style={operationalStyles.actionProgressBanner} accessibilityLiveRegion="polite">
-            <ActivityIndicator size="small" color={colors.purple} />
+            <ActivityIndicator size="small" color={appearanceColor(colors.purple, 'violet')} />
             <View style={{ flex: 1 }}>
               <Text style={operationalStyles.actionProgressTitle}>{actionProgressLabel(busy)}</Text>
               <Text style={operationalStyles.actionProgressDetail}>This update is still being completed. You can keep this screen open.</Text>
@@ -1239,6 +1247,9 @@ function RegistrationCoverageCard({
   onOpenNotRegistered: () => void;
   onOpenWaitlist: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagementDetails);
+  const operationalStyles = appearance.styles;
   return (
     <View style={operationalStyles.coverageCard}>
       <LinearGradient
@@ -1286,7 +1297,7 @@ function RegistrationCoverageCard({
         accessibilityLabel={`Open ${notRegisteredCount} employees who have not registered`}
       >
         <View style={operationalStyles.coverageActionIcon}>
-          <Ionicons name={notRegisteredCount > 0 ? 'person-remove-outline' : 'checkmark-done-outline'} size={19} color={notRegisteredCount > 0 ? colors.coral : colors.sage} />
+          <Ionicons name={notRegisteredCount > 0 ? 'person-remove-outline' : 'checkmark-done-outline'} size={19} color={notRegisteredCount > 0 ? appearanceColor(colors.coral, 'accent') : appearanceColor(colors.sage, 'success')} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={operationalStyles.coverageActionTitle}>Not Registered</Text>
@@ -1294,8 +1305,8 @@ function RegistrationCoverageCard({
             {notRegisteredCount > 0 ? 'Tap to review names and employee IDs' : 'Everyone in the target audience is registered'}
           </Text>
         </View>
-        <Text style={[operationalStyles.coverageActionValue, notRegisteredCount <= 0 && { color: colors.sage }]}>{notRegisteredCount}</Text>
-        {notRegisteredCount > 0 && <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />}
+        <Text style={[operationalStyles.coverageActionValue, notRegisteredCount <= 0 && { color: appearanceColor(colors.sage, 'success') }]}>{notRegisteredCount}</Text>
+        {notRegisteredCount > 0 && <Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />}
       </TouchableOpacity>
 
       {waitlistedCount > 0 && (
@@ -1303,7 +1314,7 @@ function RegistrationCoverageCard({
           <View style={operationalStyles.waitlistDot} />
           <Text style={operationalStyles.waitlistText}>Waiting for a seat</Text>
           <Text style={operationalStyles.waitlistValue}>{waitlistedCount}</Text>
-          <Ionicons name="arrow-forward" size={15} color={colors.amber} />
+          <Ionicons name="arrow-forward" size={15} color={appearanceColor(colors.amber, 'warning')} />
         </TouchableOpacity>
       )}
     </View>
@@ -1321,10 +1332,13 @@ function CoverageMetric({
   icon: any;
   positive?: boolean;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagementDetails);
+  const operationalStyles = appearance.styles;
   return (
     <View style={operationalStyles.metricCell}>
       <View style={[operationalStyles.metricIcon, positive && operationalStyles.metricIconPositive]}>
-        <Ionicons name={icon} size={17} color={positive ? colors.sage : colors.blue} />
+        <Ionicons name={icon} size={17} color={positive ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.blue, 'info')} />
       </View>
       <Text style={operationalStyles.metricValue}>{value}</Text>
       <Text style={operationalStyles.metricLabel}>{label}</Text>
@@ -1343,6 +1357,9 @@ function EducationalOperationalStatusCard({
   activityType: EducationalActivity['activityType'];
   registrationMode: string;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagementDetails);
+  const operationalStyles = appearance.styles;
   const campaignStatus = overview?.mandatoryCampaign.status || 'pending';
   const campaignComplete = campaignStatus === 'completed'
     && Number(overview?.mandatoryCampaign.completedRevision || 0) >= Number(overview?.mandatoryCampaign.currentRevision || 0);
@@ -1354,13 +1371,13 @@ function EducationalOperationalStatusCard({
     <View style={operationalStyles.operationsCard}>
       <View style={operationalStyles.operationsHeader}>
         <View style={operationalStyles.operationsHeaderIcon}>
-          <Ionicons name="pulse-outline" size={20} color={colors.purple} />
+          <Ionicons name="pulse-outline" size={20} color={appearanceColor(colors.purple, 'violet')} />
         </View>
         <View style={{ flex: 1 }}>
           <Text style={operationalStyles.operationsKicker}>ACTIVITY STATUS</Text>
           <Text style={operationalStyles.operationsTitle}>Current status</Text>
         </View>
-        {loading && <ActivityIndicator size="small" color={colors.purple} />}
+        {loading && <ActivityIndicator size="small" color={appearanceColor(colors.purple, 'violet')} />}
       </View>
 
       {activityType === 'mandatory' && (
@@ -1414,6 +1431,9 @@ function OperationalStatusRow({
   tone: 'success' | 'progress' | 'warning' | 'danger';
   last?: boolean;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagementDetails);
+  const operationalStyles = appearance.styles;
   const toneStyle = tone === 'success'
     ? operationalStyles.statusSuccess
     : tone === 'progress'
@@ -1424,7 +1444,7 @@ function OperationalStatusRow({
   return (
     <View style={[operationalStyles.operationRow, last && operationalStyles.operationRowLast]}>
       <View style={operationalStyles.operationIcon}>
-        <Ionicons name={icon} size={18} color={colors.navy} />
+        <Ionicons name={icon} size={18} color={appearanceColor(colors.navy, 'text')} />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={operationalStyles.operationTitle}>{title}</Text>
@@ -1456,6 +1476,9 @@ function NotRegisteredEmployeesModal({
   onClose: () => void;
   onLoadMore: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagementDetails);
+  const operationalStyles = appearance.styles;
   return (
     <Modal visible={visible} transparent animationType="slide" presentationStyle="overFullScreen" onRequestClose={onClose}>
       <SafeAreaView style={operationalStyles.modalBackdrop}>
@@ -1467,7 +1490,7 @@ function NotRegisteredEmployeesModal({
           <View style={operationalStyles.modalHandle} />
           <View style={operationalStyles.modalHeader}>
             <View style={operationalStyles.modalHeaderIcon}>
-              <Ionicons name="people-outline" size={22} color={colors.coral} />
+              <Ionicons name="people-outline" size={22} color={appearanceColor(colors.coral, 'accent')} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={operationalStyles.modalKicker}>REGISTRATION COVERAGE</Text>
@@ -1477,7 +1500,7 @@ function NotRegisteredEmployeesModal({
               </Text>
             </View>
             <TouchableOpacity style={operationalStyles.modalClose} onPress={onClose} accessibilityLabel="Close">
-              <Ionicons name="close" size={21} color={colors.text} />
+              <Ionicons name="close" size={21} color={appearanceColor(colors.text, 'text')} />
             </TouchableOpacity>
           </View>
 
@@ -1493,7 +1516,7 @@ function NotRegisteredEmployeesModal({
               onChangeText={onSearchChange}
               onSubmitEditing={onApplySearch}
               placeholder="Search name or employee ID"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
               style={operationalStyles.searchInput}
               returnKeyType="search"
             />
@@ -1505,7 +1528,7 @@ function NotRegisteredEmployeesModal({
           <ScrollView {...keyboardAwareScrollProps} style={operationalStyles.peopleList} contentContainerStyle={operationalStyles.peopleListContent} showsVerticalScrollIndicator={false}>
             {loading && !page ? (
               <View style={operationalStyles.modalLoading}>
-                <ActivityIndicator color={colors.coral} />
+                <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
                 <Text style={operationalStyles.modalLoadingText}>Checking registration coverage...</Text>
               </View>
             ) : page?.employees.length ? page.employees.map((employee) => (
@@ -1528,7 +1551,7 @@ function NotRegisteredEmployeesModal({
               </View>
             )) : (
               <View style={operationalStyles.modalEmpty}>
-                <Ionicons name="checkmark-circle-outline" size={36} color={colors.sage} />
+                <Ionicons name="checkmark-circle-outline" size={36} color={appearanceColor(colors.sage, 'success')} />
                 <Text style={operationalStyles.modalEmptyTitle}>No matching employees</Text>
                 <Text style={operationalStyles.modalEmptyDetail}>Everyone is registered, or no employee matches your search.</Text>
               </View>
@@ -1542,7 +1565,7 @@ function NotRegisteredEmployeesModal({
                 secondary
               />
             )}
-            {loading && !!page && <ActivityIndicator color={colors.coral} style={{ marginVertical: 14 }} />}
+            {loading && !!page && <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginVertical: 14 }} />}
           </ScrollView>
           </View>
         </KeyboardAvoidingView>
@@ -1552,9 +1575,12 @@ function NotRegisteredEmployeesModal({
 }
 
 function ModalSummary({ label, value, positive = false, alert = false }: { label: string; value: number; positive?: boolean; alert?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagementDetails);
+  const operationalStyles = appearance.styles;
   return (
     <View style={operationalStyles.modalSummaryCell}>
-      <Text style={[operationalStyles.modalSummaryValue, positive && { color: colors.sage }, alert && { color: colors.coral }]}>{value}</Text>
+      <Text style={[operationalStyles.modalSummaryValue, positive && { color: appearanceColor(colors.sage, 'success') }, alert && { color: appearanceColor(colors.coral, 'accent') }]}>{value}</Text>
       <Text style={operationalStyles.modalSummaryLabel}>{label}</Text>
     </View>
   );
@@ -1575,7 +1601,7 @@ function audienceReasonLabel(value: string): string {
   return 'Target Audience Member';
 }
 
-const operationalStyles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   coverageCard: {
     overflow: 'hidden',
     backgroundColor: colors.white,
@@ -1707,6 +1733,7 @@ function sessionStatusLabel(
 }
 
 function SessionStat({ label, value }: { label: string; value: number }) {
+  const educationalStyles = useEducationalStyles();
   return (
     <View style={educationalStyles.sessionStat}>
       <Text style={educationalStyles.sessionStatValue}>{value}</Text>
@@ -1722,6 +1749,7 @@ function mergeById<T extends { id: string }>(current: T[], next: T[]): T[] {
 }
 
 function SessionSelector({ sessions, selectedId, onSelect }: { sessions: EducationalSession[]; selectedId: string; onSelect: (id: string) => void }) {
+  const educationalStyles = useEducationalStyles();
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
       <View style={educationalStyles.chipRow}>
@@ -1750,6 +1778,8 @@ function EndSessionModal({
   onReview: () => void;
   onResolve: (status?: 'attended' | 'attended_half' | 'no_show') => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const educationalStyles = useEducationalStyles();
   return (
     <Modal visible={visible} transparent animationType="fade" presentationStyle="overFullScreen" onRequestClose={onClose}>
       <SafeAreaView style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, backgroundColor: 'rgba(6,27,53,0.58)' }}>
@@ -1757,7 +1787,7 @@ function EndSessionModal({
           <Text style={educationalStyles.sectionTitle}>End Session</Text>
           {loading ? (
             <View style={{ alignItems: 'center', paddingVertical: 22, gap: 10 }} accessibilityLiveRegion="polite">
-              <ActivityIndicator size="small" color={colors.purple} />
+              <ActivityIndicator size="small" color={appearanceColor(colors.purple, 'violet')} />
               <Text style={educationalStyles.muted}>Checking attendance before closing the Session...</Text>
             </View>
           ) : (

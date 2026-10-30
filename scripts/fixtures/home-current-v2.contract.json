@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "reviewedSourceHead": "833906cc087adfc057f1d193eaba6399041842b0",
+  "lifecycleSha256": "7FAA5C60DDCC83AA344A733325857301B68550DAC1814314B8832A716617C4F7",
+  "supersededLifecycleClaims": ["5100AD8979C098C08C3BBF38EAD47852E02DB4D02CC2407D6A03CCE3373FBC50", "6750F09CAB591DEDC304D85EBE5D8D08BFA1A58B8635FDC3A346CA5B4BDE05C4"],
+  "reviewReason": "The legacy suites mix mutually exclusive UI generations: HomePremiumTopBar versus explicit removal, raw Load Stats group value versus Working Hours, Trainer/Trainees versus Preceptor/Orientees, and direct Education management versus Hub entry. Existing Home data/lifecycle source was not edited; the separate Equipment title now preserves the original 92 percent readability floor. Nine executable tests independently cover actual production loaders, role/identity boundaries, bounded reads, cached/forced requests, demo isolation, slot/transfer context, focus/AppState single flight and stale roster completion. The exact current lifecycle stays frozen; updating the digest alone is insufficient.",
+  "requiredBehaviorSuite": "scripts/home-current-behavior-smoke.cjs",
+  "productionApproved": false
+}

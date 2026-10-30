@@ -1,4 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -8,7 +12,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -116,6 +119,9 @@ function checkInAttemptPresentation(status: string) {
 }
 
 export default function TraineeAttendanceControlPanelScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const blocked = session.isViewAsActive || isViewAsEmployeePreview() || (session as any).isShowcaseActive === true;
@@ -355,7 +361,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
     return (
       <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
         <View style={styles.blocked}>
-          <View style={styles.blockedIcon}><Ionicons name="shield-outline" size={31} color={colors.coral} /></View>
+          <View style={styles.blockedIcon}><Ionicons name="shield-outline" size={31} color={appearanceColor(colors.coral, 'accent')} /></View>
           <Text style={styles.blockedTitle}>Attendance Control unavailable</Text>
           <Text style={styles.blockedText}>Available after exiting View As.</Text>
           <TouchableOpacity style={styles.blockedBack} onPress={() => goBackOrFallback(navigation, fallback)}>
@@ -371,7 +377,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(dateKey, true)} tintColor={colors.coral} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(dateKey, true)} tintColor={appearanceColor(colors.coral, 'accent')} />}
         showsVerticalScrollIndicator={false}
       >
         <ControlHero
@@ -381,11 +387,11 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
 
         <View style={styles.workspaceTabs}>
           <TouchableOpacity style={[styles.workspaceTab, workspaceMode === 'daily' && styles.workspaceTabActive]} onPress={() => setWorkspaceMode('daily')} activeOpacity={0.86}>
-            <Ionicons name="today-outline" size={16} color={workspaceMode === 'daily' ? '#FFFFFF' : colors.navy} />
+            <Ionicons name="today-outline" size={16} color={workspaceMode === 'daily' ? '#FFFFFF' : appearanceColor(colors.navy, 'text')} />
             <Text style={[styles.workspaceTabText, workspaceMode === 'daily' && styles.workspaceTabTextActive]}>Daily</Text>
           </TouchableOpacity>
           <TouchableOpacity style={[styles.workspaceTab, workspaceMode === 'trainee' && styles.workspaceTabActive]} onPress={() => setWorkspaceMode('trainee')} activeOpacity={0.86}>
-            <Ionicons name="analytics-outline" size={16} color={workspaceMode === 'trainee' ? '#FFFFFF' : colors.navy} />
+            <Ionicons name="analytics-outline" size={16} color={workspaceMode === 'trainee' ? '#FFFFFF' : appearanceColor(colors.navy, 'text')} />
             <Text style={[styles.workspaceTabText, workspaceMode === 'trainee' && styles.workspaceTabTextActive]}>Orientee Report</Text>
           </TouchableOpacity>
         </View>
@@ -402,12 +408,12 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
         {workspaceMode === 'daily' ? <>
         <View style={styles.dateCard}>
           <TouchableOpacity style={styles.dateMain} onPress={() => setCalendarOpen(true)} activeOpacity={0.87} accessibilityRole="button" accessibilityLabel="Choose attendance report date">
-            <View style={styles.dateIcon}><Ionicons name="calendar-outline" size={20} color={colors.coral} /></View>
+            <View style={styles.dateIcon}><Ionicons name="calendar-outline" size={20} color={appearanceColor(colors.coral, 'accent')} /></View>
             <View style={styles.dateCopy}>
               <Text style={styles.dateKicker}>REPORT DATE</Text>
               <Text style={styles.dateTitle}>{displayDate(dateKey)}</Text>
                           </View>
-            <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />
+            <Ionicons name="chevron-forward" size={19} color={appearanceColor(colors.mutedText, 'secondary')} />
           </TouchableOpacity>
           <TouchableOpacity
             style={styles.todayButton}
@@ -421,10 +427,10 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
         </View>
 
         {loading && !report ? (
-          <View style={styles.loading}><ActivityIndicator color={colors.coral} /><Text style={styles.loadingText}>Loading attendance report</Text></View>
+          <View style={styles.loading}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={styles.loadingText}>Loading attendance report</Text></View>
         ) : error ? (
           <View style={styles.errorCard}>
-            <View style={styles.errorIcon}><Ionicons name="alert-circle-outline" size={24} color={colors.coral} /></View>
+            <View style={styles.errorIcon}><Ionicons name="alert-circle-outline" size={24} color={appearanceColor(colors.coral, 'accent')} /></View>
             <Text style={styles.errorTitle}>Report unavailable</Text>
             <Text style={styles.errorText}>{error}</Text>
             <TouchableOpacity style={styles.retryButton} onPress={() => void load(dateKey)}><Text style={styles.retryText}>Try Again</Text></TouchableOpacity>
@@ -443,9 +449,9 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
             </AdaptiveGrid>
 
             {report?.attemptMonitorAvailable === false ? (
-              <View style={styles.attemptMonitorNotice}><Ionicons name="cloud-offline-outline" size={16} color="#8F5A00" /><Text style={styles.attemptMonitorNoticeText}>Check-in attempts are temporarily unavailable.</Text></View>
+              <View style={styles.attemptMonitorNotice}><Ionicons name="cloud-offline-outline" size={16} color={appearanceColor("#8F5A00", 'warning')} /><Text style={styles.attemptMonitorNoticeText}>Check-in attempts are temporarily unavailable.</Text></View>
             ) : report?.attemptMonitorTruncated ? (
-              <View style={styles.attemptMonitorNotice}><Ionicons name="information-circle-outline" size={16} color="#8F5A00" /><Text style={styles.attemptMonitorNoticeText}>Check-in attempt history is limited for this date.</Text></View>
+              <View style={styles.attemptMonitorNotice}><Ionicons name="information-circle-outline" size={16} color={appearanceColor("#8F5A00", 'warning')} /><Text style={styles.attemptMonitorNoticeText}>Check-in attempt history is limited for this date.</Text></View>
             ) : null}
 
             <View style={styles.sectionHeading}>
@@ -456,7 +462,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
               <View style={styles.sectionBadge}><Text style={styles.sectionBadgeText}>{rows.length}</Text></View>
             </View>
 
-            {!!latenessError && <View style={styles.inlineError}><Ionicons name="alert-circle-outline" size={16} color="#B9443A" /><Text style={styles.inlineErrorText}>{latenessError}</Text></View>}
+            {!!latenessError && <View style={styles.inlineError}><Ionicons name="alert-circle-outline" size={16} color={appearanceColor("#B9443A", 'danger')} /><Text style={styles.inlineErrorText}>{latenessError}</Text></View>}
             {rows.length ? rows.map((row) => <AttendanceRow key={row.sessionId} row={row} onEdit={() => openEdit(row)} onLatenessDecision={(decision) => void reviewLateness(row, decision)} latenessBusy={latenessBusy.startsWith(`${row.sessionId}:`)} />) : <EmptyBox title="No orientee duties" subtitle="No expected orientee attendance was found for this date." />}
           </>
         )}
@@ -538,14 +544,14 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
           <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.modalCard}>
             <View style={styles.modalHead}>
-              <View style={styles.modalIcon}><Ionicons name="create-outline" size={21} color={colors.coral} /></View>
+              <View style={styles.modalIcon}><Ionicons name="create-outline" size={21} color={appearanceColor(colors.coral, 'accent')} /></View>
               <View style={{ flex: 1, minWidth: 0 }}>
                 <Text style={styles.modalKicker}>ATTENDANCE CORRECTION</Text>
                 <Text style={styles.modalTitle} numberOfLines={1}>{editing?.traineeName}</Text>
                 <Text style={styles.modalMeta}>{editing ? `${editing.area.toUpperCase()} \u00B7 ${editing.startTime}\u2013${editing.endTime}` : ''}</Text>
               </View>
               <TouchableOpacity style={styles.modalClose} hitSlop={4} onPress={closeEdit} disabled={saving} accessibilityRole="button" accessibilityLabel="Close attendance correction">
-                <Ionicons name="close" size={20} color={colors.text} />
+                <Ionicons name="close" size={20} color={appearanceColor(colors.text, 'text')} />
               </TouchableOpacity>
             </View>
 
@@ -582,7 +588,7 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
               value={note}
               onChangeText={(value) => { setNote(value); if (value.trim()) setEditError(''); }}
               placeholder="Add a clear correction note"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
               multiline
               maxLength={500}
               textAlignVertical="top"
@@ -592,12 +598,12 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
 
             {!!editing?.earlyLeaveNote && (
               <View style={styles.earlyNote}>
-                <View style={styles.earlyNoteIcon}><Ionicons name="time-outline" size={16} color="#A65338" /></View>
+                <View style={styles.earlyNoteIcon}><Ionicons name="time-outline" size={16} color={appearanceColor("#A65338", 'warning')} /></View>
                 <View style={{ flex: 1 }}><Text style={styles.earlyNoteLabel}>EARLY LEAVE NOTE</Text><Text style={styles.earlyNoteText}>{editing.earlyLeaveNote}</Text></View>
               </View>
             )}
 
-            {!!editError && <View style={styles.editError}><Ionicons name="alert-circle-outline" size={16} color="#B9443A" /><Text style={styles.editErrorText}>{editError}</Text></View>}
+            {!!editError && <View style={styles.editError}><Ionicons name="alert-circle-outline" size={16} color={appearanceColor("#B9443A", 'danger')} /><Text style={styles.editErrorText}>{editError}</Text></View>}
 
             <TouchableOpacity style={[styles.saveButton, (saving || !note.trim() || !checkInText || (correctionRequiresCheckout && !checkOutText)) && styles.disabled]} onPress={() => void saveCorrection()} disabled={saving || !note.trim() || !checkInText || (correctionRequiresCheckout && !checkOutText)}>
               {saving ? <ActivityIndicator color="#FFFFFF" /> : <><Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF" /><Text style={styles.saveText}>Save Correction</Text></>}
@@ -613,6 +619,8 @@ export default function TraineeAttendanceControlPanelScreen({ navigation, route 
 }
 
 function ControlHero({ summary, onBack }: { summary?: TraineeAttendanceDayReport['summary']; onBack: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 380 || fontScale > 1.12;
   return (
@@ -654,6 +662,9 @@ function VerificationModeCard({
   error: string;
   onChange: (operation: 'check_in' | 'check_out', mode: AttendanceVerificationMode) => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   const checkInMode = settings.checkInMode || (settings.mode === 'DIRECT' ? 'DIRECT' : 'QR');
   const checkOutMode = settings.checkOutMode || (settings.mode === 'DIRECT' ? 'DIRECT' : 'QR');
   const contractReady = Number(settings.contractVersion || 0) >= 2;
@@ -664,11 +675,11 @@ function VerificationModeCard({
     <View style={styles.verificationOperation}>
       <View style={styles.verificationOperationHead}>
         <View style={styles.verificationOperationTitleRow}>
-          <Ionicons name={operation === 'check_in' ? 'log-in-outline' : 'log-out-outline'} size={16} color={colors.navy} />
+          <Ionicons name={operation === 'check_in' ? 'log-in-outline' : 'log-out-outline'} size={16} color={appearanceColor(colors.navy, 'text')} />
           <Text style={styles.verificationOperationTitle}>{label}</Text>
         </View>
         <View style={styles.verificationOperationBadge}>
-          <Ionicons name={modeIcon(mode)} size={13} color="#4B4E73" />
+          <Ionicons name={modeIcon(mode)} size={13} color={appearanceColor("#4B4E73", 'secondary')} />
           <Text style={styles.verificationOperationBadgeText}>{modeLabel(mode)}</Text>
         </View>
       </View>
@@ -687,7 +698,7 @@ function VerificationModeCard({
                 accessibilityRole="button"
                 accessibilityLabel={`${label} ${modeLabel(option)} verification`}
               >
-                <Ionicons name={modeIcon(option)} size={14} color={active ? '#FFFFFF' : colors.navy} />
+                <Ionicons name={modeIcon(option)} size={14} color={active ? '#FFFFFF' : appearanceColor(colors.navy, 'text')} />
                 <Text style={[styles.verificationOptionText, active && styles.verificationOptionTextActive]}>{modeLabel(option)}</Text>
               </TouchableOpacity>
             );
@@ -703,19 +714,19 @@ function VerificationModeCard({
     <View style={styles.verificationCard}>
       <View style={styles.verificationTop}>
         <View style={[styles.verificationIcon, styles.verificationIconQr]}>
-          <Ionicons name="shield-checkmark-outline" size={20} color="#5A45B8" />
+          <Ionicons name="shield-checkmark-outline" size={20} color={appearanceColor("#5A45B8", 'violet')} />
         </View>
         <View style={styles.verificationCopy}>
           <Text style={styles.verificationKicker}>ATTENDANCE METHOD</Text>
           <Text style={styles.verificationTitle}>Attendance method</Text>
           <Text style={styles.verificationText}>Choose how orientees check in and out.</Text>
         </View>
-        {busy ? <ActivityIndicator size="small" color={colors.coral} /> : null}
+        {busy ? <ActivityIndicator size="small" color={appearanceColor(colors.coral, 'accent')} /> : null}
       </View>
 
       {!contractReady && settings.canManage ? (
         <View style={styles.verificationUpgradeNotice}>
-          <Ionicons name="sync-outline" size={15} color="#8F5A00" />
+          <Ionicons name="sync-outline" size={15} color={appearanceColor("#8F5A00", 'warning')} />
           <Text style={styles.verificationUpgradeText}>Method selection is temporarily unavailable.</Text>
         </View>
       ) : null}
@@ -734,6 +745,8 @@ function VerificationModeCard({
 }
 
 function Metric({ label, value, tone }: { label: string; value: number; tone: 'navy' | 'blue' | 'sage' | 'coral' | 'amber' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   const tones = {
     navy: { bg: '#F4F7FB', icon: '#E7EDF5', fg: colors.navy, glyph: 'people-outline' as const },
     blue: { bg: '#EFF6FD', icon: '#E1EEF9', fg: '#345EA8', glyph: 'pulse-outline' as const },
@@ -743,22 +756,25 @@ function Metric({ label, value, tone }: { label: string; value: number; tone: 'n
   };
   const config = tones[tone];
   return (
-    <View style={[styles.metric, { backgroundColor: config.bg }]}>
-      <View style={[styles.metricIcon, { backgroundColor: config.icon }]}><Ionicons name={config.glyph} size={15} color={config.fg} /></View>
-      <Text style={[styles.metricValue, { color: config.fg }]}>{value}</Text>
+      <View style={[styles.metric, { backgroundColor: appearance.color(config.bg, tone === 'navy' ? 'elevated' : tone === 'sage' ? 'successSoft' : tone === 'coral' ? 'dangerSoft' : tone === 'amber' ? 'warningSoft' : 'infoSoft') }]}>
+      <View style={[styles.metricIcon, { backgroundColor: appearance.color(config.icon, tone === 'navy' ? 'surface' : tone === 'sage' ? 'successSoft' : tone === 'coral' ? 'dangerSoft' : tone === 'amber' ? 'warningSoft' : 'infoSoft') }]}><Ionicons name={config.glyph} size={15} color={appearance.color(config.fg, tone === 'navy' ? 'text' : tone === 'sage' ? 'success' : tone === 'coral' ? 'danger' : tone === 'amber' ? 'warning' : 'info')} /></View>
+      <Text style={[styles.metricValue, { color: appearance.color(config.fg, tone === 'navy' ? 'text' : tone === 'sage' ? 'success' : tone === 'coral' ? 'danger' : tone === 'amber' ? 'warning' : 'info') }]}>{value}</Text>
       <Text style={styles.metricLabel}>{label}</Text>
     </View>
   );
 }
 
 function TimePickerField({ label, value, icon, onPress, onClear }: { label: string; value: string; icon: any; onPress: () => void; onClear?: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   return (
     <View style={styles.timeField}>
       <Text style={styles.fieldLabel}>{label}</Text>
       <TouchableOpacity style={styles.timeButton} onPress={onPress} activeOpacity={0.84} accessibilityRole="button">
-        <View style={styles.timeButtonIcon}><Ionicons name={icon} size={16} color={colors.coral} /></View>
+        <View style={styles.timeButtonIcon}><Ionicons name={icon} size={16} color={appearanceColor(colors.coral, 'accent')} /></View>
         <Text style={[styles.timeButtonText, !value && styles.timeButtonPlaceholder]}>{value || 'Select time'}</Text>
-        <Ionicons name="chevron-down" size={16} color={colors.mutedText} />
+        <Ionicons name="chevron-down" size={16} color={appearanceColor(colors.mutedText, 'secondary')} />
       </TouchableOpacity>
       {onClear ? <TouchableOpacity onPress={onClear} style={styles.clearTime}><Text style={styles.clearTimeText}>Clear check-out</Text></TouchableOpacity> : null}
     </View>
@@ -798,6 +814,9 @@ function TraineeReportWorkspace({
   error: string;
   report: TraineeAttendanceHistoryReport | null;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   const summary = report?.summary;
   const rows = report?.rows || [];
   return (
@@ -814,13 +833,13 @@ function TraineeReportWorkspace({
         <Text style={styles.searchLabel}>Find orientee</Text>
         <View style={styles.searchRow}>
           <View style={styles.searchInputShell}>
-            <Ionicons name="search-outline" size={18} color={colors.mutedText} />
+            <Ionicons name="search-outline" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
             <TextInput
               value={searchText}
               onChangeText={onSearchTextChange}
               onSubmitEditing={onSearch}
               placeholder="Name or Employee ID"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
               style={styles.searchInput}
               returnKeyType="search"
               autoCapitalize="none"
@@ -843,7 +862,7 @@ function TraineeReportWorkspace({
                   </View>
                   <Text style={styles.searchResultMeta}>{item.employeeId}{item.department ? ` \u00B7 ${item.department}` : ''}</Text>
                 </View>
-                <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
+                <Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
               </TouchableOpacity>
             ))}
           </View>
@@ -861,24 +880,24 @@ function TraineeReportWorkspace({
             </View>
             <Text style={styles.selectedTraineeMeta}>{selectedTrainee.employeeId}{selectedTrainee.department ? ` \u00B7 ${selectedTrainee.department}` : ''}</Text>
           </View>
-          <Ionicons name="checkmark-circle" size={24} color={colors.sage} />
+          <Ionicons name="checkmark-circle" size={24} color={appearanceColor(colors.sage, 'success')} />
         </View>
       )}
 
       <TouchableOpacity style={styles.rangeCard} onPress={onOpenRange} activeOpacity={0.86}>
-        <View style={styles.rangeIcon}><Ionicons name="calendar-outline" size={19} color={colors.coral} /></View>
+        <View style={styles.rangeIcon}><Ionicons name="calendar-outline" size={19} color={appearanceColor(colors.coral, 'accent')} /></View>
         <View style={{ flex: 1 }}>
           <Text style={styles.rangeKicker}>REPORT PERIOD</Text>
           <Text style={styles.rangeTitle}>{fromDate && toDate ? `${displayDate(fromDate)} \u2192 ${displayDate(toDate)}` : 'Choose date range'}</Text>
         </View>
-        <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />
+        <Ionicons name="chevron-forward" size={19} color={appearanceColor(colors.mutedText, 'secondary')} />
       </TouchableOpacity>
 
       <TouchableOpacity style={[styles.generateButton, (!selectedTrainee || !fromDate || !toDate || loading) && styles.disabled]} onPress={onGenerate} disabled={!selectedTrainee || !fromDate || !toDate || loading} activeOpacity={0.86}>
-        {loading ? <ActivityIndicator color="#FFFFFF" /> : <><Ionicons name="sparkles-outline" size={18} color="#FFFFFF" /><Text style={styles.generateButtonText}>Generate Report</Text></>}
+        {loading ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <><Ionicons name="sparkles-outline" size={18} color={appearanceColor(colors.navy, 'onFilledAction')} /><Text style={styles.generateButtonText}>Generate Report</Text></>}
       </TouchableOpacity>
 
-      {!!error && <View style={styles.inlineError}><Ionicons name="alert-circle-outline" size={16} color="#B9443A" /><Text style={styles.inlineErrorText}>{error}</Text></View>}
+      {!!error && <View style={styles.inlineError}><Ionicons name="alert-circle-outline" size={16} color={appearanceColor("#B9443A", 'danger')} /><Text style={styles.inlineErrorText}>{error}</Text></View>}
 
       {!!report && (
         <>
@@ -911,6 +930,8 @@ function TraineeReportWorkspace({
 }
 
 function ReportMetric({ label, value, icon, tone }: { label: string; value: number; icon: any; tone: 'navy' | 'sage' | 'coral' | 'amber' | 'purple' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   const tones = {
     navy: { bg: '#F4F7FB', fg: colors.navy },
     sage: { bg: '#F0F8F3', fg: '#2B7655' },
@@ -919,7 +940,7 @@ function ReportMetric({ label, value, icon, tone }: { label: string; value: numb
     purple: { bg: '#F5F2FF', fg: colors.purple },
   };
   const config = tones[tone];
-  return <View style={[styles.reportMetric, { backgroundColor: config.bg }]}><Ionicons name={icon} size={16} color={config.fg} /><Text style={[styles.reportMetricValue, { color: config.fg }]}>{value}</Text><Text style={styles.reportMetricLabel}>{label}</Text></View>;
+  return <View style={[styles.reportMetric, { backgroundColor: appearance.color(config.bg, tone === 'navy' ? 'elevated' : tone === 'sage' ? 'successSoft' : tone === 'coral' ? 'dangerSoft' : tone === 'amber' ? 'warningSoft' : 'violetSoft') }]}><Ionicons name={icon} size={16} color={appearance.color(config.fg, tone === 'navy' ? 'text' : tone === 'sage' ? 'success' : tone === 'coral' ? 'danger' : tone === 'amber' ? 'warning' : 'violet')} /><Text style={[styles.reportMetricValue, { color: appearance.color(config.fg, tone === 'navy' ? 'text' : tone === 'sage' ? 'success' : tone === 'coral' ? 'danger' : tone === 'amber' ? 'warning' : 'violet') }]}>{value}</Text><Text style={styles.reportMetricLabel}>{label}</Text></View>;
 }
 
 function breakDurationLabel(valueMs: number) {
@@ -930,12 +951,15 @@ function breakDurationLabel(valueMs: number) {
 }
 
 function BreakTimeline({ breaks, usedMs, active = false }: { breaks?: Array<{ id: string; startedAtMs: number; endedAtMs: number; durationMs: number; autoEnded: boolean }>; usedMs?: number; active?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   const entries = Array.isArray(breaks) ? breaks : [];
   const totalUsedMs = Math.max(0, Number(usedMs || 0));
   return (
     <View style={[styles.breakTimeline, active && styles.breakTimelineActive]}>
       <View style={styles.breakTimelineHead}>
-        <View style={[styles.breakTimelineIcon, active && styles.breakTimelineIconActive]}><Ionicons name={active ? 'hourglass-outline' : 'cafe-outline'} size={16} color={active ? '#FFFFFF' : '#5A45B8'} /></View>
+        <View style={[styles.breakTimelineIcon, active && styles.breakTimelineIconActive]}><Ionicons name={active ? 'hourglass-outline' : 'cafe-outline'} size={16} color={active ? '#FFFFFF' : appearanceColor('#5A45B8', 'violet')} /></View>
         <View style={{ flex: 1 }}>
           <Text style={styles.breakTimelineTitle}>{active ? 'Break in progress' : 'Breaks'}</Text>
           <Text style={styles.breakTimelineMeta}>{breakDurationLabel(totalUsedMs)} used · {entries.length} break{entries.length === 1 ? '' : 's'}</Text>
@@ -963,12 +987,15 @@ function BreakTimeline({ breaks, usedMs, active = false }: { breaks?: Array<{ id
 }
 
 function HistoryRow({ row }: { row: TraineeAttendanceHistoryRow }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   const late = row.actualLateMinutes > 0;
   const justification = String(row.lateJustification || '').trim();
   return (
     <View style={styles.historyCard}>
       <View style={styles.historyTop}>
-        <View style={styles.historyDateIcon}><Ionicons name="calendar-outline" size={16} color={colors.purple} /></View>
+        <View style={styles.historyDateIcon}><Ionicons name="calendar-outline" size={16} color={appearanceColor(colors.purple, 'violet')} /></View>
         <View style={{ flex: 1 }}><Text style={styles.historyDate}>{displayDate(row.date)}</Text><Text style={styles.historyMeta}>{row.area.toUpperCase()} {'·'} {row.shift === 'night' ? 'Night' : 'Day'}{row.shiftCode ? ` · ${row.shiftCode}` : ''}</Text></View>
         {late ? <View style={[styles.lateStatusPill, row.latenessReviewStatus === 'ACCEPTED' && styles.lateStatusAccepted, row.latenessReviewStatus === 'REJECTED' && styles.lateStatusRejected]}><Text style={[styles.lateStatusText, row.latenessReviewStatus === 'ACCEPTED' && styles.lateStatusTextAccepted, row.latenessReviewStatus === 'REJECTED' && styles.lateStatusTextRejected]}>{latenessStatusLabel(row.latenessReviewStatus)}</Text></View> : null}
       </View>
@@ -979,14 +1006,17 @@ function HistoryRow({ row }: { row: TraineeAttendanceHistoryRow }) {
       </View>
       <BreakTimeline breaks={row.breaks} usedMs={row.breakUsedMs} active={!!row.breaks?.some((item) => !item.endedAtMs)} />
       {late ? <View style={styles.historyLateLine}><Text style={styles.historyLateKey}>Counted</Text><Text style={styles.historyLateValue}>{row.countedLateMinutes} min</Text><View style={styles.historyJustificationBlock}><Text style={styles.historyJustificationLabel}>Justification</Text><Text style={[styles.historyJustification, !justification && styles.historyJustificationEmpty]} numberOfLines={3}>{justification || 'No justification recorded'}</Text></View></View> : null}
-      {row.status === 'EARLY_LEAVE_APPROVED' ? <View style={styles.historyEarlyLine}><Ionicons name="exit-outline" size={15} color="#A65338" /><Text style={styles.historyEarlyText}>Early Leave {'·'} {row.earlyLeaveMinutes} min</Text></View> : null}
-      {row.autoCheckoutOccurred ? <View style={styles.historyEarlyLine}><Ionicons name="time-outline" size={15} color="#8F5A00" /><Text style={styles.historyEarlyText}>Auto checkout · No checkout recorded</Text></View> : null}
-      {!!row.eventContext ? <View style={styles.historyEarlyLine}><Ionicons name="calendar-outline" size={15} color={colors.purple} /><Text style={styles.historyEarlyText}>{row.eventContext.eventTypeLabel}{row.eventContext.impactKind === 'code_change' && row.baseShiftCode !== row.shiftCode ? ` · ${row.baseShiftCode} → ${row.shiftCode}` : ''}</Text></View> : null}
+      {row.status === 'EARLY_LEAVE_APPROVED' ? <View style={styles.historyEarlyLine}><Ionicons name="exit-outline" size={15} color={appearanceColor("#A65338", 'warning')} /><Text style={styles.historyEarlyText}>Early Leave {'·'} {row.earlyLeaveMinutes} min</Text></View> : null}
+      {row.autoCheckoutOccurred ? <View style={styles.historyEarlyLine}><Ionicons name="time-outline" size={15} color={appearanceColor("#8F5A00", 'warning')} /><Text style={styles.historyEarlyText}>Auto checkout · No checkout recorded</Text></View> : null}
+      {!!row.eventContext ? <View style={styles.historyEarlyLine}><Ionicons name="calendar-outline" size={15} color={appearanceColor(colors.purple, 'violet')} /><Text style={styles.historyEarlyText}>{row.eventContext.eventTypeLabel}{row.eventContext.impactKind === 'code_change' && row.baseShiftCode !== row.shiftCode ? ` · ${row.baseShiftCode} → ${row.shiftCode}` : ''}</Text></View> : null}
     </View>
   );
 }
 
 function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row: TraineeAttendanceSession; onEdit: () => void; onLatenessDecision: (decision: 'accept' | 'reject') => void; latenessBusy: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   const early = row.status === 'EARLY_LEAVE_APPROVED';
   const late = row.actualLateMinutes > 0;
   const justification = String(row.lateJustification || '').trim();
@@ -1001,7 +1031,7 @@ function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row:
           <Text style={styles.rowMeta}>{row.area.toUpperCase()} {'\u00B7'} {row.shift === 'night' ? 'Night Shift' : 'Day Shift'} {'\u00B7'} {row.startTime}{'\u2013'}{row.endTime}</Text>
         </View>
         <TouchableOpacity style={styles.editButton} hitSlop={{ top: 3, bottom: 3, left: 3, right: 3 }} onPress={onEdit} activeOpacity={0.84} accessibilityRole="button" accessibilityLabel={`Correct attendance for ${row.traineeName}`}>
-          <Ionicons name="create-outline" size={16} color={colors.navy} />
+          <Ionicons name="create-outline" size={16} color={appearanceColor(colors.navy, 'text')} />
           <Text style={styles.editText}>Correct</Text>
         </TouchableOpacity>
       </View>
@@ -1011,10 +1041,10 @@ function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row:
         <TimeStat label="STATUS" value={statusLabel(row.status)} status={row.status} />
       </View>
       <BreakTimeline breaks={row.breaks} usedMs={row.breakUsedMs} active={row.breakOnGoing === true} />
-      <View style={[styles.attemptBox, { backgroundColor: attemptPresentation.background }]}>
-        <Ionicons name={attemptPresentation.icon} size={17} color={attemptPresentation.color} />
+      <View style={[styles.attemptBox, { backgroundColor: appearance.color(attemptPresentation.background, attempt.status === 'COMPLETED' ? 'successSoft' : attempt.status === 'TECHNICAL_FAILURE' ? 'dangerSoft' : attempt.status === 'RETRY_REQUIRED' || attempt.status === 'NOT_COMPLETED' ? 'warningSoft' : attempt.status === 'NONE' ? 'elevated' : 'infoSoft') }]}>
+        <Ionicons name={attemptPresentation.icon} size={17} color={appearance.color(attemptPresentation.color, attempt.status === 'COMPLETED' ? 'success' : attempt.status === 'TECHNICAL_FAILURE' ? 'danger' : attempt.status === 'RETRY_REQUIRED' || attempt.status === 'NOT_COMPLETED' ? 'warning' : attempt.status === 'NONE' ? 'secondary' : 'info')} />
         <View style={{ flex: 1, minWidth: 0 }}>
-          <Text style={[styles.attemptTitle, { color: attemptPresentation.color }]}>{attemptPresentation.title}</Text>
+          <Text style={[styles.attemptTitle, { color: appearance.color(attemptPresentation.color, attempt.status === 'COMPLETED' ? 'success' : attempt.status === 'TECHNICAL_FAILURE' ? 'danger' : attempt.status === 'RETRY_REQUIRED' || attempt.status === 'NOT_COMPLETED' ? 'warning' : attempt.status === 'NONE' ? 'secondary' : 'info') }]}>{attemptPresentation.title}</Text>
           {attempt.attemptCount > 0 ? (
             <Text style={styles.attemptMeta}>
               {attempt.lastAttemptAtMs ? `Last attempt ${formatAttendanceTime(attempt.lastAttemptAtMs)} · ` : ''}{attempt.attemptCount} attempt{attempt.attemptCount === 1 ? '' : 's'}
@@ -1022,12 +1052,12 @@ function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row:
           ) : null}
         </View>
       </View>
-      {row.autoCheckoutOccurred ? <View style={styles.historyEarlyLine}><Ionicons name="time-outline" size={15} color="#8F5A00" /><Text style={styles.historyEarlyText}>Auto checkout · No checkout recorded</Text></View> : null}
-      {!!row.eventContext ? <View style={styles.historyEarlyLine}><Ionicons name="calendar-outline" size={15} color={colors.purple} /><Text style={styles.historyEarlyText}>{row.eventContext.eventTypeLabel}{row.eventContext.impactKind === 'code_change' && row.baseShiftCode !== row.shiftCode ? ` · ${row.baseShiftCode} → ${row.shiftCode}` : ''}</Text></View> : null}
+      {row.autoCheckoutOccurred ? <View style={styles.historyEarlyLine}><Ionicons name="time-outline" size={15} color={appearanceColor("#8F5A00", 'warning')} /><Text style={styles.historyEarlyText}>Auto checkout · No checkout recorded</Text></View> : null}
+      {!!row.eventContext ? <View style={styles.historyEarlyLine}><Ionicons name="calendar-outline" size={15} color={appearanceColor(colors.purple, 'violet')} /><Text style={styles.historyEarlyText}>{row.eventContext.eventTypeLabel}{row.eventContext.impactKind === 'code_change' && row.baseShiftCode !== row.shiftCode ? ` · ${row.baseShiftCode} → ${row.shiftCode}` : ''}</Text></View> : null}
       {late ? (
         <View style={styles.latenessBox}>
           <View style={styles.latenessHead}>
-            <View style={styles.latenessIcon}><Ionicons name="time-outline" size={17} color="#B54539" /></View>
+            <View style={styles.latenessIcon}><Ionicons name="time-outline" size={17} color={appearanceColor("#B54539", 'danger')} /></View>
             <View style={{ flex: 1 }}>
               <Text style={styles.latenessTitle}>{row.actualLateMinutes} min late</Text>
               <Text style={styles.latenessMeta}>Counted {row.countedLateMinutes} min {'·'} {latenessStatusLabel(row.latenessReviewStatus)}</Text>
@@ -1039,7 +1069,7 @@ function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row:
           <View style={[styles.latenessReasonCard, !justification && styles.latenessReasonCardEmpty]}>
             <View style={styles.latenessReasonHead}>
               <View style={[styles.latenessReasonIcon, !justification && styles.latenessReasonIconEmpty]}>
-                <Ionicons name={justification ? 'document-text-outline' : 'information-circle-outline'} size={15} color={justification ? '#8F5A00' : colors.mutedText} />
+                <Ionicons name={justification ? 'document-text-outline' : 'information-circle-outline'} size={15} color={justification ? appearanceColor('#8F5A00', 'warning') : appearanceColor(colors.mutedText, 'secondary')} />
               </View>
               <Text style={styles.latenessReasonLabel}>Justification</Text>
             </View>
@@ -1047,10 +1077,10 @@ function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row:
           </View>
           <View style={styles.latenessActions}>
             <TouchableOpacity style={[styles.acceptLateButton, latenessBusy && styles.disabled]} onPress={() => onLatenessDecision('accept')} disabled={latenessBusy} activeOpacity={0.86}>
-              <Ionicons name="checkmark" size={16} color="#2B7655" /><Text style={styles.acceptLateText}>Accept Lateness</Text>
+              <Ionicons name="checkmark" size={16} color={appearanceColor("#2B7655", 'success')} /><Text style={styles.acceptLateText}>Accept Lateness</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.rejectLateButton, latenessBusy && styles.disabled]} onPress={() => onLatenessDecision('reject')} disabled={latenessBusy} activeOpacity={0.86}>
-              <Ionicons name="close" size={16} color="#B54539" /><Text style={styles.rejectLateText}>Reject Lateness</Text>
+              <Ionicons name="close" size={16} color={appearanceColor("#B54539", 'danger')} /><Text style={styles.rejectLateText}>Reject Lateness</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -1068,7 +1098,7 @@ function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row:
       ) : null}
       {early ? (
         <View style={styles.earlyBox}>
-          <Ionicons name="time-outline" size={16} color="#A65338" />
+          <Ionicons name="time-outline" size={16} color={appearanceColor("#A65338", 'warning')} />
           <View style={{ flex: 1 }}>
             <Text style={styles.earlyMinutes}>Left {row.earlyLeaveMinutes} min early</Text>
             {!!row.earlyLeaveNote && <Text style={styles.earlyCopy}>{row.earlyLeaveNote}</Text>}
@@ -1081,11 +1111,13 @@ function AttendanceRow({ row, onEdit, onLatenessDecision, latenessBusy }: { row:
 }
 
 function TimeStat({ label, value, status }: { label: string; value: string; status?: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl);
+  const styles = appearance.styles;
   const statusColor = status === 'CHECKED_IN' ? '#345EA8' : status === 'CHECKED_OUT' || status === 'EARLY_LEAVE_APPROVED' || status === 'AUTO_CHECKED_OUT' ? '#2B7655' : status === 'ABSENT' ? '#B54539' : status === 'EVENT_ADJUSTED' ? colors.purple : colors.text;
   return <View style={styles.timeStat}><Text style={styles.timeLabel}>{label}</Text><Text style={[styles.timeValue, status ? { color: statusColor } : null]} numberOfLines={2}>{value}</Text></View>;
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   scroll: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 48, width: '100%', maxWidth: 960, alignSelf: 'center' },
 
@@ -1217,7 +1249,7 @@ const styles = StyleSheet.create({
   rangeKicker: { color: colors.coral, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.7 },
   rangeTitle: { marginTop: 3, color: colors.text, fontSize: 12.5, lineHeight: 17, fontWeight: '900' },
   generateButton: { minHeight: 52, borderRadius: 17, backgroundColor: colors.coral, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, marginBottom: 10, ...shadow.soft },
-  generateButtonText: { color: '#FFFFFF', fontSize: 13.5, fontWeight: '900' },
+  generateButtonText: { color: colors.navy, fontSize: 13.5, fontWeight: '900' },
   inlineError: { marginBottom: 10, borderRadius: 14, padding: 10, backgroundColor: '#FFF0EE', flexDirection: 'row', alignItems: 'center', gap: 7 },
   inlineErrorText: { flex: 1, color: '#B9443A', fontSize: 11.5, lineHeight: 15, fontWeight: '800' },
   reportSummaryGrid: { marginTop: 2, marginBottom: 8 },

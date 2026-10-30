@@ -104,6 +104,13 @@ assert.equal(fixtures.length, 30);
 const settings = deepFreeze(defaultCoverageSettings());
 const loadStatsByContext = deepFreeze({});
 
+// The legacy oracle remains authoritative for schedule, Event, exclusion and
+// ordering behavior. Only the deliberately retired Profile-demand fields change.
+function withoutLegacyProfileDemand(block: ReturnType<typeof legacyBuildCoverageShiftBlock>) {
+  return {...block,items:block.items.map(item=>({...item,ideal:0,minimumCoverage:0,
+    needByHours:null,finalNeed:null,gap:null,idealLabel:'Actual need'}))};
+}
+
 fixtures.forEach((fixture) => {
   test(`legacy/new parity: ${fixture.name}`, () => {
     const input = deepFreeze({ date: fixture.date || DATE, docs: fixture.docs, forcedShift: fixture.forcedShift, currentSlot });
@@ -113,7 +120,7 @@ fixtures.forEach((fixture) => {
     (['day', 'night'] as const).forEach((shift) => {
       compare(
         selectCoverageShiftBlock({ day: selectedDay, shift, coverageSettings: settings, loadStatsByContext, keyPrefix: fixture.name }),
-        legacyBuildCoverageShiftBlock({ day: legacyDay, shift, coverageSettings: settings, loadStatsByContext, keyPrefix: fixture.name }),
+        withoutLegacyProfileDemand(legacyBuildCoverageShiftBlock({ day: legacyDay, shift, coverageSettings: settings, loadStatsByContext, keyPrefix: fixture.name })),
         `${fixture.name} ${shift} block`,
       );
     });

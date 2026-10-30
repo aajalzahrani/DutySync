@@ -247,7 +247,8 @@ function payload(identifier, platform = "android") {
   const rules = source("firestore.rules");
   check("device binding registry is server-only and excluded from the signed-in catch-all", () => {
     assert.ok(rules.includes("match /deviceAccountBindings/{document=**}"));
-    assert.ok(rules.includes("collectionId != 'deviceAccountBindings'"));
+    assert.ok(rules.includes("collectionId != 'deviceAccountBindings'")
+      || require('./helpers/r3-rules-consistency-review.cjs').excludesCollection(rules, 'deviceAccountBindings'));
   });
 
   console.log(`DUTYSYNC DEVICE ACCOUNT BINDING SMOKE: ${passed} checks passed`);

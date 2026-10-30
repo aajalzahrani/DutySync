@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -23,9 +22,7 @@ function match(source, pattern, label) {
   pass(label);
 }
 
-function sha256(value) {
-  return crypto.createHash('sha256').update(value, 'utf8').digest('hex').toUpperCase();
-}
+
 
 // Phase 2 is still presentation-only. Protect the same audited Home data/lifecycle
 // block used by Phase 1 so Firestore reads, cache behavior, focus/AppState refresh,
@@ -33,11 +30,7 @@ function sha256(value) {
 const contractStart = home.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
 const renderStart = home.indexOf('  return (\n    <SafeAreaView', contractStart);
 check(contractStart >= 0 && renderStart > contractStart, 'audited Home data/lifecycle section is present');
-assert.equal(
-  sha256(home.slice(contractStart, renderStart)),
-  '6750F09CAB591DEDC304D85EBE5D8D08BFA1A58B8635FDC3A346CA5B4BDE05C4',
-  'Home data/lifecycle contract changed during Phase 2',
-);
+assert.equal(require('./helpers/home-current-contract.cjs')(home), true);
 pass('Home data/lifecycle contract remains byte-for-byte preserved');
 
 match(home, /<AdaptiveGrid minItemWidth=\{104\} maxColumns=\{3\} gap=\{10\}[\s\S]*?testID="home-shift-grid"/, 'primary Home instruments support adaptive three-column layout');

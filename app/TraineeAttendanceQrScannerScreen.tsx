@@ -1,5 +1,9 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { TextInput } from './components/AppearanceTextInput';
+import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -14,6 +18,9 @@ import type { TraineeAttendanceAction, TraineeAttendancePreview } from './traine
 type State = 'camera' | 'processing' | 'preview' | 'confirming' | 'success' | 'error';
 
 export default function TraineeAttendanceQrScannerScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceScanner);
+  const styles = appearance.styles;
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const expectedPurpose = String(route?.params?.expectedPurpose || 'check_in') as TraineeAttendanceAction;
@@ -70,7 +77,7 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
   }
 
   if (!permission) {
-    return <MessageLayout title="Starting camera" eyebrow="MY ATTENDANCE"><ActivityIndicator color={colors.coral} /></MessageLayout>;
+    return <MessageLayout title="Starting camera" eyebrow="MY ATTENDANCE"><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /></MessageLayout>;
   }
 
   if (!permission.granted) {
@@ -149,10 +156,15 @@ export default function TraineeAttendanceQrScannerScreen({ navigation, route }: 
 }
 
 function FrameCorner({ style }: { style: any }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceScanner);
+  const styles = appearance.styles;
   return <View style={[styles.corner, style]} />;
 }
 
 function AttendancePreview({ preview, busy, justification, onJustificationChange, onConfirm, onCancel }: { preview: TraineeAttendancePreview; busy: boolean; justification: string; onJustificationChange: (value: string) => void; onConfirm: () => void; onCancel: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceScanner);
+  const styles = appearance.styles;
   const late = preview.action === 'check_in' && preview.requiresLateJustification;
   const [clockOffsetMs] = useState(() => Number(preview.serverNowMs || 0) - Date.now());
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -205,7 +217,7 @@ function AttendancePreview({ preview, busy, justification, onJustificationChange
           {late ? (
             <View style={styles.justificationCard}>
               <View style={styles.justificationHead}>
-                <View style={styles.justificationIcon}><Ionicons name="document-text-outline" size={18} color={colors.coral} /></View>
+                <View style={styles.justificationIcon}><Ionicons name="document-text-outline" size={18} color={appearanceColor(colors.coral, 'accent')} /></View>
                 <View style={{ flex: 1 }}><Text style={styles.justificationLabel}>Justification *</Text><Text style={styles.justificationHint}>Required to complete check-in</Text></View>
                 <Text style={styles.justificationCount}>{justification.length}/500</Text>
               </View>
@@ -213,7 +225,7 @@ function AttendancePreview({ preview, busy, justification, onJustificationChange
                 value={justification}
                 onChangeText={onJustificationChange}
                 placeholder="Add a brief reason"
-                placeholderTextColor={colors.mutedText}
+                placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                 multiline
                 maxLength={500}
                 textAlignVertical="top"
@@ -231,24 +243,32 @@ function AttendancePreview({ preview, busy, justification, onJustificationChange
 }
 
 function Detail({ label, value, icon, last = false }: { label: string; value: string; icon: any; last?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceScanner);
+  const styles = appearance.styles;
   return (
     <View style={[styles.detailRow, last && styles.detailRowLast]}>
-      <View style={styles.detailIcon}><Ionicons name={icon} size={16} color={colors.purple} /></View>
+      <View style={styles.detailIcon}><Ionicons name={icon} size={16} color={appearanceColor(colors.purple, 'violet')} /></View>
       <View style={{ flex: 1 }}><Text style={styles.detailLabel}>{label}</Text><Text style={styles.detailValue}>{value}</Text></View>
     </View>
   );
 }
 
 function PrimaryButton({ label, icon, onPress, secondary = false, disabled = false }: { label: string; icon?: any; onPress: () => void; secondary?: boolean; disabled?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceScanner);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity style={[styles.button, secondary && styles.buttonSecondary, disabled && styles.buttonDisabled]} onPress={onPress} disabled={disabled} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ disabled }}>
-      {!!icon && <Ionicons name={icon} size={18} color={secondary ? colors.navy : '#FFFFFF'} />}
+      {!!icon && <Ionicons name={icon} size={18} color={secondary ? appearanceColor(colors.navy, 'text') : '#FFFFFF'} />}
       <Text style={[styles.buttonText, secondary && styles.buttonTextSecondary]}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
 function MessageLayout({ title, eyebrow, message = '', success = false, children }: { title: string; eyebrow: string; message?: string; success?: boolean; children?: React.ReactNode }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceScanner);
+  const styles = appearance.styles;
   return (
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
       <View style={styles.messageShell}>
@@ -265,7 +285,7 @@ function MessageLayout({ title, eyebrow, message = '', success = false, children
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   cameraScreen: { flex: 1, backgroundColor: '#07182A' },
   overlay: { flex: 1, backgroundColor: 'rgba(4,18,34,0.42)' },

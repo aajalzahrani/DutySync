@@ -1,4 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -8,7 +12,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -49,6 +52,9 @@ function verificationRequiredMethod(session: TraineeAttendanceSession | undefine
 }
 
 export default function TraineeAttendanceScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendance);
+  const styles = appearance.styles;
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const mode = route?.params?.mode === 'trainee' ? 'trainee' : 'trainer';
@@ -337,7 +343,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
     <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={styles.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={colors.coral} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true)} tintColor={appearanceColor(colors.coral, 'accent')} />}
         showsVerticalScrollIndicator={false}
       >
         <AttendanceHero
@@ -353,12 +359,12 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
 
         {loading ? (
           <View style={styles.center}>
-            <ActivityIndicator color={colors.coral} />
+            <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
             <Text style={styles.loadingCopy}>Loading today&apos;s attendance</Text>
           </View>
         ) : error ? (
           <View style={styles.notice}>
-            <View style={styles.noticeIcon}><Ionicons name="alert-circle-outline" size={27} color={colors.coral} /></View>
+            <View style={styles.noticeIcon}><Ionicons name="alert-circle-outline" size={27} color={appearanceColor(colors.coral, 'accent')} /></View>
             <Text style={styles.noticeTitle}>Attendance unavailable</Text>
             <Text style={styles.noticeCopy}>{error}</Text>
             <ActionButton label="Try Again" onPress={() => void load()} secondary />
@@ -366,7 +372,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
         ) : mode === 'trainer' ? (
           <>
             <View style={styles.stationHeader}>
-              <View style={styles.stationIcon}><Ionicons name="radio-outline" size={19} color={colors.coral} /></View>
+              <View style={styles.stationIcon}><Ionicons name="radio-outline" size={19} color={appearanceColor(colors.coral, 'accent')} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.sectionKicker}>ATTENDANCE STATION</Text>
                 <Text style={styles.stationTitle}>Today&apos;s attendance</Text>
@@ -393,7 +399,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
 
             {!qrCheckInSessions.length && !qrCheckedIn.length ? (
               <View style={styles.directModeNotice}>
-                <View style={styles.directModeIcon}><Ionicons name="phone-portrait-outline" size={18} color="#345EA8" /></View>
+                <View style={styles.directModeIcon}><Ionicons name="phone-portrait-outline" size={18} color={appearanceColor("#345EA8", 'info')} /></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={styles.directModeKicker}>ATTENDANCE METHOD</Text>
                   <Text style={styles.directModeText}>No QR needed for today&apos;s attendance.</Text>
@@ -412,7 +418,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
 
             {!!mutationError && (
               <View style={styles.mutationError}>
-                <Ionicons name="alert-circle-outline" size={16} color="#B9443A" />
+                <Ionicons name="alert-circle-outline" size={16} color={appearanceColor("#B9443A", 'danger')} />
                 <Text style={styles.mutationErrorText}>{mutationError}</Text>
               </View>
             )}
@@ -434,7 +440,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
           <>
             {!!mutationError && (
               <View style={styles.mutationError}>
-                <Ionicons name="alert-circle-outline" size={16} color="#B9443A" />
+                <Ionicons name="alert-circle-outline" size={16} color={appearanceColor("#B9443A", 'danger')} />
                 <Text style={styles.mutationErrorText}>{mutationError}</Text>
               </View>
             )}
@@ -466,9 +472,9 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <View style={styles.modalHead}>
-              <View style={[styles.modalIcon, { backgroundColor: '#F0ECFF' }]}><Ionicons name="school-outline" size={24} color={colors.purple} /></View>
+              <View style={[styles.modalIcon, { backgroundColor: appearanceColor('#F0ECFF', 'violetSoft') }]}><Ionicons name="school-outline" size={24} color={appearanceColor(colors.purple, 'violet')} /></View>
               <View style={{ flex: 1 }}>
-                <Text style={[styles.modalKicker, { color: colors.purple }]}>CHECK-OUT REQUIREMENT</Text>
+                <Text style={[styles.modalKicker, { color: appearanceColor(colors.purple, 'violet') }]}>CHECK-OUT REQUIREMENT</Text>
                 <Text style={styles.modalTitle}>Complete Daily Statistics and Evaluation</Text>
               </View>
             </View>
@@ -502,7 +508,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
           <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.modalCard}>
             <View style={styles.modalHead}>
-              <View style={[styles.modalIcon, styles.selfModalIcon]}><Ionicons name="time-outline" size={24} color="#3868B3" /></View>
+              <View style={[styles.modalIcon, styles.selfModalIcon]}><Ionicons name="time-outline" size={24} color={appearanceColor("#3868B3", 'info')} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={[styles.modalKicker, styles.selfModalKicker]}>LATE CHECK-IN</Text>
                 <Text style={styles.modalTitle}>Add a quick note</Text>
@@ -517,7 +523,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
               value={selfLateReason}
               onChangeText={(value) => { setSelfLateReason(value); if (mutationError) setMutationError(''); }}
               placeholder="Brief reason for the late check-in"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
               style={styles.input}
               multiline
               maxLength={500}
@@ -550,7 +556,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
           <ScrollView style={styles.modalScroll} contentContainerStyle={styles.modalScrollContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.modalCard}>
             <View style={styles.modalHead}>
-              <View style={styles.modalIcon}><Ionicons name="time-outline" size={24} color={colors.coral} /></View>
+              <View style={styles.modalIcon}><Ionicons name="time-outline" size={24} color={appearanceColor(colors.coral, 'accent')} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.modalKicker}>EARLY LEAVE</Text>
                 <Text style={styles.modalTitle}>Request Early Leave</Text>
@@ -565,7 +571,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
               value={reason}
               onChangeText={(value) => { setReason(value); if (mutationError) setMutationError(''); }}
               placeholder="Enter reason"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
               style={styles.input}
               multiline
               maxLength={500}
@@ -609,6 +615,8 @@ function AttendanceHero({
   independentRotation: boolean;
   onBack: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendance);
+  const styles = appearance.styles;
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 380 || fontScale > 1.12;
   return (
@@ -647,6 +655,8 @@ function AttendanceHero({
 }
 
 function HeroMetric({ value, label, accent = false }: { value: number; label: string; accent?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendance);
+  const styles = appearance.styles;
   return <View style={styles.heroMetric}><Text style={[styles.heroMetricValue, accent && styles.heroMetricValueAccent]}>{value}</Text><Text style={styles.heroMetricLabel}>{label}</Text></View>;
 }
 
@@ -667,6 +677,9 @@ function SessionCard({
   onReject: () => void;
   onShowQr: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendance);
+  const styles = appearance.styles;
   const active = session.status === 'CHECKED_IN';
   const complete = session.status === 'CHECKED_OUT' || session.status === 'EARLY_LEAVE_APPROVED' || session.status === 'AUTO_CHECKED_OUT';
   const request = session.earlyLeaveRequest;
@@ -682,7 +695,7 @@ function SessionCard({
     <View style={styles.sessionCard}>
       <View style={styles.sessionTop}>
         <View style={[styles.sessionAvatar, tone === 'active' && styles.sessionAvatarActive, tone === 'complete' && styles.sessionAvatarComplete]}>
-          <Ionicons name={complete ? 'checkmark' : active ? 'pulse-outline' : 'person-outline'} size={18} color={complete || active ? '#FFFFFF' : colors.navy} />
+          <Ionicons name={complete ? 'checkmark' : active ? 'pulse-outline' : 'person-outline'} size={18} color={complete || active ? '#FFFFFF' : appearanceColor(colors.navy, 'text')} />
         </View>
         <View style={styles.sessionCopy}>
           <Text style={styles.sessionName}>{session.traineeName}</Text>
@@ -707,7 +720,7 @@ function SessionCard({
                 <Text style={styles.requestApproveText}>Approve</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.requestDecision, styles.requestReject, !!busy && styles.disabled]} onPress={onReject} disabled={!!busy} activeOpacity={0.84} accessibilityRole="button">
-                <Ionicons name="close" size={16} color="#A8433B" />
+                <Ionicons name="close" size={16} color={appearanceColor("#A8433B", 'danger')} />
                 <Text style={styles.requestRejectText}>Reject</Text>
               </TouchableOpacity>
             </View>
@@ -723,7 +736,7 @@ function SessionCard({
 
       <View style={styles.sessionFooter}>
         <View style={styles.sessionTime}>
-          <Ionicons name="time-outline" size={14} color={colors.mutedText} />
+          <Ionicons name="time-outline" size={14} color={appearanceColor(colors.mutedText, 'secondary')} />
           <Text style={styles.sessionTimeText}>{session.checkInAtMs ? `Checked in ${formatAttendanceTime(session.checkInAtMs)}` : attendanceStatusLabel(session.status)}</Text>
         </View>
       </View>
@@ -732,6 +745,8 @@ function SessionCard({
 }
 
 function StatusPill({ status }: { status: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendance);
+  const styles = appearance.styles;
   const complete = status === 'CHECKED_OUT' || status === 'EARLY_LEAVE_APPROVED' || status === 'AUTO_CHECKED_OUT';
   const active = status === 'CHECKED_IN';
   const absent = status === 'ABSENT';
@@ -739,7 +754,7 @@ function StatusPill({ status }: { status: string }) {
   const bg = complete ? '#E8F6EE' : active ? '#E7F6FD' : absent ? '#FFF0EE' : eventAdjusted ? '#F0EDFF' : '#FFF1D9';
   const fg = complete ? '#2B7655' : active ? '#345EA8' : absent ? '#B54539' : eventAdjusted ? colors.purple : '#8F5A00';
   const label = status === 'AUTO_CHECKED_OUT' ? 'AUTO' : absent ? 'ABSENT' : eventAdjusted ? 'EVENT' : complete ? 'DONE' : active ? 'ON DUTY' : 'WAITING';
-  return <View style={[styles.statusPill, { backgroundColor: bg }]}><View style={[styles.statusPillDot, { backgroundColor: fg }]} /><Text style={[styles.statusPillText, { color: fg }]}>{label}</Text></View>;
+  return <View style={[styles.statusPill, { backgroundColor: appearance.color(bg, complete ? 'successSoft' : active ? 'infoSoft' : absent ? 'dangerSoft' : eventAdjusted ? 'violetSoft' : 'warningSoft') }]}><View style={[styles.statusPillDot, { backgroundColor: appearance.color(fg, complete ? 'success' : active ? 'info' : absent ? 'danger' : eventAdjusted ? 'violet' : 'warning') }]} /><Text style={[styles.statusPillText, { color: appearance.color(fg, complete ? 'success' : active ? 'info' : absent ? 'danger' : eventAdjusted ? 'violet' : 'warning') }]}>{label}</Text></View>;
 }
 
 function TraineePanel({
@@ -771,6 +786,9 @@ function TraineePanel({
   onRequest: () => void;
   onCancelRequest: (session: TraineeAttendanceSession) => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendance);
+  const styles = appearance.styles;
   if (!session) return null;
   const independentRotation = session.selfAttendanceAllowed === true;
   const checkedIn = session.status === 'CHECKED_IN';
@@ -816,7 +834,7 @@ function TraineePanel({
       {directAttendance ? (
         <View style={styles.independentCard}>
           <View style={styles.independentIcon}>
-            <Ionicons name={independentRotation ? "sparkles-outline" : "phone-portrait-outline"} size={20} color="#3868B3" />
+            <Ionicons name={independentRotation ? "sparkles-outline" : "phone-portrait-outline"} size={20} color={appearanceColor("#3868B3", 'info')} />
           </View>
           <View style={styles.independentCopy}>
             <Text style={styles.independentKicker}>{independentRotation ? 'INDEPENDENT ROTATION' : 'ATTENDANCE MODE'}</Text>
@@ -900,7 +918,7 @@ function TraineePanel({
 
       {!terminal && checkedIn && serverNowMs >= session.normalCheckoutClosesAtMs ? (
         <View style={styles.windowClosed}>
-          <Ionicons name="information-circle-outline" size={18} color="#8F5A00" />
+          <Ionicons name="information-circle-outline" size={18} color={appearanceColor("#8F5A00", 'warning')} />
           <Text style={styles.windowClosedText}>Check-out window closed. Contact Education if correction is needed.</Text>
         </View>
       ) : null}
@@ -939,6 +957,9 @@ function BreakBalanceCard({
   onStart: () => void;
   onEnd: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendance);
+  const styles = appearance.styles;
   const onBreak = session.breakOnGoing === true && !!session.activeBreakStartedAtMs;
   const elapsedSinceSync = onBreak && syncedAtMs > 0 ? Math.max(0, serverNowMs - syncedAtMs) : 0;
   const remainingMs = onBreak
@@ -956,7 +977,7 @@ function BreakBalanceCard({
     <View style={[styles.breakCard, onBreak && styles.breakCardActive]}>
       <View style={styles.breakHeader}>
         <View style={[styles.breakIcon, onBreak && styles.breakIconActive]}>
-          <Ionicons name={onBreak ? 'hourglass-outline' : 'cafe-outline'} size={21} color={onBreak ? '#FFFFFF' : '#3868B3'} />
+          <Ionicons name={onBreak ? 'hourglass-outline' : 'cafe-outline'} size={21} color={onBreak ? '#FFFFFF' : appearanceColor('#3868B3', 'info')} />
         </View>
         <View style={styles.breakHeaderCopy}>
           <Text style={[styles.breakKicker, onBreak && styles.breakKickerActive]}>BREAK BALANCE</Text>
@@ -1005,7 +1026,7 @@ function BreakBalanceCard({
         </TouchableOpacity>
       ) : (
         <TouchableOpacity style={[styles.breakStartButton, (!canStart || busy) && styles.disabled]} onPress={onStart} disabled={readOnly || busy || !canStart} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel="Start break">
-          <Ionicons name="play-circle-outline" size={18} color="#3868B3" />
+          <Ionicons name="play-circle-outline" size={18} color={appearanceColor("#3868B3", 'info')} />
           <Text style={styles.breakStartButtonText}>{busy ? 'Starting...' : 'Start Break'}</Text>
         </TouchableOpacity>
       )}
@@ -1014,6 +1035,9 @@ function BreakBalanceCard({
 }
 
 function ActionButton({ label, subtitle, icon, onPress, secondary = false, disabled = false }: { label: string; subtitle?: string; icon?: any; onPress: () => void; secondary?: boolean; disabled?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendance);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity
       style={[styles.actionButton, secondary && styles.actionSecondary, disabled && styles.disabled]}
@@ -1024,22 +1048,24 @@ function ActionButton({ label, subtitle, icon, onPress, secondary = false, disab
       accessibilityState={{ disabled }}
     >
       <View style={[styles.actionIcon, secondary && styles.actionIconSecondary]}>
-        <Ionicons name={icon || 'arrow-forward'} size={20} color={secondary ? colors.navy : '#FFFFFF'} />
+        <Ionicons name={icon || 'arrow-forward'} size={20} color={secondary ? appearanceColor(colors.navy, 'text') : '#FFFFFF'} />
       </View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={[styles.actionText, secondary && styles.actionTextSecondary]}>{label}</Text>
         {!!subtitle && <Text style={[styles.actionSub, secondary && styles.actionSubSecondary]}>{subtitle}</Text>}
       </View>
-      <Ionicons name="chevron-forward" size={18} color={secondary ? colors.mutedText : 'rgba(255,255,255,0.82)'} />
+      <Ionicons name="chevron-forward" size={18} color={secondary ? appearanceColor(colors.mutedText, 'secondary') : 'rgba(255,255,255,0.82)'} />
     </TouchableOpacity>
   );
 }
 
 function ContextFact({ label, value }: { label: string; value: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendance);
+  const styles = appearance.styles;
   return <View style={styles.contextFact}><Text style={styles.contextLabel}>{label}</Text><Text style={styles.contextValue}>{value}</Text></View>;
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   scroll: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 46, width: '100%', maxWidth: 960, alignSelf: 'center' },
   center: { minHeight: 220, alignItems: 'center', justifyContent: 'center', gap: 10 },

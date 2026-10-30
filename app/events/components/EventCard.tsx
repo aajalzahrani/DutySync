@@ -1,3 +1,7 @@
+import { useReviewedSurface } from '../../appearance/reviewedSurfaceAppearance';
+import { resolvePremiumWorkflowTone } from '../../appearance/premiumWorkflowTones';
+import type { ResolvedAppearance } from '../../appearance/premiumAppearancePolicy';
+import { reviewedSurfaceSpecs } from '../../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -36,16 +40,17 @@ function formatArea(value: unknown) {
   return labels[raw] || capitalize(raw) || '—';
 }
 
-function toneFor(item: ShiftEvent, actionRequired: boolean) {
-  if (actionRequired) return { bg: colors.amberSoft, fg: eventExperienceColors.amberText, iconBg: '#FFF8E8' };
-  const presentation = presentationStatusFor(item.status);
-  if (presentation === 'rejected' || presentation === 'cancelled') return { bg: colors.redSoft, fg: eventExperienceColors.redText, iconBg: '#FFF1F0' };
-  if (presentation === 'closed') return { bg: colors.sageSoft, fg: eventExperienceColors.sageText, iconBg: '#F0F8F3' };
-  if (String(item.eventType || '').toLowerCase() === 'code_change') return { bg: colors.purpleSoft, fg: colors.purple, iconBg: '#F5F2FF' };
+function toneFor(item: ShiftEvent, actionRequired: boolean, mode: ResolvedAppearance) {
+  if (actionRequired) return resolvePremiumWorkflowTone(mode, 'warning', { bg: colors.amberSoft, fg: eventExperienceColors.amberText, iconBg: '#FFF8E8' });
+  const presentation = item.administrativeClosureState === 'closed'
+    ? 'closed' : presentationStatusFor(item.status);
+  if (presentation === 'rejected' || presentation === 'cancelled') return resolvePremiumWorkflowTone(mode, 'danger', { bg: colors.redSoft, fg: eventExperienceColors.redText, iconBg: '#FFF1F0' });
+  if (presentation === 'closed') return resolvePremiumWorkflowTone(mode, 'success', { bg: colors.sageSoft, fg: eventExperienceColors.sageText, iconBg: '#F0F8F3' });
+  if (String(item.eventType || '').toLowerCase() === 'code_change') return resolvePremiumWorkflowTone(mode, 'violet', { bg: colors.purpleSoft, fg: colors.purple, iconBg: '#F5F2FF' });
   if (String(item.eventType || '').toLowerCase() === 'overtime' || String(item.eventType || '').toLowerCase() === 'time_owing') {
-    return { bg: colors.blueSoft, fg: colors.blue, iconBg: '#F0F8FD' };
+    return resolvePremiumWorkflowTone(mode, 'info', { bg: colors.blueSoft, fg: colors.blue, iconBg: '#F0F8FD' });
   }
-  return { bg: colors.sageSoft, fg: eventExperienceColors.sageText, iconBg: '#F0F8F3' };
+  return resolvePremiumWorkflowTone(mode, 'success', { bg: colors.sageSoft, fg: eventExperienceColors.sageText, iconBg: '#F0F8F3' });
 }
 
 function supportingMessage(item: ShiftEvent, actionRequired: boolean) {
@@ -60,15 +65,23 @@ export function EventCard({
   item,
   actionRequired,
   onPress,
+  onLongPress,
+  selectionMode = false,
+  selected = false,
 }: {
   item: ShiftEvent;
   actionRequired: boolean;
   onPress: () => void;
+  onLongPress?: () => void;
+  selectionMode?: boolean;
+  selected?: boolean;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventCard);
+  const styles = appearance.styles;
   const endDate = resolveEventEndDate(item);
   const duration = resolveEventDurationDays(item);
   const statusLabel = eventWorkflowStatusLabelForEvent(item, actionRequired);
-  const tone = toneFor(item, actionRequired);
+  const tone = toneFor(item, actionRequired, appearance.resolved);
   const supporting = supportingMessage(item, actionRequired);
   const dateLabel = item.startDate === endDate
     ? formatShortDate(item.startDate)
@@ -78,12 +91,15 @@ export function EventCard({
     <TouchableOpacity
       activeOpacity={0.9}
       onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={350}
+      accessibilityState={selectionMode ? {selected} : undefined}
       hitSlop={EVENT_TOUCH_HIT_SLOP}
       accessibilityRole="button"
-      accessibilityLabel={`${item.eventTypeLabel || 'Shift Event'} for ${item.employeeName}, ${item.startDate} to ${endDate}, ${statusLabel}`}
+      accessibilityLabel={`${selectionMode ? (selected ? 'Selected, ' : 'Select, ') : ''}${item.eventTypeLabel || 'Shift Event'} for ${item.employeeName}, ${item.startDate} to ${endDate}, ${statusLabel}`}
       style={styles.touchable}
     >
-      <View style={styles.card}>
+      <View style={[styles.card, selected && { borderWidth: 2, borderColor: appearance.color(colors.coral, 'accent') }]}>
         <View style={[styles.accentRail, { backgroundColor: tone.fg }]} />
         <View style={styles.content}>
           <View style={styles.head}>
@@ -92,9 +108,11 @@ export function EventCard({
             </View>
             <View style={styles.textColumn}>
               <Text style={styles.title}>{item.eventTypeLabel || 'Shift Event'}</Text>
-              <Text style={styles.subtitle}>{item.employeeName}</Text>
+              <Text style={styles.subtitle}>{item.employeeName}{item.employeeId ? ` · ${item.employeeId}` : ''}</Text>
             </View>
-            <Ionicons name="chevron-forward" size={18} color={eventExperienceColors.mutedText} />
+            {selectionMode
+              ? <Ionicons name={selected ? 'checkmark-circle' : 'ellipse-outline'} size={23} color={selected ? appearance.color(colors.coral, 'accent') : appearance.color(eventExperienceColors.mutedText, 'secondary')} />
+              : <Ionicons name="chevron-forward" size={18} color={appearance.color(eventExperienceColors.mutedText, 'secondary')} />}
           </View>
 
           <View style={[styles.statusPill, { backgroundColor: tone.bg }]}>
@@ -126,6 +144,8 @@ export function EventCard({
 }
 
 function Meta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' | 'night' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventCard);
+  const styles = appearance.styles;
   const day = tone === 'day';
   const night = tone === 'night';
   const iconColor = night ? eventShiftIdentityColors.night.icon : day ? eventShiftIdentityColors.day.icon : eventExperienceColors.mutedText;
@@ -137,7 +157,7 @@ function Meta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' | 'n
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   touchable: { marginBottom: 9 },
   card: { backgroundColor: colors.white, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, overflow: 'hidden', flexDirection: 'row', ...shadow.soft },
   accentRail: { width: 4, alignSelf: 'stretch', opacity: 0.72 },

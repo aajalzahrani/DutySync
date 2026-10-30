@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -13,7 +15,7 @@ import Ionicons from './icons/DutySyncIonicons';
 
 import { Employee, loadScheduleLookupEmployeesOnce, useEmployeeSearch } from './useEmployees';
 import { RosterItem, normalizeEmployeeId, useRoster } from './useRoster';
-import { EmptyBox, SectionTitle, formatHumanDate, roleKey, ui } from './DutySyncUI';
+import { EmptyBox, SectionTitle, formatHumanDate, roleKey, useDutySyncUI } from './DutySyncUI';
 import AdaptiveGrid from './components/AdaptiveGrid';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
@@ -29,6 +31,9 @@ type Props = {
 const ALLOWED_ROLES = new Set(['line_manager', 'operation', 'owner']);
 
 export default function StaffScheduleLookupScreen({ navigation, route }: Props) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffScheduleLookup);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isPortalPresentation = (route?.params as any)?.presentation === 'web';
@@ -102,7 +107,7 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
       <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
         <View style={s.blockedWrap}>
           <View style={s.blockedIcon}>
-            <Ionicons name="lock-closed-outline" size={28} color={colors.coral} />
+            <Ionicons name="lock-closed-outline" size={28} color={appearance.color(colors.coral, 'accent')} />
           </View>
           <Text style={s.blockedTitle}>Access restricted</Text>
           <Text style={s.blockedText}>You do not have permission to view staff schedules.</Text>
@@ -132,12 +137,12 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
         <View style={s.searchCard}>
           <Text style={s.searchLabel}>Search employee</Text>
           <View style={s.searchBox}>
-            <Ionicons name="search-outline" size={19} color={colors.mutedText} />
+            <Ionicons name="search-outline" size={19} color={appearance.color(colors.mutedText, 'secondary')} />
             <TextInput
               value={search}
               onChangeText={setSearch}
               placeholder="Search by name or KFMC ID"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
               style={s.searchInput}
               autoCapitalize="none"
               autoCorrect={false}
@@ -145,13 +150,13 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
             />
             {!!search.trim() && (
               <TouchableOpacity onPress={() => setSearch('')} hitSlop={10}>
-                <Ionicons name="close-circle" size={18} color={colors.mutedText} />
+                <Ionicons name="close-circle" size={18} color={appearance.color(colors.mutedText, 'secondary')} />
               </TouchableOpacity>
             )}
           </View>
 
           {loadingEmployees ? (
-            <View style={s.inlineLoader}><ActivityIndicator color={colors.coral} /></View>
+            <View style={s.inlineLoader}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} /></View>
           ) : searchError ? (
             <EmptyBox title="Search unavailable" subtitle={searchError} />
           ) : shouldSearch && matchingEmployees.length ? (
@@ -166,7 +171,7 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
                     <Text style={s.employeeMeta}>KFMC ID: {employee.employeeId || '-'}</Text>
                     {!!employee.department && <Text style={s.employeeMeta}>Department: {employee.department}</Text>}
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
+                  <Ionicons name="chevron-forward" size={18} color={appearance.color(colors.mutedText, 'secondary')} />
                 </TouchableOpacity>
               ))}
             </View>
@@ -199,7 +204,7 @@ export default function StaffScheduleLookupScreen({ navigation, route }: Props) 
 
             <SectionTitle title="Official Schedule" />
             {loadingRoster ? (
-              <View style={s.scheduleCard}><ActivityIndicator color={colors.coral} /></View>
+              <View style={s.scheduleCard}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} /></View>
             ) : groupedSchedule.length ? (
               <View style={s.scheduleCard}>
                 {groupedSchedule.map((group) => (
@@ -242,6 +247,8 @@ function toneForShift(item: RosterItem) {
 }
 
 function ScheduleRow({ item }: { item: RosterItem }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffScheduleLookup);
+  const s = appearance.styles;
   const tone = toneForShift(item);
   const time = item.startTime && item.endTime ? `${item.startTime} - ${item.endTime}` : '';
   return (
@@ -253,15 +260,17 @@ function ScheduleRow({ item }: { item: RosterItem }) {
         <Text style={s.shiftTitle}>{item.shiftCode || 'OFF'}  {item.shiftLabel || ''}</Text>
         <Text style={s.shiftSub}>{item.rosterSource || item.rosterType || 'Schedule'}{time ? ` • ${time}` : ''}</Text>
       </View>
-      {item.isSwapped ? <Ionicons name="swap-horizontal-outline" size={18} color={colors.coral} /> : null}
+      {item.isSwapped ? <Ionicons name="swap-horizontal-outline" size={18} color={appearance.color(colors.coral, 'accent')} /> : null}
     </View>
   );
 }
 
 function StatBox({ label, value, icon }: { label: string; value: string; icon: any }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffScheduleLookup);
+  const s = appearance.styles;
   return (
     <View style={s.statBox}>
-      <Ionicons name={icon} size={18} color={colors.coral} />
+      <Ionicons name={icon} size={18} color={appearance.color(colors.coral, 'accent')} />
       <Text style={s.statValue}>{value}</Text>
       <Text style={s.statLabel}>{label}</Text>
     </View>
@@ -274,7 +283,7 @@ function initials(employee: Employee) {
   return parts.slice(0, 2).map((part) => part[0]?.toUpperCase()).join('') || 'E';
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   headerCard: {
     backgroundColor: colors.card,

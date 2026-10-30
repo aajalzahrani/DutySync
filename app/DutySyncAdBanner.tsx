@@ -1,3 +1,5 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { ADS_CONFIG, fetchAdsEnabledFromFirebase, getCachedAdsEnabled } from './adConfig';
@@ -49,6 +51,8 @@ export default function DutySyncAdBanner({
 }: {
   placement?: AdPlacement;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.sponsoredWeb);
+  const s = appearance.styles;
   const session = useAppSession();
   const adsEnabled = useFirebaseAdsEnabled(session.isShowcaseActive);
   const compact = placement === 'dashboardModal' || placement === 'coverageSettings';
@@ -67,7 +71,7 @@ export default function DutySyncAdBanner({
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   placeholder: {
     marginTop: 8,
     marginBottom: 18,

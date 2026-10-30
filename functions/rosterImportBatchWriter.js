@@ -136,6 +136,22 @@ function createBoundedBatchWriter({
       pendingOperations += 1;
       pendingEstimatedBytes += estimatedBytes;
     },
+    // Reserve the entire pair BEFORE either mutation is staged, so a batch
+    // boundary can never commit the roster without the matching attestation.
+    async setPair(firstRef, firstData, firstOptions, secondRef, secondData, secondOptions) {
+      const firstBytes = estimateSetOperationBytes(firstRef, firstData, indexAmplificationFactor);
+      const secondBytes = estimateSetOperationBytes(secondRef, secondData, indexAmplificationFactor);
+      if (maxOperations < 2 || firstBytes > maxEstimatedBytes || secondBytes > maxEstimatedBytes
+          || firstBytes + secondBytes > maxEstimatedBytes) {
+        throw makeOversizedWriteError(firstRef, firstBytes + secondBytes, maxEstimatedBytes);
+      }
+      if (pendingOperations > 0 && (pendingOperations + 2 > maxOperations
+          || pendingEstimatedBytes + firstBytes + secondBytes > maxEstimatedBytes)) await flush();
+      batch.set(firstRef, firstData, firstOptions);
+      batch.set(secondRef, secondData, secondOptions);
+      pendingOperations += 2;
+      pendingEstimatedBytes += firstBytes + secondBytes;
+    },
     async delete(ref, existingData = null) {
       const estimatedBytes = estimateDeleteOperationBytes(ref, existingData, indexAmplificationFactor);
       await reserve(ref, estimatedBytes);

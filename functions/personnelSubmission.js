@@ -1,11 +1,11 @@
 "use strict";
+const { hasAsciiControl } = require("./shared/asciiControls");
 
 const crypto = require("crypto");
 const zlib = require("zlib");
 const {
   LIFE_SUPPORT_KEYS: DOCUMENT_INTELLIGENCE_LIFE_SUPPORT_KEYS,
   analyzePersonnelDocument,
-  normalizeEmployeeReference,
   renderPdfPreviewPages: renderPersonnelPdfPreviewPages,
   structuredReviewReason,
 } = require("./personnelDocumentIntelligence");
@@ -279,7 +279,7 @@ function safeHttpsUrl(value) {
     if (parsed.protocol !== "https:") return null;
     if (parsed.username || parsed.password) return null;
     if (parsed.port && parsed.port !== "443") return null;
-    if (!parsed.hostname || /[\s\u0000-\u001f\u007f]/.test(parsed.hostname)) return null;
+    if (!parsed.hostname || (/\s/.test(parsed.hostname) || hasAsciiControl(parsed.hostname, true))) return null;
     return { href: parsed.href.slice(0, 1500), host: parsed.hostname.toLowerCase() };
   } catch {
     return null;
@@ -505,10 +505,10 @@ function normalizeCandidateUrl(raw) {
 function extractVerificationUrls(signalText) {
   const text = String(signalText || "");
   const patterns = [
-    /https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_~:/?#\[\]@!$&'()*+,;=%.-]*/gi,
-    /(?:www\.)?shacpr\.org\.sa\/[A-Za-z0-9_~:/?#\[\]@!$&'()*+,;=%.-]*/gi,
-    /(?:www\.)?ecards\.heart\.org\/[A-Za-z0-9_~:/?#\[\]@!$&'()*+,;=%.-]*/gi,
-    /(?:www\.)?heart\.org\/[A-Za-z0-9_~:/?#\[\]@!$&'()*+,;=%.-]*/gi,
+    /https:\/\/[A-Za-z0-9.-]+\/[A-Za-z0-9_~:/?#[\]@!$&'()*+,;=%.-]*/gi,
+    /(?:www\.)?shacpr\.org\.sa\/[A-Za-z0-9_~:/?#[\]@!$&'()*+,;=%.-]*/gi,
+    /(?:www\.)?ecards\.heart\.org\/[A-Za-z0-9_~:/?#[\]@!$&'()*+,;=%.-]*/gi,
+    /(?:www\.)?heart\.org\/[A-Za-z0-9_~:/?#[\]@!$&'()*+,;=%.-]*/gi,
   ];
   const results = [];
   const seen = new Set();
@@ -784,9 +784,9 @@ function lastDayOfMonth(year, month) {
 function parseDocumentDate(value) {
   const raw = cleanText(value, 80).replace(/[,]/g, " ").replace(/\s+/g, " ").trim();
   if (!raw) return { date: "", precision: "" };
-  let match = raw.match(/^(\d{4})[-\/]([01]?\d)[-\/]([0-3]?\d)$/);
+  let match = raw.match(/^(\d{4})[-/]([01]?\d)[-/]([0-3]?\d)$/);
   if (match) return { date: `${match[1]}-${String(match[2]).padStart(2, "0")}-${String(match[3]).padStart(2, "0")}`, precision: "day" };
-  match = raw.match(/^([0-3]?\d)[-\/]([01]?\d)[-\/](\d{4})$/);
+  match = raw.match(/^([0-3]?\d)[-/]([01]?\d)[-/](\d{4})$/);
   if (match) return { date: `${match[3]}-${String(match[2]).padStart(2, "0")}-${String(match[1]).padStart(2, "0")}`, precision: "day" };
   const months = { jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06", jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12" };
   match = raw.match(/^([0-3]?\d)[-\s]([A-Za-z]{3,9})[-\s](\d{4})$/);
@@ -804,7 +804,7 @@ function parseDocumentDate(value) {
     const month = months[match[1].slice(0, 3).toLowerCase()];
     if (month) return { date: `${match[2]}-${month}-${lastDayOfMonth(Number(match[2]), Number(month))}`, precision: "month" };
   }
-  match = raw.match(/^([01]?\d)[\s\/-](\d{4})$/);
+  match = raw.match(/^([01]?\d)[\s/-](\d{4})$/);
   if (match) {
     const monthNumber = Number(match[1]);
     if (monthNumber >= 1 && monthNumber <= 12) {
@@ -812,7 +812,7 @@ function parseDocumentDate(value) {
       return { date: `${match[2]}-${month}-${lastDayOfMonth(Number(match[2]), monthNumber)}`, precision: "month" };
     }
   }
-  match = raw.match(/^(\d{4})[\s\/-]([01]?\d)$/);
+  match = raw.match(/^(\d{4})[\s/-]([01]?\d)$/);
   if (match) {
     const monthNumber = Number(match[2]);
     if (monthNumber >= 1 && monthNumber <= 12) {
@@ -826,13 +826,13 @@ function parseDocumentDate(value) {
 function extractExpiryFromSignals(signalText) {
   const text = cleanText(signalText, MAX_VERIFICATION_SIGNAL_CHARS);
   const patterns = [
-    /Certificate\s+Expiry\s+Date\s*[:#]?\s*([0-9A-Za-z\/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
-    /\bExpired\s*[:#]?\s*([A-Za-z]{3,9}\s+[0-3]?\d\s+\d{4}|[0-3]?\d\s+[A-Za-z]{3,9}\s+\d{4}|\d{4}[-\/]\d{1,2}[-\/]\d{1,2}|\d{1,2}[-\/]\d{1,2}[-\/]\d{4})/i,
-    /\bExpires?\s*[:#]?\s*([0-9A-Za-z\/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
-    /\bExpiry\s*(?:Date)?\s*[:#]?\s*([0-9A-Za-z\/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
-    /\bExpiration\s*(?:Date)?\s*[:#]?\s*([0-9A-Za-z\/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
-    /\bValid\s+(?:Until|Through|To)\s*[:#]?\s*([0-9A-Za-z\/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
-    /\bRenew\s+By\s*[:#]?\s*([A-Za-z]{3,9}\s+\d{4}|[01]?\d[\s\/-]\d{4}|\d{4}[\s\/-][01]?\d|[0-9A-Za-z\/-]+)/i,
+    /Certificate\s+Expiry\s+Date\s*[:#]?\s*([0-9A-Za-z/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
+    /\bExpired\s*[:#]?\s*([A-Za-z]{3,9}\s+[0-3]?\d\s+\d{4}|[0-3]?\d\s+[A-Za-z]{3,9}\s+\d{4}|\d{4}[-/]\d{1,2}[-/]\d{1,2}|\d{1,2}[-/]\d{1,2}[-/]\d{4})/i,
+    /\bExpires?\s*[:#]?\s*([0-9A-Za-z/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
+    /\bExpiry\s*(?:Date)?\s*[:#]?\s*([0-9A-Za-z/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
+    /\bExpiration\s*(?:Date)?\s*[:#]?\s*([0-9A-Za-z/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
+    /\bValid\s+(?:Until|Through|To)\s*[:#]?\s*([0-9A-Za-z/-]+(?:\s+[A-Za-z]+)?(?:\s+\d{4})?)/i,
+    /\bRenew\s+By\s*[:#]?\s*([A-Za-z]{3,9}\s+\d{4}|[01]?\d[\s/-]\d{4}|\d{4}[\s/-][01]?\d|[0-9A-Za-z/-]+)/i,
   ];
   for (const pattern of patterns) {
     const raw = cleanText(text.match(pattern)?.[1], 80);
@@ -879,7 +879,7 @@ function detectedCourseName(key, signalText) {
 }
 
 function extractIssueDateFromSignals(signalText) {
-  const match = String(signalText || "").match(/(?:issue\s*date|date\s*issued|issued(?:\s*on)?)\s*[:#-]?\s*(\d{1,2}\s*[A-Za-z]{3,9}\s*\d{4}|[A-Za-z]{3,9}\s*\d{1,2},?\s*\d{4}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4}|\d{4}[\/.-]\d{1,2}[\/.-]\d{1,2})/i);
+  const match = String(signalText || "").match(/(?:issue\s*date|date\s*issued|issued(?:\s*on)?)\s*[:#-]?\s*(\d{1,2}\s*[A-Za-z]{3,9}\s*\d{4}|[A-Za-z]{3,9}\s*\d{1,2},?\s*\d{4}|\d{1,2}[/.-]\d{1,2}[/.-]\d{4}|\d{4}[/.-]\d{1,2}[/.-]\d{1,2})/i);
   return match ? parseDocumentDate(match[1]) : { date: "", precision: "" };
 }
 
@@ -1003,9 +1003,7 @@ async function fetchTrustedAhaOfficialCard(rawUrl) {
   throw new Error("aha_redirect_limit");
 }
 
-function extractAhaLookupValue(signalText, trustedUrl) {
-  return extractLookupValue(signalText, "aha") || extractAhaCodeFromTrustedUrl(trustedUrl) || extractUniqueAhaNumericCode(signalText);
-}
+
 
 function buildCertificateFacts({ key, signalText, employeeName, barcodeValues }) {
   const expiry = extractExpiryFromSignals(signalText);
@@ -1080,7 +1078,7 @@ function buildVerificationCandidate({ key, signalText, legacyVerificationUrl, so
     return { provider: "aap_nrp", providerName: "American Academy of Pediatrics / NRP", mode: "assisted", status: "official_unsupported", officialUrl: AAP_NRP_GUIDANCE_URL, directUrl: "", lookupLabel: "NRP eCard", lookupValue: "", alternatives: [] };
   }
   if (shaDirect || (shaDetected && !ahaDetected)) {
-    const issueMatch = String(signalText || "").match(/(?:issue\s*date|date\s*issued|issued(?:\s*on)?)\s*[:#-]?\s*(\d{1,2}\s*[A-Za-z]{3,9}\s*\d{4}|[A-Za-z]{3,9}\s*\d{1,2},?\s*\d{4}|\d{1,2}[\/.-]\d{1,2}[\/.-]\d{4}|\d{4}[\/.-]\d{1,2}[\/.-]\d{1,2})/i);
+    const issueMatch = String(signalText || "").match(/(?:issue\s*date|date\s*issued|issued(?:\s*on)?)\s*[:#-]?\s*(\d{1,2}\s*[A-Za-z]{3,9}\s*\d{4}|[A-Za-z]{3,9}\s*\d{1,2},?\s*\d{4}|\d{1,2}[/.-]\d{1,2}[/.-]\d{4}|\d{4}[/.-]\d{1,2}[/.-]\d{1,2})/i);
     const issueDate = issueMatch ? parseDocumentDate(issueMatch[1]).date : "";
     const legacy = !!issueDate && issueDate < SHA_LEGACY_CUTOFF;
     return { provider: "sha", providerName: "Saudi Heart Association", mode: legacy ? "assisted" : ((shaDirect || shaId) ? "automatic" : "assisted"), status: legacy ? "official_unsupported" : ((shaDirect || shaId) ? "auto_pending" : "assisted"), officialUrl: legacy ? SHA_LEGACY_GUIDANCE_URL : SHA_HOME_URL, directUrl: legacy ? "" : (shaDirect?.href || ""), lookupLabel: "eCertificate ID", lookupValue: shaId, legacy, issueDate, alternatives: [{ provider: "aha", providerName: "American Heart Association", officialUrl: AHA_VERIFY_URL }] };
@@ -1688,9 +1686,7 @@ async function resolveSubmissionVerification({ key, buffer, ocrText, barcodeValu
   return result;
 }
 
-function requirementKeywords(key) {
-  return OFFICIAL_KEYWORDS[key] || [];
-}
+
 
 function officialVerificationDisposition(status) {
   const normalized = cleanText(status, 60).toLowerCase();
@@ -1717,7 +1713,7 @@ function internalAutoApprovalEligibleForSubmission({ key, analysis, duplicate })
   return analysis?.internalAutoApprovalEligible === true;
 }
 
-function buildSubmissionPrecheck({ requirement, documentAnalysis, verificationUrl, verificationSource, fileFamily }) {
+function buildSubmissionPrecheck({ documentAnalysis, verificationUrl, verificationSource, fileFamily }) {
   const facts = documentAnalysis?.facts || {};
   const keywordMatched = typeof facts.certificateTypeMatched === "boolean" ? facts.certificateTypeMatched : null;
   const employeeIdMatched = typeof facts.employeeIdMatched === "boolean" ? facts.employeeIdMatched : null;
@@ -1933,7 +1929,7 @@ function createPersonnelSubmissionService(options) {
   const FieldValue = admin.firestore.FieldValue;
   const Timestamp = admin.firestore.Timestamp;
 
-  function personnelDecisionNotificationDescriptor({ submission, submissionId, submissionKind, decision }) {
+  function personnelDecisionNotificationDescriptor({ submission, submissionKind, decision }) {
     const kind = cleanText(submissionKind, 40).toLowerCase();
     const normalizedDecision = cleanText(decision, 40).toLowerCase();
     const requirementKeyValue = requirementKey(submission?.requirementKey);
@@ -1996,6 +1992,16 @@ function createPersonnelSubmissionService(options) {
     const notificationRef = db.collection("notifications").doc(notificationId);
     const existing = await transaction.get(notificationRef);
     if (existing.exists) return { created: false, reason: "duplicate", id: notificationId };
+    let binding;
+    try {
+      binding = await require('./notificationRecipientAuthority').resolveNotificationRecipientAuthority({
+        db, tx: transaction, recipientEmployeeId,
+      });
+    } catch (error) {
+      if (error?.code !== 'notification-recipient-unverified') throw error;
+      console.warn('R3_PERSONNEL_NOTIFICATION_QUARANTINED', error.reasonCode || 'unknown');
+      return { created: false, reason: 'recipient_unverified' };
+    }
 
     const document = buildNotificationDocument({
       admin,
@@ -2022,6 +2028,7 @@ function createPersonnelSubmissionService(options) {
         delivery: { inApp: true, push: true },
         shouldPush: true,
         priority: "normal",
+        ...binding,
       },
     });
     if (!document) throw new HttpsError("internal", "Personnel notification could not be created.");
@@ -3530,6 +3537,9 @@ function createPersonnelSubmissionService(options) {
         ? originalReviewReasonCodes.filter((code) => code === "expiry_not_detected" || code === "expiry_ambiguous")
         : [];
       const remainingReviewReasonCodes = originalReviewReasonCodes.filter((code) => !resolvedReviewReasonCodes.includes(code));
+      if (reviewerExpiryDate && remainingReviewReasonCodes.length && reviewReason.length < 3) {
+        throw new HttpsError("invalid-argument", "Add a reviewer note addressing the remaining document findings.");
+      }
       const expiryReviewEvidence = reviewerExpiryDate ? {
         source: "reviewer_confirmed",
         previousExpiryDate: currentExpiryDate || null,

@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, AppState, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
@@ -62,6 +64,8 @@ export function BiometricLockProvider({
   children: React.ReactNode;
   onSignedOut?: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.biometric);
+  const s = appearance.styles;
   const session = useAppSession();
   const accountId = String(session.authUid || session.currentUser?.authUid || '').trim();
   const eligibleAccount = Boolean(accountId && session.currentUser && !isDemoUser(session.currentUser) && Platform.OS !== 'web');
@@ -289,12 +293,12 @@ export function BiometricLockProvider({
       {(checkingSecurity || showingLock) && (
         <View style={s.overlay} accessibilityViewIsModal>
           <View style={s.brandMark}>
-            <Ionicons name="shield-checkmark-outline" size={30} color={colors.coral} />
+            <Ionicons name="shield-checkmark-outline" size={30} color={appearance.color(colors.coral, 'accent')} />
           </View>
           <Text style={s.kicker}>DUTYSYNC SECURITY</Text>
           <Text style={s.title}>{checkingSecurity ? 'Checking Security' : 'App Locked'}</Text>
           {checkingSecurity ? (
-            <ActivityIndicator style={s.checkingIndicator} color={colors.coral} />
+            <ActivityIndicator style={s.checkingIndicator} color={appearance.color(colors.coral, 'accent')} />
           ) : (
             <>
               <Text style={s.subtitle}>
@@ -337,7 +341,7 @@ export function useBiometricLock() {
   return value;
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   overlay: {
     ...StyleSheet.absoluteFillObject,
     zIndex: 10000,

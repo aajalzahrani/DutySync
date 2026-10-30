@@ -50,7 +50,20 @@ check('final approval follows the review-round contract with admin override', ()
   assert.match(source, /item\?\.status === STATUS\.PENDING_FINAL/);
   assert.match(source, /if \(isHubAdmin\(actor\)\) return true/);
   assert.match(source, /Number\(item\?\.reviewRound \|\| 0\) >= 2 && history\.length > 0/);
-  assert.match(source, /Resolve the first trainee review before final approval/);
+  // The user-facing noun changed to orientee. Exercise the actual predicate
+  // instead of treating an English copy freeze as authorization coverage.
+  const {productionFunction}=require('./helpers/production-source-harness.cjs');
+  const file='functions/educatorSummative.js';
+  const isHubAdmin=productionFunction(file,'isHubAdmin',{});
+  const canManageEvaluation=productionFunction(file,'canManageEvaluation',{isHubAdmin,clean:(v)=>String(v||'')});
+  const canFinalize=productionFunction(file,'canFinalizeEvaluation',{isHubAdmin,canManageEvaluation,STATUS:{PENDING_FINAL:'pending_final_approval',REVIEW_REQUESTED:'review_requested'}});
+  const educator={role:'employee',employeeId:'E'},other={role:'employee',employeeId:'X'};
+  const record={evaluatorEmployeeId:'E',status:'review_requested',reviewRound:1,reviewHistory:[{}]};
+  assert.equal(canFinalize(educator,record),false);
+  assert.equal(canFinalize(educator,{...record,reviewRound:2}),true);
+  assert.equal(canFinalize(other,{...record,reviewRound:2}),false);
+  assert.equal(canFinalize({role:'owner'},record),true);
+  assert.equal(canFinalize(educator,{...record,status:'pending_final_approval'}),true);
   assert.match(source, /finalizedWithOpenReview: current\.status === STATUS\.REVIEW_REQUESTED/);
   assert.match(source, /'finalized_override'/);
 });
@@ -66,7 +79,7 @@ check('preceptor directory search is bounded and explicit server action', () => 
 });
 check('notifications use central deduplicated notification reliability helper', () => {
   assert.match(source, /require\('\.\/notificationReliability'\)/); assert.match(source, /createNotificationOnce/);
-  for (const phrase of ['New evaluation received','Trainee accepted evaluation','Trainee requested review','Response submitted','Review request submitted','Evaluation updated','Review completed','Evaluation approved']) assert(source.includes(phrase), phrase);
+  for (const phrase of ['New evaluation received','Orientee accepted evaluation','Orientee requested review','Response submitted','Review request submitted','Evaluation updated','Review completed','Evaluation approved']) assert(source.includes(phrase), phrase);
 });
 check('notification event keys are deterministic across retries', () => {
   assert.match(source, /summative:\$\{id\}:trainee:\$\{decision\}:round:\$\{notificationRound\}:educator/); assert.match(source, /summative:\$\{id\}:trainee:\$\{decision\}:round:\$\{notificationRound\}:trainee/);
@@ -74,7 +87,7 @@ check('notification event keys are deterministic across retries', () => {
 });
 check('employee View As is read-only and limited to My Evaluations reads', () => {
   for (const action of ['my_summary','my_list','my_details']) assert(source.includes(`'${action}'`));
-  assert.match(source, /Educator Hub administrator access is required for trainee preview/);
+  assert.match(source, /if \(!isHubAdmin\(realActor\)\) throw new HttpsError\('permission-denied', 'Educator Hub administrator access is required for orientee preview/);
 });
 check('evaluation date supports Riyadh today/past and blocks future', () => {
   assert.equal(backend.validateEvaluationDate('2026-09-02','2026-09-02'),'2026-09-02'); assert.equal(backend.validateEvaluationDate('2026-08-30','2026-09-02'),'2026-08-30'); assert.throws(() => backend.validateEvaluationDate('2026-09-03','2026-09-02'), /future/i);

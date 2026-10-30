@@ -1,7 +1,10 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import Ionicons from '../icons/DutySyncIonicons';
 import TextRecognition from '@react-native-ml-kit/text-recognition';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import React, { useEffect, useRef, useState } from 'react';
+import { TextInput } from './AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -12,7 +15,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -28,6 +30,8 @@ type Props = {
 };
 
 export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm }: Props) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.equipmentScanner);
+  const s = appearance.styles;
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
@@ -194,7 +198,7 @@ export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#050A12' },
   centerState: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30, gap: 14 },
   stateText: { color: '#fff', fontSize: 14, fontWeight: '800', textAlign: 'center', lineHeight: 20 },

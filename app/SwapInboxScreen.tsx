@@ -1,3 +1,6 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -12,11 +15,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from './icons/DutySyncIonicons';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, useDutySyncUI } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { getDemoSwaps, isDemoUser } from './demoData';
 import { dispatchDemoAction } from './demo/demoStore';
@@ -226,6 +229,10 @@ function emptyCopy(tab: SwapTab) {
 }
 
 export default function ShiftSwapInboxScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const focusSwapId = route?.params?.swapId || route?.params?.relatedId || '';
@@ -237,6 +244,10 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
   const [noticeById, setNoticeById] = useState<Record<string, string>>({});
   const [declineForId, setDeclineForId] = useState('');
   const employeeId = String(user?.employeeId || '').trim();
+  const swapViewerKey = `${session.authUid || ''}:${normalizeEmployeeId(employeeId) || employeeId}`;
+  const activeSwapViewerKeyRef = React.useRef(swapViewerKey);
+  activeSwapViewerKeyRef.current = swapViewerKey;
+  const [focusedSwapMissing, setFocusedSwapMissing] = useState(false);
 
   const tabCounts = useMemo(() => ({
     all: swaps.length,
@@ -249,21 +260,24 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
 
   useEffect(() => {
     loadSwaps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.employeeId]);
 
   async function loadSwaps(isRefresh = false) {
+    const requestedViewerKey = swapViewerKey;
     try {
       if (isRefresh) setRefreshing(true);
       else setLoading(true);
+      setFocusedSwapMissing(false);
 
       if (!employeeId) {
-        setSwaps([]);
+        if (activeSwapViewerKeyRef.current === requestedViewerKey) setSwaps([]);
         return;
       }
 
       if (isDemoUser(user)) {
-        setSwaps(getDemoSwaps().map((item: any) => normalizeSwap(item.id, item)).sort((a, b) => sortableTime(b) - sortableTime(a)));
+        if (activeSwapViewerKeyRef.current === requestedViewerKey) {
+          setSwaps(getDemoSwaps().map((item: any) => normalizeSwap(item.id, item)).sort((a, b) => sortableTime(b) - sortableTime(a)));
+        }
         return;
       }
 
@@ -279,17 +293,37 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
       sentSnap.docs.forEach((d) => byId.set(d.id, normalizeSwap(d.id, d.data())));
       participantSnap.docs.forEach((d) => byId.set(d.id, normalizeSwap(d.id, d.data())));
       const list = Array.from(byId.values()).sort((a, b) => sortableTime(b) - sortableTime(a));
+      if (focusSwapId && !byId.has(String(focusSwapId))) {
+        try {
+          const linkedSnap = await getDoc(doc(db, 'swaps', String(focusSwapId)));
+          if (activeSwapViewerKeyRef.current !== requestedViewerKey) return;
+          if (linkedSnap.exists()) {
+            const row = normalizeSwap(linkedSnap.id, linkedSnap.data());
+            const participants = [row.fromUserId, row.toUserId, ...row.participantIds]
+              .map(normalizeEmployeeId).filter(Boolean);
+            if (participants.includes(normalizedId)) list.unshift(row);
+            else setFocusedSwapMissing(true);
+          } else {
+            setFocusedSwapMissing(true);
+          }
+        } catch {
+          if (activeSwapViewerKeyRef.current !== requestedViewerKey) return;
+          setFocusedSwapMissing(true); // Existing Firestore rules remain the final authority.
+        }
+      }
 
       if (focusSwapId) {
         list.sort((a, b) => (a.id === focusSwapId ? -1 : b.id === focusSwapId ? 1 : 0));
       }
-      setSwaps(list);
+      if (activeSwapViewerKeyRef.current === requestedViewerKey) setSwaps(list);
     } catch (error) {
       console.log('Swap inbox load error:', error);
-      setSwaps([]);
+      if (activeSwapViewerKeyRef.current === requestedViewerKey) setSwaps([]);
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (activeSwapViewerKeyRef.current === requestedViewerKey) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }
 
@@ -378,8 +412,12 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
           <View style={s.countPill}><Text style={s.countText}>{visibleSwaps.length}</Text></View>
         </View>
 
+        {!loading && focusedSwapMissing ? (
+          <EmptyBox title="Swap unavailable" subtitle="This swap is no longer available to your account." />
+        ) : null}
+
         {loading ? (
-          <ActivityIndicator color={colors.coral} style={{ marginTop: 46 }} />
+          <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginTop: 46 }} />
         ) : visibleSwaps.length === 0 ? (
           <EmptyBox title={emptyCopy(tab).title} subtitle={emptyCopy(tab).subtitle} />
         ) : (
@@ -394,7 +432,7 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
               <PremiumCard key={item.id} style={focusSwapId === item.id ? StyleSheet.flatten([s.swapCard, s.focusedCard]) : s.swapCard}>
                 <View style={s.cardTopRow}>
                   <View style={[s.cardIcon, requestIsLinked && s.cardIconLinked]}>
-                    <Ionicons name={requestIsLinked ? 'git-branch-outline' : 'swap-horizontal'} size={18} color={requestIsLinked ? colors.coral : colors.purple} />
+                    <Ionicons name={requestIsLinked ? 'git-branch-outline' : 'swap-horizontal'} size={18} color={requestIsLinked ? appearanceColor(colors.coral, 'accent') : appearanceColor(colors.purple, 'violet')} />
                   </View>
                   <View style={s.cardIdentity}>
                     <View style={s.codeLine}>
@@ -426,20 +464,20 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
 
                 {!!noticeById[item.id] && (
                   <View style={s.noticePanel}>
-                    <View style={s.noticeIcon}><Ionicons name="checkmark" size={15} color={requestExperienceColors.sageText} /></View>
+                    <View style={s.noticeIcon}><Ionicons name="checkmark" size={15} color={appearanceColor(requestExperienceColors.sageText, 'success')} /></View>
                     <Text style={s.noticeText}>{noticeById[item.id]}</Text>
                   </View>
                 )}
 
                 {!!item.rejectionReasonLabel && item.status === 'rejected_by_b' && (
                   <View style={s.decisionPanel}>
-                    <Ionicons name="information-circle-outline" size={16} color={requestExperienceColors.coralText} />
+                    <Ionicons name="information-circle-outline" size={16} color={appearanceColor(requestExperienceColors.coralText, 'accent')} />
                     <Text style={s.decisionText}>Declined · {item.rejectionReasonLabel}</Text>
                   </View>
                 )}
                 {!!item.operationRejectionReasonLabel && item.status === 'rejected_by_supervisor' && (
                   <View style={s.decisionPanel}>
-                    <Ionicons name="information-circle-outline" size={16} color={requestExperienceColors.coralText} />
+                    <Ionicons name="information-circle-outline" size={16} color={appearanceColor(requestExperienceColors.coralText, 'accent')} />
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={s.decisionText}>Final review · {item.operationRejectionReasonLabel}</Text>
                       {!!item.operationRejectionNote && <Text style={s.decisionNoteText}>{item.operationRejectionNote}</Text>}
@@ -449,7 +487,7 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
 
                 {!!item.note && (
                   <View style={s.noteRow}>
-                    <Ionicons name="create-outline" size={15} color={requestExperienceColors.mutedText} />
+                    <Ionicons name="create-outline" size={15} color={appearanceColor(requestExperienceColors.mutedText, 'secondary')} />
                     <Text style={s.noteText}>{item.note}</Text>
                   </View>
                 )}
@@ -464,7 +502,7 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
                         <Text style={s.primaryText}>{requestIsLinked ? 'Accept My Part' : 'Accept Swap'}</Text>
                       </TouchableOpacity>
                       <TouchableOpacity disabled={busy} style={[s.primaryBtn, s.rejectBtn, busy && s.disabledBtn]} onPress={() => setDeclineForId((current) => current === item.id ? '' : item.id)} activeOpacity={0.86}>
-                        <Ionicons name="close" size={17} color={requestExperienceColors.redText} />
+                        <Ionicons name="close" size={17} color={appearanceColor(requestExperienceColors.redText, 'danger')} />
                         <Text style={s.rejectText}>Decline</Text>
                       </TouchableOpacity>
                     </View>
@@ -473,7 +511,7 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
                     )}
                     {busy && (
                       <View style={s.smartCheckMini}>
-                        <View style={s.smartCheckPulse}><Ionicons name="sparkles-outline" size={15} color={colors.purple} /></View>
+                        <View style={s.smartCheckPulse}><Ionicons name="sparkles-outline" size={15} color={appearanceColor(colors.purple, 'violet')} /></View>
                         <View style={{ flex: 1 }}>
                           <Text style={s.smartCheckMiniTitle}>Smart Check in progress</Text>
                           <Text style={s.smartCheckMiniSub}>{requestIsLinked ? 'Confirming your linked request safely…' : 'Confirming the latest schedule safely…'}</Text>
@@ -494,6 +532,9 @@ export default function ShiftSwapInboxScreen({ navigation, route }: any) {
 }
 
 function DeclineReasonPicker({ busy, onPick, onCancel }: { busy: boolean; onPick: (code: SwapDeclineReasonCode) => void; onCancel: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   return (
     <View style={s.reasonPicker}>
       <View style={s.reasonPickerHead}>
@@ -501,12 +542,12 @@ function DeclineReasonPicker({ busy, onPick, onCancel }: { busy: boolean; onPick
           <Text style={s.reasonPickerEyebrow}>DECLINE REASON</Text>
           <Text style={s.reasonPickerTitle}>What works best?</Text>
         </View>
-        <TouchableOpacity onPress={onCancel} hitSlop={REQUEST_TOUCH_HIT_SLOP}><Ionicons name="close" size={18} color={requestExperienceColors.mutedText} /></TouchableOpacity>
+        <TouchableOpacity onPress={onCancel} hitSlop={REQUEST_TOUCH_HIT_SLOP}><Ionicons name="close" size={18} color={appearanceColor(requestExperienceColors.mutedText, 'secondary')} /></TouchableOpacity>
       </View>
       <View style={s.reasonChipWrap}>
         {DECLINE_REASONS.map((reason) => (
           <TouchableOpacity key={reason.code} disabled={busy} style={s.reasonChip} onPress={() => onPick(reason.code)} activeOpacity={0.84}>
-            <Ionicons name={reason.icon as any} size={14} color={colors.navy} />
+            <Ionicons name={reason.icon as any} size={14} color={appearanceColor(colors.navy, 'text')} />
             <Text style={s.reasonChipText}>{reason.label}</Text>
           </TouchableOpacity>
         ))}
@@ -516,6 +557,8 @@ function DeclineReasonPicker({ busy, onPick, onCancel }: { busy: boolean; onPick
 }
 
 function LinkedProgress({ item }: { item: SwapRow }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   const summary = item.responseSummary || {
     required: 2,
     accepted: item.linkedLegs.filter((leg) => leg.responseStatus === 'accepted').length,
@@ -537,6 +580,8 @@ function LinkedProgress({ item }: { item: SwapRow }) {
 }
 
 function LinkedRequesterCanvas({ item }: { item: SwapRow }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   return (
     <View style={s.linkedCanvas}>
       <View style={s.linkedRoot}>
@@ -556,6 +601,9 @@ function LinkedRequesterCanvas({ item }: { item: SwapRow }) {
 }
 
 function LinkedBranch({ leg }: { leg: LinkedLeg }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   const accepted = leg.responseStatus === 'accepted';
   const rejected = leg.responseStatus === 'rejected';
   const statusColor = accepted ? requestExperienceColors.sageText : rejected ? requestExperienceColors.redText : colors.purple;
@@ -563,24 +611,27 @@ function LinkedBranch({ leg }: { leg: LinkedLeg }) {
   return (
     <View style={s.linkedBranchCard}>
       <View style={s.linkedBranchTop}>
-        <View style={[s.avatarMini, { backgroundColor: statusBg }]}><Text style={[s.avatarMiniText, { color: statusColor }]}>{String(leg.legId || '?').slice(0, 1)}</Text></View>
+        <View style={[s.avatarMini, { backgroundColor: appearance.color(statusBg, accepted ? 'successSoft' : rejected ? 'dangerSoft' : 'violetSoft') }]}><Text style={[s.avatarMiniText, { color: appearance.color(statusColor, accepted ? 'success' : rejected ? 'danger' : 'violet') }]}>{String(leg.legId || '?').slice(0, 1)}</Text></View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={s.linkedBranchName}>{leg.toUserName || leg.toUserId}</Text>
-          <Text style={[s.linkedBranchStatus, { color: statusColor }]}>{accepted ? 'Accepted' : rejected ? 'Declined' : 'Waiting'}</Text>
+          <Text style={[s.linkedBranchStatus, { color: appearance.color(statusColor, accepted ? 'success' : rejected ? 'danger' : 'violet') }]}>{accepted ? 'Accepted' : rejected ? 'Declined' : 'Waiting'}</Text>
         </View>
-        <Ionicons name={accepted ? 'checkmark-circle' : rejected ? 'close-circle' : 'time-outline'} size={17} color={statusColor} />
+        <Ionicons name={accepted ? 'checkmark-circle' : rejected ? 'close-circle' : 'time-outline'} size={17} color={appearance.color(statusColor, accepted ? 'success' : rejected ? 'danger' : 'violet')} />
       </View>
-      <View style={s.branchShiftRow}><Text style={s.branchShiftCode}>{leg.yourShiftCode || leg.yourShiftType}</Text><Ionicons name="arrow-forward" size={13} color={requestExperienceColors.mutedText} /><Text style={s.branchShiftCode}>{leg.colleagueShiftCode || leg.colleagueShiftType}</Text></View>
+      <View style={s.branchShiftRow}><Text style={s.branchShiftCode}>{leg.yourShiftCode || leg.yourShiftType}</Text><Ionicons name="arrow-forward" size={13} color={appearanceColor(requestExperienceColors.mutedText, 'secondary')} /><Text style={s.branchShiftCode}>{leg.colleagueShiftCode || leg.colleagueShiftType}</Text></View>
       <Text style={s.branchDate}>{formatHumanDate(leg.yourShiftDate, { month: 'short', day: 'numeric' })} ↔ {formatHumanDate(leg.colleagueShiftDate, { month: 'short', day: 'numeric' })}</Text>
     </View>
   );
 }
 
 function LinkedReceiverCanvas({ item, leg }: { item: SwapRow; leg: LinkedLeg }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   return (
     <View style={s.receiverLinkedWrap}>
       <View style={s.privateLinkedBanner}>
-        <View style={s.privateLinkedIcon}><Ionicons name="git-branch-outline" size={16} color={colors.coral} /></View>
+        <View style={s.privateLinkedIcon}><Ionicons name="git-branch-outline" size={16} color={appearanceColor(colors.coral, 'accent')} /></View>
         <View style={{ flex: 1 }}>
           <Text style={s.privateLinkedTitle}>Your part of a Linked Swap</Text>
           <Text style={s.privateLinkedSub}>Your shift details are shown here. The other response stays private.</Text>
@@ -601,6 +652,8 @@ function LinkedReceiverCanvas({ item, leg }: { item: SwapRow; leg: LinkedLeg }) 
 }
 
 function SwapInboxHero({ actionCount, waitingCount, doneCount, onBack, onNew }: { actionCount: number; waitingCount: number; doneCount: number; onBack: () => void; onNew: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   return (
     <LinearGradient colors={[colors.navy3, colors.navy, '#173E74']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.hero}>
       <View style={s.heroOrbLarge} /><View style={s.heroOrbSmall} />
@@ -623,11 +676,15 @@ function SwapInboxHero({ actionCount, waitingCount, doneCount, onBack, onNew }: 
 }
 
 function HeroMetric({ label, value, tone }: { label: string; value: number; tone: 'coral' | 'purple' | 'sage' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   const fg = tone === 'coral' ? '#FF9C8F' : tone === 'purple' ? '#C7BCFF' : '#A7E2C8';
   return <View style={s.heroMetric}><Text style={[s.heroMetricValue, { color: fg }]}>{value}</Text><Text numberOfLines={1} style={s.heroMetricLabel}>{label}</Text></View>;
 }
 
 function TabChip({ label, count = 0, active, onPress }: { label: string; count?: number; active: boolean; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   return (
     <TouchableOpacity style={[s.tab, active && s.tabActive]} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: active }} activeOpacity={0.86}>
       <Text numberOfLines={1} style={[s.tabText, active && s.tabTextActive]}>{label}</Text>
@@ -637,27 +694,34 @@ function TabChip({ label, count = 0, active, onPress }: { label: string; count?:
 }
 
 function SwapExchangeCanvas({ leftEyebrow, leftName, leftShift, leftDate, rightEyebrow, rightName, rightShift, rightDate }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   return (
     <View style={s.exchangeCanvas}>
       <ShiftSide eyebrow={leftEyebrow} name={leftName} shift={leftShift} date={leftDate} tone="purple" />
-      <View style={s.exchangeNode}><View style={s.exchangeNodeLine} /><View style={s.exchangeNodeCircle}><Ionicons name="swap-horizontal" size={16} color={colors.navy} /></View><View style={s.exchangeNodeLine} /></View>
+      <View style={s.exchangeNode}><View style={s.exchangeNodeLine} /><View style={s.exchangeNodeCircle}><Ionicons name="swap-horizontal" size={16} color={appearanceColor(colors.navy, 'text')} /></View><View style={s.exchangeNodeLine} /></View>
       <ShiftSide eyebrow={rightEyebrow} name={rightName} shift={rightShift} date={rightDate} tone="sage" />
     </View>
   );
 }
 
 function ShiftSide({ eyebrow, name, shift, date, tone }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   const accent = tone === 'purple' ? colors.purple : requestExperienceColors.sageText;
   const soft = tone === 'purple' ? colors.purpleSoft : colors.sageSoft;
   return (
     <View style={s.shiftSide}>
-      <View style={s.shiftSideTop}><Text style={s.shiftEyebrow}>{eyebrow}</Text><View style={[s.shiftDot, { backgroundColor: soft }]}><Ionicons name={String(shift).toLowerCase().includes('night') || String(shift).toUpperCase().startsWith('N') ? 'moon-outline' : 'sunny-outline'} size={13} color={accent} /></View></View>
-      <Text numberOfLines={1} style={s.shiftName}>{name}</Text><Text numberOfLines={1} style={[s.shiftType, { color: accent }]}>{shift || 'Shift'}</Text><Text numberOfLines={1} style={s.shiftDate}>{formatHumanDate(date, { month: 'short', day: 'numeric', year: 'numeric' })}</Text>
+      <View style={s.shiftSideTop}><Text style={s.shiftEyebrow}>{eyebrow}</Text><View style={[s.shiftDot, { backgroundColor: appearance.color(soft, tone === 'purple' ? 'violetSoft' : 'successSoft') }]}><Ionicons name={String(shift).toLowerCase().includes('night') || String(shift).toUpperCase().startsWith('N') ? 'moon-outline' : 'sunny-outline'} size={13} color={appearance.color(accent, tone === 'purple' ? 'violet' : 'success')} /></View></View>
+      <Text numberOfLines={1} style={s.shiftName}>{name}</Text><Text numberOfLines={1} style={[s.shiftType, { color: appearance.color(accent, tone === 'purple' ? 'violet' : 'success') }]}>{shift || 'Shift'}</Text><Text numberOfLines={1} style={s.shiftDate}>{formatHumanDate(date, { month: 'short', day: 'numeric', year: 'numeric' })}</Text>
     </View>
   );
 }
 
 function TimelineLog({ timeline }: { timeline: any[] }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapInbox);
+  const s = appearance.styles;
   if (!timeline.length) return null;
   const clean = timeline.slice(-6);
   return (
@@ -673,7 +737,7 @@ function TimelineLog({ timeline }: { timeline: any[] }) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scrollContent: { paddingTop: 10 },
   hero: { minHeight: 286, borderRadius: 30, padding: 16, overflow: 'hidden', marginBottom: 14, ...shadow.soft },
   heroOrbLarge: { position: 'absolute', width: 190, height: 190, borderRadius: 95, backgroundColor: 'rgba(255,255,255,0.055)', right: -60, top: -70 },

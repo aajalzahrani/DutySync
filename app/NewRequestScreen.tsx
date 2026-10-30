@@ -1,4 +1,9 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { resolvePremiumWorkflowTone } from './appearance/premiumWorkflowTones';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -7,7 +12,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -19,7 +23,7 @@ import { collection, getDoc, Timestamp, doc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { formatHumanDate, ui } from './DutySyncUI';
+import { formatHumanDate, useDutySyncUI } from './DutySyncUI';
 import { getPeriodForDate } from './usePeriodCalculation';
 import { makeTimelineEvent } from './requestTimeline';
 import { isDemoUser } from './demoData';
@@ -88,6 +92,10 @@ function displayRequestType(type: string) { return type === 'days_off' ? 'Days O
 const DATE_FORMAT_COMPACT: Intl.DateTimeFormatOptions = { month: 'short', day: 'numeric', year: 'numeric' };
 
 export default function NewRequestScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.newRequest);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const requestType = route?.params?.requestType === 'days_off' ? 'days_off' : 'vacation';
@@ -330,7 +338,7 @@ export default function NewRequestScreen({ navigation, route }: any) {
                   </View>
                   <View style={[s.statusPill, enabled && periodInfo ? s.statusPillOpen : periodInfo ? s.statusPillClosed : s.statusPillNeutral]}>
                     {loadingPolicy ? (
-                      <ActivityIndicator size="small" color={colors.navy} />
+                      <ActivityIndicator size="small" color={appearanceColor(colors.navy, 'text')} />
                     ) : (
                       <>
                         <View style={[s.statusDot, enabled && periodInfo ? { backgroundColor: colors.sage } : periodInfo ? { backgroundColor: colors.red } : { backgroundColor: colors.mutedText }]} />
@@ -404,7 +412,7 @@ export default function NewRequestScreen({ navigation, route }: any) {
 
                 <View style={s.notesSection}>
                   <View style={s.notesTitleRow}>
-                    <View style={s.notesIcon}><Ionicons name="document-text-outline" size={16} color={colors.coral} /></View>
+                    <View style={s.notesIcon}><Ionicons name="document-text-outline" size={16} color={appearanceColor(colors.coral, 'accent')} /></View>
                     <Text style={s.notesTitle}>Notes</Text>
                     <Text style={s.optionalText}>Optional</Text>
                   </View>
@@ -412,7 +420,7 @@ export default function NewRequestScreen({ navigation, route }: any) {
                     value={notes}
                     onChangeText={setNotes}
                     placeholder="Add a short note"
-                    placeholderTextColor={requestExperienceColors.mutedText}
+                    placeholderTextColor={appearanceColor(requestExperienceColors.mutedText, 'placeholder')}
                     style={s.notesInput}
                     multiline
                     textAlignVertical="top"
@@ -427,7 +435,7 @@ export default function NewRequestScreen({ navigation, route }: any) {
                   activeOpacity={0.88}
                 >
                   <Text style={s.primaryButtonText}>Review Request</Text>
-                  <View style={s.primaryButtonIcon}><Ionicons name="arrow-forward" size={17} color={colors.white} /></View>
+                  <View style={s.primaryButtonIcon}><Ionicons name="arrow-forward" size={17} color={appearanceColor(colors.navy, 'onAction')} /></View>
                 </TouchableOpacity>
               </>
             ) : (
@@ -458,6 +466,8 @@ export default function NewRequestScreen({ navigation, route }: any) {
 }
 
 function RequestCreationHero({ requestType, reviewing, periodStatus, onBack }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.newRequest);
+  const s = appearance.styles;
   const vacation = requestType === 'vacation';
   return (
     <LinearGradient
@@ -495,6 +505,8 @@ function RequestCreationHero({ requestType, reviewing, periodStatus, onBack }: a
 }
 
 function RequestTypeArt({ vacation }: { vacation: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.newRequest);
+  const s = appearance.styles;
   if (vacation) {
     return (
       <View style={s.heroArt}>
@@ -537,6 +549,8 @@ function RequestTypeArt({ vacation }: { vacation: boolean }) {
 }
 
 function StageChip({ label, active, done, onPress }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.newRequest);
+  const s = appearance.styles;
   const content = (
     <>
       <View style={[s.stageDot, active && s.stageDotActive, done && s.stageDotDone]}>
@@ -549,6 +563,8 @@ function StageChip({ label, active, done, onPress }: any) {
 }
 
 function DateTile({ label, date, tone, onPress }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.newRequest);
+  const s = appearance.styles;
   const toneMap: any = {
     sage: { bg: colors.sageSoft, fg: colors.sage },
     coral: { bg: colors.coralSoft, fg: colors.coral },
@@ -568,6 +584,8 @@ function DateTile({ label, date, tone, onPress }: any) {
 }
 
 function CompactFact({ icon, label, value, tone }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.newRequest);
+  const s = appearance.styles;
   const toneMap: any = {
     navy: { bg: '#EEF3F8', fg: colors.navy },
     sage: { bg: colors.sageSoft, fg: colors.sage },
@@ -575,10 +593,12 @@ function CompactFact({ icon, label, value, tone }: any) {
     blue: { bg: colors.blueSoft, fg: colors.blue },
     purple: { bg: colors.purpleSoft, fg: colors.purple },
   };
-  const t = toneMap[tone] || toneMap.navy;
+  const t = resolvePremiumWorkflowTone(appearance.resolved,
+    tone === 'sage' ? 'success' : tone === 'purple' ? 'violet' : tone === 'coral' ? 'danger' : 'info',
+    toneMap[tone] || toneMap.navy);
   return (
     <View style={s.factCard}>
-      <View style={[s.factIcon, { backgroundColor: t.bg }]}><Ionicons name={icon} size={14} color={t.fg} /></View>
+      <View style={[s.factIcon, { backgroundColor: t.iconBg }]}><Ionicons name={icon} size={14} color={t.fg} /></View>
       <Text style={s.factLabel}>{label}</Text>
       <Text numberOfLines={1} style={s.factValue}>{value}</Text>
     </View>
@@ -586,9 +606,12 @@ function CompactFact({ icon, label, value, tone }: any) {
 }
 
 function OperationalRangeStrip({ adjusted, selectedStart, selectedEnd, operationalStart, operationalEnd }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.newRequest);
+  const s = appearance.styles;
   return (
     <View style={[s.operationalStrip, adjusted && s.operationalStripAdjusted]}>
-      <View style={s.operationalIcon}><Ionicons name="git-compare-outline" size={17} color={adjusted ? colors.coral : colors.sage} /></View>
+      <View style={s.operationalIcon}><Ionicons name="git-compare-outline" size={17} color={adjusted ? appearanceColor(colors.coral, 'accent') : appearanceColor(colors.sage, 'success')} /></View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={s.operationalEyebrow}>OPERATIONAL RANGE</Text>
         <Text numberOfLines={1} style={s.operationalValue}>
@@ -600,7 +623,7 @@ function OperationalRangeStrip({ adjusted, selectedStart, selectedEnd, operation
           </Text>
         )}
       </View>
-      <View style={[s.sunThuPill, adjusted && { backgroundColor: colors.coralSoft }]}><Text style={[s.sunThuText, adjusted && { color: requestExperienceColors.coralText }]}>SUN–THU</Text></View>
+      <View style={[s.sunThuPill, adjusted && { backgroundColor: appearance.color(colors.coralSoft, 'accentSoft') }]}><Text style={[s.sunThuText, adjusted && { color: appearance.color(requestExperienceColors.coralText, 'accent') }]}>SUN–THU</Text></View>
     </View>
   );
 }
@@ -621,6 +644,9 @@ function ReviewRequestPanel({
   onEdit,
   onSubmit,
 }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.newRequest);
+  const s = appearance.styles;
   const vacation = requestType === 'vacation';
   return (
     <View>
@@ -630,20 +656,20 @@ function ReviewRequestPanel({
           <Text style={s.sectionTitle}>Review Request</Text>
         </View>
         <View style={[s.reviewReady, enabled ? s.reviewReadyOpen : s.reviewReadyClosed]}>
-          <Ionicons name={enabled ? 'checkmark-circle-outline' : 'close-circle-outline'} size={15} color={enabled ? colors.sage : colors.red} />
-          <Text style={[s.reviewReadyText, { color: enabled ? requestExperienceColors.sageText : requestExperienceColors.redText }]}>{enabled ? 'Ready' : 'Closed'}</Text>
+          <Ionicons name={enabled ? 'checkmark-circle-outline' : 'close-circle-outline'} size={15} color={enabled ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.red, 'danger')} />
+          <Text style={[s.reviewReadyText, { color: enabled ? appearance.color(requestExperienceColors.sageText, 'success') : appearance.color(requestExperienceColors.redText, 'danger') }]}>{enabled ? 'Ready' : 'Closed'}</Text>
         </View>
       </View>
 
       <LinearGradient
-        colors={vacation ? ['#F0FAF5', '#FFF7F3'] : ['#F1F7FF', '#F8F4FF']}
+        colors={vacation ? [appearance.color('#F0FAF5', 'successSoft'), appearance.color('#FFF7F3', 'surface')] : [appearance.color('#F1F7FF', 'infoSoft'), appearance.color('#F8F4FF', 'violetSoft')]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={s.reviewRangeCard}
       >
         <View style={s.reviewRangeTop}>
-          <View style={[s.reviewTypeIcon, { backgroundColor: vacation ? colors.sageSoft : colors.blueSoft }]}>
-            <Ionicons name={vacation ? 'airplane-outline' : 'leaf-outline'} size={20} color={vacation ? colors.sage : colors.blue} />
+          <View style={[s.reviewTypeIcon, { backgroundColor: vacation ? appearance.color(colors.sageSoft, 'successSoft') : appearance.color(colors.blueSoft, 'infoSoft') }]}>
+            <Ionicons name={vacation ? 'airplane-outline' : 'leaf-outline'} size={20} color={vacation ? appearance.color(colors.sage, 'success') : appearance.color(colors.blue, 'info')} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={s.reviewTypeTitle}>{displayRequestType(requestType)}</Text>
@@ -663,7 +689,7 @@ function ReviewRequestPanel({
 
         {vacation && adjusted && operationalStart && operationalEnd && (
           <View style={s.reviewOperationalRow}>
-            <Ionicons name="git-compare-outline" size={15} color={colors.coral} />
+            <Ionicons name="git-compare-outline" size={15} color={appearance.color(colors.coral, 'accent')} />
             <Text style={s.reviewOperationalLabel}>Operational Range</Text>
             <Text style={s.reviewOperationalValue}>{formatHumanDate(operationalStart, { month: 'short', day: 'numeric' })} – {formatHumanDate(operationalEnd, { month: 'short', day: 'numeric' })}</Text>
           </View>
@@ -677,21 +703,21 @@ function ReviewRequestPanel({
 
       {!!notes.trim() && (
         <View style={s.reviewNotes}>
-          <View style={s.reviewNotesIcon}><Ionicons name="document-text-outline" size={15} color={colors.coral} /></View>
+          <View style={s.reviewNotesIcon}><Ionicons name="document-text-outline" size={15} color={appearanceColor(colors.coral, 'accent')} /></View>
           <Text style={s.reviewNotesText}>{notes.trim()}</Text>
         </View>
       )}
 
       <View style={s.reviewActions}>
         <TouchableOpacity style={s.secondaryButton} onPress={onEdit} disabled={saving} activeOpacity={0.86}>
-          <Ionicons name="arrow-back" size={16} color={colors.navy} />
+          <Ionicons name="arrow-back" size={16} color={appearanceColor(colors.navy, 'text')} />
           <Text style={s.secondaryButtonText}>Edit</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[s.submitButton, saving && s.buttonDisabled]} onPress={onSubmit} disabled={saving} activeOpacity={0.88}>
-          {saving ? <ActivityIndicator color={colors.white} /> : (
+          {saving ? <ActivityIndicator color={appearanceColor(colors.navy, 'onAction')} /> : (
             <>
               <Text style={s.submitButtonText}>Submit Request</Text>
-              <View style={s.submitButtonIcon}><Ionicons name="checkmark" size={17} color={colors.white} /></View>
+              <View style={s.submitButtonIcon}><Ionicons name="checkmark" size={17} color={appearanceColor(colors.navy, 'onAction')} /></View>
             </>
           )}
         </TouchableOpacity>
@@ -701,6 +727,8 @@ function ReviewRequestPanel({
 }
 
 function ReviewDatePoint({ label, date, align }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.newRequest);
+  const s = appearance.styles;
   return (
     <View style={[s.reviewDatePoint, align === 'right' && { alignItems: 'flex-end' }]}>
       <Text style={s.reviewDateLabel}>{label}</Text>
@@ -711,6 +739,8 @@ function ReviewDatePoint({ label, date, align }: any) {
 }
 
 function ReviewFact({ label, value }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.newRequest);
+  const s = appearance.styles;
   return (
     <View style={s.reviewFact}>
       <Text style={s.reviewFactLabel}>{label}</Text>
@@ -719,7 +749,7 @@ function ReviewFact({ label, value }: any) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scrollContent: { paddingTop: 8 },
   hero: { borderRadius: 30, padding: 14, paddingBottom: 16, overflow: 'hidden', marginBottom: 14, ...shadow.soft },
   heroOrbLarge: { position: 'absolute', width: 210, height: 210, borderRadius: 105, right: -92, top: -118, backgroundColor: 'rgba(255,111,97,0.14)' },
@@ -812,7 +842,7 @@ const s = StyleSheet.create({
   notesInput: { minHeight: 82, borderRadius: 17, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, paddingVertical: 10, color: colors.text, fontSize: 14, lineHeight: 20, fontWeight: '700' },
 
   primaryButton: { minHeight: 52, borderRadius: 18, backgroundColor: colors.coral, paddingLeft: 17, paddingRight: 8, marginTop: 13, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', ...shadow.soft },
-  primaryButtonText: { color: colors.white, fontSize: 14.5, fontWeight: '900' },
+  primaryButtonText: { color: colors.navy, fontSize: 14.5, fontWeight: '900' },
   primaryButtonIcon: { width: 36, height: 36, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
   buttonDisabled: { opacity: 0.58 },
 
@@ -851,6 +881,6 @@ const s = StyleSheet.create({
   secondaryButton: { minHeight: 50, minWidth: 94, borderRadius: 17, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   secondaryButtonText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
   submitButton: { flex: 1, minHeight: 50, borderRadius: 17, backgroundColor: colors.coral, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingLeft: 15, paddingRight: 7, ...shadow.soft },
-  submitButtonText: { color: colors.white, fontSize: 14, fontWeight: '900' },
+  submitButtonText: { color: colors.navy, fontSize: 14, fontWeight: '900' },
   submitButtonIcon: { width: 35, height: 35, borderRadius: 13, backgroundColor: 'rgba(255,255,255,0.16)', alignItems: 'center', justifyContent: 'center' },
 });

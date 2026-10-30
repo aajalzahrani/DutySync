@@ -212,7 +212,7 @@ function toIsoDate(value) {
   const parsedDate = new Date(raw);
   if (!Number.isNaN(parsedDate.getTime())) return parsedDate.toISOString().slice(0, 10);
 
-  const parts = raw.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+  const parts = raw.match(/^(\d{1,2})[/\-.](\d{1,2})[/\-.](\d{2,4})$/);
   if (parts) {
     const day = Number(parts[1]);
     const month = Number(parts[2]) - 1;
@@ -525,7 +525,7 @@ function buildWorkbookFailureDiagnostics({ fileName, sheetNames, inspectedSheets
 function createPersonnelFileValidationError(diagnostics) {
   try {
     console.log("Personnel File validation failed:", JSON.stringify(diagnostics, null, 2));
-  } catch (error) {
+  } catch  {
     console.log("Personnel File validation failed:", diagnostics);
   }
   const error = new Error(PERSONNEL_FILE_INVALID_MESSAGE);

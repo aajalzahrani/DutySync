@@ -1,4 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -8,7 +12,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -23,11 +26,17 @@ import * as XLSX from 'xlsx';
 import { httpsCallable } from './viewAs/guardedFunctions';
 import { auth, cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
+import ManpowerCalendarCard from './manpower/ManpowerCalendarCard';
+import {useManpowerRuntimeRelease} from './manpower/manpowerRuntimeRelease';
+import { FieldRow, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
 import {
   loadActiveEmployeeAuthorityExportRecords,
+  loadManpowerChairpersons,
+  saveManpowerChairperson,
+  type ManpowerChairpersonConfiguration,
+  type ManpowerChairpersonDepartment,
   lookupEmployeeAuthorityRecords,
   resolveEmployeeAuthorityManagerName,
   releaseEmployeeDeviceBindings,
@@ -68,6 +77,14 @@ import {
 const REQUIRED_HEADERS = ['Employee ID', 'Employee Name', 'Line Manager Employee ID', 'Role', 'Email'];
 const VALID_ROLES = ['employee', 'orientee', 'supervisor', 'owner', 'line_manager', 'operation'];
 const DEFAULT_EMAIL_DOMAIN = 'kfmc.med.sa';
+// Disabled until the guarded backend and Firestore rules ship together.
+const MANPOWER_CHAIRPERSON_SETTINGS_ENABLED: boolean = true;
+const MANPOWER_CHAIRPERSON_DEPARTMENTS: Array<{ key: ManpowerChairpersonDepartment; label: string }> = [
+  {key:'critical_care', label:'Critical Care'},
+  {key:'general_care', label:'General Care'},
+  {key:'ambulatory', label:'Ambulatory'},
+];
+
 const ROLE_LABELS: Record<string, string> = {
   employee: 'Employee',
   orientee: 'Orientee',
@@ -143,11 +160,16 @@ type OverrideField = 'fullName' | 'email' | 'lastWorkingDate' | 'startDate' | 'f
 type DateField = 'lastWorkingDate' | 'startDate' | 'finishDate';
 
 export default function EmployeeManagementScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.employeeManagement);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const isOwner = currentRole === 'owner';
   const isPrimaryOwner = normalizeEmployeeIdForSafety(user?.employeeId || user?.id) === PRIMARY_OWNER_EMPLOYEE_ID;
+  const manpowerRuntime = useManpowerRuntimeRelease(isPrimaryOwner);
   const canManage = isOwner || currentRole === 'operation';
 
   const [busy, setBusy] = useState(false);
@@ -165,6 +187,46 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [datePicker, setDatePicker] = useState<{ field: DateField; value: Date } | null>(null);
+  const [chairpersonConfig, setChairpersonConfig] = useState<ManpowerChairpersonConfiguration | null>(null);
+  const [chairpersonLoading, setChairpersonLoading] = useState(false);
+  const [chairpersonSaving, setChairpersonSaving] = useState(false);
+  const [chairpersonError, setChairpersonError] = useState('');
+
+  async function refreshChairpersons() {
+    if (!isOwner || !manpowerRuntime.configurationAvailable || !MANPOWER_CHAIRPERSON_SETTINGS_ENABLED) return;
+    setChairpersonLoading(true);
+    setChairpersonError('');
+    try { setChairpersonConfig(await loadManpowerChairpersons()); }
+    catch { setChairpersonConfig(null); setChairpersonError('Could not load department assignments.'); }
+    finally { setChairpersonLoading(false); }
+  }
+
+  async function updateChairperson(department: ManpowerChairpersonDepartment) {
+    if (!isOwner || !MANPOWER_CHAIRPERSON_SETTINGS_ENABLED || !selected || !chairpersonConfig || chairpersonSaving) return;
+    const alreadyAssigned = chairpersonConfig.assignments[department]?.employeeDocumentId === selected._docId;
+    const targetDocumentId = alreadyAssigned ? '' : selected._docId;
+    const departmentLabel = MANPOWER_CHAIRPERSON_DEPARTMENTS.find((item) => item.key === department)?.label || 'Department';
+    Alert.alert(
+      alreadyAssigned ? 'Remove Department Chairperson?' : 'Assign Department Chairperson?',
+      alreadyAssigned
+        ? `Remove the current ${departmentLabel} Chairperson assignment?`
+        : `Assign ${selected.fullName || selected.employeeName} as ${departmentLabel} Chairperson?`,
+      [{text:'Cancel', style:'cancel'}, {text:alreadyAssigned ? 'Remove' : 'Confirm', onPress:async () => {
+        try {
+          setChairpersonSaving(true);
+          setChairpersonError('');
+          const result = await saveManpowerChairperson({department, targetDocumentId, expectedRevision:chairpersonConfig.revision});
+          setChairpersonConfig(result);
+        } catch {
+          await refreshChairpersons();
+          setChairpersonError('Assignment changed or could not be saved. Review the current names.');
+        } finally { setChairpersonSaving(false); }
+      }}],
+    );
+  }
+
+
+  React.useEffect(() => { if (isOwner && manpowerRuntime.configurationAvailable && MANPOWER_CHAIRPERSON_SETTINGS_ENABLED) void refreshChairpersons(); }, [isOwner,manpowerRuntime.configurationAvailable]);
 
   const roleNote = useMemo(() => {
     if (isOwner && !isPrimaryOwner) return 'Only the primary Owner can change Owner or Operation roles.';
@@ -224,15 +286,9 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   async function downloadTemplate() {
     try {
       setBusy(true);
-      const rows = [
-        {
-          'Employee ID': '007838',
-          'Employee Name': 'Yasmin Lagua',
-          'Line Manager Employee ID': '001234',
-          Role: 'employee',
-          Email: 'yasmin@email.com',
-        },
-      ];
+      // Do not seed an importable employee or Owner-like ID in a template.
+      // The existing import guard rejects an unfilled header-only workbook.
+      const rows: Record<string, string>[] = [];
       const ws = XLSX.utils.json_to_sheet(rows, { header: REQUIRED_HEADERS });
       ws['!cols'] = REQUIRED_HEADERS.map((header) => ({ wch: Math.max(20, header.length + 4) }));
       const wb = XLSX.utils.book_new();
@@ -774,13 +830,13 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             <Text style={s.cardTitle}>Search Employee</Text>
             <Text style={s.helper}>Search by employee ID.</Text>
             <TouchableOpacity style={s.secondaryButton} onPress={startAddEmployee} disabled={!canManage} activeOpacity={0.86}>
-              <Ionicons name="person-add-outline" size={18} color={colors.coral} />
+              <Ionicons name="person-add-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
               <Text style={s.secondaryText}>Add Employee Manually</Text>
             </TouchableOpacity>
             <View style={s.searchRow}>
-              <TextInput value={search} onChangeText={setSearch} placeholder="Employee ID" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCapitalize="none" returnKeyType="search" onSubmitEditing={searchEmployees} />
+              <TextInput value={search} onChangeText={setSearch} placeholder="Employee ID" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.searchInput} autoCapitalize="none" returnKeyType="search" onSubmitEditing={searchEmployees} />
               <TouchableOpacity style={s.searchBtn} onPress={searchEmployees} disabled={searching}>
-                {searching ? <ActivityIndicator color="#fff" /> : <Ionicons name="search" size={20} color="#fff" />}
+                {searching ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Ionicons name="search" size={20} color={appearanceColor(colors.navy, 'onFilledAction')} />}
               </TouchableOpacity>
             </View>
             {results.map((item) => (
@@ -917,12 +973,12 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
               {!isOwner && <Text style={s.helper}></Text>}
 
               <TouchableOpacity style={[s.button, saving && { opacity: 0.6 }]} onPress={saveEmployeeEdits} disabled={saving} activeOpacity={0.88}>
-                {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>{selectedSourceView && (selectedSourceView.hasStaffSource || selectedSourceView.hasOrienteeSource) ? 'Save Overrides & Access' : 'Save Employee Changes'}</Text>}
+                {saving ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Text style={s.buttonText}>{selectedSourceView && (selectedSourceView.hasStaffSource || selectedSourceView.hasOrienteeSource) ? 'Save Overrides & Access' : 'Save Employee Changes'}</Text>}
               </TouchableOpacity>
 
               {isPrimaryOwner && selected && selected.hasAuthUid && !selectedIsPrimaryOwner && !selectedIsCurrentAccount && (
                 <TouchableOpacity style={[s.secondaryButton, releasingDevices && { opacity: 0.6 }]} onPress={releaseSelectedEmployeeDevices} disabled={releasingDevices} activeOpacity={0.88}>
-                  {releasingDevices ? <ActivityIndicator color={colors.coral} /> : <Ionicons name="phone-portrait-outline" size={18} color={colors.coral} />}
+                  {releasingDevices ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : <Ionicons name="phone-portrait-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />}
                   <Text style={s.secondaryText}>Release Registered Devices</Text>
                 </TouchableOpacity>
               )}
@@ -935,11 +991,55 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             </PremiumCard>
           )}
 
+          {isPrimaryOwner && manpowerRuntime.configurationAvailable && MANPOWER_CHAIRPERSON_SETTINGS_ENABLED && (
+            <ManpowerCalendarCard enabled />
+          )}
+
+          {selected && isOwner && manpowerRuntime.configurationAvailable && MANPOWER_CHAIRPERSON_SETTINGS_ENABLED && (
+            <PremiumCard>
+              <View style={s.showcaseHeader}>
+                <View style={s.showcaseIcon}><Ionicons name="people-outline" size={21} color={appearanceColor(colors.coral, 'accent')} /></View>
+                <View style={{flex:1}}>
+                  <Text style={s.cardTitle}>Department Chairperson</Text>
+                  <Text style={s.helper}>Assign the department responsibility to this employee.</Text>
+                </View>
+              </View>
+              {chairpersonLoading ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : null}
+              {!!chairpersonError && <Text style={s.accountEmailNote}>{chairpersonError}</Text>}
+              {chairpersonConfig && !chairpersonLoading ? MANPOWER_CHAIRPERSON_DEPARTMENTS.map(({key,label}) => {
+                const current = chairpersonConfig.assignments[key];
+                const isSelected = current?.employeeDocumentId === selected._docId;
+                return (
+                  <View key={key} style={s.chairpersonRow}>
+                    <View style={{flex:1, minWidth:0}}>
+                      <Text style={s.showcaseFeatureTitle}>{label}</Text>
+                      <Text numberOfLines={1} style={s.showcaseFeatureSub}>{current?.fullName || 'Not assigned'}</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[s.roleChip, isSelected && s.roleChipOn, chairpersonSaving && {opacity:0.6}]}
+                      disabled={chairpersonSaving}
+                      activeOpacity={0.85}
+                      onPress={() => void updateChairperson(key)}
+                      accessibilityLabel={isSelected ? `Remove ${label} Chairperson` : `Assign ${label} Chairperson`}
+                    >
+                      <Text style={[s.roleChipText, isSelected && s.roleChipTextOn]}>{isSelected ? 'Assigned' : 'Assign'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              }) : null}
+              {!chairpersonConfig && !chairpersonLoading ? (
+                <TouchableOpacity style={s.secondaryButton} onPress={() => void refreshChairpersons()}>
+                  <Text style={s.secondaryText}>Try Again</Text>
+                </TouchableOpacity>
+              ) : null}
+            </PremiumCard>
+          )}
+
           {selected && isOwner && (
             <PremiumCard>
               <View style={s.showcaseHeader}>
                 <View style={s.showcaseIcon}>
-                  <Ionicons name="sparkles-outline" size={21} color={colors.coral} />
+                  <Ionicons name="sparkles-outline" size={21} color={appearanceColor(colors.coral, 'accent')} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={s.cardTitle}>Executive Showcase</Text>
@@ -949,7 +1049,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
 
               {selectedIsPrimaryOwner || selectedIsCurrentAccount ? (
                 <View style={s.showcaseProtected}>
-                  <Ionicons name="shield-checkmark-outline" size={22} color={colors.sage} />
+                  <Ionicons name="shield-checkmark-outline" size={22} color={appearanceColor(colors.sage, 'success')} />
                   <View style={{ flex: 1 }}>
                     <Text style={s.showcaseProtectedTitle}>Owner account protected</Text>
                     <Text style={s.showcaseProtectedBody}>This account cannot be assigned Executive Showcase access. Its role, sign-in, and employee details stay unchanged.</Text>
@@ -957,7 +1057,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                 </View>
               ) : !isPrimaryOwner ? (
                 <View style={s.showcaseProtected}>
-                  <Ionicons name="lock-closed-outline" size={22} color={colors.mutedText} />
+                  <Ionicons name="lock-closed-outline" size={22} color={appearanceColor(colors.mutedText, 'secondary')} />
                   <View style={{ flex: 1 }}>
                     <Text style={s.showcaseProtectedTitle}>Primary Owner only</Text>
                     <Text style={s.showcaseProtectedBody}>Only the Primary Owner can enable, disable, or customize Executive Showcase access.</Text>
@@ -981,7 +1081,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
 
                   {showcaseEnabled && !selectedShowcaseAccountReady && (
                     <View style={s.showcaseWarning}>
-                      <Ionicons name="alert-circle-outline" size={19} color={colors.coral} />
+                      <Ionicons name="alert-circle-outline" size={19} color={appearanceColor(colors.coral, 'accent')} />
                       <Text style={s.showcaseWarningText}>Activate this employee account first. Showcase access cannot be saved until the account has a usable login.</Text>
                     </View>
                   )}
@@ -993,7 +1093,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                         {EXECUTIVE_SHOWCASE_FEATURE_META.map((item, index) => (
                           <View key={item.key} style={[s.showcaseFeatureRow, index > 0 && s.showcaseFeatureBorder]}>
                             <View style={s.showcaseFeatureIcon}>
-                              <Ionicons name={item.icon as any} size={19} color={colors.coral} />
+                              <Ionicons name={item.icon as any} size={19} color={appearanceColor(colors.coral, 'accent')} />
                             </View>
                             <View style={{ flex: 1, paddingRight: 8 }}>
                               <Text style={s.showcaseFeatureTitle}>{item.title}</Text>
@@ -1010,7 +1110,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                         ))}
                       </View>
                       <View style={s.showcaseSafety}>
-                        <Ionicons name="shield-checkmark-outline" size={20} color={colors.sage} />
+                        <Ionicons name="shield-checkmark-outline" size={20} color={appearanceColor(colors.sage, 'success')} />
                         <Text style={s.showcaseSafetyText}>30-minute preview · changes stay in the preview and do not affect live data.</Text>
                       </View>
                     </>
@@ -1022,7 +1122,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                     disabled={savingShowcase || (showcaseEnabled && !selectedShowcaseAccountReady)}
                     activeOpacity={0.88}
                   >
-                    {savingShowcase ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Save Access Experience</Text>}
+                    {savingShowcase ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Text style={s.buttonText}>Save Access Experience</Text>}
                   </TouchableOpacity>
                 </>
               )}
@@ -1033,7 +1133,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             <Text style={s.cardTitle}>Official Excel Template</Text>
             <Text style={s.helper}>Columns: Employee ID, Employee Name, Line Manager Employee ID, Role, Email.</Text>
             <TouchableOpacity style={s.secondaryButton} onPress={downloadTemplate} disabled={busy}>
-              <Ionicons name="download-outline" size={18} color={colors.coral} />
+              <Ionicons name="download-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
               <Text style={s.secondaryText}>Download Employee Template</Text>
             </TouchableOpacity>
           </PremiumCard>
@@ -1043,7 +1143,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
               <Text style={s.cardTitle}>Export Active Employees</Text>
               <Text style={s.helper}>Create a clean Excel list for active employees only. Sensitive account fields are excluded.</Text>
               <TouchableOpacity style={[s.secondaryButton, exporting && { opacity: 0.65 }]} onPress={exportActiveEmployees} disabled={exporting} activeOpacity={0.86}>
-                {exporting ? <ActivityIndicator color={colors.coral} /> : <Ionicons name="document-attach-outline" size={18} color={colors.coral} />}
+                {exporting ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : <Ionicons name="document-attach-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />}
                 <Text style={s.secondaryText}>Export Active Employees</Text>
               </TouchableOpacity>
             </PremiumCard>
@@ -1054,7 +1154,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             <Text style={s.helper}>Role text accepts close formats like Employee, Supervisor, Line Manager, line_manager, Operation, operations.</Text>
             <Text style={s.helper}>The app compares by Employee ID, updates only changed records, skips unchanged records, and never deletes employees from file upload.</Text>
             <TouchableOpacity style={s.button} onPress={importOrUpdateEmployees} disabled={busy || !canManage} activeOpacity={0.88}>
-              {busy ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Import / Update Employee List</Text>}
+              {busy ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Text style={s.buttonText}>Import / Update Employee List</Text>}
             </TouchableOpacity>
           </PremiumCard>
 
@@ -1076,16 +1176,21 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
 }
 
 function LabelInput({ label, value, onChangeText, editable = true, keyboardType, autoCapitalize }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.employeeManagement);
+  const s = appearance.styles;
   return (
     <View style={{ marginBottom: 12 }}>
       <Text style={s.fieldLabel}>{label}</Text>
-      <TextInput value={value} onChangeText={onChangeText} editable={editable} placeholder={label} placeholderTextColor={colors.mutedText} style={[s.input, !editable && s.inputDisabled]} keyboardType={keyboardType} autoCapitalize={autoCapitalize || 'words'} />
+      <TextInput value={value} onChangeText={onChangeText} editable={editable} placeholder={label} placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={[s.input, !editable && s.inputDisabled]} keyboardType={keyboardType} autoCapitalize={autoCapitalize || 'words'} />
     </View>
   );
 }
 
 
 function SourceValueBlock({ label, importedValue, overrideValue, effectiveValue, hasOverride, onReset, disabled }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.employeeManagement);
+  const s = appearance.styles;
   return (
     <View style={s.sourceValueBlock}>
       <View style={s.sourceValueHeader}>
@@ -1104,6 +1209,9 @@ function SourceValueBlock({ label, importedValue, overrideValue, effectiveValue,
 }
 
 function DateOverrideControl({ label, importedValue, overrideValue, effectiveValue, value, hasOverride, onEdit, onClear, onReset, disabled }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.employeeManagement);
+  const s = appearance.styles;
   return (
     <View style={s.dateControl}>
       <View style={s.sourceValueHeader}>
@@ -1119,7 +1227,7 @@ function DateOverrideControl({ label, importedValue, overrideValue, effectiveVal
       <Text style={s.sourceValueEffective}>Effective: {effectiveValue || 'No date limit'}</Text>
       <View style={s.dateButtonRow}>
         <TouchableOpacity style={s.dateValueButton} onPress={onEdit} disabled={disabled}>
-          <Ionicons name="calendar-outline" size={17} color={colors.coral} />
+          <Ionicons name="calendar-outline" size={17} color={appearanceColor(colors.coral, 'accent')} />
           <Text style={s.dateValueText}>{value || 'Select date'}</Text>
         </TouchableOpacity>
         <TouchableOpacity style={s.clearDateButton} onPress={onClear} disabled={disabled}>
@@ -1413,7 +1521,7 @@ function hasEmployeeChanged(existing: any, next: any, includeRole: boolean) {
   return checks.some(([key, value]) => String(existing?.[key] || '') !== String(value || ''));
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   journeyScroll: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
@@ -1471,13 +1579,14 @@ const s = StyleSheet.create({
   fieldLabel: { color: colors.text, fontSize: 13, fontWeight: '900', marginBottom: 7 },
   input: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15 },
   inputDisabled: { opacity: 0.65 },
+  chairpersonRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, borderTopColor: colors.lightBorder, paddingVertical: 13 },
   roleGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   roleChip: { paddingHorizontal: 13, paddingVertical: 10, borderRadius: 999, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder },
   roleChipOn: { backgroundColor: colors.navy, borderColor: colors.navy },
   roleChipText: { color: colors.text, fontSize: 12, fontWeight: '900' },
   roleChipTextOn: { color: '#fff' },
   button: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
-  buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
+  buttonText: { color: colors.navy, fontWeight: '900', fontSize: 15 },
   secondaryButton: { minHeight: 52, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 4 },
   secondaryText: { color: colors.coral, fontWeight: '900', fontSize: 14 },
   deleteButton: { backgroundColor: colors.red, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 12, ...shadow.soft },

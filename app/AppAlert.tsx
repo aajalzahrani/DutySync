@@ -14,6 +14,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 
 import { colors, shadow } from './theme';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { adaptPremiumAlertStyles, adaptPremiumAlertTone } from './appearance/premiumAlertAppearance';
 
 type AlertButton = {
   text?: string;
@@ -122,6 +124,8 @@ export function useAppAlert() {
 }
 
 export function AppAlertProvider({ children }: { children: React.ReactNode }) {
+  const { palette, resolved } = usePremiumAppearance();
+  const s = useMemo(() => adaptPremiumAlertStyles(baseStyles, palette, resolved), [palette, resolved]);
   const [state, setState] = useState<AlertState | null>(null);
   const pendingAction = useRef<(() => void) | null>(null);
   const pendingDismiss = useRef<(() => void) | null>(null);
@@ -210,7 +214,7 @@ export function AppAlertProvider({ children }: { children: React.ReactNode }) {
     action?.();
   }
 
-  const tone = TONES[state?.tone || 'info'];
+  const tone = adaptPremiumAlertTone(TONES[state?.tone || 'info'], palette, resolved);
   const buttons = state?.buttons || [];
   const primaryIndex = getPrimaryButtonIndex(buttons);
   const stackActions = buttons.length > 2;
@@ -390,7 +394,7 @@ function inferTone(title: string, message: string, buttons: AlertButton[]): Aler
   return 'info';
 }
 
-const s = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(6, 27, 53, 0.64)',

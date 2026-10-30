@@ -23,14 +23,16 @@ check(!activate.includes("where('email', '==', workEmail"), 'Activate Account do
 
 check(login.includes('useLoginController(navigation)'), 'Login presentation uses the shared production controller.');
 check(loginController.includes('signInWithEmailAndPassword(auth, workEmail'), 'Login authenticates before employee resolution.');
-check(loginController.includes("where('email', '==', workEmail.trim().toLowerCase())"), 'Login preserves the approved production email resolution.');
-check(loginController.includes('limit(1)'), 'Login employee resolution remains bounded to one document.');
+check(loginController.includes("where('authUid', '==', uid)"), 'Login resolves the employee through the authenticated Firebase UID.');
+check(loginController.includes('limit(2)'), 'Login detects duplicate UID-linked employee documents.');
+check(loginController.includes('snap.size !== 1'), 'Login requires one unique UID-linked employee document.');
+check(!loginController.includes("where('email', '==', workEmail"), 'Login does not perform an email-only employee query.');
 check(loginController.includes('canonicalEmployeeId(user.employeeId || user.employeeIdNormalized || user.id)'), 'Login preserves canonical employee identity normalization.');
 check(loginController.includes('evaluateEffectiveEmployeeAccess(user)'), 'Login preserves dynamic access validation.');
 
-check(session.includes("where('authUid', '==', authUid)"), 'Cached-session revalidation uses the authenticated Firebase UID.');
+check(session.includes("where('authUid', '==', uid)"), 'Cached-session revalidation uses the authenticated Firebase UID.');
 check(!session.includes("where('email', '==', email)"), 'Cached-session revalidation has no email-only fallback query.');
-check(session.includes('cachedAuthUid !== authUid'), 'Direct document fallback cannot use another account\'s cached employee IDs.');
+check(session.includes('cachedAuthUid !== uid'), 'Cached employee identity cannot be reused by another authenticated account.');
 check(session.includes("cachedAuthUid === authenticatedUid"), 'Offline cache fallback is limited to the same authenticated UID.');
 check(session.includes('latestUserRef.current = null'), 'A failed account switch clears the previous in-memory identity.');
 

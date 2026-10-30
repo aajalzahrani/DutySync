@@ -1,10 +1,12 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useIsFocused } from '@react-navigation/native';
 
-import { EmptyBox, PremiumCard, ui } from '../DutySyncUI';
+import { EmptyBox, PremiumCard, useDutySyncUI } from '../DutySyncUI';
 import Ionicons from '../icons/DutySyncIonicons';
 import { colors } from '../theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from '../navigation/navigationBackPolicy';
@@ -17,6 +19,9 @@ import { TraineeEventBadge } from './TraineeEventBadge';
 type WorkspaceTab = 'reviews' | 'history';
 
 export default function TraineeReviewsWorkspace({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeReviews);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const focused = useIsFocused();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
@@ -94,7 +99,7 @@ export default function TraineeReviewsWorkspace({ navigation, route }: any) {
       <ScrollView
         contentContainerStyle={s.scroll}
         showsVerticalScrollIndicator={false}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refreshActiveTab()} tintColor={colors.purple} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refreshActiveTab()} tintColor={appearance.color(colors.purple, 'info')} />}
       >
         <View style={s.shell}>
           <LinearGradient colors={['#071C38', '#123A59', '#172A51']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.hero}>
@@ -125,11 +130,11 @@ export default function TraineeReviewsWorkspace({ navigation, route }: any) {
             <WorkspaceTabButton active={activeTab === 'history'} icon="time-outline" label="History" count={historyLoaded ? historyItems.length : undefined} onPress={() => { setActiveTab('history'); setError(''); }} />
           </View>
 
-          {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color="#B4483E" /><Text style={s.errorText}>{error}</Text></View>}
+          {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color={appearance.color("#B4483E", 'danger')} /><Text style={s.errorText}>{error}</Text></View>}
 
           {activeTab === 'reviews' ? (
             loading && !items.length ? (
-              <View style={s.loading}><ActivityIndicator color={colors.purple} /><Text style={s.loadingText}>Loading orientee reviews...</Text></View>
+              <View style={s.loading}><ActivityIndicator color={appearance.color(colors.purple, 'info')} /><Text style={s.loadingText}>Loading orientee reviews...</Text></View>
             ) : items.length ? (
               <View style={s.list}>
                 {items.map((item) => <ReviewCard key={item.id} item={item} onPress={() => navigation.navigate('MyEvaluationDetails', { user, trainerReviewId: item.id })} />)}
@@ -138,11 +143,11 @@ export default function TraineeReviewsWorkspace({ navigation, route }: any) {
               <EmptyBox title="No orientee reviews" subtitle="Daily Statistics and Evaluation, Spot Checks and Summative Evaluations will appear here." />
             )
           ) : historyLoading && !historyLoaded ? (
-            <View style={s.loading}><ActivityIndicator color={colors.purple} /><Text style={s.loadingText}>Loading orientee history...</Text></View>
+            <View style={s.loading}><ActivityIndicator color={appearance.color(colors.purple, 'info')} /><Text style={s.loadingText}>Loading orientee history...</Text></View>
           ) : historyItems.length ? (
             <View style={s.historyStack}>
               <View style={s.historyIntro}>
-                <View style={s.historyIntroIcon}><Ionicons name="telescope-outline" size={19} color="#6651C7" /></View>
+                <View style={s.historyIntroIcon}><Ionicons name="telescope-outline" size={19} color={appearance.color("#6651C7", 'info')} /></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={s.historyIntroKicker}>TODAY'S LINKED ORIENTEES</Text>
                   <Text style={s.historyIntroTitle}>Previous performance at a glance</Text>
@@ -161,9 +166,11 @@ export default function TraineeReviewsWorkspace({ navigation, route }: any) {
 }
 
 function WorkspaceTabButton({ active, icon, label, count, onPress }: { active: boolean; icon: string; label: string; count?: number; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeReviews);
+  const s = appearance.styles;
   return (
     <TouchableOpacity style={[s.tab, active && s.tabActive]} onPress={onPress} activeOpacity={0.86} accessibilityRole="tab" accessibilityState={{ selected: active }}>
-      <View style={[s.tabIcon, active && s.tabIconActive]}><Ionicons name={icon as any} size={15} color={active ? '#FFFFFF' : '#6651C7'} /></View>
+      <View style={[s.tabIcon, active && s.tabIconActive]}><Ionicons name={icon as any} size={15} color={active ? '#FFFFFF' : appearance.color('#6651C7', 'info')} /></View>
       <Text style={[s.tabText, active && s.tabTextActive]}>{label}</Text>
       {typeof count === 'number' ? <View style={[s.tabCount, active && s.tabCountActive]}><Text style={[s.tabCountText, active && s.tabCountTextActive]}>{count}</Text></View> : null}
     </TouchableOpacity>
@@ -171,10 +178,14 @@ function WorkspaceTabButton({ active, icon, label, count, onPress }: { active: b
 }
 
 function Metric({ value, label, accent }: { value: number; label: string; accent?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeReviews);
+  const s = appearance.styles;
   return <View style={s.metric}><Text style={[s.metricValue, accent && value > 0 && s.metricValueAccent]}>{value}</Text><Text style={s.metricLabel}>{label}</Text></View>;
 }
 
 function ReviewCard({ item, onPress }: { item: TraineeReviewListItem; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeReviews);
+  const s = appearance.styles;
   const unread = Number(item.viewedAtMs || 0) <= 0;
   const summative = item.reviewType === 'summative';
   const daily = item.reviewType === 'daily_clinical_progress';
@@ -182,23 +193,25 @@ function ReviewCard({ item, onPress }: { item: TraineeReviewListItem; onPress: (
   return (
     <TouchableOpacity style={[s.item, unread && s.itemUnread]} onPress={onPress} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`${unread ? 'New ' : ''}${typeLabel} for ${item.traineeName}`}>
       <View style={[s.itemIcon, daily ? s.itemIconDaily : summative ? s.itemIconSummative : s.itemIconSpot]}>
-        <Ionicons name={daily ? 'pulse-outline' : summative ? 'ribbon-outline' : 'chatbox-ellipses-outline'} size={21} color={daily ? '#17677A' : summative ? '#6651C7' : '#B65B47'} />
+        <Ionicons name={daily ? 'pulse-outline' : summative ? 'ribbon-outline' : 'chatbox-ellipses-outline'} size={21} color={daily ? appearance.color('#17677A', 'info') : summative ? appearance.color('#6651C7', 'info') : appearance.color('#B65B47', 'accent')} />
       </View>
       <View style={s.itemBody}>
         <View style={s.itemTitleRow}>
           <Text style={s.itemName} numberOfLines={1}>{item.traineeName || 'Orientee'}</Text>
-          {unread ? <View style={s.newPill}><Text style={s.newText}>NEW</Text></View> : <View style={s.viewedPill}><Ionicons name="eye-outline" size={11} color="#4E7562" /><Text style={s.viewedText}>VIEWED</Text></View>}
+          {unread ? <View style={s.newPill}><Text style={s.newText}>NEW</Text></View> : <View style={s.viewedPill}><Ionicons name="eye-outline" size={11} color={appearance.color("#4E7562", 'success')} /><Text style={s.viewedText}>VIEWED</Text></View>}
         </View>
         <TraineeEventBadge event={item.activeEvent} compact />
         <Text style={s.itemType}>{typeLabel}{daily && item.dailyClinicalTrackLabel ? ` · ${item.dailyClinicalTrackLabel}` : ''} · {formatDate(item.dateKey)}</Text>
         <Text style={s.itemMeta} numberOfLines={1}>{daily ? 'Review requested' : item.evaluatorName ? `Educator · ${item.evaluatorName}` : 'Clinical review'}</Text>
       </View>
-      <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
+      <Ionicons name="chevron-forward" size={18} color={appearance.color(colors.mutedText, 'secondary')} />
     </TouchableOpacity>
   );
 }
 
 function HistoryCard({ item }: { item: TraineeReviewHistoryItem }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeReviews);
+  const s = appearance.styles;
   const [expanded, setExpanded] = useState(false);
   const insight = item.preceptorInsights;
   const summative = insight?.summative;
@@ -224,7 +237,7 @@ function HistoryCard({ item }: { item: TraineeReviewHistoryItem }) {
       </View>
 
       <View style={s.summativeStrip}>
-        <View style={s.summativeIcon}><Ionicons name="ribbon-outline" size={15} color="#6651C7" /></View>
+        <View style={s.summativeIcon}><Ionicons name="ribbon-outline" size={15} color={appearance.color("#6651C7", 'info')} /></View>
         <View style={{ flex: 1 }}>
           <Text style={s.summativeTitle}>Summative summary</Text>
           <Text style={s.summativeCopy}>
@@ -244,7 +257,7 @@ function HistoryCard({ item }: { item: TraineeReviewHistoryItem }) {
       </View>
 
       {!focus.length ? (
-        <View style={s.focusClear}><Ionicons name="checkmark-circle-outline" size={17} color="#2F7659" /><Text style={s.focusClearText}>No items need extra focus based on previous entries.</Text></View>
+        <View style={s.focusClear}><Ionicons name="checkmark-circle-outline" size={17} color={appearance.color("#2F7659", 'success')} /><Text style={s.focusClearText}>No items need extra focus based on previous entries.</Text></View>
       ) : (
         <>
           <View style={s.focusGrid}>
@@ -259,7 +272,7 @@ function HistoryCard({ item }: { item: TraineeReviewHistoryItem }) {
           {focus.length > 8 ? (
             <TouchableOpacity style={s.showAll} onPress={() => setExpanded((value) => !value)} activeOpacity={0.85}>
               <Text style={s.showAllText}>{expanded ? 'Show less' : `Show all ${focus.length} focus items`}</Text>
-              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color="#6651C7" />
+              <Ionicons name={expanded ? 'chevron-up' : 'chevron-down'} size={15} color={appearance.color("#6651C7", 'info')} />
             </TouchableOpacity>
           ) : null}
         </>
@@ -269,6 +282,8 @@ function HistoryCard({ item }: { item: TraineeReviewHistoryItem }) {
 }
 
 function HistoryMetric({ value, label }: { value: string; label: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeReviews);
+  const s = appearance.styles;
   return <View style={s.historyMetric}><Text style={s.historyMetricValue}>{value}</Text><Text style={s.historyMetricLabel}>{label}</Text></View>;
 }
 
@@ -287,7 +302,7 @@ function formatDate(value: string) {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 48 },
   shell: { width: '100%', maxWidth: 820, alignSelf: 'center' },
   center: { flex: 1, padding: 18, justifyContent: 'center' },

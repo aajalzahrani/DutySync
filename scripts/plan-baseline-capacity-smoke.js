@@ -85,7 +85,7 @@ includes(uiText, 'Coverage and Plan remain available.', 'Load Stats failure does
 
 // Load pure Plan Baseline helpers without installing production dependencies in this smoke environment.
 const originalLoad = Module._load;
-Module._load = function(request, parent, isMain) {
+Module._load = function(request, parent) {
   if (request === 'xlsx') return {};
   if (request === './rosterSync' && parent?.filename?.endsWith('planBaselineService.js')) return { __debug: {} };
   if (request === './rosterImportBatchWriter' && parent?.filename?.endsWith('planBaselineService.js')) return { createBoundedBatchWriter: () => ({ set: async () => {}, flush: async () => {} }) };

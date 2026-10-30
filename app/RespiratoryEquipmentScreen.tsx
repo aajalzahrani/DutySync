@@ -1,6 +1,10 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import Ionicons from './icons/DutySyncIonicons';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -12,14 +16,13 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   Vibration,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { EmptyBox, FieldRow, PremiumCard, formatDateTime, ui } from './DutySyncUI';
+import { EmptyBox, FieldRow, PremiumCard, formatDateTime, useDutySyncUI } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
@@ -122,6 +125,9 @@ function SearchableLookup({ title, placeholder, rows, selectedId, onSelect, onCl
   onClear?: () => void;
   emptyText?: string;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.equipment);
+  const s = appearance.styles;
   const [text, setText] = useState('');
   const selected = rows.find((row) => row.id === selectedId);
   const localFiltered = useMemo(() => {
@@ -152,16 +158,16 @@ function SearchableLookup({ title, placeholder, rows, selectedId, onSelect, onCl
             <Text style={s.selectedText}>{selected.label}</Text>
           </View>
           <TouchableOpacity style={s.clearLookupBtn} onPress={clearSelection} activeOpacity={0.88}>
-            <Ionicons name="close" size={18} color={colors.navy} />
+            <Ionicons name="close" size={18} color={appearanceColor(colors.navy, 'text')} />
           </TouchableOpacity>
         </View>
       )}
       <View style={s.lookupInputRow}>
-        <Ionicons name="search-outline" size={20} color={colors.mutedText} />
-        <TextInput value={text} onChangeText={setText} placeholder={placeholder} placeholderTextColor={colors.mutedText} style={s.lookupInput} returnKeyType="done" autoCorrect={false} />
+        <Ionicons name="search-outline" size={20} color={appearanceColor(colors.mutedText, 'secondary')} />
+        <TextInput value={text} onChangeText={setText} placeholder={placeholder} placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.lookupInput} returnKeyType="done" autoCorrect={false} />
         {!!text && (
           <TouchableOpacity onPress={clearSelection} activeOpacity={0.8} hitSlop={TAP_HIT_SLOP}>
-            <Ionicons name="close-circle" size={22} color={colors.mutedText} />
+            <Ionicons name="close-circle" size={22} color={appearanceColor(colors.mutedText, 'secondary')} />
           </TouchableOpacity>
         )}
       </View>
@@ -176,7 +182,7 @@ function SearchableLookup({ title, placeholder, rows, selectedId, onSelect, onCl
               <Text style={s.lookupResultMeta}>{[row.hospitalUnit, row.floor, row.ward, row.bed].filter(Boolean).join(' / ')}</Text>
             )}
           </View>
-          {selectedId === row.id ? <Ionicons name="checkmark-circle" size={22} color={colors.navy} /> : null}
+          {selectedId === row.id ? <Ionicons name="checkmark-circle" size={22} color={appearanceColor(colors.navy, 'text')} /> : null}
         </TouchableOpacity>
       ))}
     </View>
@@ -221,6 +227,10 @@ function logDetailText(log: any): string {
 }
 
 export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.equipment);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
@@ -439,6 +449,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
       }
       await openLoadedDevice(nextDevice, { requestId, syncIdentifier: true });
     } catch (error: any) {
+      if (requestId !== deviceRequestRef.current) return;
       if (lastDeviceLookupRef.current === normalized) lastDeviceLookupRef.current = '';
       console.log('Respiratory device load error:', error);
       if (!options.silentNotFound) Alert.alert('Load failed', error?.message || 'Could not load this device.');
@@ -870,14 +881,14 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                     <Ionicons name="barcode-outline" size={22} color="#fff" />
                     <Text style={s.scanBtnText}>Scan</Text>
                   </TouchableOpacity>
-                  <TextInput value={manualAssetTag} onChangeText={setManualAssetTag} onSubmitEditing={() => loadDevice(manualAssetTag)} placeholder="Asset Tag, Property No. or Serial" placeholderTextColor={colors.mutedText} autoCapitalize="characters" autoCorrect={false} returnKeyType="search" style={[s.input, { flex: 1, marginBottom: 0 }]} />
+                  <TextInput value={manualAssetTag} onChangeText={setManualAssetTag} onSubmitEditing={() => loadDevice(manualAssetTag)} placeholder="Asset Tag, Property No. or Serial" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} autoCapitalize="characters" autoCorrect={false} returnKeyType="search" style={[s.input, { flex: 1, marginBottom: 0 }]} />
                 </View>
                 <TouchableOpacity style={s.ocrLookupBtn} onPress={() => setOcrOpen(true)} activeOpacity={0.88}>
-                  <Ionicons name="scan-outline" size={20} color={colors.navy} />
+                  <Ionicons name="scan-outline" size={20} color={appearanceColor(colors.navy, 'text')} />
                   <Text style={s.ocrLookupText}>Read metal plate</Text>
                 </TouchableOpacity>
                 <View style={s.autoLookupState}>
-                  {loading ? <ActivityIndicator color={colors.coral} size="small" /> : null}
+                  {loading ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" /> : null}
                   {!!lookupFeedback && <Text style={s.autoLookupText}>{lookupFeedback}</Text>}
                 </View>
               </PremiumCard>
@@ -901,7 +912,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 
                   {lookupsState === 'loading' ? (
                     <View style={s.inlineState}>
-                      <ActivityIndicator color={colors.coral} size="small" />
+                      <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" />
                       <Text style={s.inlineStateText}>Loading options...</Text>
                     </View>
                   ) : null}
@@ -928,7 +939,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                   {targetType === 'soiledRoom' && <SearchableLookup title="Search Soiled Rooms" placeholder="Type Soiled Room name or floor..." rows={lookups.soiledRooms} selectedId={soiledRoomId} onSelect={(row) => setSoiledRoomId(row.id)} onClear={() => setSoiledRoomId('')} />}
                   {targetType === 'none' && selectedStatus && <Text style={s.helperText}>{selectedStatus.id === 'missing' ? 'Missing requires notes. No new location is required.' : 'No new location is required for this status.'}</Text>}
 
-                  <TextInput value={notes} onChangeText={setNotes} placeholder={selectedStatus?.id === 'missing' ? 'Notes required for Missing' : 'Notes'} placeholderTextColor={colors.mutedText} style={[s.input, s.notesInput]} multiline />
+                  <TextInput value={notes} onChangeText={setNotes} placeholder={selectedStatus?.id === 'missing' ? 'Notes required for Missing' : 'Notes'} placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={[s.input, s.notesInput]} multiline />
                   {!canMutate ? <EmptyBox title="View only" subtitle={session.isViewAsActive ? 'Changes are disabled while using View As.' : 'Your role can view and search equipment.'} /> : (
                     <TouchableOpacity style={[s.primaryBtn, (saving || lookupsState !== 'ready') && { opacity: 0.65 }]} onPress={saveUpdate} disabled={saving || lookupsState !== 'ready'} activeOpacity={0.88}>
                       {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryBtnText}>Save Update</Text>}
@@ -937,7 +948,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 
                   <Text style={s.sectionMiniTitle}>Recent History</Text>
                   {loadingLogs ? (
-                    <View style={s.inlineState}><ActivityIndicator color={colors.coral} size="small" /><Text style={s.inlineStateText}>Loading history...</Text></View>
+                    <View style={s.inlineState}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" /><Text style={s.inlineStateText}>Loading history...</Text></View>
                   ) : null}
                   {!!logsError ? <Text style={s.inlineErrorText}>{logsError}</Text> : null}
                   {logs.length ? logs.map((log) => (
@@ -960,10 +971,10 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                 <TouchableOpacity style={s.iconBtn} onPress={() => openScanner('search')} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
                   <Ionicons name="barcode-outline" size={22} color="#fff" />
                 </TouchableOpacity>
-                <TextInput value={searchText} onChangeText={setSearchText} onSubmitEditing={() => runSearch(searchText)} placeholder="Asset Tag, serial, property, type, status, location..." placeholderTextColor={colors.mutedText} autoCorrect={false} returnKeyType="search" style={[s.input, { flex: 1, marginBottom: 0 }]} />
-                {!!searchText && <TouchableOpacity style={s.clearSearchBtn} onPress={() => setSearchText('')} activeOpacity={0.88}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity>}
+                <TextInput value={searchText} onChangeText={setSearchText} onSubmitEditing={() => runSearch(searchText)} placeholder="Asset Tag, serial, property, type, status, location..." placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} autoCorrect={false} returnKeyType="search" style={[s.input, { flex: 1, marginBottom: 0 }]} />
+                {!!searchText && <TouchableOpacity style={s.clearSearchBtn} onPress={() => setSearchText('')} activeOpacity={0.88}><Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>}
               </View>
-              {loading && !searchIsCurrent ? <ActivityIndicator color={colors.coral} style={{ marginTop: 12 }} /> : null}
+              {loading && !searchIsCurrent ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginTop: 12 }} /> : null}
               {!!searchError && searchIsCurrent ? (
                 <View style={s.inlineError}>
                   <View style={{ flex: 1 }}>
@@ -983,12 +994,12 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                         <Text style={s.resultTitle}>{resolveRespiratoryEffectiveAssetTag(row) || row.assetTag}{row.propertyNumber ? ` · ${row.propertyNumber}` : ''}</Text>
                         <Text style={s.resultMeta}>{row.deviceTypeName || 'Device'} · {row.statusName || 'Not Set'} · {currentLocationLabel(row)}</Text>
                       </View>
-                      <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+                      <Ionicons name="chevron-forward" size={20} color={appearanceColor(colors.mutedText, 'secondary')} />
                     </TouchableOpacity>
                   ))}
                   {hasMoreResults && (
                     <TouchableOpacity style={s.loadMoreBtn} onPress={loadMoreResults} activeOpacity={0.88} disabled={loadingMore}>
-                      {loadingMore ? <ActivityIndicator color={colors.navy} /> : <Text style={s.loadMoreText}>Load More</Text>}
+                      {loadingMore ? <ActivityIndicator color={appearanceColor(colors.navy, 'text')} /> : <Text style={s.loadMoreText}>Load More</Text>}
                     </TouchableOpacity>
                   )}
                 </>
@@ -1007,7 +1018,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                 </View>
                 {canExport ? (
                   <TouchableOpacity style={s.reportBtn} onPress={exportReport} disabled={exportingReport} activeOpacity={0.88}>
-                    {exportingReport ? <ActivityIndicator color={colors.blue} /> : <Text style={s.reportBtnText}>Export Excel</Text>}
+                    {exportingReport ? <ActivityIndicator color={appearanceColor(colors.blue, 'info')} /> : <Text style={s.reportBtnText}>Export Excel</Text>}
                   </TouchableOpacity>
                 ) : null}
               </View>
@@ -1020,7 +1031,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
               ))}
               {hasMoreReport ? (
                 <TouchableOpacity style={s.loadMoreBtn} onPress={loadMoreReport} disabled={loadingMoreReport} activeOpacity={0.88}>
-                  {loadingMoreReport ? <ActivityIndicator color={colors.coral} /> : <Text style={s.loadMoreText}>Load More</Text>}
+                  {loadingMoreReport ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : <Text style={s.loadMoreText}>Load More</Text>}
                 </TouchableOpacity>
               ) : null}
             </PremiumCard>
@@ -1033,7 +1044,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                   <Text style={s.blockTitle}>Equipment Readiness</Text>
                 </View>
                 <TouchableOpacity style={s.reportBtn} onPress={openReadiness} disabled={loadingReadiness} activeOpacity={0.88}>
-                  {loadingReadiness ? <ActivityIndicator color={colors.blue} /> : <Text style={s.reportBtnText}>Refresh</Text>}
+                  {loadingReadiness ? <ActivityIndicator color={appearanceColor(colors.blue, 'info')} /> : <Text style={s.reportBtnText}>Refresh</Text>}
                 </TouchableOpacity>
               </View>
               {readinessRows.length ? readinessRows.map((row) => (
@@ -1074,13 +1085,13 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                   <Text style={s.readinessSheetSubtitle}>{readinessDevices.length} loaded · Tap a device</Text>
                 </View>
                 <TouchableOpacity style={s.readinessSheetCloseBtn} onPress={closeReadinessSheet} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
-                  <Ionicons name="close" size={24} color={colors.text} />
+                  <Ionicons name="close" size={24} color={appearanceColor(colors.text, 'text')} />
                 </TouchableOpacity>
               </View>
 
               {loadingReadinessDevices && readinessDevices.length === 0 ? (
                 <View style={s.readinessSheetState}>
-                  <ActivityIndicator color={colors.coral} />
+                  <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
                   <Text style={s.readinessSheetSubtitle}>Loading devices...</Text>
                 </View>
               ) : null}
@@ -1110,13 +1121,13 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
                       <Text style={s.readinessSheetRowMeta}>{item.statusName || readinessDetail.label} · {currentLocationLabel(item)}</Text>
                       {!!item.updatedAt && <Text style={s.readinessSheetRowMeta}>Updated {formatDateTime(item.updatedAt)}</Text>}
                     </View>
-                    <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+                    <Ionicons name="chevron-forward" size={20} color={appearanceColor(colors.mutedText, 'secondary')} />
                   </TouchableOpacity>
                 ))}
 
                 {hasMoreReadinessDevices ? (
                   <TouchableOpacity style={s.loadMoreBtn} onPress={loadMoreReadinessDevices} disabled={loadingReadinessDevices} activeOpacity={0.88}>
-                    {loadingReadinessDevices ? <ActivityIndicator color={colors.coral} /> : <Text style={s.loadMoreText}>Load More</Text>}
+                    {loadingReadinessDevices ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : <Text style={s.loadMoreText}>Load More</Text>}
                   </TouchableOpacity>
                 ) : null}
               </ScrollView>
@@ -1129,7 +1140,7 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
         <View style={s.scannerScreen}>
           <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr', 'ean13', 'ean8', 'code128', 'code39', 'code93', 'codabar', 'upc_a', 'upc_e', 'pdf417'] as any }} onBarcodeScanned={handleScan} />
           <TouchableOpacity style={[s.closeScanner, { top: insets.top + 12 }]} onPress={closeScanner} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
-            <Ionicons name="close" size={28} color={colors.text} />
+            <Ionicons name="close" size={28} color={appearanceColor(colors.text, 'text')} />
           </TouchableOpacity>
           <View style={[s.scanHint, { bottom: insets.bottom + 24 }]}>
             <Text style={s.scanHintTitle}>{scannerTarget === 'search' ? 'Scan equipment' : 'Scan identifier'}</Text>
@@ -1143,11 +1154,14 @@ export default function RespiratoryEquipmentScreen({ navigation, route }: any) {
 }
 
 function Header({ navigation, title, subtitle, mode, setMode }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.equipment);
+  const s = appearance.styles;
   const goBack = () => (mode === 'menu' ? goBackOrFallback(navigation, APP_HOME_FALLBACK) : setMode('menu'));
   return (
     <View style={s.headerRow}>
       <TouchableOpacity style={s.backBtn} onPress={goBack} activeOpacity={0.86} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
-        <Ionicons name="arrow-back" size={24} color={colors.text} />
+        <Ionicons name="arrow-back" size={24} color={appearanceColor(colors.text, 'text')} />
       </TouchableOpacity>
       <View style={{ flex: 1 }}>
         <Text style={s.kicker}>DutySync</Text>
@@ -1159,31 +1173,40 @@ function Header({ navigation, title, subtitle, mode, setMode }: any) {
 }
 
 function MenuCard({ icon, title, subtitle, onPress, loading }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.equipment);
+  const s = appearance.styles;
   return (
     <TouchableOpacity style={s.menuCard} onPress={onPress} activeOpacity={0.88}>
-      <View style={s.menuIcon}><Ionicons name={icon} size={24} color={colors.navy} /></View>
+      <View style={s.menuIcon}><Ionicons name={icon} size={24} color={appearanceColor(colors.navy, 'text')} /></View>
       <Text style={s.menuTitle}>{title}</Text>
       <Text style={s.menuSubtitle}>{subtitle}</Text>
-      {loading ? <ActivityIndicator color={colors.coral} style={{ marginTop: 10 }} /> : null}
+      {loading ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginTop: 10 }} /> : null}
     </TouchableOpacity>
   );
 }
 
 function StatusPill({ label }: { label: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.equipment);
+  const s = appearance.styles;
   const color = STATUS_COLORS[label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')] || { bg: colors.blueSoft, fg: colors.navy, border: colors.blueSoft };
   return <View style={[s.statusPill, { backgroundColor: color.bg, borderColor: color.border }]}><Text style={[s.statusPillText, { color: color.fg }]}>{label}</Text></View>;
 }
 
 function StatusChip({ row, selected, onPress }: { row: RespiratoryLookupItem; selected: boolean; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.equipment);
+  const s = appearance.styles;
   const color = STATUS_COLORS[row.id] || { bg: '#fff', fg: colors.text, border: colors.lightBorder };
   return (
-    <TouchableOpacity style={[s.statusChip, { borderColor: color.border, backgroundColor: selected ? color.bg : '#fff' }]} onPress={onPress} activeOpacity={0.88}>
-      <Text style={[s.statusChipText, { color: selected ? color.fg : colors.text }]}>{row.label}</Text>
+      <TouchableOpacity style={[s.statusChip, { borderColor: appearance.color(color.border, 'controlBorder'), backgroundColor: selected ? color.bg : appearance.color('#fff', 'surface') }]} onPress={onPress} activeOpacity={0.88}>
+      <Text style={[s.statusChipText, { color: selected ? color.fg : appearance.color(colors.text, 'text') }]}>{row.label}</Text>
     </TouchableOpacity>
   );
 }
 
 function ReadinessMetric({ label, value, tone, onPress }: { label: string; value: number; tone: string; onPress?: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.equipment);
+  const s = appearance.styles;
   const color = STATUS_COLORS[tone] || { bg: colors.cream, fg: colors.text, border: colors.lightBorder };
   return (
     <TouchableOpacity style={[s.readinessMetric, value <= 0 && { opacity: 0.55 }, { backgroundColor: color.bg, borderColor: color.border }]} onPress={value > 0 ? onPress : undefined} activeOpacity={0.88}>
@@ -1193,7 +1216,7 @@ function ReadinessMetric({ label, value, tone, onPress }: { label: string; value
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18 },
   backBtn: { width: 56, height: 56, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
   kicker: { color: colors.coral, fontSize: 13, fontWeight: '900' },

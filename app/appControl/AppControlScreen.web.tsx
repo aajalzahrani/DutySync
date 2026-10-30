@@ -4,7 +4,7 @@ import Ionicons from '../icons/DutySyncIonicons';
 
 import { useAppSession } from '../session/AppSessionContext';
 import { PortalButton, PortalCard, PortalEmptyState, PortalField, PortalPage, PortalStatusBadge, PortalToolbar } from '../portal/ui/PortalPrimitives';
-import { portalTheme } from '../portal/ui/portalTheme';
+import { portalTheme, usePortalStyles, type PortalTheme } from '../portal/ui/portalTheme';
 import { APP_CONTROL_POLICY_CONFIRMATION, emptyPolicyDraft, modeLabel } from './appControlPolicy';
 import {
   cachedAppControlSnapshot,
@@ -37,6 +37,7 @@ const tabs: Array<{ key: Tab; label: string; icon: string }> = [
 const modes: AppControlMode[] = ['off', 'recommended', 'mandatory_store', 'mandatory_ota', 'maintenance'];
 
 export default function AppControlScreen({ navigation }: any) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   const session = useAppSession();
   const accountKey = String(session.authUid || session.employeeId || 'owner');
   const cached = cachedAppControlSnapshot(accountKey);
@@ -237,6 +238,7 @@ export default function AppControlScreen({ navigation }: any) {
 }
 
 function Overview({ snapshot, draft, onOpen }: { snapshot: AppControlSnapshot | null; draft: AppControlPolicy; onOpen: (tab: Tab) => void }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   const runtime = snapshot?.runtime;
   const legacy = snapshot?.legacyVersionControl;
   const source = snapshot?.runtimeSource || 'none';
@@ -317,6 +319,7 @@ function Overview({ snapshot, draft, onOpen }: { snapshot: AppControlSnapshot | 
 }
 
 function MobileAdsPanel({ snapshot, value, onChange, busyAction, runAction }: any) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   const current = snapshot?.adsSettings || { enabled: true, revision: 0, source: 'default' };
   const changed = value !== current.enabled;
   return (
@@ -324,7 +327,7 @@ function MobileAdsPanel({ snapshot, value, onChange, busyAction, runAction }: an
       <View style={styles.twoColumns}>
         <PortalCard style={styles.column}>
           <View style={styles.adsHeader}>
-            <View style={styles.adsIcon}><Ionicons name="phone-portrait-outline" size={22} color={portalTheme.colors.navy} /></View>
+            <View style={styles.adsIcon}><Ionicons name="phone-portrait-outline" size={22} color={portalTheme.colors.iconPrimary} /></View>
             <View style={styles.listText}>
               <Text style={styles.sectionTitle}>Mobile Advertising</Text>
               <Text style={styles.body}>Global AdMob banner switch for iOS and Android. Internal announcements are controlled separately.</Text>
@@ -371,23 +374,28 @@ function MobileAdsPanel({ snapshot, value, onChange, busyAction, runAction }: an
 }
 
 function Announcements({ snapshot, adDraft, setAdDraft, busyAction, runAction }: any) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   const rows = [...(snapshot?.advertisementDrafts || []), ...(snapshot?.advertisements || [])] as AppControlAdvertisement[];
   return <View style={styles.announcementLayout}><PortalCard style={styles.announcementList}><PortalToolbar><Text style={styles.sectionTitle}>Announcements</Text><PortalButton label="New" icon="add" onPress={() => setAdDraft(emptyAdvertisement())} /></PortalToolbar>{rows.length ? rows.map((item) => <Pressable key={`${item.status}:${item.id}`} onPress={() => setAdDraft(item)} style={styles.listRow}><View style={styles.listText}><Text style={styles.listTitle}>{item.titleEn || item.titleAr || 'Untitled'}</Text><Text style={styles.listMeta}>Revision {item.revision}</Text></View><PortalStatusBadge label={item.status} tone={item.status === 'published' ? 'success' : item.status === 'paused' ? 'warning' : 'neutral'} /></Pressable>) : <PortalEmptyState title="No announcements" message="Create an announcement draft." />}</PortalCard><PortalCard style={styles.announcementEditor}><Text style={styles.sectionTitle}>{adDraft.id ? 'Edit Announcement' : 'New Announcement'}</Text><View style={styles.fieldGrid}><PortalField label="English Title" value={adDraft.titleEn || ''} onChangeText={(titleEn) => setAdDraft((current: any) => ({ ...current, titleEn }))} /><PortalField label="Arabic Title" value={adDraft.titleAr || ''} onChangeText={(titleAr) => setAdDraft((current: any) => ({ ...current, titleAr }))} /><PortalField label="English Message" value={adDraft.bodyEn || ''} onChangeText={(bodyEn) => setAdDraft((current: any) => ({ ...current, bodyEn }))} multiline /><PortalField label="Arabic Message" value={adDraft.bodyAr || ''} onChangeText={(bodyAr) => setAdDraft((current: any) => ({ ...current, bodyAr }))} multiline /><PortalField label="Image URL" value={adDraft.imageUrl || ''} onChangeText={(imageUrl) => setAdDraft((current: any) => ({ ...current, imageUrl: imageUrl || null }))} inputMode="url" semanticType="url" /><PortalField label="Destination URL" value={adDraft.destinationUrl || ''} onChangeText={(destinationUrl) => setAdDraft((current: any) => ({ ...current, destinationUrl: destinationUrl || null }))} inputMode="url" semanticType="url" /><PortalField label="Platforms" value={(adDraft.platforms || []).join(', ')} onChangeText={(value) => setAdDraft((current: any) => ({ ...current, platforms: list(value, true) }))} /><PortalField label="Placements" value={(adDraft.placements || []).join(', ')} onChangeText={(value) => setAdDraft((current: any) => ({ ...current, placements: list(value) }))} /><PortalField label="Allowed Roles" value={(adDraft.allowedRoles || []).join(', ')} onChangeText={(value) => setAdDraft((current: any) => ({ ...current, allowedRoles: list(value) }))} /><PortalField label="Priority" value={String(adDraft.priority ?? '')} onChangeText={(value) => setAdDraft((current: any) => ({ ...current, priority: numberOrNull(value) || 0 }))} inputMode="numeric" semanticType="number" minimum={0} step={1} /><PortalField label="Starts At" value={dateInput(adDraft.startsAt)} onChangeText={(value) => setAdDraft((current: any) => ({ ...current, startsAt: millisOrNull(value) }))} semanticType="datetime-local" /><PortalField label="Ends At" value={dateInput(adDraft.endsAt)} onChangeText={(value) => setAdDraft((current: any) => ({ ...current, endsAt: millisOrNull(value) }))} semanticType="datetime-local" /><PortalField label="Maximum Impressions" value={String(adDraft.maximumImpressions ?? '')} onChangeText={(value) => setAdDraft((current: any) => ({ ...current, maximumImpressions: numberOrNull(value) }))} inputMode="numeric" semanticType="number" minimum={0} step={1} /><ToggleRow label="Dismissible" value={adDraft.dismissible !== false} onValueChange={(dismissible) => setAdDraft((current: any) => ({ ...current, dismissible }))} /></View><View style={styles.actionRow}><PortalButton label="Save Draft" icon="save-outline" tone="primary" disabled={!!busyAction} onPress={() => void runAction('save-ad', () => saveAdvertisementDraft(adDraft), 'Announcement draft saved.')} />{adDraft.status === 'draft' && adDraft.id ? <PortalButton label="Publish" icon="cloud-upload-outline" disabled={!!busyAction} onPress={() => void runAction('publish-ad', () => publishAdvertisement(adDraft), 'Announcement published.')} /> : null}{adDraft.status === 'published' ? <PortalButton label="Pause" icon="pause-outline" disabled={!!busyAction} onPress={() => void runAction('pause-ad', () => setAdvertisementStatus('pause', adDraft), 'Announcement paused.')} /> : null}{adDraft.status === 'paused' ? <PortalButton label="Resume" icon="play-outline" disabled={!!busyAction} onPress={() => void runAction('resume-ad', () => setAdvertisementStatus('resume', adDraft), 'Announcement resumed.')} /> : null}{adDraft.id && !['draft', 'archived'].includes(String(adDraft.status)) ? <PortalButton label="Archive" icon="archive-outline" tone="danger" disabled={!!busyAction} onPress={() => void runAction('archive-ad', () => setAdvertisementStatus('archive', adDraft), 'Announcement archived.')} /> : null}</View></PortalCard><PortalCard style={styles.announcementPreview}><Text style={styles.metricLabel}>LIVE PREVIEW</Text><Text style={styles.previewTitle}>{adDraft.titleEn || adDraft.titleAr || 'Announcement title'}</Text><Text style={styles.body}>{adDraft.bodyEn || adDraft.bodyAr || 'Announcement message'}</Text><PortalStatusBadge label={(adDraft.platforms || []).join(' · ') || 'No platform'} /></PortalCard></View>;
 }
 
 function KnownReleases({ snapshot, form, setForm, busyAction, runAction }: any) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return <View style={styles.sectionGap}><PortalCard><Text style={styles.sectionTitle}>Register Known Release</Text><View style={styles.fieldGrid}><PortalField label="Platform" value={form.platform} onChangeText={(platform) => setForm((current: any) => ({ ...current, platform }))} options={[{ label: 'Android', value: 'android' }, { label: 'iOS', value: 'ios' }, { label: 'Web', value: 'web' }]} /><PortalField label="App Version" value={form.applicationVersion} onChangeText={(applicationVersion) => setForm((current: any) => ({ ...current, applicationVersion }))} /><PortalField label="Build" value={form.buildNumber} onChangeText={(buildNumber) => setForm((current: any) => ({ ...current, buildNumber }))} inputMode="numeric" semanticType="number" minimum={0} step={1} /><PortalField label="Runtime Version" value={form.runtimeVersion} onChangeText={(runtimeVersion) => setForm((current: any) => ({ ...current, runtimeVersion }))} /><PortalField label="Update ID" value={form.updateId} onChangeText={(updateId) => setForm((current: any) => ({ ...current, updateId }))} /></View><PortalButton label="Register Release" icon="add-circle-outline" tone="primary" disabled={!!busyAction} onPress={() => void runAction('register-release', () => registerKnownAppRelease({ ...form, buildNumber: numberOrNull(form.buildNumber) }), 'Release registered.')} /></PortalCard><PortalCard><Text style={styles.sectionTitle}>Known Releases</Text>{snapshot?.knownReleases?.length ? snapshot.knownReleases.map((item: any, index: number) => <View key={item.id || index} style={styles.listRow}><View style={styles.listText}><Text style={styles.listTitle}>{item.platform || 'Platform'} · {item.applicationVersion || 'Version'}</Text><Text style={styles.listMeta}>Build {item.buildNumber ?? 'Not set'} · Runtime {item.runtimeVersion || 'Not set'}</Text></View></View>) : <PortalEmptyState title="No known releases" message="Registered releases will appear here." />}</PortalCard></View>;
 }
 
 function History({ snapshot, runtimeRevision, busyAction, runAction }: any) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return <View style={styles.sectionGap}><PortalCard><Text style={styles.sectionTitle}>Policy History</Text>{snapshot?.history?.length ? snapshot.history.map((item: AppControlPolicy) => <View key={item.revision} style={styles.listRow}><View style={styles.listText}><Text style={styles.listTitle}>Revision {item.revision}</Text><Text style={styles.listMeta}>{modeLabel(item.mode)} · {item.status}</Text></View><PortalButton label="Rollback" icon="return-up-back-outline" tone="danger" disabled={!!busyAction || item.revision === runtimeRevision} onPress={() => void runAction('rollback', () => rollbackAppControlPolicy(runtimeRevision, item.revision), `Restored revision ${item.revision}.`)} /></View>) : <PortalEmptyState title="No published history" message="Published policy revisions will appear here." />}</PortalCard><PortalCard><Text style={styles.sectionTitle}>Announcement History</Text>{snapshot?.advertisementHistory?.length ? snapshot.advertisementHistory.map((historical: AppControlAdvertisement) => { const current = snapshot.advertisements.find((item: AppControlAdvertisement) => item.id === historical.id); return <View key={`${historical.id}:${historical.revision}`} style={styles.listRow}><View style={styles.listText}><Text style={styles.listTitle}>{historical.titleEn || historical.titleAr}</Text><Text style={styles.listMeta}>Revision {historical.revision}</Text></View>{current && current.revision !== historical.revision ? <PortalButton label="Rollback" icon="return-up-back-outline" tone="danger" disabled={!!busyAction} onPress={() => void runAction('rollback-ad', () => rollbackAdvertisement(current, historical.revision), `Restored announcement revision ${historical.revision}.`)} /> : null}</View>; }) : <PortalEmptyState title="No announcement history" message="Published announcement revisions will appear here." />}</PortalCard></View>;
 }
 
 function PublishDialog({ open, step, setStep, draft, confirmation, setConfirmation, busy, onClose, onPublish }: any) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return <Modal transparent visible={open} animationType="fade" onRequestClose={onClose}><View style={styles.dialogOverlay}><View style={styles.dialog}><Text style={styles.metricLabel}>PUBLISH POLICY · STEP {step} OF 3</Text><Text style={styles.dialogTitle}>{step === 1 ? 'Review policy' : step === 2 ? 'Review impact' : 'Confirm publication'}</Text>{step === 1 ? <View style={styles.reviewList}><Text style={styles.body}>Mode: {modeLabel(draft.mode)}</Text><Text style={styles.body}>iOS minimum: {draft.ios.minimumApplicationVersion || 'Not set'}</Text><Text style={styles.body}>Android minimum: {draft.android.minimumApplicationVersion || 'Not set'}</Text></View> : null}{step === 2 ? <View style={styles.reviewList}><PortalStatusBadge label={draft.mode.startsWith('mandatory') ? 'Critical policy' : 'Standard policy'} tone={draft.mode.startsWith('mandatory') ? 'danger' : 'warning'} /><Text style={styles.body}>Validate and Preview Impact before publishing. Server validation remains authoritative.</Text></View> : null}{step === 3 ? <PortalField label="Type confirmation" value={confirmation} onChangeText={setConfirmation} placeholder={APP_CONTROL_POLICY_CONFIRMATION} /> : null}<View style={styles.dialogActions}><PortalButton label="Cancel" onPress={onClose} /><PortalButton label={step < 3 ? 'Continue' : 'Publish'} icon={step < 3 ? 'arrow-forward' : 'cloud-upload-outline'} tone={step < 3 ? 'primary' : 'danger'} busy={busy} disabled={step === 3 && confirmation !== APP_CONTROL_POLICY_CONFIRMATION} onPress={step < 3 ? () => setStep(step + 1) : onPublish} /></View></View></View></Modal>;
 }
 
-function ToggleRow({ label, value, onValueChange }: { label: string; value: boolean; onValueChange: (value: boolean) => void }) { return <View style={styles.toggleRow}><Text style={styles.toggleLabel}>{label}</Text><Switch accessibilityLabel={label} value={value} onValueChange={onValueChange} /></View>; }
+function ToggleRow({ label, value, onValueChange }: { label: string; value: boolean; onValueChange: (value: boolean) => void }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles); return <View style={styles.toggleRow}><Text style={styles.toggleLabel}>{label}</Text><Switch accessibilityLabel={label} value={value} onValueChange={onValueChange} /></View>; }
 function emptyAdvertisement(): Partial<AppControlAdvertisement> { return { type: 'announcement', titleEn: '', titleAr: '', bodyEn: '', bodyAr: '', platforms: ['ios', 'android', 'web'], placements: ['dashboard'], allowedRoles: [], priority: 0, startsAt: null, endsAt: null, dismissible: true, maximumImpressions: null, destinationUrl: null, imageUrl: null, revision: 0 }; }
 function numberOrNull(value: string) { const clean = value.trim(); if (!clean) return null; const parsed = Number(clean); return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null; }
 function millisOrNull(value: string) { const clean = value.trim(); if (!clean) return null; const parsed = Date.parse(clean); return Number.isFinite(parsed) ? parsed : null; }
@@ -403,7 +411,7 @@ function errorMessage(error: any) {
   return String(error?.message || error || 'Request failed.').replace(/^Firebase:\s*/i, '').replace(/\(functions\/[a-z-]+\)\.?/i, '').trim();
 }
 
-const styles = StyleSheet.create({
+const createPortalStyles = (portalTheme:PortalTheme) => StyleSheet.create({
   loading: { minHeight: 260, alignItems: 'center', justifyContent: 'center', gap: 10 },
   loadingText: { color: portalTheme.colors.muted, fontSize: 13, fontWeight: '700' },
   toolbarActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 },
@@ -451,7 +459,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: 8,
-    backgroundColor: 'rgba(255,255,255,0.98)',
+    backgroundColor: portalTheme.colors.headerSurface,
     borderWidth: 1,
     borderColor: portalTheme.colors.borderStrong,
     borderRadius: portalTheme.radius.lg,
@@ -483,3 +491,4 @@ const styles = StyleSheet.create({
   reviewList: { gap: 7, marginTop: 18 },
   dialogActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 8, marginTop: 22 },
 });
+const styles = createPortalStyles(portalTheme);

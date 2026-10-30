@@ -36,9 +36,9 @@ check('Duty context is roster-derived and read-only except bounded preceptor sel
   // v2 intentionally mirrors the Summative context presentation:
   // date + shift are read-only, and section/category/unit collapse into one
   // canonical Clinical Placement surface. There is no free-text escape hatch.
-  assert.match(source, /ReadOnlyContextField label=\"Date\"/);
-  assert.match(source, /ReadOnlyContextField label=\"Shift\"/);
-  assert.match(source, /ReadOnlyContextField label=\"Clinical Placement\"/);
+  assert.match(source, /ReadOnlyContextField label="Date"/);
+  assert.match(source, /ReadOnlyContextField label="Shift"/);
+  assert.match(source, /ReadOnlyContextField label="Clinical Placement"/);
   assert.match(source, /formatSummativeClinicalPlacement/);
 
   for (const label of ['Shift', 'Section', 'Category', 'Unit']) {
@@ -50,7 +50,7 @@ check('Duty context is roster-derived and read-only except bounded preceptor sel
 
   assert.match(source, /<PreceptorField/);
   assert.match(source, /dutyContext\?\.preceptorCandidates/);
-  assert.doesNotMatch(source, /Field label=\"Preceptor Email\"/);
+  assert.doesNotMatch(source, /Field label="Preceptor Email"/);
 });
 
 check('read-only v2 context still submits the roster-resolved canonical fields', () => {

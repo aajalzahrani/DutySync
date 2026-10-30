@@ -23,7 +23,7 @@ let checks = 0;
 function check(value, label) { assert.ok(value, label); checks += 1; }
 function has(key, text, label) { check(source[key].includes(text), label); }
 function lacks(key, text, label) { check(!source[key].includes(text), label); }
-function match(key, regex, label) { check(regex.test(source[key]), label); }
+
 
 function hexToLuminance(hex) {
   const value = hex.replace('#', '');

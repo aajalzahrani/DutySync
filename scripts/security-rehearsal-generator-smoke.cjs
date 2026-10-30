@@ -1,0 +1,17 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto'),{spawnSync}=require('node:child_process');
+const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||'');
+if(!process.argv[2]||!output.startsWith(path.resolve(process.env.USERPROFILE,'Downloads')+path.sep))throw Error('External Downloads evidence directory required');
+fs.mkdirSync(output,{recursive:true});
+const sha=()=>crypto.createHash('sha256').update(fs.readFileSync(path.join(root,'firestore.rules'))).digest('hex');
+const before=sha(),run=spawnSync(process.execPath,[path.join(__dirname,'build-manpower-security-rehearsal.cjs'),output],{encoding:'utf8',windowsHide:true});
+assert.equal(run.status,0,run.stderr);
+const rules=fs.readFileSync(path.join(output,'manpower-prospective.rules'),'utf8');
+assert.equal(rules.split('service cloud.firestore').length,2);
+assert.equal(rules.split('match /settings/{settingId}').length,2);
+assert.equal(rules.split('match /employees/{employeeId}').length,2);
+assert.ok(rules.includes("matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')"));
+assert.ok(rules.includes('resource.data.recipientAuthUid == request.auth.uid'));
+assert.ok(rules.includes("collectionId != 'notifications'"));
+assert.equal(sha(),before);
+console.log('Rules rehearsal generator: 8 assertions PASS; active Rules untouched.');

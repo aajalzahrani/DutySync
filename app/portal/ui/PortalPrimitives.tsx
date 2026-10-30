@@ -12,7 +12,7 @@ import Ionicons from '../../icons/DutySyncIonicons';
 
 import SemanticTextInput from '../../components/SemanticTextInput';
 import type { SemanticTextInputProps } from '../../components/SemanticTextInput.types';
-import { portalTheme } from './portalTheme';
+import { portalTheme, usePortalStyles, type PortalTheme } from './portalTheme';
 
 type Tone = 'primary' | 'secondary' | 'danger' | 'quiet';
 
@@ -24,6 +24,7 @@ export function PortalButton({ label, icon, tone = 'secondary', disabled, busy, 
   busy?: boolean;
   onPress?: () => void;
 }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   const inactive = disabled || busy;
   const onColor = tone === 'primary' || tone === 'danger';
   return (
@@ -50,6 +51,7 @@ export function PortalButton({ label, icon, tone = 'secondary', disabled, busy, 
 }
 
 export function PortalIconButton({ label, icon, selected, onPress }: { label: string; icon: string; selected?: boolean; onPress?: () => void }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return (
     <Pressable
       accessibilityRole="button"
@@ -70,18 +72,22 @@ export function PortalIconButton({ label, icon, selected, onPress }: { label: st
 }
 
 export function PortalCard({ children, style }: { children: React.ReactNode; style?: StyleProp<ViewStyle> }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return <View style={[styles.card, style]}>{children}</View>;
 }
 
 export function PortalPage({ children }: { children: React.ReactNode }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return <View style={styles.page}>{children}</View>;
 }
 
 export function PortalToolbar({ children }: { children: React.ReactNode }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return <View style={styles.toolbar}>{children}</View>;
 }
 
 export function PortalField({ label, error, ...props }: SemanticTextInputProps & { label: string; error?: string }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return (
     <View style={styles.fieldGroup}>
       <Text style={styles.fieldLabel}>{label}</Text>
@@ -98,6 +104,7 @@ export function PortalField({ label, error, ...props }: SemanticTextInputProps &
 }
 
 export function PortalStatusBadge({ label, tone = 'neutral' }: { label: string; tone?: 'neutral' | 'success' | 'warning' | 'danger' }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return (
     <View style={[styles.badge, styles[`badge_${tone}`]]}>
       <Text style={[styles.badgeText, styles[`badgeText_${tone}`]]}>{label}</Text>
@@ -106,9 +113,10 @@ export function PortalStatusBadge({ label, tone = 'neutral' }: { label: string; 
 }
 
 export function PortalEmptyState({ title, message, icon = 'file-tray-outline', action }: { title: string; message: string; icon?: string; action?: React.ReactNode }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return (
     <View style={styles.emptyState} accessibilityLiveRegion="polite">
-      <View style={styles.emptyIcon}><Ionicons name={icon as any} size={23} color={portalTheme.colors.navy} /></View>
+      <View style={styles.emptyIcon}><Ionicons name={icon as any} size={23} color={portalTheme.colors.iconPrimary} /></View>
       <Text style={styles.emptyTitle}>{title}</Text>
       <Text style={styles.emptyMessage}>{message}</Text>
       {action}
@@ -116,7 +124,7 @@ export function PortalEmptyState({ title, message, icon = 'file-tray-outline', a
   );
 }
 
-const styles = StyleSheet.create({
+const createPortalStyles = (portalTheme:PortalTheme) => StyleSheet.create({
   button: {
     minHeight: portalTheme.density.controlHeight,
     flexDirection: 'row',
@@ -129,7 +137,7 @@ const styles = StyleSheet.create({
   },
   button_primary: { backgroundColor: portalTheme.colors.navy, borderColor: portalTheme.colors.navy, ...portalTheme.shadows.soft },
   button_secondary: { backgroundColor: portalTheme.colors.surface, borderColor: portalTheme.colors.borderStrong },
-  button_danger: { backgroundColor: portalTheme.colors.danger, borderColor: portalTheme.colors.danger, ...portalTheme.shadows.soft },
+  button_danger: { backgroundColor: portalTheme.colors.dangerAction, borderColor: portalTheme.colors.dangerAction, ...portalTheme.shadows.soft },
   button_quiet: { backgroundColor: 'transparent', borderColor: 'transparent' },
   buttonHovered_primary: { backgroundColor: portalTheme.colors.navyRaised, borderColor: portalTheme.colors.navyRaised },
   buttonHovered_secondary: { backgroundColor: portalTheme.colors.surfaceMuted, borderColor: portalTheme.colors.coral },
@@ -225,3 +233,4 @@ const styles = StyleSheet.create({
   emptyTitle: { ...portalTheme.typography.sectionTitle, color: portalTheme.colors.text, textAlign: 'center' },
   emptyMessage: { ...portalTheme.typography.body, color: portalTheme.colors.muted, textAlign: 'center', maxWidth: 460 },
 });
+const styles = createPortalStyles(portalTheme);

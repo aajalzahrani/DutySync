@@ -1,7 +1,11 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import * as Application from 'expo-application';
 import { LinearGradient } from 'expo-linear-gradient';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -13,7 +17,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -23,7 +26,7 @@ import Ionicons from './icons/DutySyncIonicons';
 import { doc, getDoc } from 'firebase/firestore';
 import { httpsCallable } from './viewAs/guardedFunctions';
 
-import { EmptyBox, FieldRow, PremiumCard, canUseDashboard, getInitials, roleKey, ui } from './DutySyncUI';
+import { EmptyBox, FieldRow, PremiumCard, canUseDashboard, getInitials, roleKey, useDutySyncUI } from './DutySyncUI';
 import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { canonicalEmployeeId } from './employeeAccess';
@@ -219,6 +222,8 @@ function normalizeRole(role: any) {
 }
 
 function GroupActionRow({ icon, title, subtitle, onPress, tone = colors.coral, badge }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.profileGroupDetail);
+  const s = appearance.styles;
   return (
     <TouchableOpacity
       style={s.actionRow}
@@ -230,22 +235,24 @@ function GroupActionRow({ icon, title, subtitle, onPress, tone = colors.coral, b
       accessibilityLabel={`${title}${subtitle ? `. ${subtitle}` : ''}`}
       accessibilityHint="Opens this Profile action"
     >
-      <View style={[s.actionIconWrap, { backgroundColor: `${tone}18`, borderColor: `${tone}25` }]}>
-        <Ionicons name={icon} size={21} color={tone} />
+      <View style={[s.actionIconWrap, { backgroundColor: appearance.color(`${tone}18`, 'elevated'), borderColor: appearance.color(`${tone}25`, 'border') }]}>
+        <Ionicons name={icon} size={21} color={appearance.color(tone, tone === DETAIL_TONES.sage.accent || tone === DETAIL_TONES.teal.accent ? 'success' : tone === DETAIL_TONES.blue.accent ? 'info' : tone === DETAIL_TONES.lavender.accent ? 'violet' : tone === DETAIL_TONES.amber.accent ? 'warning' : 'accent')} />
       </View>
       <View style={s.actionCopy}>
         <Text style={s.actionTitle}>{title}</Text>
         {!!subtitle && <Text style={s.actionSubtitle}>{subtitle}</Text>}
       </View>
-      {!!badge && <View style={[s.actionBadge, { backgroundColor: `${tone}16`, borderColor: `${tone}28` }]}><Text style={[s.actionBadgeText, { color: tone }]}>{badge}</Text></View>}
-      <View style={[s.actionArrow, { backgroundColor: `${tone}10` }]}>
-        <Ionicons name="arrow-forward" size={17} color={tone} />
+      {!!badge && <View style={[s.actionBadge, { backgroundColor: appearance.color(`${tone}16`, 'elevated'), borderColor: appearance.color(`${tone}28`, 'border') }]}><Text style={[s.actionBadgeText, { color: appearance.color(tone, tone === DETAIL_TONES.sage.accent || tone === DETAIL_TONES.teal.accent ? 'success' : tone === DETAIL_TONES.blue.accent ? 'info' : tone === DETAIL_TONES.lavender.accent ? 'violet' : tone === DETAIL_TONES.amber.accent ? 'warning' : 'accent') }]}>{badge}</Text></View>}
+      <View style={[s.actionArrow, { backgroundColor: appearance.color(`${tone}10`, 'elevated') }]}>
+        <Ionicons name="arrow-forward" size={17} color={appearance.color(tone, tone === DETAIL_TONES.sage.accent || tone === DETAIL_TONES.teal.accent ? 'success' : tone === DETAIL_TONES.blue.accent ? 'info' : tone === DETAIL_TONES.lavender.accent ? 'violet' : tone === DETAIL_TONES.amber.accent ? 'warning' : 'accent')} />
       </View>
     </TouchableOpacity>
   );
 }
 
 function SettingRow({ label, value, onValueChange, disabled }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.profileGroupDetail);
+  const s = appearance.styles;
   return (
     <View style={s.settingRow}>
       <Text style={s.settingLabel}>{label}</Text>
@@ -264,6 +271,10 @@ function SettingRow({ label, value, onValueChange, disabled }: any) {
 }
 
 export default function ProfileGroupDetailScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.profileGroupDetail);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const { currentDeviceState, setDeviceEnabled } = useNotificationCenter();
@@ -1009,7 +1020,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
 
             {session.isViewAsActive ? (
               <View style={s.readOnlyAccountCard}>
-                <Ionicons name="lock-closed-outline" size={20} color={colors.purple} />
+                <Ionicons name="lock-closed-outline" size={20} color={appearanceColor(colors.purple, 'violet')} />
                 <View style={s.readOnlyAccountCopy}>
                   <Text style={s.readOnlyAccountTitle}>Account actions stay with your real account</Text>
                   <Text style={s.readOnlyAccountText}>Account changes are unavailable in View As.</Text>
@@ -1035,14 +1046,14 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                   >
                     <View style={s.deleteAccountIcon}>
                       {accountDeletionState === 'deleting'
-                        ? <ActivityIndicator color={colors.red} />
-                        : <Ionicons name="trash-outline" size={22} color={colors.red} />}
+                        ? <ActivityIndicator color={appearanceColor(colors.red, 'danger')} />
+                        : <Ionicons name="trash-outline" size={22} color={appearanceColor(colors.red, 'danger')} />}
                     </View>
                     <View style={s.deleteAccountCopy}>
                       <Text style={s.deleteAccountTitle}>{accountDeletionState === 'deleting' ? 'Deleting Account...' : 'Delete Account'}</Text>
                       <Text style={s.deleteAccountSubtitle}>Permanently delete your DutySync account and associated account data.</Text>
                     </View>
-                    {accountDeletionState !== 'deleting' && <Ionicons name="chevron-forward" size={20} color={colors.red} />}
+                    {accountDeletionState !== 'deleting' && <Ionicons name="chevron-forward" size={20} color={appearanceColor(colors.red, 'danger')} />}
                   </TouchableOpacity>
                 </PremiumCard>
               </>
@@ -1063,7 +1074,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
         return (
           <PremiumCard style={s.surfaceCard}>
             {!currentDeviceState && !demo ? (
-              <ActivityIndicator color={colors.coral} style={{ marginVertical: 18 }} />
+              <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginVertical: 18 }} />
             ) : (
               <>
                 <Text style={s.blockTitle}>Notifications on this device</Text>
@@ -1111,7 +1122,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
           <PremiumCard style={s.surfaceCard}>
             <View style={s.securityHero}>
               <View style={s.securityIcon}>
-                <Ionicons name="finger-print-outline" size={25} color={colors.coral} />
+                <Ionicons name="finger-print-outline" size={25} color={appearanceColor(colors.coral, 'accent')} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.blockTitle}>Secure App Unlock</Text>
@@ -1431,7 +1442,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 value={broadcastTitle}
                 onChangeText={updateBroadcastTitle}
                 placeholder="Broadcast title"
-                placeholderTextColor={colors.mutedText}
+                placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                 style={s.input}
                 maxLength={120}
                 accessibilityLabel="Broadcast title"
@@ -1441,7 +1452,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 value={broadcastBody}
                 onChangeText={updateBroadcastBody}
                 placeholder="Write the message employees should receive"
-                placeholderTextColor={colors.mutedText}
+                placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                 multiline
                 maxLength={1000}
                 style={[s.input, s.textarea]}
@@ -1461,8 +1472,8 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                   <Text style={s.audienceIntro}>Choose one verified audience. Operational audiences use the current DutySync roster plus active Event and confirmed leave impacts.</Text>
                 </View>
                 <View style={[s.verifiedBadge, broadcastPreviewVerified && s.verifiedBadgeActive]}>
-                  <Ionicons name={broadcastPreviewVerified ? 'checkmark-circle' : 'shield-outline'} size={15} color={broadcastPreviewVerified ? colors.sage : colors.mutedText} />
-                  <Text style={[s.verifiedBadgeText, broadcastPreviewVerified && { color: colors.sage }]}>
+                  <Ionicons name={broadcastPreviewVerified ? 'checkmark-circle' : 'shield-outline'} size={15} color={broadcastPreviewVerified ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.mutedText, 'secondary')} />
+                  <Text style={[s.verifiedBadgeText, broadcastPreviewVerified && { color: appearanceColor(colors.sage, 'success') }]}>
                     {broadcastPreviewVerified ? 'Verified' : 'Preview required'}
                   </Text>
                 </View>
@@ -1476,7 +1487,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                       key={item.kind}
                       style={[
                         s.audienceTile,
-                        { width: audienceTileWidth, backgroundColor: selected ? item.soft : '#FAFBFC', borderColor: selected ? `${item.tone}55` : '#E5E9EE' },
+                        { width: audienceTileWidth, backgroundColor: appearance.color(selected ? item.soft : '#FAFBFC', selected ? 'selection' : 'surface'), borderColor: appearance.color(selected ? `${item.tone}55` : '#E5E9EE', selected ? 'focus' : 'border') },
                         selected && s.audienceTileSelected,
                       ]}
                       onPress={() => selectBroadcastAudienceKind(item.kind)}
@@ -1485,12 +1496,12 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                       accessibilityState={{ selected }}
                       accessibilityLabel={`Broadcast audience ${item.title}`}
                     >
-                      <View style={[s.audienceTileIcon, { backgroundColor: item.soft }]}>
-                        <Ionicons name={item.icon} size={21} color={item.tone} />
+                      <View style={[s.audienceTileIcon, { backgroundColor: appearance.color(item.soft, 'elevated') }]}>
+                        <Ionicons name={item.icon} size={21} color={appearance.color(item.tone, item.kind === 'all' ? 'info' : item.kind === 'specific_employee' || item.kind === 'next_shift' ? 'violet' : item.kind === 'operational_group' ? 'success' : item.kind === 'role_group' ? 'warning' : 'accent')} />
                       </View>
                       <Text style={s.audienceTileTitle}>{item.title}</Text>
                       <Text style={s.audienceTileSubtitle}>{item.subtitle}</Text>
-                      <View style={[s.audienceSelectionMark, selected && { backgroundColor: item.tone, borderColor: item.tone }]}>
+                      <View style={[s.audienceSelectionMark, selected && { backgroundColor: appearance.color(item.tone, 'selection'), borderColor: appearance.color(item.tone, 'focus') }]}>
                         {selected && <Ionicons name="checkmark" size={13} color="#fff" />}
                       </View>
                     </TouchableOpacity>
@@ -1501,7 +1512,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
               {broadcastAudienceKind === 'specific_employee' && (
                 <View style={s.audienceConfigurator}>
                   <View style={s.configuratorHeading}>
-                    <View style={s.configuratorIcon}><Ionicons name="people-outline" size={18} color="#6651C7" /></View>
+                    <View style={s.configuratorIcon}><Ionicons name="people-outline" size={18} color={appearanceColor("#6651C7", 'violet')} /></View>
                     <View style={{ flex: 1 }}>
                       <Text style={s.configuratorTitle}>Select employees</Text>
                       <Text style={s.configuratorSubtitle}>Search and add recipients.</Text>
@@ -1517,7 +1528,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                       returnKeyType="search"
                       blurOnSubmit={false}
                       placeholder="Name, employee ID, email, department"
-                      placeholderTextColor={colors.mutedText}
+                      placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                       autoCapitalize="none"
                       autoCorrect={false}
                       style={s.employeeSearchInput}
@@ -1553,7 +1564,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                               <Text style={s.selectedEmployeeChipMeta} numberOfLines={1}>{employee.employeeId || 'No ID'}</Text>
                             </View>
                             <TouchableOpacity onPress={() => removeBroadcastEmployee(employee)} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel={`Remove ${employee.employeeName || employee.employeeId}`}>
-                              <Ionicons name="close-circle" size={20} color="#6651C7" />
+                              <Ionicons name="close-circle" size={20} color={appearanceColor("#6651C7", 'violet')} />
                             </TouchableOpacity>
                           </View>
                         ))}
@@ -1579,15 +1590,15 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                             accessibilityState={{ disabled }}
                             accessibilityLabel={`${candidate.employeeName}, ${candidate.employeeId}, ${unavailable ? 'unavailable' : alreadySelected ? 'already selected' : 'add employee'}`}
                           >
-                            <View style={[s.employeeResultAvatar, disabled && { backgroundColor: '#F1F2F4' }]}><Text style={[s.employeeResultAvatarText, disabled && { color: colors.mutedText }]}>{getInitials(candidate.employeeName || candidate.employeeId)}</Text></View>
+                            <View style={[s.employeeResultAvatar, disabled && { backgroundColor: appearanceColor('#F1F2F4', 'disabledSurface') }]}><Text style={[s.employeeResultAvatarText, disabled && { color: appearanceColor(colors.mutedText, 'secondary') }]}>{getInitials(candidate.employeeName || candidate.employeeId)}</Text></View>
                             <View style={s.recipientCopy}>
                               <Text style={s.recipientName}>{candidate.employeeName || 'Employee'}</Text>
                               <Text style={s.recipientMeta}>{candidate.employeeId || 'No employee ID'} · {String(candidate.role || 'employee').replace(/_/g, ' ')}</Text>
                               <Text style={s.recipientSubMeta}>{candidate.sourceLabel || 'Employee'}{candidate.department ? ` · ${candidate.department}` : ''}</Text>
                             </View>
                             <View style={[s.employeeStatusChip, disabled ? s.employeeStatusChipMuted : s.employeeStatusChipReady]}>
-                              <Ionicons name={unavailable ? 'lock-closed-outline' : alreadySelected ? 'checkmark-circle' : 'add-circle-outline'} size={13} color={disabled ? '#7A8088' : '#2B7655'} />
-                              <Text style={[s.employeeStatusText, disabled ? { color: '#7A8088' } : { color: '#2B7655' }]}>{unavailable ? 'Unavailable' : alreadySelected ? 'Added' : 'Add'}</Text>
+                              <Ionicons name={unavailable ? 'lock-closed-outline' : alreadySelected ? 'checkmark-circle' : 'add-circle-outline'} size={13} color={disabled ? appearanceColor('#7A8088', 'disabledText') : appearanceColor('#2B7655', 'success')} />
+                              <Text style={[s.employeeStatusText, disabled ? { color: appearanceColor('#7A8088', 'disabledText') } : { color: appearanceColor('#2B7655', 'success') }]}>{unavailable ? 'Unavailable' : alreadySelected ? 'Added' : 'Add'}</Text>
                             </View>
                           </TouchableOpacity>
                         );
@@ -1617,7 +1628,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                           accessibilityState={{ selected }}
                           accessibilityLabel={item.label}
                         >
-                          <Ionicons name={item.key ? 'people-outline' : 'person-outline'} size={16} color={selected ? '#fff' : colors.navy} />
+                          <Ionicons name={item.key ? 'people-outline' : 'person-outline'} size={16} color={selected ? '#fff' : appearanceColor(colors.navy, 'text')} />
                           <Text style={[s.segmentChipText, selected && s.segmentChipTextActive]}>{item.label}</Text>
                         </TouchableOpacity>
                       );
@@ -1649,7 +1660,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                       const selected = broadcastOperationalSlot === item.key;
                       return (
                         <TouchableOpacity key={item.key} style={[s.segmentChip, s.segmentChipWide, selected && s.segmentChipActive]} onPress={() => selectBroadcastOperationalSlot(item.key)} accessibilityRole="button" accessibilityState={{ selected }}>
-                          <Ionicons name={item.icon} size={16} color={selected ? '#fff' : colors.navy} />
+                          <Ionicons name={item.icon} size={16} color={selected ? '#fff' : appearanceColor(colors.navy, 'text')} />
                           <Text style={[s.segmentChipText, selected && s.segmentChipTextActive]}>{item.label}</Text>
                         </TouchableOpacity>
                       );
@@ -1685,14 +1696,14 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                   {([{ key: 'now' as const, label: 'Send now', icon: 'send-outline' as const }, { key: 'schedule' as const, label: 'Schedule', icon: 'calendar-outline' as const }]).map((item) => {
                     const selected = broadcastDeliveryMode === item.key;
                     return <TouchableOpacity key={item.key} style={[s.segmentChip, s.segmentChipWide, selected && s.segmentChipActive]} onPress={() => { setBroadcastDeliveryMode(item.key); invalidateBroadcastPreview(); }} accessibilityRole="button" accessibilityState={{ selected }}>
-                      <Ionicons name={item.icon} size={16} color={selected ? '#fff' : colors.navy} /><Text style={[s.segmentChipText, selected && s.segmentChipTextActive]}>{item.label}</Text>
+                      <Ionicons name={item.icon} size={16} color={selected ? '#fff' : appearanceColor(colors.navy, 'text')} /><Text style={[s.segmentChipText, selected && s.segmentChipTextActive]}>{item.label}</Text>
                     </TouchableOpacity>;
                   })}
                 </View>
                 {broadcastDeliveryMode === 'schedule' && (
                   <View style={s.scheduleTimeRow}>
-                    <TouchableOpacity style={s.scheduleTimeBtn} onPress={() => setBroadcastSchedulePicker('date')} accessibilityRole="button"><Ionicons name="calendar-outline" size={17} color={colors.navy} /><Text style={s.scheduleTimeText}>{broadcastScheduleAt.toLocaleDateString()}</Text></TouchableOpacity>
-                    <TouchableOpacity style={s.scheduleTimeBtn} onPress={() => setBroadcastSchedulePicker('time')} accessibilityRole="button"><Ionicons name="time-outline" size={17} color={colors.navy} /><Text style={s.scheduleTimeText}>{broadcastScheduleAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text></TouchableOpacity>
+                    <TouchableOpacity style={s.scheduleTimeBtn} onPress={() => setBroadcastSchedulePicker('date')} accessibilityRole="button"><Ionicons name="calendar-outline" size={17} color={appearanceColor(colors.navy, 'text')} /><Text style={s.scheduleTimeText}>{broadcastScheduleAt.toLocaleDateString()}</Text></TouchableOpacity>
+                    <TouchableOpacity style={s.scheduleTimeBtn} onPress={() => setBroadcastSchedulePicker('time')} accessibilityRole="button"><Ionicons name="time-outline" size={17} color={appearanceColor(colors.navy, 'text')} /><Text style={s.scheduleTimeText}>{broadcastScheduleAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</Text></TouchableOpacity>
                     {broadcastSchedulePicker && <DateTimePicker value={broadcastScheduleAt} mode={broadcastSchedulePicker} minimumDate={new Date()} onChange={(_, date) => { setBroadcastSchedulePicker(null); if (date) setBroadcastScheduleAt(date); }} />}
                   </View>
                 )}
@@ -1722,14 +1733,14 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
 
             {!!scheduledBroadcasts.length && (
               <PremiumCard style={s.previewCardV2}>
-                <View style={s.previewVerifiedHeader}><View><Text style={s.previewKicker}>SCHEDULED</Text><Text style={s.previewTitleV2}>Scheduled broadcasts</Text></View>{loadingScheduledBroadcasts && <ActivityIndicator color={colors.navy} />}</View>
+                <View style={s.previewVerifiedHeader}><View><Text style={s.previewKicker}>SCHEDULED</Text><Text style={s.previewTitleV2}>Scheduled broadcasts</Text></View>{loadingScheduledBroadcasts && <ActivityIndicator color={appearanceColor(colors.navy, 'text')} />}</View>
                 {scheduledBroadcasts.filter((item) => ['scheduled', 'processing', 'failed'].includes(item.status)).map((item) => (
                   <View key={item.id} style={s.scheduledRow}>
                     <View style={s.recipientCopy}><Text style={s.recipientName}>{item.title}</Text><Text style={s.recipientMeta}>{new Date(item.scheduledAtMs).toLocaleString()} · {item.targetLabel}</Text>{item.status === 'failed' && <Text style={s.previewError}>Failed · {item.failureReason || 'Retry by editing'}</Text>}</View>
                     <View style={s.scheduledActions}>
-                      {item.status !== 'processing' && <TouchableOpacity onPress={() => editScheduledBroadcast(item)} hitSlop={TAP_HIT_SLOP}><Ionicons name="create-outline" size={20} color={colors.navy} /></TouchableOpacity>}
-                      <TouchableOpacity onPress={() => duplicateScheduledBroadcast(item)} hitSlop={TAP_HIT_SLOP}><Ionicons name="copy-outline" size={19} color={colors.navy} /></TouchableOpacity>
-                      {item.status !== 'processing' && <TouchableOpacity onPress={() => { Alert.alert('Cancel scheduled broadcast?', item.title, [{ text: 'Keep', style: 'cancel' }, { text: 'Cancel Broadcast', style: 'destructive', onPress: () => { void cancelScheduledBroadcast(item); } }]); }} hitSlop={TAP_HIT_SLOP}><Ionicons name="close-circle-outline" size={20} color="#C65B4E" /></TouchableOpacity>}
+                      {item.status !== 'processing' && <TouchableOpacity onPress={() => editScheduledBroadcast(item)} hitSlop={TAP_HIT_SLOP}><Ionicons name="create-outline" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>}
+                      <TouchableOpacity onPress={() => duplicateScheduledBroadcast(item)} hitSlop={TAP_HIT_SLOP}><Ionicons name="copy-outline" size={19} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
+                      {item.status !== 'processing' && <TouchableOpacity onPress={() => { Alert.alert('Cancel scheduled broadcast?', item.title, [{ text: 'Keep', style: 'cancel' }, { text: 'Cancel Broadcast', style: 'destructive', onPress: () => { void cancelScheduledBroadcast(item); } }]); }} hitSlop={TAP_HIT_SLOP}><Ionicons name="close-circle-outline" size={20} color={appearanceColor("#C65B4E", 'accent')} /></TouchableOpacity>}
                     </View>
                   </View>
                 ))}
@@ -1740,7 +1751,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
               <PremiumCard style={broadcastPreviewVerified ? { ...s.previewCardV2, ...s.previewCardVerified } : s.previewCardV2}>
                 <View style={s.previewVerifiedHeader}>
                   <View style={[s.previewShield, broadcastPreviewVerified && s.previewShieldVerified]}>
-                    <Ionicons name={broadcastPreviewVerified ? 'checkmark-circle' : 'shield-outline'} size={24} color={broadcastPreviewVerified ? colors.sage : colors.navy} />
+                    <Ionicons name={broadcastPreviewVerified ? 'checkmark-circle' : 'shield-outline'} size={24} color={broadcastPreviewVerified ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.navy, 'text')} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.previewKicker}>{broadcastPreviewVerified ? 'VERIFIED RECIPIENT SNAPSHOT' : 'RECIPIENT PREVIEW'}</Text>
@@ -1781,7 +1792,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
 
                 {!!Object.keys(broadcastPreview.excludedReasons || {}).length && (
                   <View style={s.exclusionBox}>
-                    <View style={s.exclusionHeader}><Ionicons name="information-circle-outline" size={18} color="#8A6A2E" /><Text style={s.exclusionTitle}>Excluded from this audience</Text></View>
+                    <View style={s.exclusionHeader}><Ionicons name="information-circle-outline" size={18} color={appearanceColor("#8A6A2E", 'warning')} /><Text style={s.exclusionTitle}>Excluded from this audience</Text></View>
                     <View style={s.exclusionWrap}>
                       {Object.entries(broadcastPreview.excludedReasons).map(([reason, count]) => (
                         <View key={reason} style={s.exclusionChip}><Text style={s.exclusionChipText}>{broadcastReasonLabel(reason)} · {count}</Text></View>
@@ -1791,7 +1802,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
                 )}
 
                 <View style={s.snapshotNotice}>
-                  <Ionicons name="lock-closed-outline" size={17} color="#6651C7" />
+                  <Ionicons name="lock-closed-outline" size={17} color={appearanceColor("#6651C7", 'violet')} />
                   <Text style={s.snapshotNoticeText}>Send uses this exact verified recipient snapshot. It expires after a short safety window, and changing the message or audience requires verification again.</Text>
                 </View>
               </PremiumCard>
@@ -1822,13 +1833,13 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
           <PremiumCard style={s.surfaceCard}>
             {loadingPersonnelFileControls ? (
               <View style={s.statePanel}>
-                <ActivityIndicator color={colors.coral} />
+                <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
                 <Text style={s.stateTitle}>Verifying Personnel File controls</Text>
                 <Text style={s.stateText}>Current enforcement settings are loading.</Text>
               </View>
             ) : personnelFileControlsError ? (
               <View style={s.errorStatePanel}>
-                <View style={s.errorStateIcon}><Ionicons name="alert-circle-outline" size={24} color={colors.red} /></View>
+                <View style={s.errorStateIcon}><Ionicons name="alert-circle-outline" size={24} color={appearanceColor(colors.red, 'danger')} /></View>
                 <Text style={s.stateTitle}>Controls could not be verified</Text>
                 <Text style={s.stateText}>{personnelFileControlsError}</Text>
               </View>
@@ -1944,7 +1955,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: 16,
     paddingTop: Platform.OS === 'ios' ? 10 : 14,

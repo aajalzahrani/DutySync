@@ -462,16 +462,120 @@ async function syncEmployeeScope({ db, admin, employeeDocumentId, employee, cano
   const employeeId = safeCanonicalId(employee?.employeeIdNormalized || employee?.employeeId || employeeDocumentId, canonicalEmployeeId);
   if (!employeeId) return null;
   const ref = db.collection(SCOPE_COLLECTION).doc(employeeId);
-  if (!employee) {
-    await ref.delete();
-    return null;
-  }
-  const scope = await buildEmployeeScope({ db, employeeDocumentId, employee, canonicalEmployeeId });
-  if (scope) {
-    await ref.set({ ...scope, updatedAt: serverTimestamp(admin) }, { merge: false });
+  return db.runTransaction(async (transaction) => {
+    // Resolve the latest employee and manager chain inside the transaction.
+    // Delayed trigger deliveries must not reinstall an older membership.
+    const source = await transaction.get(db.collection("employees").doc(employeeDocumentId));
+    const previous = await transaction.get(ref);
+    const currentEmployee = source.exists ? source.data() || {} : null;
+    if (previous.data()?.employeeDocumentId && previous.data().employeeDocumentId !== employeeDocumentId) {
+      throw new Error("duplicate_employee_scope_identity");
+    }
+    if (currentEmployee && safeCanonicalId(currentEmployee.employeeIdNormalized || currentEmployee.employeeId || employeeDocumentId, canonicalEmployeeId) !== employeeId) {
+      throw new Error("employee_scope_identity_changed");
+    }
+    const transactionalQuery = (query) => ({
+      get: () => transaction.get(query),
+      where: (...args) => transactionalQuery(query.where(...args)),
+      limit: (value) => transactionalQuery(query.limit(value)),
+      doc: (id) => transactionalQuery(query.doc(id)),
+    });
+    const scope = currentEmployee ? await buildEmployeeScope({
+      db: { collection: (name) => transactionalQuery(db.collection(name)) },
+      employeeDocumentId, employee: currentEmployee, canonicalEmployeeId,
+    }) : null;
+    const oldManagers = previous.data()?.managerIds || [];
+    const nextManagers = scope?.managerIds || [];
+    const managers = Array.from(new Set([...oldManagers, ...nextManagers])).filter((id) => id !== employeeId);
+    const snapshots = [];
+    for (const id of managers) snapshots.push(await transaction.get(db.collection(SCOPE_COLLECTION).doc(id)));
+    const ownReverse = previous.data()?.managedEmployeeIds;
+    if (scope) transaction.set(ref, {
+      ...scope, ...(Array.isArray(ownReverse) ? {
+        managedEmployeeIds: ownReverse,
+        managedScopeReady: previous.data()?.managedScopeReady === true,
+      } : {}),
+      updatedAt: serverTimestamp(admin),
+    });
+    else if (Array.isArray(ownReverse) && ownReverse.length) transaction.set(ref, {
+      managedEmployeeIds: ownReverse, managedScopeReady: previous.data()?.managedScopeReady === true,
+      updatedAt: serverTimestamp(admin),
+    });
+    else transaction.delete(ref);
+    for (let index = 0; index < managers.length; index++) {
+      const managerId = managers[index];
+      const members = new Set(snapshots[index].data()?.managedEmployeeIds || []);
+      const shouldContain = nextManagers.includes(managerId);
+      if (members.has(employeeId) === shouldContain) continue;
+      if (shouldContain) members.add(employeeId);
+      else members.delete(employeeId);
+      transaction.set(snapshots[index].ref, {
+        managedEmployeeIds: Array.from(members).sort(),
+        updatedAt: serverTimestamp(admin),
+      }, { merge: true });
+    }
     return scope;
-  }
-  return null;
+  });
+}
+
+async function rebuildManagerScopeIndex({ db, admin, managerEmployeeId }) {
+  const ref = db.collection(SCOPE_COLLECTION).doc(managerEmployeeId);
+  return db.runTransaction(async (transaction) => {
+    // Mark complete only after an authoritative scoped query. A partial index
+    // created during normal synchronization must never replace legacy scope.
+    await transaction.get(ref);
+    // Never mark a truncated reverse index complete. This ceiling exceeds the
+    // existing 1500-row directory read contract and prevents unbounded scans.
+    const sources = await transaction.get(db.collection(SCOPE_COLLECTION).where("managerIds", "array-contains", managerEmployeeId).limit(2001));
+    if (sources.size > 2000) {
+      const error = new Error('Manager scope exceeds the safe rebuild limit.');
+      error.code = 'resource-exhausted';
+      throw error;
+    }
+    const members = sources.docs.map((row) => row.id).filter((id) => id !== managerEmployeeId).sort();
+    if (Buffer.byteLength(JSON.stringify(members), 'utf8') > 800000) {
+      const error = new Error('Manager scope exceeds the safe document size.');
+      error.code = 'resource-exhausted';
+      throw error;
+    }
+    transaction.set(ref, {
+      managedEmployeeIds: members, managedScopeReady: true,
+      updatedAt: serverTimestamp(admin),
+    }, { merge: true });
+    return { members: members.length };
+  });
+}
+
+// A newly promoted Line Manager cannot use dashboard coverage until the
+// server-authoritative reverse membership index has been initialized.
+// Incremental employee sync maintains an *existing* index, but intentionally
+// does not certify an index built from only part of the employee directory.
+async function ensureLineManagerScopeInitialized({
+  db, admin, before, after, canonicalEmployeeId, normalizeRole,
+  evaluateEmployeeAccess, todayIsoRiyadh,
+}) {
+  if (!after || normalizeRole(after.role) !== "line_manager") return { action: "not_line_manager" };
+  if (!evaluateEmployeeAccess(after, todayIsoRiyadh()).allowed) return { action: "not_eligible" };
+  const managerEmployeeId = safeCanonicalId(
+    after.employeeIdNormalized || after.employeeId, canonicalEmployeeId,
+  );
+  if (!managerEmployeeId) throw new Error("line_manager_scope_identity_required");
+
+  const document = await db.collection(SCOPE_COLLECTION).doc(managerEmployeeId).get();
+  const previousScope = document.exists ? document.data() || {} : {};
+  const ready = previousScope.managedScopeReady === true
+    && Array.isArray(previousScope.managedEmployeeIds)
+    && previousScope.managedEmployeeIds.length <= 2000
+    && previousScope.managedEmployeeIds.every((value) =>
+      typeof value === "string" && value.length > 0
+      && safeCanonicalId(value, canonicalEmployeeId) === value);
+  const newlyPromoted = normalizeRole(before?.role) !== "line_manager";
+  if (ready && !newlyPromoted) return { action: "already_ready" };
+
+  // This bounded, authoritative query is the ONLY path that marks readiness.
+  // No broad Firestore rule, implied grant, or partial index is introduced.
+  const result = await rebuildManagerScopeIndex({ db, admin, managerEmployeeId });
+  return { action: "rebuilt", members: result.members };
 }
 
 async function syncEmployeeDirectoryProjection({ db, admin, employeeDocumentId, employee, canonicalEmployeeId, normalizeRole }) {
@@ -600,7 +704,9 @@ function createAccessPrincipalHandlers({ functions, admin, db, canonicalEmployee
       canonicalEmployeeId,
       normalizeRole,
     });
-    const scope = await syncEmployeeScope({ db, admin, employeeDocumentId, employee: after, canonicalEmployeeId });
+    // Preserve the deleted record's canonical ID for cleanup; the scope
+    // transaction independently reads the live source and cannot resurrect it.
+    const scope = await syncEmployeeScope({ db, admin, employeeDocumentId, employee: after || before, canonicalEmployeeId });
     await syncEmployeeDirectoryProjection({
       db,
       admin,
@@ -649,11 +755,23 @@ function createAccessPrincipalHandlers({ functions, admin, db, canonicalEmployee
         });
       }
     }
+    // Heal initial index provisioning when the Line Manager's source record
+    // is created/changed. The one-time repair for existing managers remains
+    // a separate, audited operation; no employee records are edited here.
+    await ensureLineManagerScopeInitialized({
+      db, admin, before, after, canonicalEmployeeId, normalizeRole,
+      evaluateEmployeeAccess, todayIsoRiyadh,
+    });
     return null;
   }
 
   async function backfill(payload, context) {
     await assertOwner(context);
+    if (payload?.action === "rebuild_manager_scope") {
+      const managerEmployeeId = safeCanonicalId(payload.managerEmployeeId, canonicalEmployeeId);
+      if (!managerEmployeeId) throw new functions.https.HttpsError("invalid-argument", "A manager employee ID is required.");
+      return { ok: true, ...await rebuildManagerScopeIndex({ db, admin, managerEmployeeId }) };
+    }
     const limitValue = Math.min(Math.max(Number(payload?.limit) || 100, 1), 200);
     let query = db.collection("employees").orderBy(admin.firestore.FieldPath.documentId()).limit(limitValue);
     const cursor = clean(payload?.cursor);
@@ -751,6 +869,8 @@ module.exports = {
   managerDependencyChanged,
   syncAccessPrincipalForEmployee,
   syncEmployeeScope,
+  rebuildManagerScopeIndex,
+  ensureLineManagerScopeInitialized,
   syncEmployeeDirectoryProjection,
   syncEmployeeOperationalDirectoryProjection,
   syncEmployeeStaffDirectoryProjection,

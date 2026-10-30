@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -27,9 +29,11 @@ const toneStyles = {
 };
 
 function Person({ label, name, icon, tone, compact }: PersonProps) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalIdentity);
+  const s = appearance.styles;
   const palette = toneStyles[tone];
   return (
-    <View style={[s.person, { backgroundColor: palette.bg }, compact && s.personCompact]}>
+    <View style={[s.person, { backgroundColor: appearance.color(palette.bg, 'surface') }, compact && s.personCompact]}>
       <View style={[s.icon, { backgroundColor: palette.iconBg }]}><Ionicons name={icon as any} size={15} color={palette.icon} /></View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={s.label}>{label}</Text>
@@ -40,6 +44,8 @@ function Person({ label, name, icon, tone, compact }: PersonProps) {
 }
 
 export default function DailyClinicalIdentityStrip({ orienteeName, preceptorName, assignedEducatorName, requiresTrainer = true, compact = false }: Props) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalIdentity);
+  const s = appearance.styles;
   return (
     <View style={[s.wrap, compact && s.wrapCompact]}>
       <Person label="ORIENTEE" name={orienteeName || 'Orientee'} icon="person-outline" tone="orientee" compact={compact} />
@@ -49,7 +55,7 @@ export default function DailyClinicalIdentityStrip({ orienteeName, preceptorName
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   wrapCompact: { gap: 7 },
   person: { flexGrow: 1, flexBasis: 180, minHeight: 66, borderRadius: 18, padding: 10, flexDirection: 'row', alignItems: 'center', gap: 9 },

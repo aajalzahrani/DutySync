@@ -1,7 +1,6 @@
 'use strict';
 
 const assert = require('assert');
-const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
@@ -9,7 +8,7 @@ const ts = require('typescript');
 
 const root = path.resolve(__dirname, '..');
 const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
-const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex').toUpperCase();
+
 
 function loadAccessHelper() {
   const source = read('app/events/eventCreationAccess.ts');
@@ -83,13 +82,25 @@ const tokens = {
   where: (events.match(/where\(/g) || []).length,
   limit: (events.match(/limit\(/g) || []).length,
 };
-assert.deepEqual(tokens, { collection: 1, getDoc: 2, getDocs: 1, onSnapshot: 0, setInterval: 0, query: 1, where: 1, limit: 1 });
+// R4 adds exactly ONE user-triggered, bounded employee-directory name-prefix query.
+// It must not become an automatic listener, an unbounded Event scan or a new
+// backend permission path. Keep the original two single-document lookups and
+// original ID-based directory query unchanged.
+assert.deepEqual(tokens, { collection: 2, getDoc: 2, getDocs: 2, onSnapshot: 0, setInterval: 0, query: 2, where: 1, limit: 2 });
+assert(events.includes('async function findEmployeeByName() {'), 'R4 name lookup is an explicit user action');
+assert(events.includes('if (!term || !canOpenEvents || demo) return;'), 'name lookup is gated by valid input and role');
+assert(events.includes("collection(db, 'employeeDirectory'),\n        orderBy('fullNameKey', 'asc'),\n        startAt(term),\n        endAt(`${term}\\uf8ff`),\n        limit(EVENT_NAME_SEARCH_RESULT_LIMIT),"), 'R4 name lookup must use an indexed, prefix-bounded, capped directory query');
+assert(read('app/events/eventEmployeeNameSearch.ts').includes('export const EVENT_NAME_SEARCH_RESULT_LIMIT = 12;'), 'R4 directory search cap is 12');
+assert(!events.includes("getDocs(collection(db, 'shiftEvents'))"), 'R4 must not read all Events');
 assert(!education.includes('onSnapshot('));
 assert(!education.includes('setInterval('));
 assert(!read('app/events/eventCreationAccess.ts').match(/firebase|firestore|httpsCallable|onSnapshot|setInterval/i));
-console.log('PASS no new reads, listeners, polling, or callable surface');
+console.log('PASS original read budget plus one explicit indexed 12-result name search; no listeners/polling/new callable');
 
-assert(mutation.includes('async function assertActorCanCreate({ db, actor, role, event, actingSupervisor, canonicalEmployeeId })'));
+// Object injection still accepts all caller properties. The removed binding
+// was unread; exercise the actual role/Acting gate rather than its spelling.
+const createAuthorityProof = require('node:child_process').spawnSync(process.execPath, [path.join(__dirname, 'event-create-authority-contract-smoke.cjs')], { encoding: 'utf8', windowsHide: true });
+assert.equal(createAuthorityProof.status, 0, createAuthorityProof.stdout + createAuthorityProof.stderr);
 assert(mutation.includes('if (CREATE_ROLES.has(role)) {\n    return null;\n  }'));
 assert(!mutation.includes('This employee is outside your managed employee scope.'));
 assert(mutation.includes('role === "line_manager" && action !== "create" && action !== "trainer_coverage_preview"'));

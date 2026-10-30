@@ -1,6 +1,7 @@
 "use strict";
+const { replaceAsciiControls } = require("./shared/asciiControls");
 
-const crypto = require("node:crypto");
+
 
 const PRIMARY_OWNER_EMPLOYEE_ID = "7838";
 const TECHNICAL_SUPPORT_COLLECTION = "technicalSupportRequests";
@@ -20,7 +21,7 @@ function cleanText(value, maxLength = 0) {
 
 function cleanFileName(value, contentType) {
   const fallback = contentType === "image/png" ? "screenshot.png" : "screenshot.jpg";
-  const raw = cleanText(value, 120).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_");
+  const raw = replaceAsciiControls(cleanText(value, 120), "_").replace(/[\\/:*?"<>|]/g, "_");
   return raw || fallback;
 }
 

@@ -1,12 +1,15 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { TextInput } from './components/AppearanceTextInput';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import SemanticTextInput from './components/SemanticTextInput';
 import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
-import { PremiumCard, roleKey, ui } from './DutySyncUI';
+import { PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import {
   CC_AREA_ORDER,
   CLINIC_AREA_ORDER,
@@ -43,6 +46,9 @@ const CLINIC_FIELD_MAP = {
 } as const;
 
 export default function IdealSettingsScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.idealSettings);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const currentRole = roleKey(user?.role);
@@ -264,12 +270,12 @@ export default function IdealSettingsScreen({ navigation, route }: any) {
         />
 
         {loading ? (
-          <ActivityIndicator color={colors.coral} style={{ marginTop: 60 }} />
+          <ActivityIndicator color={appearance.color(colors.coral, 'accent')} style={{ marginTop: 60 }} />
         ) : (
           <>
             {!canEdit && (
               <View style={s.noteBox}>
-                <Ionicons name="lock-closed-outline" size={18} color={colors.mutedText} />
+                <Ionicons name="lock-closed-outline" size={18} color={appearance.color(colors.mutedText, 'secondary')} />
                 <Text style={s.noteText}>Coverage settings are managed by Owner and Operation.</Text>
               </View>
             )}
@@ -459,6 +465,8 @@ function AreaCard({
   onMinDayChange: (value: string) => void;
   onMinNightChange: (value: string) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.idealSettings);
+  const s = appearance.styles;
   return (
     <View style={s.areaCard}>
       <Text style={s.areaTitle}>{title}</Text>
@@ -484,6 +492,8 @@ function NumberStepperInput({
   step?: number;
   onChangeText: (value: string) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.idealSettings);
+  const s = appearance.styles;
   const displayValue = String(value ?? '');
   const parsedNumber = Number(displayValue || 0);
   const parsedValue = Math.max(0, Number.isFinite(parsedNumber) ? parsedNumber : 0);
@@ -500,7 +510,7 @@ function NumberStepperInput({
       <Text style={s.fieldLabel}>{label}</Text>
       <View style={[s.stepperBox, !editable && s.fieldInputDisabled]}>
         <TouchableOpacity style={s.stepperButton} onPress={() => changeBy(-1)} disabled={!editable || parsedValue <= 0} activeOpacity={0.82}>
-          <Ionicons name="remove" size={18} color={!editable || parsedValue <= 0 ? colors.mutedText : colors.text} />
+          <Ionicons name="remove" size={18} color={!editable || parsedValue <= 0 ? appearance.color(colors.mutedText, 'disabledText') : appearance.color(colors.text, 'text')} />
         </TouchableOpacity>
         <SemanticTextInput
           semanticType="number"
@@ -511,11 +521,11 @@ function NumberStepperInput({
           editable={editable}
           keyboardType={allowDecimal ? 'decimal-pad' : 'number-pad'}
           placeholder="0"
-          placeholderTextColor={colors.mutedText}
+          placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
           style={s.stepperInput}
         />
         <TouchableOpacity style={s.stepperButton} onPress={() => changeBy(1)} disabled={!editable} activeOpacity={0.82}>
-          <Ionicons name="add" size={18} color={!editable ? colors.mutedText : colors.text} />
+          <Ionicons name="add" size={18} color={!editable ? appearance.color(colors.mutedText, 'disabledText') : appearance.color(colors.text, 'text')} />
         </TouchableOpacity>
       </View>
     </View>
@@ -535,6 +545,8 @@ function CompactCountRow({
   decimal?: boolean;
   onChangeText: (value: string) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.idealSettings);
+  const s = appearance.styles;
   return (
     <View style={s.compactRow}>
       <Text style={s.compactLabel}>{label}</Text>
@@ -544,6 +556,8 @@ function CompactCountRow({
 }
 
 function NumberStepperInline({ value, editable, onChangeText }: { value: string; editable: boolean; onChangeText: (value: string) => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.idealSettings);
+  const s = appearance.styles;
   const displayValue = String(value ?? '');
   const parsedValue = Math.max(0, Math.round(Number(displayValue || 0) || 0));
 
@@ -555,7 +569,7 @@ function NumberStepperInline({ value, editable, onChangeText }: { value: string;
   return (
     <View style={[s.compactStepperBox, !editable && s.fieldInputDisabled]}>
       <TouchableOpacity style={s.compactStepperButton} onPress={() => changeBy(-1)} disabled={!editable || parsedValue <= 0} activeOpacity={0.82}>
-        <Ionicons name="remove" size={16} color={!editable || parsedValue <= 0 ? colors.mutedText : colors.text} />
+        <Ionicons name="remove" size={16} color={!editable || parsedValue <= 0 ? appearance.color(colors.mutedText, 'disabledText') : appearance.color(colors.text, 'text')} />
       </TouchableOpacity>
       <SemanticTextInput
         semanticType="number"
@@ -566,11 +580,11 @@ function NumberStepperInline({ value, editable, onChangeText }: { value: string;
         editable={editable}
         keyboardType="numeric"
         placeholder="0"
-        placeholderTextColor={colors.mutedText}
+        placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
         style={s.compactStepperInput}
       />
       <TouchableOpacity style={s.compactStepperButton} onPress={() => changeBy(1)} disabled={!editable} activeOpacity={0.82}>
-        <Ionicons name="add" size={16} color={!editable ? colors.mutedText : colors.text} />
+        <Ionicons name="add" size={16} color={!editable ? appearance.color(colors.mutedText, 'disabledText') : appearance.color(colors.text, 'text')} />
       </TouchableOpacity>
     </View>
   );
@@ -580,7 +594,7 @@ function stableCoverageString(settings: CoverageSettingsDoc) {
   return JSON.stringify(coverageSettingsToFirestore(settings));
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   journeyScroll: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingTop: 10 },
   noteBox: {
     flexDirection: 'row',

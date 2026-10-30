@@ -1,10 +1,18 @@
-import React from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { resolvePremiumWorkflowTone } from './appearance/premiumWorkflowTones';
+import type { PremiumStatusTone } from './appearance/premiumCardTones';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
+import React, { useEffect, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db } from './firebaseConfig';
+import { useAppSession } from './session/AppSessionContext';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { LinearGradient } from 'expo-linear-gradient';
 
 import Ionicons from './icons/DutySyncIonicons';
-import { formatDateTime, formatHumanDate, ui } from './DutySyncUI';
+import { formatDateTime, formatHumanDate, useDutySyncUI } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { getPeriodForDate } from './usePeriodCalculation';
 import { RequestTimelineEvent, buildRequestTimeline } from './requestTimeline';
@@ -24,7 +32,38 @@ type VisualConfig = {
 };
 
 export default function RequestDetailsScreen({ navigation, route }: any) {
-  const request = route?.params?.request || {};
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestDetails);
+  const styles = appearance.styles;
+  const ui = useDutySyncUI();
+  const session = useAppSession();
+  const requestId = String(route?.params?.requestId || '').trim();
+  const [linkedRequest, setLinkedRequest] = useState<{ authUid: string; record: any } | null>(null);
+  const [linkedLoading, setLinkedLoading] = useState(Boolean(requestId));
+  const [linkedError, setLinkedError] = useState('');
+  useEffect(() => {
+    if (!requestId) return undefined;
+    let active = true;
+    const requestedUid = auth.currentUser?.uid || '';
+    setLinkedRequest(null);
+    setLinkedLoading(true);
+    setLinkedError('');
+    getDoc(doc(db, 'requests', requestId)).then((snap) => {
+      if (!active || auth.currentUser?.uid !== requestedUid) return;
+      if (!snap.exists()) {
+        setLinkedError('This request is no longer available.');
+        return;
+      }
+      setLinkedRequest({ authUid: requestedUid, record: { id: snap.id, ...snap.data() } });
+    }).catch(() => {
+      if (active && auth.currentUser?.uid === requestedUid) {
+        setLinkedError('This request is unavailable. Please try again.');
+      }
+    }).finally(() => { if (active) setLinkedLoading(false); });
+    return () => { active = false; };
+  }, [requestId, session.authUid]);
+  const currentLinkedRequest = linkedRequest?.authUid === session.authUid ? linkedRequest.record : null;
+  const request = requestId ? (currentLinkedRequest || {}) : (route?.params?.request || {});
   const start = normalizeDate(request.startDate || request.from);
   const end = normalizeDate(request.endDate || request.to || start);
   const requestedStart = normalizeDate(request.requestedStartDate);
@@ -47,6 +86,20 @@ export default function RequestDetailsScreen({ navigation, route }: any) {
   const rejectionReason = cleanText(request.rejectionReason);
   const hasDecision = !!decisionBy || !!request.decisionDate || !!rejectionReason;
 
+  if (requestId && (linkedLoading || !currentLinkedRequest)) {
+    return (
+      <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          {linkedLoading ? <ActivityIndicator color={appearanceColor(colors.navy, 'text')} />
+            : <Text style={{ color: appearanceColor(colors.text, 'text'), textAlign: 'center' }}>{linkedError || 'This request is no longer available.'}</Text>}
+          <TouchableOpacity onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} style={{ padding: 16 }} accessibilityRole="button">
+            <Text style={{ color: appearanceColor(colors.navy, 'text') }}>Back</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
@@ -59,7 +112,7 @@ export default function RequestDetailsScreen({ navigation, route }: any) {
             accessibilityRole="button"
             accessibilityLabel="Go back"
           >
-            <Ionicons name="arrow-back" size={21} color={colors.text} />
+            <Ionicons name="arrow-back" size={21} color={appearanceColor(colors.text, 'text')} />
           </TouchableOpacity>
           <View style={styles.topBarCopy}>
             <Text style={styles.topKicker}>REQUEST</Text>
@@ -98,8 +151,8 @@ export default function RequestDetailsScreen({ navigation, route }: any) {
                 <Text style={styles.sectionEyebrow}>VACATION RANGE</Text>
                 <Text style={styles.sectionTitle}>Selected & Operational</Text>
               </View>
-              <View style={[styles.sectionIcon, { backgroundColor: colors.sageSoft }]}>
-                <Ionicons name="calendar-outline" size={19} color={colors.sage} />
+              <View style={[styles.sectionIcon, { backgroundColor: resolvePremiumWorkflowTone(appearance.resolved, 'success', { bg: colors.sageSoft, fg: colors.sage }).iconBg }]}>
+                <Ionicons name="calendar-outline" size={19} color={appearanceColor(colors.sage, 'success')} />
               </View>
             </View>
             <RangeStrip
@@ -109,6 +162,7 @@ export default function RequestDetailsScreen({ navigation, route }: any) {
               icon="finger-print-outline"
               tone={colors.purple}
               soft={colors.purpleSoft}
+              toneRole="violet"
             />
             <View style={styles.rangeConnector}>
               <View style={styles.rangeConnectorLine} />
@@ -124,6 +178,7 @@ export default function RequestDetailsScreen({ navigation, route }: any) {
               icon="calendar-outline"
               tone={colors.sage}
               soft={colors.sageSoft}
+              toneRole="success"
             />
           </View>
         )}
@@ -131,7 +186,7 @@ export default function RequestDetailsScreen({ navigation, route }: any) {
         {!!notes && (
           <View style={styles.notesCard}>
             <View style={styles.notesGlyph}>
-              <Ionicons name="document-text-outline" size={19} color={colors.coral} />
+              <Ionicons name="document-text-outline" size={19} color={appearanceColor(colors.coral, 'accent')} />
             </View>
             <View style={styles.notesCopy}>
               <Text style={styles.sectionEyebrow}>NOTES</Text>
@@ -155,7 +210,7 @@ export default function RequestDetailsScreen({ navigation, route }: any) {
             </View>
             {!!rejectionReason && (
               <View style={styles.reasonBox}>
-                <Ionicons name="alert-circle-outline" size={17} color={colors.red} />
+                <Ionicons name="alert-circle-outline" size={17} color={appearanceColor(colors.red, 'danger')} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.reasonLabel}>Reason</Text>
                   <Text style={styles.reasonText}>{rejectionReason}</Text>
@@ -209,6 +264,8 @@ function RequestHero({
   end: string;
   totalDays: number;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestDetails);
+  const styles = appearance.styles;
   const statusTone = statusPalette(status);
   return (
     <LinearGradient
@@ -270,6 +327,8 @@ function RequestHero({
 }
 
 function HeroGraphic({ visual }: { visual: VisualConfig }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestDetails);
+  const styles = appearance.styles;
   return (
     <View style={styles.heroGraphic} pointerEvents="none">
       <View style={[styles.heroPaper, styles.heroPaperBack, { backgroundColor: visual.accentSoft }]} />
@@ -294,6 +353,8 @@ function HeroGraphic({ visual }: { visual: VisualConfig }) {
 }
 
 function HeroDate({ label, value, align = 'left' }: { label: string; value: string; align?: 'left' | 'right' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestDetails);
+  const styles = appearance.styles;
   const parts = dateParts(value);
   return (
     <View style={[styles.heroDate, align === 'right' && styles.heroDateRight]}>
@@ -305,14 +366,18 @@ function HeroDate({ label, value, align = 'left' }: { label: string; value: stri
 }
 
 function MetricTile({ icon, label, value, tone }: { icon: any; label: string; value: string; tone: 'purple' | 'sage' | 'coral' }) {
-  const palette = tone === 'sage'
-    ? { soft: colors.sageSoft, fg: colors.sage }
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestDetails);
+  const styles = appearance.styles;
+  const light = tone === 'sage'
+    ? { bg: colors.sageSoft, fg: colors.sage }
     : tone === 'purple'
-      ? { soft: colors.purpleSoft, fg: colors.purple }
-      : { soft: colors.coralSoft, fg: colors.coral };
+      ? { bg: colors.purpleSoft, fg: colors.purple }
+      : { bg: colors.coralSoft, fg: colors.coral };
+  const palette = resolvePremiumWorkflowTone(appearance.resolved,
+    tone === 'sage' ? 'success' : tone === 'purple' ? 'violet' : 'danger', light);
   return (
     <View style={styles.metricTile}>
-      <View style={[styles.metricIcon, { backgroundColor: palette.soft }]}>
+      <View style={[styles.metricIcon, { backgroundColor: palette.iconBg }]}>
         <Ionicons name={icon} size={16} color={palette.fg} />
       </View>
       <Text numberOfLines={1} style={styles.metricValue}>{value}</Text>
@@ -328,6 +393,7 @@ function RangeStrip({
   icon,
   tone,
   soft,
+  toneRole,
 }: {
   label: string;
   start: string;
@@ -335,11 +401,15 @@ function RangeStrip({
   icon: any;
   tone: string;
   soft: string;
+  toneRole: PremiumStatusTone;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestDetails);
+  const styles = appearance.styles;
+  const visual = resolvePremiumWorkflowTone(appearance.resolved, toneRole, { bg: soft, fg: tone });
   return (
     <View style={styles.rangeStrip}>
-      <View style={[styles.rangeStripIcon, { backgroundColor: soft }]}>
-        <Ionicons name={icon} size={17} color={tone} />
+      <View style={[styles.rangeStripIcon, { backgroundColor: visual.iconBg }]}>
+        <Ionicons name={icon} size={17} color={visual.fg} />
       </View>
       <View style={styles.rangeStripCopy}>
         <Text style={styles.rangeStripLabel}>{label}</Text>
@@ -350,33 +420,39 @@ function RangeStrip({
 }
 
 function DecisionGlyph({ status }: { status: string }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestDetails);
+  const styles = appearance.styles;
   const lower = status.toLowerCase();
   if (lower.includes('reject')) {
     return (
-      <View style={[styles.sectionIcon, { backgroundColor: colors.redSoft }]}>
-        <Ionicons name="close" size={20} color={colors.red} />
+      <View style={[styles.sectionIcon, { backgroundColor: resolvePremiumWorkflowTone(appearance.resolved, 'danger', { bg: colors.redSoft, fg: colors.red }).iconBg }]}>
+        <Ionicons name="close" size={20} color={appearanceColor(colors.red, 'danger')} />
       </View>
     );
   }
   if (lower.includes('approv')) {
     return (
-      <View style={[styles.sectionIcon, { backgroundColor: colors.sageSoft }]}>
-        <Ionicons name="checkmark" size={20} color={colors.sage} />
+      <View style={[styles.sectionIcon, { backgroundColor: resolvePremiumWorkflowTone(appearance.resolved, 'success', { bg: colors.sageSoft, fg: colors.sage }).iconBg }]}>
+        <Ionicons name="checkmark" size={20} color={appearanceColor(colors.sage, 'success')} />
       </View>
     );
   }
   return (
-    <View style={[styles.sectionIcon, { backgroundColor: colors.amberSoft }]}>
-      <Ionicons name="time-outline" size={19} color={colors.amber} />
+    <View style={[styles.sectionIcon, { backgroundColor: resolvePremiumWorkflowTone(appearance.resolved, 'warning', { bg: colors.amberSoft, fg: colors.amber }).iconBg }]}>
+      <Ionicons name="time-outline" size={19} color={appearanceColor(colors.amber, 'warning')} />
     </View>
   );
 }
 
 function DecisionMeta({ label, value, icon }: { label: string; value: string; icon: any }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestDetails);
+  const styles = appearance.styles;
   return (
     <View style={styles.decisionMeta}>
       <View style={styles.decisionMetaIcon}>
-        <Ionicons name={icon} size={15} color={colors.mutedText} />
+        <Ionicons name={icon} size={15} color={appearanceColor(colors.mutedText, 'secondary')} />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={styles.decisionMetaLabel}>{label}</Text>
@@ -387,6 +463,9 @@ function DecisionMeta({ label, value, icon }: { label: string; value: string; ic
 }
 
 function TimelineRow({ item, last, active }: { item: RequestTimelineEvent; last: boolean; active: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestDetails);
+  const styles = appearance.styles;
   const occurred = !!item.at;
   const negative = String(item.step || '').toLowerCase().includes('reject');
   const nodeTone = negative ? colors.red : occurred ? colors.sage : active ? colors.coral : colors.lightBorder;
@@ -399,7 +478,7 @@ function TimelineRow({ item, last, active }: { item: RequestTimelineEvent; last:
             <Ionicons
               name={negative ? 'close' : occurred ? 'checkmark' : active ? 'ellipse' : 'ellipse-outline'}
               size={occurred || negative ? 12 : 9}
-              color={occurred || negative || active ? colors.white : colors.mutedText}
+              color={occurred || negative || active ? colors.white : appearanceColor(colors.mutedText, 'secondary')}
             />
           </View>
         </View>
@@ -576,7 +655,7 @@ function alphaColor(hex: string, opacity: number) {
   return `rgba(${r},${g},${b},${opacity})`;
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scroll: { paddingHorizontal: 18, paddingTop: 12, paddingBottom: 120 },
   topBar: { flexDirection: 'row', alignItems: 'center', gap: 11, marginBottom: 13 },
   backBtn: {

@@ -1,0 +1,26 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs');
+if(!/^demo-/.test(process.env.GCLOUD_PROJECT||'')||!/^127\.0\.0\.1:\d+$/.test(process.env.FIRESTORE_EMULATOR_HOST||'')||!/^127\.0\.0\.1:\d+$/.test(process.env.FIREBASE_AUTH_EMULATOR_HOST||''))throw Error('Loopback demo Auth/Firestore only');
+const admin=require('../functions/node_modules/firebase-admin'),appSdk=require('firebase/app'),authSdk=require('firebase/auth'),app=admin.initializeApp({projectId:process.env.GCLOUD_PROJECT},'tenant-boundary'),db=app.firestore(),client=appSdk.initializeApp({projectId:process.env.GCLOUD_PROJECT,apiKey:'fake'},'tenant-boundary-client'),auth=authSdk.getAuth(client),results=[];
+authSdk.connectAuthEmulator(auth,'http://'+process.env.FIREBASE_AUTH_EMULATOR_HOST,{disableWarnings:true});
+require('./helpers/firestore-production-settings.cjs')(db);
+class HttpsError extends Error{constructor(code,message){super(message);this.code=code;}}
+let reads=0,writes=0;const rawRefs=new WeakMap();
+function measuredRef(ref){const proxy=new Proxy(ref,{get(d,key){if(key==='get')return async()=>{reads++;return d.get();};return typeof d[key]==='function'?d[key].bind(d):d[key];}});rawRefs.set(proxy,ref);return proxy;}
+const measured={collection:n=>new Proxy(db.collection(n),{get(t,k){if(k==='doc')return(...args)=>measuredRef(t.doc(...args));return typeof t[k]==='function'?t[k].bind(t):t[k];}}),runTransaction:fn=>db.runTransaction(tx=>fn(new Proxy(tx,{get(t,k){if(k==='get')return ref=>{reads++;return t.get(rawRefs.get(ref)||ref);};if(['set','create','update','delete'].includes(k))return(ref,...args)=>{writes++;t[k](rawRefs.get(ref)||ref,...args);return tx;};return typeof t[k]==='function'?t[k].bind(t):t[k];}})))};
+const factories=[['availability','manpowerFeatureAvailability','createManpowerFeatureAvailabilityHandler',{}],['coverage','manpowerOperationalReadModel','createManpowerOperationalReadModelHandler',{dateKey:'2026-10-17',shift:'DAY'}],['calendar','manpowerOfficialCalendar','createManpowerOfficialCalendarHandler',{action:'approve',expectedRevision:0,days:{'2026-10-17':'workday'}}],['booking','manpowerVacationBookingMutation','createManpowerVacationBookingMutationHandler',{action:'cancel',bookingId:'synthetic-booking',expectedRevision:1}],['response','manpowerOperationalResponse','createManpowerResponseHandler',{requestId:'2026-10-17_NIGHT_critical_care',value:1}]];
+async function test(name,fn){reads=writes=0;try{await fn();results.push({name,pass:true,reads,writes});}catch(e){results.push({name,pass:false,error:e.message,reads,writes});}}
+async function main(){
+ const fixtureId=require('node:crypto').randomUUID();auth.tenantId='synthetic-tenant';const {user}=await authSdk.createUserWithEmailAndPassword(auth,'synthetic-tenant-'+fixtureId+'@example.test','SyntheticTenant123!'),claims=(await authSdk.getIdTokenResult(user)).claims;assert.equal(claims.firebase.tenant,'synthetic-tenant');
+ // Same UID exists in two Auth namespaces; principal collection is default-only.
+ await app.auth().createUser({uid:user.uid,email:'synthetic-default-'+fixtureId+'@example.test'});
+ await db.doc('employeeAccessPrincipals/'+user.uid).set({uid:user.uid,employeeId:'7838',employeeIdExact:'7838',employeeDocumentId:'synthetic-owner',role:'owner',isActive:true,accessApproved:true,sourceAccessRequired:false,legacyAccessAllowed:true});
+ await db.doc('bookings/synthetic-booking').set({manpowerBookingManaged:true,manpowerDelegationRevision:1,status:'Confirmed',employeeId:'synthetic-target'});
+ const context={auth:{uid:user.uid,token:claims}};
+ for(const[name,module,method,payload]of factories){const handler=require('../functions/'+module)[method]({db:measured,admin,functions:{https:{HttpsError}},enabled:true});await test('Foreign tenant cannot borrow default principal: '+name,async()=>{await assert.rejects(()=>handler(payload,context),e=>e.code==='permission-denied');assert.equal(reads,0);assert.equal(writes,0);});}
+ const availability=require('../functions/manpowerFeatureAvailability').createManpowerFeatureAvailabilityHandler({db:measured,functions:{https:{HttpsError}}});
+ await test('Default namespace current principal still reads capability',async()=>assert.equal((await availability({}, {auth:{uid:user.uid,token:{firebase:{}}}})).ok,true));
+ const calendar=require('../functions/manpowerOfficialCalendar').createManpowerOfficialCalendarHandler({db:measured,admin,functions:{https:{HttpsError}}});await test('Default namespace owner can read calendar',async()=>assert.equal((await calendar({action:'read'},{auth:{uid:user.uid}})).ok,true));
+ await test('Anonymous caller remains denied',async()=>{await assert.rejects(()=>availability({},{}),e=>e.code==='permission-denied');assert.equal(reads+writes,0);});
+}
+main().catch(e=>{results.push({name:'fixture',pass:false,error:e.stack});}).finally(async()=>{const r={results,passed:results.filter(x=>x.pass).length,failed:results.filter(x=>!x.pass).length,realEmulatorTenantToken:true,defaultUidCollisionSynthetic:true,productionReads:0,productionWrites:0};if(process.env.DUTYSYNC_TENANT_EVIDENCE)fs.writeFileSync(process.env.DUTYSYNC_TENANT_EVIDENCE,JSON.stringify(r,null,2));console.log(JSON.stringify(r));await appSdk.deleteApp(client);await app.delete();if(r.failed)process.exitCode=1;});

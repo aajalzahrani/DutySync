@@ -132,7 +132,7 @@ test('Expo config and package use the SDK 54 compatible module', () => {
   const plugin = appJson.expo.plugins.find((item: unknown) => Array.isArray(item) && item[0] === 'expo-local-authentication');
   assert.ok(plugin);
   assert.match(plugin[1].faceIDPermission, /DutySync.*Face ID/);
-  assert.equal(packageJson.dependencies['expo-local-authentication'], '~17.0.8');
+  assert.equal(packageJson.dependencies['expo-local-authentication'], '~17.0.9');
 });
 
 console.log(`Biometric app unlock smoke: ${passed}/${passed} passed`);

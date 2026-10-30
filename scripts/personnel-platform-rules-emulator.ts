@@ -81,6 +81,9 @@ async function main() {
     await Promise.all([
       adminDb.collection('personnelFiles').doc('EEMP').set({ employeeId: 'EEMP' }),
       adminDb.collection('personnelFiles').doc('EOUT').set({ employeeId: 'EOUT' }),
+      adminDb.collection('personnelFiles').doc('EIN').set({ employeeId: 'EIN' }),
+      adminDb.collection('employeeAccessScopes').doc('EIN').set({ managerIds: ['ELM'] }),
+      adminDb.collection('employeeAccessScopes').doc('EOUT').set({ managerIds: [] }),
       adminDb.collection('settings').doc('personnelFile').set({ enabled: true, legacyImportEnabled: true }),
       adminDb.collection('personnelRequirementCatalog').doc('bls_certificate').set({ key: 'bls_certificate' }),
       adminDb.collection('personnelRequirementAssignments').doc('EEMP').set({ employeeId: 'EEMP' }),
@@ -90,7 +93,8 @@ async function main() {
     await allowed(getDoc(doc(employee.db, 'personnelFiles', 'EEMP')), 'Employee can read own Personnel File.');
     await denied(getDoc(doc(employee.db, 'personnelFiles', 'EOUT')), 'Employee cannot read another Personnel File.');
     await denied(getDoc(doc(supervisor.db, 'personnelFiles', 'EOUT')), 'Supervisor does not gain Personnel Control Center access.');
-    await allowed(getDoc(doc(manager.db, 'personnelFiles', 'EOUT')), 'Line Manager has full Personnel File read access.');
+    await denied(getDoc(doc(manager.db, 'personnelFiles', 'EOUT')), 'Line Manager cannot read an out-of-scope Personnel File.');
+    await allowed(getDoc(doc(manager.db, 'personnelFiles', 'EIN')), 'Line Manager retains in-scope Personnel File access.');
     await allowed(getDoc(doc(operation.db, 'personnelFiles', 'EOUT')), 'Operation has full Personnel File read access.');
     await allowed(getDoc(doc(owner.db, 'personnelFiles', 'EOUT')), 'Owner has full Personnel File read access.');
 

@@ -26,6 +26,7 @@ import { normalizeEvent } from './eventTypes';
 import { EventDecisionError } from './eventWorkflow';
 import {
   completeOperationalEventFollowUp,
+  closeOperationalShiftEvent,
   decideOperationalShiftEvent,
   ShiftEventOperationalMutationError,
 } from './shiftEventMutation';
@@ -131,6 +132,26 @@ export async function applyEventDecisionTransaction(
   }
 }
 
+
+export async function closeEventOperationTransaction(input: {
+  eventId: string;
+  expectedStatus: string;
+  expectedRevision: number;
+}, recorder: EventOperationRecorder = NOOP_EVENT_OPERATION_RECORDER) {
+  try {
+    recorder.record('transaction_read');
+    recorder.record('document_write', 2);
+    const result = await closeOperationalShiftEvent(input);
+    return { event: normalizeEvent(result.eventId, result.event), patch: result.event };
+  } catch (error) {
+    if (error instanceof ShiftEventOperationalMutationError) {
+      if (error.mutationCode === 'stale_revision') throw new EventDecisionError('conflict');
+      if (error.mutationCode === 'not_found') throw new EventDecisionError('not_found');
+      if (['not_allowed', 'scope_denied', 'not_ready'].includes(error.mutationCode)) throw new EventDecisionError('not_allowed');
+    }
+    throw error;
+  }
+}
 
 export async function completeEventFollowUpTransaction(input: {
   eventId: string;

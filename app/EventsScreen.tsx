@@ -1,4 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useScreenAppearance } from './appearance/premiumScreenAppearance';
+import { premiumScreenSlots } from './appearance/premiumScreenSlots';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -10,7 +14,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -26,13 +29,18 @@ import {
   getDoc,
   getDocs,
   limit,
+  orderBy,
+  startAt,
+  endAt,
   query,
   where,
 } from 'firebase/firestore';
 
-import { db } from './firebaseConfig';
+import { auth, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { EmptyBox, FieldRow, PremiumCard, formatHumanDate, roleKey, ui } from './DutySyncUI';
+import ActingChairpersonField, { MANPOWER_ACTING_FORM_ENABLED, MANPOWER_ACTING_ABSENCE_TYPES, useChairpersonAssignments, resolveChairpersonDepartment, type ActingChairpersonChoice } from './manpower/ActingChairpersonField';
+import {useManpowerRuntimeRelease} from './manpower/manpowerRuntimeRelease';
+import { EmptyBox, FieldRow, PremiumCard, formatHumanDate, roleKey, useDutySyncUI } from './DutySyncUI';
 import AdaptiveGrid from './components/AdaptiveGrid';
 import { loadManagedEmployeeIds, refreshManagedEmployeeIds } from './managerScope';
 import { classifyScheduleCode, isOrienteeCode as isCanonicalOrienteeCode } from './scheduleCodeContract';
@@ -69,6 +77,15 @@ import {
   normalizeEmployeeId as normalizeCanonicalEmployeeId,
   normalizeEvent,
 } from './events/eventTypes';
+import { normalizeExactEmployeeSearch, normalizeIndexedEmployeeSearchId } from './events/eventQueryPagination';
+import { loadAdministrativeClosureStates } from './events/historicalAdministrativeOverlay';
+import { loadProgressivePendingFeed } from './events/progressivePendingFeed';
+import {
+  EVENT_NAME_SEARCH_RESULT_LIMIT,
+  employeeNameSearchPrefix,
+  normalizeEmployeeNameResult,
+  type EmployeeNameSearchResult,
+} from './events/eventEmployeeNameSearch';
 import {
   affectedDateKeys,
   eventOverlapsRange,
@@ -95,6 +112,7 @@ import {
 import {
   applyEventDecisionTransaction,
   completeEventFollowUpTransaction,
+  closeEventOperationTransaction,
   EVENT_PAGE_SIZE,
   EVENT_PENDING_PAGE_SIZE,
   loadEventById,
@@ -111,6 +129,9 @@ import {
   canAmendEvent as canAmendProductionEvent,
   canCancelEvent as canCancelProductionEvent,
   canCompleteEventFollowUp,
+  canOperationCloseEvent,
+  canTakeEventAction,
+  canReadEvent,
   canViewEvent,
   createEventActionGuard,
   createEventDeepLinkGuard,
@@ -138,6 +159,18 @@ import { loadEmployeeRosterScheduleContext, loadEventScheduleContext, type Event
 import { buildAssignableShiftCodeTargets, isNoOpCodeChange, selectAvailableShiftCodeTargets, selectCodeChangeEligibilityAssignments, shiftCodeAreaLabel, type ShiftCodeTarget } from './events/shiftCodeAvailability';
 import { eventExperienceColors, eventShiftIdentityColors } from './events/eventExperienceTokens';
 import { EventCard } from './events/components/EventCard';
+import {
+  EVENT_BULK_LIMIT,
+  EVENT_BULK_LABELS,
+  shouldOfferEventBulkRetry,
+  eventBulkActionIntersection,
+  eventBulkRequestItems,
+  type EventBulkAction,
+} from './events/eventBulkActions';
+import {
+  bulkMutateOperationalShiftEvents,
+  type BulkEventMutationItem,
+} from './events/shiftEventMutation';
 import { EventDetailsModal } from './events/components/EventDetailsModal';
 import { EventsFilterModal } from './events/components/EventsFilterModal';
 import { EventsPeriodSelector } from './events/components/EventsPeriodSelector';
@@ -150,6 +183,26 @@ import {
   type TraineeCoveragePreviewItem,
   type TraineeCoveragePreviewResponse,
 } from './events/shiftEventMutation';
+
+type PendingEventBulkRequest = {
+  batchId: string;
+  bulkAction: EventBulkAction;
+  items: BulkEventMutationItem[];
+};
+type EventBulkFailure = { eventId: string; employeeName: string; reason: string };
+type EventBulkOutcome = { completed: number; needsAttention: number; failures: EventBulkFailure[] };
+
+function bulkFailureMessage(reason: string) {
+  if (reason === 'stale_revision') return 'Changed — please refresh';
+  if (reason === 'not_ready') return 'Not ready yet';
+  if (reason === 'not_allowed' || reason === 'scope_denied') return 'This action is not available';
+  if (reason === 'not_found') return 'Event unavailable';
+  return 'Please review this Event';
+}
+
+function newEventBulkId() {
+  return `events_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
+}
 
 type ShiftKey = 'day' | 'night';
 type AreaKey = 'all' | 'cc' | 'gc' | 'er' | 'cctt_bronch' | 'ambulatory' | 'admin' | 'education' | 'other';
@@ -229,6 +282,9 @@ function buildOperationalTimelineRows(
 }
 
 export default function EventsScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
+  const ui = useDutySyncUI();
   const insets = useSafeAreaInsets();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
@@ -246,7 +302,7 @@ export default function EventsScreen({ navigation, route }: any) {
   } = useRoster(actingSupervisorRequested ? actingEmployeeId : '', { includePreviousOperationalDay: true });
   const actingSupervisorAccess = useActingSupervisorAccess(actingRosterItems, actingSupervisorRequested);
   const canOpenEvents = demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
-  const canCreateEvent = demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole) || (!!actingSupervisorAccess && actingSupervisorRequested);
+  const canCreateEvent = !session.isViewAsActive && (demo || ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole) || (!!actingSupervisorAccess && actingSupervisorRequested));
   const eventPrefill = route?.params?.eventPrefill || null;
   const openedPrefillKey = useRef('');
   const requestedEventId = String(route?.params?.eventId || '').trim();
@@ -257,6 +313,7 @@ export default function EventsScreen({ navigation, route }: any) {
   const latestRangeKeyRef = useRef('');
   const sessionCacheRef = useRef(createEventSessionCache());
   const sessionIdentityRef = useRef('');
+  const nameSearchSequenceRef = useRef(0);
   const actionGuardRef = useRef(createEventActionGuard());
   const screenMountedRef = useRef(true);
   const eventDiagnosticsEnabledRef = useRef(false);
@@ -275,6 +332,11 @@ export default function EventsScreen({ navigation, route }: any) {
   const [customEnd, setCustomEnd] = useState(range.endDate);
   const [customPicker, setCustomPicker] = useState<'start' | 'end' | null>(null);
   const [filters, setFilters] = useState<EventFilters>({ ...DEFAULT_EVENT_FILTERS });
+  const [exactSearchEmployeeId, setExactSearchEmployeeId] = useState('');
+  const [selectedNameSearch, setSelectedNameSearch] = useState<EmployeeNameSearchResult | null>(null);
+  const [nameSearchMatches, setNameSearchMatches] = useState<EmployeeNameSearchResult[]>([]);
+  const [nameSearchLoading, setNameSearchLoading] = useState(false);
+  const [nameSearchMessage, setNameSearchMessage] = useState('');
   const [filtersVisible, setFiltersVisible] = useState(false);
   const [loading, setLoading] = useState(canOpenEvents);
   const [pendingLoading, setPendingLoading] = useState(initialSection === 'pending' && canOpenEvents);
@@ -297,6 +359,14 @@ export default function EventsScreen({ navigation, route }: any) {
   const [newEventSessionKey, setNewEventSessionKey] = useState(0);
   const [eventToAmend, setEventToAmend] = useState<ShiftEvent | null>(null);
   const [selectedEvent, setSelectedEvent] = useState<ShiftEvent | null>(null);
+  const [bulkSelectionMode, setBulkSelectionMode] = useState(false);
+  const [bulkSelectedIds, setBulkSelectedIds] = useState<string[]>([]);
+  const [bulkConfirmAction, setBulkConfirmAction] = useState<EventBulkAction | null>(null);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const bulkRunGuardRef = useRef(false);
+  const [bulkRetryRequest, setBulkRetryRequest] = useState<PendingEventBulkRequest | null>(null);
+  const [bulkMessage, setBulkMessage] = useState('');
+  const [bulkOutcome, setBulkOutcome] = useState<EventBulkOutcome | null>(null);
   const eventCreationAllowedEmployeeIds = actingSupervisorRequested && Array.isArray(route?.params?.actingAllowedEmployeeIds)
     ? route.params.actingAllowedEmployeeIds
     : undefined;
@@ -342,6 +412,15 @@ export default function EventsScreen({ navigation, route }: any) {
     };
   }, []);
 
+  // Date/advanced-filter changes can also clear the search field. Never
+  // keep a previous exact employee ID pinned behind a cleared text input.
+  useEffect(() => {
+    if (exactSearchEmployeeId && normalizeIndexedEmployeeSearchId(filters.search) !== exactSearchEmployeeId) {
+      setExactSearchEmployeeId('');
+      setSelectedNameSearch(null);
+    }
+  }, [filters.search, exactSearchEmployeeId]);
+
   useEffect(() => {
     let disposed = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -380,6 +459,19 @@ export default function EventsScreen({ navigation, route }: any) {
       setEventDiagnosticsEnabled(false);
       setEventDiagnosticTrace([]);
       setSection(defaultEventSectionForRole(currentRole));
+      setExactSearchEmployeeId('');
+      nameSearchSequenceRef.current += 1;
+      setSelectedNameSearch(null);
+      setNameSearchMatches([]);
+      setNameSearchMessage('');
+      setNameSearchLoading(false);
+      setFilters({ ...DEFAULT_EVENT_FILTERS });
+      setBulkSelectionMode(false);
+      setBulkSelectedIds([]);
+      setBulkConfirmAction(null);
+      setBulkRetryRequest(null);
+      setBulkOutcome(null);
+      setBulkMessage('');
     }
     rangeLoadSequenceRef.current += 1;
     pendingLoadSequenceRef.current += 1;
@@ -416,14 +508,14 @@ export default function EventsScreen({ navigation, route }: any) {
   }, [currentRole, demo, user?.employeeId]);
 
   useEffect(() => {
-    if (!scopeReady) return;
+    // Global read does not depend on the separate manager decision scope.
     void loadRangeDataset(false, 'reset');
-  }, [range.startDate, range.endDate, currentRole, user?.employeeId, scopeReady, managedEmployeeIds.join('|')]);
+  }, [range.startDate, range.endDate, currentRole, user?.employeeId, exactSearchEmployeeId]);
 
   useEffect(() => {
     if (section !== 'pending' || currentRole === 'supervisor' || !scopeReady) return;
     void loadPendingDataset(false, 'reset');
-  }, [section, currentRole, user?.employeeId, scopeReady, managedEmployeeIds.join('|')]);
+  }, [section, currentRole, user?.employeeId, scopeReady, managedEmployeeIds.join('|'), operationalContext.serviceDate, operationalContext.shift, exactSearchEmployeeId]);
 
   useEffect(() => {
     if (!canCreateEvent || !eventPrefill) return;
@@ -451,11 +543,10 @@ export default function EventsScreen({ navigation, route }: any) {
 
   useEffect(() => {
     if (!requestedEventId || requestedEventId.includes('/') || deepLinkGuardRef.current.has(requestedEventId)) return;
-    if (currentRole === 'line_manager' && !scopeReady) return;
     if (!deepLinkGuardRef.current.consume(requestedEventId)) return;
     navigation?.setParams?.({ eventId: undefined });
     void openDeepLinkedEvent(requestedEventId);
-  }, [requestedEventId, currentRole, scopeReady, managedEmployeeIds.join('|')]);
+  }, [requestedEventId, currentRole]);
 
   async function openDeepLinkedEvent(eventId: string) {
     const sequence = ++deepLinkSequenceRef.current;
@@ -478,12 +569,14 @@ export default function EventsScreen({ navigation, route }: any) {
             return loaded;
           });
         },
-        canAccess: (event) => canViewEvent(event, currentRole, user?.employeeId, managedEmployeeIds),
+        canAccess: (event) => canReadEvent(event, currentRole),
       });
       if (sequence !== deepLinkSequenceRef.current) return;
       if (result.state === 'opened' && result.event) {
+        const [verified] = await loadAdministrativeClosureStates([result.event as ShiftEvent]);
+        if (sequence !== deepLinkSequenceRef.current) return;
         setActionMessage('');
-        openEventDetails(result.event as ShiftEvent, true);
+        openEventDetails(verified, true);
         setDeepLinkState('idle');
         return;
       }
@@ -520,6 +613,7 @@ export default function EventsScreen({ navigation, route }: any) {
 
   function scopedLoadInput(pageSize: number) {
     return {
+      exactEmployeeId: exactSearchEmployeeId,
       role: currentRole,
       userEmployeeId: String(user?.employeeId || '').trim(),
       managedEmployeeIds,
@@ -531,7 +625,8 @@ export default function EventsScreen({ navigation, route }: any) {
     return buildEventDatasetCacheKey({
       role: currentRole,
       userEmployeeId: String(user?.employeeId || '').trim(),
-      managedEmployeeIds,
+      managedEmployeeIds: [],
+      exactEmployeeId: exactSearchEmployeeId,
       dataset: 'range',
       range: targetRange,
     });
@@ -542,6 +637,7 @@ export default function EventsScreen({ navigation, route }: any) {
       role: currentRole,
       userEmployeeId: String(user?.employeeId || '').trim(),
       managedEmployeeIds,
+      exactEmployeeId: exactSearchEmployeeId,
       dataset: 'pending',
     });
   }
@@ -615,6 +711,7 @@ export default function EventsScreen({ navigation, route }: any) {
         range: targetRange,
         pagination: mode === 'more' ? previous?.pagination : null,
       }));
+      const verifiedRangeEvents = await loadAdministrativeClosureStates(rangeResult.events);
       const entry = {
         key,
         dataset: 'range' as const,
@@ -622,8 +719,8 @@ export default function EventsScreen({ navigation, route }: any) {
         pagination: rangeResult.pagination,
         canLoadMore: rangeResult.canLoadMore,
         events: mode === 'more' && previous
-          ? dedupeEvents([...previous.events, ...(rangeResult.events as ShiftEvent[])])
-          : rangeResult.events as ShiftEvent[],
+          ? dedupeEvents([...previous.events, ...verifiedRangeEvents])
+          : verifiedRangeEvents,
       };
       if (
         requestIdentity !== sessionIdentityRef.current ||
@@ -637,9 +734,10 @@ export default function EventsScreen({ navigation, route }: any) {
       console.log('Events load failed', { role: currentRole, range: `${targetRange.startDate}:${targetRange.endDate}` });
       setError('Could not load events.');
     } finally {
-      if (sequence !== rangeLoadSequenceRef.current) return;
-      setLoading(false);
-      setLoadingMore(false);
+      if (sequence === rangeLoadSequenceRef.current) {
+        setLoading(false);
+        setLoadingMore(false);
+      }
     }
   }
 
@@ -651,18 +749,16 @@ export default function EventsScreen({ navigation, route }: any) {
     }
     if (demo) {
       const rows = loadPersistentDemoShiftEvents(range.startDate);
-      setPendingEvents(rows.filter((event) => isActionableEvent(event as any, currentRole)));
+      setPendingEvents(rows.filter((event) => canTakeEventAction(event as any, currentRole, user?.employeeId, managedEmployeeIds)));
       setPendingLoaded(true);
       setPendingLoading(false);
       return;
     }
     const key = pendingDatasetKey();
     const cached = sessionCacheRef.current.getPending(key);
+    // Sidecar writes are independent of shiftEvents; refetch on tab visits.
     if (mode === 'reset' && !asRefresh && cached) {
-      setPendingEvents(cached.events);
-      setPendingCanLoadMore(cached.canLoadMore);
-      setPendingLoaded(true);
-      return;
+      sessionCacheRef.current.invalidatePending(key);
     }
     const previous = mode === 'more' ? cached : null;
     if (mode === 'more' && (!previous || !previous.canLoadMore)) return;
@@ -679,12 +775,31 @@ export default function EventsScreen({ navigation, route }: any) {
         eventPaginationFingerprint(previous?.pagination),
         asRefresh ? 'refresh' : 'normal',
       ].join('|');
-      const result = await sessionCacheRef.current.coalesce(requestKey, () => loadPendingReviewEvents({
-        ...scopedLoadInput(EVENT_PENDING_PAGE_SIZE),
-        pagination: mode === 'more' ? previous?.pagination : null,
-      }));
+      // Indexed first lane shows current workflow actions before historical A.
+      // The canonical query is kept as a complete fallback; neither missing
+      // closure evidence nor a 14->15 night shift can be silently discarded.
+      const result = await sessionCacheRef.current.coalesce(requestKey, () =>
+        loadProgressivePendingFeed({
+          previousPagination: mode === 'more' ? previous?.pagination : null,
+          knownEventIds: mode === 'more' ? previous?.events.map(item => item.id) : [],
+          pageSize: EVENT_PENDING_PAGE_SIZE,
+          maxPages: 3,
+          load: (pendingLane, pagination) => loadPendingReviewEvents({
+            ...scopedLoadInput(EVENT_PENDING_PAGE_SIZE),
+            pagination,
+            pendingLane,
+          }),
+          select: async events => {
+            const verified = await loadAdministrativeClosureStates(events);
+            return sortPendingEvents(
+              selectActionableEvents(verified, currentRole, user?.employeeId, managedEmployeeIds),
+              operationalContext,
+            );
+          },
+        })
+      );
       if (sequence !== pendingLoadSequenceRef.current) return;
-      const actionable = selectActionableEvents(result.events, currentRole, user?.employeeId, managedEmployeeIds) as ShiftEvent[];
+      const actionable = result.events as ShiftEvent[];
       const entry = {
         key,
         dataset: 'pending' as const,
@@ -704,9 +819,10 @@ export default function EventsScreen({ navigation, route }: any) {
       console.log('Pending Events load failed', { role: currentRole });
       setPendingError('Could not load Events that need your review.');
     } finally {
-      if (sequence !== pendingLoadSequenceRef.current) return;
-      setPendingLoading(false);
-      setLoadingMore(false);
+      if (sequence === pendingLoadSequenceRef.current) {
+        setPendingLoading(false);
+        setLoadingMore(false);
+      }
     }
   }
 
@@ -731,6 +847,11 @@ export default function EventsScreen({ navigation, route }: any) {
 
   function selectSection(next: EventSection) {
     setSection(next);
+    if (next === 'history' || next === 'upcoming' || next === 'events') {
+      const preset = next === 'history' ? 'previous_30' : next === 'upcoming' ? 'next_7' : 'today';
+      setRangePreset(preset);
+      setRange(resolveEventRange(preset));
+    }
   }
 
   async function retryManagedScope() {
@@ -749,7 +870,7 @@ export default function EventsScreen({ navigation, route }: any) {
 
   async function performDecision(item: ShiftEvent, decision: EventDecision) {
     const actionGuard = actionGuardRef.current;
-    if (!actionGuard.acquire(item.id)) {
+    if (session.isViewAsActive || (decision !== 'cancel' && !canTakeEventAction(item, currentRole, user?.employeeId, managedEmployeeIds)) || !actionGuard.acquire(item.id)) {
       recordEventDiagnostic('guard blocked duplicate action', '', decision);
       updateEventDetailsRoute(item.id, {
         actionMessage: 'This action is already in progress.',
@@ -778,7 +899,7 @@ export default function EventsScreen({ navigation, route }: any) {
           row.id === item.id ? updatedEvent : row);
         setRangeEvents(patchLocal);
         setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
-        setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
+        setPendingEvents((rows) => patchLocal(rows).filter((event) => canTakeEventAction(event as any, currentRole, user?.employeeId, managedEmployeeIds)));
         setSelectedEvent((current) => current?.id === item.id ? updatedEvent : current);
         updateEventDetailsRoute(item.id, {
           event: updatedEvent,
@@ -835,14 +956,14 @@ export default function EventsScreen({ navigation, route }: any) {
       setLoadingMore(false);
       setRangeEvents(patchLocal);
       setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
-      setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
+      setPendingEvents((rows) => patchLocal(rows).filter((event) => canTakeEventAction(event as any, currentRole, user?.employeeId, managedEmployeeIds)));
       setSelectedEvent((current) => current?.id === item.id ? updatedEvent : current);
       updateEventDetailsRoute(item.id, {
         event: updatedEvent,
-        canReview: !demo && isActionableEvent(updatedEvent as any, currentRole),
+        canReview: !demo && !session.isViewAsActive && isActionableEvent(updatedEvent as any, currentRole) && canTakeEventAction(updatedEvent, currentRole, user?.employeeId, managedEmployeeIds),
         canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole),
         canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole),
-        canCompleteFollowUp: !demo && !session.isViewAsActive && canCompleteEventFollowUp(updatedEvent as any, currentRole),
+        canCompleteFollowUp: !demo && !session.isViewAsActive && canCompleteEventFollowUp(updatedEvent as any, currentRole) && canTakeEventAction(updatedEvent, currentRole, user?.employeeId, managedEmployeeIds),
         actionMessage: 'Event updated.',
         actionOutcome: 'success',
       });
@@ -894,7 +1015,7 @@ export default function EventsScreen({ navigation, route }: any) {
     const attendanceClosure = ['early_leave', 'late_coming'].includes(String(item.eventType || '').trim().toLowerCase())
       && String(item.status || '').trim().toLowerCase() === 'schedule_updated_pending_line_manager_closure';
     const actionGuard = actionGuardRef.current;
-    if (!actionGuard.acquire(item.id)) {
+    if (session.isViewAsActive || !canTakeEventAction(item, currentRole, user?.employeeId, managedEmployeeIds) || !actionGuard.acquire(item.id)) {
       updateEventDetailsRoute(item.id, { actionMessage: 'This action is already in progress.', actionOutcome: 'error' });
       return false;
     }
@@ -937,7 +1058,7 @@ export default function EventsScreen({ navigation, route }: any) {
       if (screenMountedRef.current) {
         setRangeEvents(patchLocal);
         setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
-        setPendingEvents((rows) => patchLocal(rows).filter((event) => isActionableEvent(event as any, currentRole)));
+        setPendingEvents((rows) => patchLocal(rows).filter((event) => canTakeEventAction(event as any, currentRole, user?.employeeId, managedEmployeeIds)));
         setSelectedEvent((current) => current?.id === item.id ? updatedEvent : current);
         updateEventDetailsRoute(item.id, {
           event: updatedEvent,
@@ -973,10 +1094,63 @@ export default function EventsScreen({ navigation, route }: any) {
     }
   }
 
+  async function performOperationClose(item: ShiftEvent) {
+    if (demo || session.isViewAsActive || !canOperationCloseEvent(item, currentRole)) return false;
+    if (!actionGuardRef.current.acquire(item.id)) return false;
+    activeEventActionRef.current = 'operation_close';
+    setActionInProgress(item.id);
+    setActionMessage('');
+    updateEventDetailsRoute(item.id, { actionInProgress: true, actionMessage: '', actionOutcome: 'idle' });
+    try {
+      const result = await closeEventOperationTransaction({
+        eventId: item.id,
+        expectedStatus: item.status,
+        expectedRevision: Math.max(1, Number(item.operationalRevision) || 1),
+      });
+      const updatedEvent = result.event as ShiftEvent;
+      sessionCacheRef.current.invalidateInFlight();
+      rangeLoadSequenceRef.current += 1;
+      pendingLoadSequenceRef.current += 1;
+      sessionCacheRef.current.patchEvent(item.id, updatedEvent);
+      sessionCacheRef.current.removePendingEvent(item.id);
+      const patchLocal = (rows: ShiftEvent[]) => rows.map((row) => row.id === item.id ? updatedEvent : row);
+      if (screenMountedRef.current) {
+        setRangeEvents(patchLocal);
+        setPendingEvents((rows) => patchLocal(rows).filter((event) => canTakeEventAction(event, currentRole, user?.employeeId, managedEmployeeIds)));
+        setTodayCache((current) => ({ ...current, events: patchLocal(current.events) }));
+        setSelectedEvent((current) => current?.id === item.id ? updatedEvent : current);
+        updateEventDetailsRoute(item.id, {
+          event: updatedEvent,
+          canReview: false,
+          canOperationClose: false,
+          actionMessage: 'Event closed.',
+          actionOutcome: 'success',
+        });
+      }
+      return true;
+    } catch (error) {
+      const message = error instanceof EventDecisionError && error.code === 'conflict'
+        ? 'This event has changed. Please refresh.'
+        : 'Unable to close this event. Please try again.';
+      if (screenMountedRef.current) {
+        setActionMessage(message);
+        updateEventDetailsRoute(item.id, { actionMessage: message, actionOutcome: 'error' });
+      }
+      return false;
+    } finally {
+      actionGuardRef.current.release(item.id);
+      activeEventActionRef.current = '';
+      if (screenMountedRef.current) {
+        setActionInProgress('');
+        updateEventDetailsRoute(item.id, { actionInProgress: false });
+      }
+    }
+  }
+
   function handleSavedEvent(saved: ShiftEvent) {
     const coveragePrefill = String(eventPrefill?.source || '').trim().toLowerCase() === 'time_balance_coverage';
     const isAmendment = !!eventToAmend && eventToAmend.id === saved.id;
-    const pendingEligible = isActionableEvent(saved as any, currentRole);
+    const pendingEligible = canTakeEventAction(saved as any, currentRole, user?.employeeId, managedEmployeeIds);
     if (isAmendment) {
       sessionCacheRef.current.clear();
       sessionCacheRef.current.setDirect(saved);
@@ -1012,7 +1186,7 @@ export default function EventsScreen({ navigation, route }: any) {
   }
 
   function openAmendEvent(item: ShiftEvent) {
-    if (demo || !canAmendProductionEvent(item as any, currentRole)) return;
+    if (demo || session.isViewAsActive || !canAmendProductionEvent(item as any, currentRole)) return;
     setSelectedEvent(null);
     setOpenedFromNotification(false);
     setActionMessage('');
@@ -1029,14 +1203,16 @@ export default function EventsScreen({ navigation, route }: any) {
       setSelectedEvent(null);
       registerEventDetailsRoute({
         event: item,
-        canReview: !demo && isActionableEvent(item as any, currentRole),
-        canCancel: !demo && canCancelProductionEvent(item as any, currentRole),
-        canAmend: !demo && canAmendProductionEvent(item as any, currentRole),
-        canCompleteFollowUp: !demo && !session.isViewAsActive && canCompleteEventFollowUp(item as any, currentRole),
+        canReview: !demo && !session.isViewAsActive && isActionableEvent(item as any, currentRole) && canTakeEventAction(item, currentRole, user?.employeeId, managedEmployeeIds),
+        canCancel: !demo && !session.isViewAsActive && canCancelProductionEvent(item as any, currentRole),
+        canAmend: !demo && !session.isViewAsActive && canAmendProductionEvent(item as any, currentRole),
+        canCompleteFollowUp: !demo && !session.isViewAsActive && canTakeEventAction(item, currentRole, user?.employeeId, managedEmployeeIds) && canCompleteEventFollowUp(item as any, currentRole),
+        canOperationClose: !demo && !session.isViewAsActive && canOperationCloseEvent(item, currentRole),
         reviewMode: currentRole === 'line_manager' ? 'line_manager' : 'operation',
         openedFromNotification: fromNotification,
         runDecision: (latestEvent, decision) => performDecision(latestEvent, decision),
         runFollowUp: (latestEvent) => performFollowUpCompletion(latestEvent),
+        runOperationClose: (latestEvent) => performOperationClose(latestEvent),
         runAmend: (latestEvent) => openAmendEvent(latestEvent),
       });
       navigation?.navigate?.('IosEventDetails', { eventId: item.id });
@@ -1045,14 +1221,177 @@ export default function EventsScreen({ navigation, route }: any) {
     setSelectedEvent(item);
   }
 
+  // Selection is scoped to the visible, loaded list. It cannot silently
+  // carry hidden Events across a tab, filter, account or date change.
+  useEffect(() => {
+    setBulkSelectedIds([]);
+    setBulkSelectionMode(false);
+    setBulkConfirmAction(null);
+    setBulkOutcome(null);
+    setBulkMessage('');
+  }, [section, range.startDate, range.endDate, filters, currentRole, session.isViewAsActive, user?.employeeId]);
+
   const sectionRows = useMemo(() => {
     if (section === 'pending') return sortPendingEvents(applyEventFilters(pendingEvents as any, filters), operationalContext) as ShiftEvent[];
-    const ranged = selectEventsForSection(rangeEvents as any, section === 'history' ? 'history' : 'events', range, operationalContext) as ShiftEvent[];
+    const ranged = selectEventsForSection(rangeEvents as any, section === 'history' ? 'history' : section === 'upcoming' ? 'upcoming' : 'events', range, operationalContext) as ShiftEvent[];
     const filtered = applyEventFilters(ranged as any, filters) as ShiftEvent[];
     return section === 'history'
       ? sortHistoryEvents(filtered as any, operationalContext) as ShiftEvent[]
       : sortOperationalEvents(filtered as any, range, operationalContext) as ShiftEvent[];
   }, [section, rangeEvents, pendingEvents, filters, range.startDate, range.endDate, operationalContext.serviceDate, operationalContext.shift]);
+
+  const canBulkSelect = canOpenEvents && !demo && !session.isViewAsActive;
+  const selectedBulkEvents = useMemo(() => {
+    const byId = new Map<string, ShiftEvent>(sectionRows.map((event): [string, ShiftEvent] => [event.id, event]));
+    return bulkSelectedIds.map((id) => byId.get(id)).filter((event): event is ShiftEvent => !!event);
+  }, [sectionRows, bulkSelectedIds]);
+  const eligibleBulkActions = useMemo(() =>
+    selectedBulkEvents.length === bulkSelectedIds.length
+      ? eventBulkActionIntersection(selectedBulkEvents, currentRole, String(user?.employeeId || ''), managedEmployeeIds)
+      : [],
+    [selectedBulkEvents, bulkSelectedIds.length, currentRole, user?.employeeId, managedEmployeeIds],
+  );
+
+  function applyExactEmployeeIdSearch() {
+    const exact = normalizeExactEmployeeSearch(filters.search);
+    if (!exact) return;
+    nameSearchSequenceRef.current += 1;
+    setNameSearchLoading(false);
+    setNameSearchMatches([]);
+    setNameSearchMessage('');
+    setSelectedNameSearch(null);
+    setExactSearchEmployeeId(exact);
+  }
+
+  async function findEmployeeByName() {
+    const term = employeeNameSearchPrefix(filters.search);
+    if (!term || !canOpenEvents || demo) return;
+    const sequence = ++nameSearchSequenceRef.current;
+    const sessionAtStart = sessionIdentityRef.current;
+    setNameSearchLoading(true);
+    setNameSearchMatches([]);
+    setNameSearchMessage('');
+    try {
+      // Existing authenticated, read-only directory. Prefix-indexed, hard
+      // limit 12; never scan shiftEvents or personnel source documents.
+      const snap = await getDocs(query(
+        collection(db, 'employeeDirectory'),
+        orderBy('fullNameKey', 'asc'),
+        startAt(term),
+        endAt(`${term}\uf8ff`),
+        limit(EVENT_NAME_SEARCH_RESULT_LIMIT),
+      ));
+      if (!screenMountedRef.current || sequence !== nameSearchSequenceRef.current
+        || sessionAtStart !== sessionIdentityRef.current) return;
+      const candidates = snap.docs
+        .map((entry) => normalizeEmployeeNameResult(entry.id, entry.data()))
+        .filter((entry): entry is EmployeeNameSearchResult => entry !== null);
+      setNameSearchMatches(candidates);
+      setNameSearchMessage(candidates.length ? '' : 'No names found. Try the first letters of a name.');
+    } catch {
+      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current) {
+        setNameSearchMessage('Name search is unavailable. Please try again.');
+      }
+    } finally {
+      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current) setNameSearchLoading(false);
+    }
+  }
+
+  function selectEmployeeNameResult(employee: EmployeeNameSearchResult) {
+    nameSearchSequenceRef.current += 1;
+    setNameSearchMatches([]);
+    setNameSearchMessage('');
+    setNameSearchLoading(false);
+    setSelectedNameSearch(employee);
+    // Resolve a selected name to one exact identity before querying Events;
+    // never treat a partial name match as an authorization or approval scope.
+    setFilters((current) => ({ ...current, search: employee.employeeId }));
+    setExactSearchEmployeeId(employee.employeeId);
+  }
+
+  function submitEventsSearch() {
+    if (normalizeExactEmployeeSearch(filters.search)) applyExactEmployeeIdSearch();
+    else void findEmployeeByName();
+  }
+
+  function toggleBulkSelection(item: ShiftEvent) {
+    if (!canBulkSelect || bulkBusy || bulkRetryRequest || !!item.administrativeClosureState) return;
+    setBulkSelectionMode(true);
+    setBulkOutcome(null);
+    setBulkMessage('');
+    setBulkSelectedIds((previous) => previous.includes(item.id)
+      ? previous.filter((id) => id !== item.id)
+      : previous.length < EVENT_BULK_LIMIT ? [...previous, item.id] : previous);
+  }
+
+  async function executeBulkRequest(request: PendingEventBulkRequest) {
+    if (!canBulkSelect || bulkRunGuardRef.current) return;
+    bulkRunGuardRef.current = true;
+    setBulkBusy(true);
+    setBulkRetryRequest(request);
+    setBulkMessage('');
+    const sessionAtStart = sessionIdentityRef.current;
+    const uidAtStart = auth.currentUser?.uid;
+    const names = new Map<string, string>([...rangeEvents, ...pendingEvents, ...selectedBulkEvents].map((item): [string, string] => [item.id, item.employeeName]));
+    try {
+      const result = await bulkMutateOperationalShiftEvents(request);
+      // A late reply must not update another user's workspace.
+      if (!screenMountedRef.current || sessionAtStart !== sessionIdentityRef.current || uidAtStart !== auth.currentUser?.uid) return;
+      sessionCacheRef.current.invalidateInFlight();
+      rangeLoadSequenceRef.current += 1;
+      pendingLoadSequenceRef.current += 1;
+      const changed = new Map<string, ShiftEvent>();
+      for (const row of result.results) {
+        if (!row.ok || !row.event) continue;
+        const persisted = { ...row.event, id: row.eventId } as ShiftEvent;
+        changed.set(row.eventId, persisted);
+        sessionCacheRef.current.patchEvent(row.eventId, persisted);
+        if (!canTakeEventAction(persisted, currentRole, user?.employeeId, managedEmployeeIds)) {
+          sessionCacheRef.current.removePendingEvent(row.eventId);
+        }
+      }
+      const patch = (rows: ShiftEvent[]) => rows.map((item) => changed.get(item.id) || item);
+      setRangeEvents(patch);
+      setPendingEvents((rows) => patch(rows).filter((item) =>
+        canTakeEventAction(item, currentRole, user?.employeeId, managedEmployeeIds)));
+      setTodayCache((current) => ({ ...current, events: patch(current.events) }));
+      setSelectedEvent((current) => current ? (changed.get(current.id) || current) : current);
+      setBulkOutcome({
+        completed: result.completed,
+        needsAttention: result.needsAttention,
+        failures: result.results.filter((row) => !row.ok).map((row) => ({
+          eventId: row.eventId,
+          employeeName: names.get(row.eventId) || 'Event',
+          reason: bulkFailureMessage(row.reason || ''),
+        })),
+      });
+      setBulkRetryRequest(shouldOfferEventBulkRetry(result.results) ? request : null);
+      setBulkSelectedIds([]);
+      setBulkSelectionMode(false);
+    } catch {
+      if (!screenMountedRef.current || sessionAtStart !== sessionIdentityRef.current || uidAtStart !== auth.currentUser?.uid) return;
+      // Keep the exact batch key and original revisions: a retry cannot
+      // apply any already committed item twice.
+      setBulkMessage('Could not confirm the result. Retry the same selection safely.');
+    } finally {
+      bulkRunGuardRef.current = false;
+      if (screenMountedRef.current) setBulkBusy(false);
+    }
+  }
+
+  function confirmBulkAction() {
+    const action = bulkConfirmAction;
+    setBulkConfirmAction(null);
+    if (!action || bulkBusy || bulkRetryRequest || !canBulkSelect
+      || selectedBulkEvents.length !== bulkSelectedIds.length
+      || !eligibleBulkActions.includes(action)) return;
+    const request: PendingEventBulkRequest = {
+      batchId: newEventBulkId(),
+      bulkAction: action,
+      items: eventBulkRequestItems(selectedBulkEvents),
+    };
+    void executeBulkRequest(request);
+  }
 
   const timelineRows = useMemo(
     () => buildOperationalTimelineRows(sectionRows, section, operationalContext),
@@ -1070,8 +1409,8 @@ export default function EventsScreen({ navigation, route }: any) {
     ? pendingCanLoadMore ? `${pendingEvents.length}+` : pendingEvents.length
     : '—';
   const isSectionLoading = section === 'pending' ? pendingLoading : loading;
-  const sectionError = scopeError || (section === 'pending' ? pendingError : error);
-  const emptyTitle = section === 'pending' ? 'You are all caught up' : section === 'history' ? 'No History results' : 'No Ongoing Events';
+  const sectionError = section === 'pending' ? (scopeError || pendingError) : error;
+  const emptyTitle = section === 'pending' ? (pendingCanLoadMore ? 'More events to review' : 'You are all caught up') : section === 'history' ? 'No History results' : section === 'upcoming' ? 'No upcoming events' : 'No live events';
   const activeFilterCount = [
     filters.eventType !== 'all',
     filters.presentationStatus !== 'all',
@@ -1085,8 +1424,8 @@ export default function EventsScreen({ navigation, route }: any) {
   const emptySubtitle = filters.search || filters.eventType !== 'all' || filters.presentationStatus !== 'all' || filters.duration !== 'all'
     ? 'No Events match the current filters.'
     : section === 'pending'
-      ? 'Nothing currently requires an action from your role across any date.'
-      : `No Events overlap ${eventDateRangeLabel(range)} for the current operational timeline.`;
+      ? pendingCanLoadMore ? 'Load more to check additional events.' : 'Nothing currently needs your action.'
+      : rangeCanLoadMore ? 'Load more to check additional events.' : `No events match ${eventDateRangeLabel(range)}.`;
 
   return (
     <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
@@ -1098,8 +1437,11 @@ export default function EventsScreen({ navigation, route }: any) {
         ) : (
           <EventCard
             item={row.item}
-            actionRequired={isActionableEvent(row.item as any, currentRole)}
-            onPress={() => openEventDetails(row.item)}
+            actionRequired={!session.isViewAsActive && canTakeEventAction(row.item, currentRole, user?.employeeId, managedEmployeeIds)}
+            onPress={() => bulkSelectionMode ? toggleBulkSelection(row.item) : openEventDetails(row.item)}
+            onLongPress={canBulkSelect ? () => toggleBulkSelection(row.item) : undefined}
+            selectionMode={bulkSelectionMode}
+            selected={bulkSelectedIds.includes(row.item.id)}
           />
         )}
         contentContainerStyle={[ui.scroll, { paddingBottom: tabContentBottom }]}
@@ -1129,13 +1471,11 @@ export default function EventsScreen({ navigation, route }: any) {
                 <View style={s.workspaceCard}>
                   <View style={s.segmentedTabs}>
                     {[
-                      { key: 'events', label: 'Ongoing' },
-                      ...(currentRole === 'supervisor' ? [] : [{
-                        key: 'pending',
-                        label: pendingLoaded
-                          ? `My Actions (${pendingEvents.length}${pendingCanLoadMore ? '+' : ''})`
-                          : 'My Actions',
-                      }]),
+                      { key: 'pending', label: pendingLoaded
+                        ? `Needs Action (${pendingEvents.length}${pendingCanLoadMore ? '+' : ''})`
+                        : 'Needs Action' },
+                      { key: 'events', label: 'Live' },
+                      { key: 'upcoming', label: 'Upcoming' },
                       { key: 'history', label: 'History' },
                     ].map((item) => (
                       <TouchableOpacity
@@ -1152,9 +1492,26 @@ export default function EventsScreen({ navigation, route }: any) {
 
                   <View style={s.filterHead}>
                     <TouchableOpacity style={s.dateButton} onPress={() => setFiltersVisible(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-                      <Ionicons name="options-outline" size={18} color={colors.coral} />
+                      <Ionicons name="options-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
                       <Text style={s.dateButtonText}>{activeFilterCount ? `Filters (${activeFilterCount})` : 'Filters'}</Text>
                     </TouchableOpacity>
+                    {canBulkSelect && (
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={bulkSelectionMode ? 'Finish selecting Events' : 'Select Events'}
+                        disabled={bulkBusy || !!bulkRetryRequest}
+                        style={bulkUiStyles.selectButton}
+                        onPress={() => {
+                          setBulkSelectionMode((current) => !current);
+                          setBulkSelectedIds([]);
+                          setBulkOutcome(null);
+                          setBulkMessage('');
+                        }}
+                      >
+                        <Ionicons name={bulkSelectionMode ? 'close-outline' : 'checkbox-outline'} size={18} color={appearanceColor(colors.navy, 'text')} />
+                        <Text style={[bulkUiStyles.selectButtonText, {color: appearanceColor(colors.navy, 'text')}]}>{bulkSelectionMode ? 'Done' : 'Select'}</Text>
+                      </TouchableOpacity>
+                    )}
                     {isPortalPresentation && canCreateEvent && (
                       <TouchableOpacity style={s.newButton} onPress={openNewEventModal} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                         <Ionicons name="add" size={18} color="#fff" />
@@ -1191,7 +1548,7 @@ export default function EventsScreen({ navigation, route }: any) {
                       />
                       <View style={s.rangeSearchRow}>
                         <View style={s.rangePill}>
-                          <Ionicons name="calendar-outline" size={15} color={colors.navy} />
+                          <Ionicons name="calendar-outline" size={15} color={appearanceColor(colors.navy, 'text')} />
                           <Text style={s.rangeLabel}>{eventDateRangeLabel(range)}</Text>
                           <ShiftIdentityChip shift={operationalContext.shift} compact />
                         </View>
@@ -1199,22 +1556,155 @@ export default function EventsScreen({ navigation, route }: any) {
                     </>
                   )}
                   <View style={s.searchShell}>
-                    <Ionicons name="search-outline" size={17} color={colors.mutedText} />
+                    <Ionicons name="search-outline" size={17} color={appearanceColor(colors.mutedText, 'secondary')} />
                     <TextInput
                       style={s.searchInput}
                       value={filters.search}
-                      onChangeText={(search) => setFilters((current) => ({ ...current, search }))}
+                      onChangeText={(search) => {
+                        nameSearchSequenceRef.current += 1;
+                        setNameSearchMatches([]);
+                        setNameSearchMessage('');
+                        setNameSearchLoading(false);
+                        setSelectedNameSearch(null);
+                        setFilters((current) => ({ ...current, search }));
+                        if (exactSearchEmployeeId && normalizeIndexedEmployeeSearchId(search) !== exactSearchEmployeeId) {
+                          setExactSearchEmployeeId('');
+                        }
+                      }}
+                      onSubmitEditing={submitEventsSearch}
+                      returnKeyType="search"
                       placeholder="Search employee, type, creator or reason"
-                      placeholderTextColor={colors.mutedText}
+                      placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                       autoCapitalize="none"
                     />
+                    {!!normalizeExactEmployeeSearch(filters.search) && !demo && (
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel="Find all Events for this employee ID"
+                        onPress={applyExactEmployeeIdSearch}
+                        style={[bulkUiStyles.findIdButton, {backgroundColor: appearanceColor(colors.coral, 'accent')}]}>
+                        <Text style={bulkUiStyles.findIdButtonText}>Find ID</Text>
+                      </TouchableOpacity>
+                    )}
+                    {!!employeeNameSearchPrefix(filters.search) && !demo && (
+                      <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel="Find employee by name"
+                        disabled={nameSearchLoading}
+                        onPress={() => void findEmployeeByName()}
+                        style={[bulkUiStyles.findIdButton, {backgroundColor: appearanceColor(colors.coral, 'accent')}]}
+                      >
+                        <Text style={bulkUiStyles.findIdButtonText}>{nameSearchLoading ? 'Finding...' : 'Find name'}</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
+                  {!!selectedNameSearch && !!exactSearchEmployeeId && (
+                    <Text style={[bulkUiStyles.searchHint, {color: appearanceColor(colors.mutedText, 'secondary')}]}
+                    >Events for {selectedNameSearch.employeeName} · ID {selectedNameSearch.employeeId}</Text>
+                  )}
+                  {!!nameSearchMessage && (
+                    <Text style={[bulkUiStyles.searchHint, {color: appearanceColor(colors.mutedText, 'secondary')}]}
+                    >{nameSearchMessage}</Text>
+                  )}
+                  {nameSearchMatches.length > 0 && (
+                    <View style={bulkUiStyles.nameResults}>
+                      <Text style={[bulkUiStyles.searchHint, {color: appearanceColor(colors.mutedText, 'secondary')}]}>
+                        {nameSearchMatches.length >= EVENT_NAME_SEARCH_RESULT_LIMIT
+                          ? 'Showing the first matches. Type more letters to narrow the list.'
+                          : 'Choose an employee'}
+                      </Text>
+                      {nameSearchMatches.map((employee) => (
+                        <TouchableOpacity key={employee.employeeId}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Find Events for ${employee.employeeName}`}
+                          style={[bulkUiStyles.nameResultButton, {borderColor: appearanceColor(colors.lightBorder, 'border')}]}
+                          onPress={() => selectEmployeeNameResult(employee)}>
+                          <Text style={{color: appearanceColor(colors.navy, 'text')}}>
+                            {employee.employeeName} · {employee.employeeId}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                  )}
+                  {!!exactSearchEmployeeId && (
+                    <Text style={[bulkUiStyles.searchHint, {color: appearanceColor(colors.mutedText, 'secondary')}]}>
+                      {section === 'pending' ? 'Employee ID · all action dates' : 'Employee ID · selected dates'}
+                    </Text>
+                  )}
+                  {!exactSearchEmployeeId && !!filters.search && (section === 'pending' ? pendingCanLoadMore : rangeCanLoadMore) && (
+                    <Text style={[bulkUiStyles.searchHint, {color: appearanceColor(colors.mutedText, 'secondary')}]}>
+                      More matches may be available. Load more to continue.
+                    </Text>
+                  )}
                 </View>
+
+                {bulkSelectionMode && canBulkSelect && (
+                  <View style={[bulkUiStyles.toolbar, {backgroundColor: appearanceColor(colors.white, 'surface')}]}>
+                    <Text style={[bulkUiStyles.toolbarTitle, {color: appearanceColor(colors.navy, 'text')}]}> {bulkSelectedIds.length} selected · max {EVENT_BULK_LIMIT}</Text>
+                    <Text style={[bulkUiStyles.toolbarSubtitle, {color: appearanceColor(colors.mutedText, 'secondary')}]}>Select events from this list only.</Text>
+                    {selectedBulkEvents.length === bulkSelectedIds.length && selectedBulkEvents.length > 0 && eligibleBulkActions.length > 0
+                      ? <View style={bulkUiStyles.actionRow}>
+                          {eligibleBulkActions.map((action) => (
+                            <TouchableOpacity
+                              key={action}
+                              accessibilityRole="button"
+                              disabled={bulkBusy || !!bulkRetryRequest}
+                              onPress={() => setBulkConfirmAction(action)}
+                              style={[bulkUiStyles.actionButton, {backgroundColor: appearanceColor(colors.coral, 'accent')}]}>
+                              <Text style={bulkUiStyles.actionButtonText}>{EVENT_BULK_LABELS[action]}</Text>
+                            </TouchableOpacity>
+                          ))}
+                        </View>
+                      : <Text style={[bulkUiStyles.toolbarSubtitle, {color: appearanceColor(colors.mutedText, 'secondary')}]}>
+                          {bulkSelectedIds.length ? 'No shared action for this selection.' : 'Tap Events to choose them.'}
+                        </Text>}
+                  </View>
+                )}
+                {!!bulkRetryRequest && (
+                  <View style={[bulkUiStyles.toolbar, {backgroundColor: appearanceColor(colors.white, 'surface')}]}>
+                    <Text style={[bulkUiStyles.toolbarTitle, {color: appearanceColor(colors.navy, 'text')}]}>{bulkMessage || 'Checking your selection.'}</Text>
+                    <TouchableOpacity
+                      accessibilityRole="button"
+                      disabled={bulkBusy}
+                      style={[bulkUiStyles.actionButton, {backgroundColor: appearanceColor(colors.coral, 'accent')}]} 
+                      onPress={() => void executeBulkRequest(bulkRetryRequest)}>
+                      <Text style={bulkUiStyles.actionButtonText}>{bulkBusy ? 'Working...' : 'Retry same selection'}</Text>
+                    </TouchableOpacity>
+                    {!bulkBusy && (
+                      <TouchableOpacity accessibilityRole="button" style={bulkUiStyles.outcomeDismiss} onPress={() => {
+                        setBulkRetryRequest(null);
+                        setBulkMessage('');
+                      }}>
+                        <Text style={[bulkUiStyles.selectButtonText, {color: appearanceColor(colors.navy, 'text')}]}>Dismiss retry</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                )}
+                {!!bulkOutcome && (
+                  <View style={[bulkUiStyles.toolbar, {backgroundColor: appearanceColor(colors.white, 'surface')}]}>
+                    <Text style={[bulkUiStyles.toolbarTitle, {color: appearanceColor(colors.navy, 'text')}]}>
+                      {bulkOutcome.completed} completed · {bulkOutcome.needsAttention} need attention
+                    </Text>
+                    {bulkOutcome.failures.map((failure) => (
+                      <Text key={failure.eventId} style={[bulkUiStyles.toolbarSubtitle, {color: appearanceColor(colors.mutedText, 'secondary')}]}>
+                        {failure.employeeName} · {failure.reason}
+                      </Text>
+                    ))}
+                    {bulkOutcome.needsAttention > 0 && (
+                      <TouchableOpacity accessibilityRole="button" style={bulkUiStyles.outcomeDismiss} onPress={() => void refreshWorkspace()}>
+                        <Text style={[bulkUiStyles.selectButtonText, {color: appearanceColor(colors.navy, 'text')}]}>Refresh list</Text>
+                      </TouchableOpacity>
+                    )}
+                    <TouchableOpacity style={bulkUiStyles.outcomeDismiss} onPress={() => setBulkOutcome(null)} accessibilityRole="button">
+                      <Text style={[bulkUiStyles.selectButtonText, {color: appearanceColor(colors.navy, 'text')}]}>Dismiss</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
 
                 {isPortalPresentation && (
                   <View style={s.summaryRow}>
-                    <SummaryItem label="Filtered loaded" value={filteredRangeValue} />
-                    <SummaryItem label={pendingLoaded ? 'Needs my review' : 'Review queue not loaded'} value={pendingValue} />
+                    <SummaryItem label="Showing" value={filteredRangeValue} />
+                    <SummaryItem label="Needs Action" value={pendingValue} />
                     <SummaryItem label={todayCache.authoritative ? 'Active Today' : 'Active Today unavailable'} value={activeTodayValue} />
                   </View>
                 )}
@@ -1222,7 +1712,7 @@ export default function EventsScreen({ navigation, route }: any) {
                 {!!actionMessage && <EmptyBox title="Review updated" subtitle={actionMessage} />}
                 {deepLinkState === 'loading' && <EmptyBox title="Opening Event" subtitle="Loading the Event from your notification." />}
                 {deepLinkState === 'unavailable' && <EmptyBox title="Event unavailable" subtitle="This Event no longer exists." />}
-                {deepLinkState === 'forbidden' && <EmptyBox title="Event unavailable" subtitle="This Event is outside your permitted employee scope." />}
+                {deepLinkState === 'forbidden' && <EmptyBox title="Event unavailable" subtitle="This Event is not available to you." />}
                 {deepLinkState === 'error' && (
                   <>
                     <EmptyBox title="Could not open Event" subtitle="The Event could not be loaded. Check your connection and retry." />
@@ -1241,7 +1731,7 @@ export default function EventsScreen({ navigation, route }: any) {
             : isSectionLoading
               ? (
                 <PremiumCard style={{ alignItems: 'center' }}>
-                  <ActivityIndicator color={colors.coral} />
+                  <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
                 </PremiumCard>
               )
               : sectionError
@@ -1267,13 +1757,34 @@ export default function EventsScreen({ navigation, route }: any) {
             ? (
               <TouchableOpacity style={s.loadMoreButton} onPress={() => void loadMoreCurrentSection()} disabled={loadingMore}>
                 {loadingMore
-                  ? <ActivityIndicator color={colors.navy} />
+                  ? <ActivityIndicator color={appearanceColor(colors.navy, 'text')} />
                   : <Text style={s.loadMoreText}>{section === 'pending' ? 'Load 20 more' : 'Load 30 more'}</Text>}
               </TouchableOpacity>
             )
             : null
         )}
       />
+
+      <Modal visible={!!bulkConfirmAction} transparent animationType="fade" onRequestClose={() => setBulkConfirmAction(null)}>
+        <View style={bulkUiStyles.overlay}>
+          <View style={[bulkUiStyles.confirmCard, {backgroundColor: appearanceColor(colors.white, 'surface')}] }>
+            <Text style={[bulkUiStyles.confirmTitle, {color: appearanceColor(colors.navy, 'text')}]}>
+              {bulkConfirmAction ? EVENT_BULK_LABELS[bulkConfirmAction] : 'Confirm action'}
+            </Text>
+            <Text style={[bulkUiStyles.confirmBody, {color: appearanceColor(colors.mutedText, 'secondary')}]}>
+              Apply this action to {selectedBulkEvents.length} selected {selectedBulkEvents.length === 1 ? 'Event' : 'Events'}?
+            </Text>
+            <View style={bulkUiStyles.confirmRow}>
+              <TouchableOpacity accessibilityRole="button" style={bulkUiStyles.cancelButton} onPress={() => setBulkConfirmAction(null)}>
+                <Text style={[bulkUiStyles.selectButtonText, {color: appearanceColor(colors.navy, 'text')}]}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity accessibilityRole="button" style={[bulkUiStyles.actionButton, {backgroundColor: appearanceColor(colors.coral, 'accent')}]} onPress={confirmBulkAction}>
+                <Text style={bulkUiStyles.actionButtonText}>Confirm</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <NewEventModal
         visible={newVisible}
@@ -1292,10 +1803,11 @@ export default function EventsScreen({ navigation, route }: any) {
       {Platform.OS !== 'ios' && <EventDetailsModal
         visible={!!selectedEvent}
         item={selectedEvent}
-        canReview={!demo && !!selectedEvent && isActionableEvent(selectedEvent as any, currentRole)}
-        canCancel={!demo && !!selectedEvent && canCancelProductionEvent(selectedEvent as any, currentRole)}
-        canAmend={!demo && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole)}
-        canCompleteFollowUp={!demo && !session.isViewAsActive && !!selectedEvent && canCompleteEventFollowUp(selectedEvent as any, currentRole)}
+        canReview={!demo && !session.isViewAsActive && !!selectedEvent && isActionableEvent(selectedEvent as any, currentRole) && canTakeEventAction(selectedEvent, currentRole, user?.employeeId, managedEmployeeIds)}
+        canCancel={!demo && !session.isViewAsActive && !!selectedEvent && canCancelProductionEvent(selectedEvent as any, currentRole)}
+        canAmend={!demo && !session.isViewAsActive && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole)}
+        canCompleteFollowUp={!demo && !session.isViewAsActive && !!selectedEvent && canTakeEventAction(selectedEvent, currentRole, user?.employeeId, managedEmployeeIds) && canCompleteEventFollowUp(selectedEvent as any, currentRole)}
+        canOperationClose={!demo && !session.isViewAsActive && !!selectedEvent && canOperationCloseEvent(selectedEvent, currentRole)}
         actionInProgress={selectedEvent?.id === actionInProgress}
         actionMessage={selectedEvent ? actionMessage : ''}
         diagnosticsEnabled={eventDiagnosticsEnabled}
@@ -1314,6 +1826,7 @@ export default function EventsScreen({ navigation, route }: any) {
         onAmend={(item) => openAmendEvent(item)}
         onCancel={(item) => performDecision(item, 'cancel')}
         onCompleteFollowUp={performFollowUpCompletion}
+        onOperationClose={performOperationClose}
         onDiagnosticsEnabledChange={changeEventDiagnosticsEnabled}
         onDiagnosticTrace={recordEventDiagnostic}
         reviewMode={currentRole === 'line_manager' ? 'line_manager' : 'operation'}
@@ -1378,6 +1891,8 @@ function NewEventModal({
   onClose,
   onSaved,
 }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   const insets = useSafeAreaInsets();
   const initialOperationalContextRef = useRef<EventsOperationalContext>(riyadhOperationalContext());
   const [step, setStep] = useState(0);
@@ -1390,6 +1905,10 @@ function NewEventModal({
   const [suggestions, setSuggestions] = useState<EmployeeOption[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeOption | null>(null);
+  const manpowerRuntime = useManpowerRuntimeRelease(visible);
+  const chairpersonFormAllowed = manpowerRuntime.configurationAvailable && MANPOWER_ACTING_FORM_ENABLED && !demo && ['owner','operation'].includes(roleKey(user?.role)) && visible;
+  const { config: chairpersonConfig, loading: chairpersonLoading, error: chairpersonError } = useChairpersonAssignments(chairpersonFormAllowed);
+  const [actingChairperson, setActingChairperson] = useState<ActingChairpersonChoice | null>(null);
   const [employeeLookup, setEmployeeLookup] = useState('');
   const [lookupLoading, setLookupLoading] = useState(false);
   const [lookupWarning, setLookupWarning] = useState('');
@@ -1429,6 +1948,9 @@ function NewEventModal({
   const createCacheIdentityRef = useRef('');
 
   const isAmendMode = !!amendEvent?.id;
+  const chairpersonDepartment = resolveChairpersonDepartment(chairpersonConfig, selectedEmployee?.employeeId || '');
+  const actingEligibleEvent = !!chairpersonDepartment && MANPOWER_ACTING_ABSENCE_TYPES.has(eventType);
+  useEffect(() => { setActingChairperson(null); }, [selectedEmployee?.employeeId, eventType, visible]);
   const allowedEmployeeScopeKey = Array.isArray(allowedEmployeeIds)
     ? allowedEmployeeIds.map(normalizeCanonicalEmployeeId).filter(Boolean).sort().join('|')
     : '';
@@ -1454,6 +1976,7 @@ function NewEventModal({
   const effectiveDurationDays = eventType === 'code_change' ? 1 : Math.max(1, Number(durationDays) || 1);
   const eventDates = useMemo(() => affectedDateKeys(startIso, effectiveDurationDays), [startIso, effectiveDurationDays]);
   const requiresShiftAvailability = eventType === 'code_change' || isSupportEvent;
+  const managedEventSchedule = !demo && !actingSupervisorAccess && roleKey(user?.role) === 'line_manager';
   const scheduleDates = requiresShiftAvailability ? eventDates : [startIso];
   const demoAssignments = useMemo(() => demo
     ? eventDates.map((date) => demoEffectiveAssignment(date, selectedEmployee?.shiftCode, selectedEmployee?.area))
@@ -1475,15 +1998,13 @@ function NewEventModal({
       return eventType === 'code_change' ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
     }
     if (!scheduleContext || !requiresShiftAvailability) return [];
-    const targets = selectAvailableShiftCodeTargets({
-      days: scheduleContext.days,
-      shift,
-      excludedEmployeeId: eventType === 'code_change' ? selectedEmployee?.employeeId : '',
-      includeSupervisor: eventType === 'code_change',
-      includeAmbulatoryCodeChange: eventType === 'code_change',
-    });
+    const targets = selectVerifiedEventTargets(
+      scheduleContext, eventDates, shift,
+      eventType === 'code_change' ? selectedEmployee?.employeeId : '',
+      eventType === 'code_change',
+    );
     return eventType === 'code_change' ? targets.filter((target) => !isNoOpCodeChange(operationalAssignments, target)) : targets;
-  }, [demo, scheduleContext, requiresShiftAvailability, shift, eventType, selectedEmployee?.employeeId, operationalAssignments, isAmendMode]);
+  }, [demo, scheduleContext, requiresShiftAvailability, shift, eventType, eventDates.join('|'), selectedEmployee?.employeeId, operationalAssignments, isAmendMode]);
   const codeChangeGuardError = useMemo(() => eventType === 'code_change'
     ? codeChangeAssignmentError(effectiveAssignments, eventDates, shift, demo ? false : scheduleContextLoading, demo ? '' : scheduleContextError)
     : '', [eventType, effectiveAssignments, eventDates, shift, demo, scheduleContextLoading, scheduleContextError]);
@@ -1653,7 +2174,7 @@ function NewEventModal({
 
     const sequence = ++scheduleContextSequenceRef.current;
     const excludedEventId = isAmendMode ? String(amendEvent?.id || '').trim() : '';
-    const cacheKey = `${requiresShiftAvailability ? 'availability' : 'roster'}|${normalizeCanonicalEmployeeId(employeeId)}|${scheduleDates.join(',')}|exclude:${excludedEventId}`;
+    const cacheKey = `${managedEventSchedule ? 'managed' : 'operational'}|${requiresShiftAvailability ? 'availability' : 'roster'}|${normalizeCanonicalEmployeeId(employeeId)}|${scheduleDates.join(',')}|exclude:${excludedEventId}`;
     const applyContext = (context: EventScheduleContext) => {
       if (sequence !== scheduleContextSequenceRef.current) return;
       setScheduleContext(context);
@@ -1677,8 +2198,8 @@ function NewEventModal({
     setScheduleContextLoading(true);
     setScheduleContextError('');
     const loadSchedule = () => requiresShiftAvailability
-      ? loadEventScheduleContext({ employeeId, dates: scheduleDates, excludeEventId: excludedEventId })
-      : loadEmployeeRosterScheduleContext({ employeeId, dates: scheduleDates });
+      ? loadEventScheduleContext({ employeeId, dates: scheduleDates, excludeEventId: excludedEventId, accessMode: managedEventSchedule ? 'managed' : undefined })
+      : loadEmployeeRosterScheduleContext({ employeeId, dates: scheduleDates, accessMode: managedEventSchedule ? 'managed' : undefined });
     void coalesceRequest(`event-schedule:${createCacheIdentityRef.current}:${cacheKey}`, loadSchedule)
       .then((value: any) => {
         const context = value as EventScheduleContext;
@@ -1696,7 +2217,7 @@ function NewEventModal({
       .finally(() => {
         if (sequence === scheduleContextSequenceRef.current) setScheduleContextLoading(false);
       });
-  }, [visible, demo, selectedEmployee?.employeeId, selectedEmployee?.shiftCode, startIso, scheduleDates.join('|'), eventType, requiresShiftAvailability, isAmendMode, amendEvent?.id]);
+  }, [visible, demo, selectedEmployee?.employeeId, selectedEmployee?.shiftCode, startIso, scheduleDates.join('|'), eventType, requiresShiftAvailability, managedEventSchedule, isAmendMode, amendEvent?.id]);
 
   useEffect(() => {
     const employeeId = String(selectedEmployee?.employeeId || '').trim();
@@ -1947,6 +2468,19 @@ function NewEventModal({
       Alert.alert('Review Event details', first);
       return;
     }
+    if (chairpersonFormAllowed && (chairpersonLoading || chairpersonError)) {
+      Alert.alert('Department assignment unavailable', 'Reopen this Event and try again.');
+      return;
+    }
+    if (chairpersonFormAllowed && actingEligibleEvent && !actingChairperson) {
+      Alert.alert('Acting required', 'Choose an Acting Department Chairperson.');
+      setStep(3);
+      return;
+    }
+    if (managedEventSchedule && (scheduleContextLoading || !!scheduleContextError || !scheduleContext || scheduleContext.assignments?.[startIso]?.source === 'missing')) {
+      Alert.alert('Schedule unavailable', 'Could not verify the employee schedule for the selected date.');
+      return;
+    }
     if (traineeCoverageLoading) {
       Alert.alert('Checking orientee coverage', 'Available preceptors are still being checked.');
       return;
@@ -2030,6 +2564,7 @@ function NewEventModal({
           employeeId: validation.normalized.employeeId,
           dates: freshDates,
           excludeEventId: isAmendMode ? String(amendEvent?.id || '').trim() : '',
+          accessMode: managedEventSchedule ? 'managed' : undefined,
         });
         if (eventType === 'code_change') {
           const freshAssignments = selectCodeChangeEligibilityAssignments(freshContext, freshDates);
@@ -2042,13 +2577,11 @@ function NewEventModal({
             || freshContext.assignments?.[validation.normalized.startDate]?.code
             || originalShiftCodeAtSave).trim();
         }
-        const freshTargets = selectAvailableShiftCodeTargets({
-          days: freshContext.days,
-          shift: validation.normalized.shift as ShiftKey,
-          excludedEmployeeId: eventType === 'code_change' ? validation.normalized.employeeId : '',
-          includeSupervisor: eventType === 'code_change',
-          includeAmbulatoryCodeChange: eventType === 'code_change',
-        });
+        const freshTargets = selectVerifiedEventTargets(
+          freshContext, freshDates, validation.normalized.shift as ShiftKey,
+          eventType === 'code_change' ? validation.normalized.employeeId : '',
+          eventType === 'code_change',
+        );
         const freshOperationalAssignments = freshDates.map((date) => freshContext.effectiveAssignments?.[date]).filter(Boolean) as EffectiveEmployeeAssignment[];
         const selectedCode = eventType === 'code_change' ? validation.normalized.newShiftCode : validation.normalized.code;
         const selectedKey = `${eventAreaAtSave}|${String(selectedCode || '').trim().toUpperCase()}`;
@@ -2121,8 +2654,9 @@ function NewEventModal({
             eventId: amendEvent.id,
             expectedRevision: amendmentRevision,
             event: payload,
+            ...(actingEligibleEvent && actingChairperson ? {actingEmployeeDocumentId: actingChairperson.documentId} : {}),
           })
-        : await createOperationalShiftEvent(payload, !!actingSupervisorAccess);
+        : await createOperationalShiftEvent(payload, !!actingSupervisorAccess, actingEligibleEvent ? actingChairperson?.documentId || '' : '');
       const savedEvent = normalizeEvent(result.eventId, result.event as any);
       resetForm();
       onSaved?.(savedEvent);
@@ -2245,7 +2779,8 @@ function NewEventModal({
       || !!notes.trim();
   const traineeCoverageBlocked = traineeCoverageLoading || !!traineeCoverageError || !!eventAccessError || (traineeCoverage?.required === true && !traineeCoverageComplete);
   const nextBlocked = step === 3 && traineeCoverageBlocked;
-  const submitBlocked = saving || !draftValidation.valid || traineeCoverageBlocked;
+  const submitBlocked = saving || !draftValidation.valid || traineeCoverageBlocked
+    || (managedEventSchedule && (scheduleContextLoading || !!scheduleContextError || !scheduleContext || scheduleContext.assignments?.[startIso]?.source === 'missing'));
 
   function handleClose() {
     if (saving) return;
@@ -2358,7 +2893,7 @@ function NewEventModal({
               <>
                 {isAmendMode && (
                   <PremiumCard style={s.amendLockedCard}>
-                    <View style={s.amendLockedIcon}><Ionicons name="refresh-outline" size={20} color={colors.purple} /></View>
+                    <View style={s.amendLockedIcon}><Ionicons name="refresh-outline" size={20} color={appearanceColor(colors.purple, 'violet')} /></View>
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={s.amendLockedKicker}>EVENT TYPE · EDITABLE</Text>
                       <Text style={s.amendLockedTitle}>{selectedType.label}</Text>
@@ -2370,7 +2905,7 @@ function NewEventModal({
                   {PRODUCTION_EVENT_TYPES.map((item) => (
                     <TouchableOpacity key={item.key} style={[s.typeTile, eventType === item.key && s.typeTileActive]} onPress={() => handleEventTypeSelection(item.key)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                       <View style={[s.typeIconWrap, eventType === item.key && s.typeIconWrapActive]}>
-                        <Ionicons name={item.icon as any} size={22} color={eventType === item.key ? colors.coral : colors.navy} />
+                        <Ionicons name={item.icon as any} size={22} color={eventType === item.key ? appearanceColor(colors.coral, 'accent') : appearanceColor(colors.navy, 'text')} />
                       </View>
                       {eventType === item.key && (
                         <View style={s.typeSelectedMark}><Ionicons name="checkmark" size={12} color={colors.white} /></View>
@@ -2386,7 +2921,7 @@ function NewEventModal({
             {step === 1 && (
               <>
                 <TouchableOpacity style={s.dateWideButton} onPress={() => setShowStartPicker(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-                  <Ionicons name="calendar-outline" size={20} color={colors.coral} />
+                  <Ionicons name="calendar-outline" size={20} color={appearanceColor(colors.coral, 'accent')} />
                   <View>
                     <Text style={s.fieldMiniLabel}>Start service date</Text>
                     <Text style={s.dateWideText}>{formatHumanDate(startIso, DATE_FORMAT)}</Text>
@@ -2413,11 +2948,11 @@ function NewEventModal({
                     <Text style={s.inputLabel}>Duration</Text>
                     <View style={s.durationStepper}>
                       <TouchableOpacity style={[s.durationStepButton, Number(durationDays) <= 1 && s.durationStepButtonDisabled]} onPress={() => setDurationDays(String(Math.max(1, (Number(durationDays) || 1) - 1)))} disabled={Number(durationDays) <= 1} activeOpacity={0.86} hitSlop={HIT_SLOP_8} accessibilityRole="button" accessibilityLabel="Decrease duration">
-                        <Ionicons name="remove" size={22} color={Number(durationDays) <= 1 ? colors.mutedText : colors.navy} />
+                        <Ionicons name="remove" size={22} color={Number(durationDays) <= 1 ? appearanceColor(colors.mutedText, 'secondary') : appearanceColor(colors.navy, 'text')} />
                       </TouchableOpacity>
                       <View style={s.durationValueWrap}><Text style={s.durationValue}>{Math.max(1, Number(durationDays) || 1)}</Text><Text style={s.durationUnit}>{Math.max(1, Number(durationDays) || 1) === 1 ? 'Day' : 'Days'}</Text></View>
                       <TouchableOpacity style={s.durationStepButton} onPress={() => setDurationDays(String((Number(durationDays) || 1) + 1))} activeOpacity={0.86} hitSlop={HIT_SLOP_8} accessibilityRole="button" accessibilityLabel="Increase duration">
-                        <Ionicons name="add" size={22} color={colors.navy} />
+                        <Ionicons name="add" size={22} color={appearanceColor(colors.navy, 'text')} />
                       </TouchableOpacity>
                     </View>
                     <InlineFieldError message={fieldError('durationDays')} />
@@ -2433,7 +2968,7 @@ function NewEventModal({
                   </>
                 )}
                 {eventType === 'code_change' || isSupportEvent ? (
-                  <View style={s.autoAreaNote}><Ionicons name="sparkles-outline" size={17} color={colors.purple} /><Text style={s.autoAreaNoteText}>Area will be set automatically from the shift code you choose.</Text></View>
+                  <View style={s.autoAreaNote}><Ionicons name="sparkles-outline" size={17} color={appearanceColor(colors.purple, 'violet')} /><Text style={s.autoAreaNoteText}>Area will be set automatically from the shift code you choose.</Text></View>
                 ) : (
                   <><Text style={s.inputLabel}>Area</Text><View style={s.areaGrid}>{EVENT_AREA_OPTIONS.map((item) => <SegmentButton key={item.key} label={item.label} active={area === item.key} onPress={() => setArea(item.key as AreaKey)} />)}</View></>
                 )}
@@ -2446,7 +2981,7 @@ function NewEventModal({
                   <PremiumCard style={s.selectedEmployeeCard}>
                     <View style={s.selectedEmployeeHead}>
                       <Text style={s.fieldMiniLabel}>Selected employee</Text>
-                      {isAmendMode && <View style={s.lockedChip}><Ionicons name="lock-closed" size={10} color={colors.purple} /><Text style={s.lockedChipText}>LOCKED</Text></View>}
+                      {isAmendMode && <View style={s.lockedChip}><Ionicons name="lock-closed" size={10} color={appearanceColor(colors.purple, 'violet')} /><Text style={s.lockedChipText}>LOCKED</Text></View>}
                     </View>
                     <Text style={s.selectedEmployeeName}>{selectedEmployee.employeeName}</Text>
                     <Text style={s.selectedEmployeeMeta}>
@@ -2478,18 +3013,18 @@ function NewEventModal({
                           setEmployeeLookup(value);
                         }}
                         placeholder="Employee ID"
-                        placeholderTextColor={colors.mutedText}
+                        placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                         keyboardType="default"
                       />
                       <TouchableOpacity style={s.secondaryButton} onPress={lookupEmployee} disabled={lookupLoading} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-                        {lookupLoading ? <ActivityIndicator color={colors.navy} /> : <Text style={s.secondaryButtonText}>Find Employee</Text>}
+                        {lookupLoading ? <ActivityIndicator color={appearanceColor(colors.navy, 'text')} /> : <Text style={s.secondaryButtonText}>Find Employee</Text>}
                       </TouchableOpacity>
                       {!!lookupWarning && <Text style={s.warningText}>{lookupWarning}</Text>}
                     </PremiumCard>
 
                     <View style={s.suggestionHead}>
                       <Text style={s.cardMiniTitle}>Suggested employees</Text>
-                      {loadingSuggestions && <ActivityIndicator color={colors.coral} size="small" />}
+                      {loadingSuggestions && <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" />}
                     </View>
                     {suggestions.length === 0 && !loadingSuggestions ? (
                       <EmptyBox title="No suggestions" subtitle={isSupportEvent ? 'Use employee search for this event.' : 'Try another date, shift, or area.'} />
@@ -2520,13 +3055,13 @@ function NewEventModal({
               <>
                 <Text style={s.inputLabel}>Current assignment</Text>
                 <PremiumCard style={s.assignmentCard}>
-                  <View style={s.assignmentHead}><View style={s.assignmentIcon}><Ionicons name="calendar-outline" size={19} color={colors.navy} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.assignmentCode}>{scheduleContextLoading ? 'Checking schedule...' : (currentAssignment?.code || 'Schedule unavailable')}</Text><Text style={s.assignmentLabel}>{scheduleContextLoading ? 'Reading the employee schedule' : (currentAssignment?.label || scheduleContextError || 'Verified assignment not available')}</Text></View>{scheduleContextLoading ? <ActivityIndicator color={colors.coral} size="small" /> : <Ionicons name={currentAssignment?.isWorking ? 'checkmark-circle' : 'information-circle-outline'} size={22} color={currentAssignment?.isWorking ? colors.sage : colors.amber} />}</View>
+                  <View style={s.assignmentHead}><View style={s.assignmentIcon}><Ionicons name="calendar-outline" size={19} color={appearanceColor(colors.navy, 'text')} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.assignmentCode}>{scheduleContextLoading ? 'Checking schedule...' : (currentAssignment?.code || 'Schedule unavailable')}</Text><Text style={s.assignmentLabel}>{scheduleContextLoading ? 'Reading the employee schedule' : (currentAssignment?.label || scheduleContextError || 'Verified assignment not available')}</Text></View>{scheduleContextLoading ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" /> : <Ionicons name={currentAssignment?.isWorking ? 'checkmark-circle' : 'information-circle-outline'} size={22} color={currentAssignment?.isWorking ? appearanceColor(colors.sage, 'success') : colors.amber} />}</View>
                   {effectiveAssignments.length > 1 && <View style={s.assignmentDays}>{effectiveAssignments.slice(0, 6).map((item) => <View key={item.date} style={s.assignmentDayPill}><Text style={s.assignmentDayText}>{item.date.slice(5)} · {item.code || 'N/A'}</Text></View>)}{effectiveAssignments.length > 6 && <Text style={s.assignmentMore}>+{effectiveAssignments.length - 6} more</Text>}</View>}
                   {!!scheduleContextError && <Text style={s.warningText}>{scheduleContextError}</Text>}
                 </PremiumCard>
                 {eventType === 'code_change' && (
                   <>
-                    {!!codeChangeGuardError && !scheduleContextLoading && <View style={s.codeGuard}><Ionicons name="alert-circle-outline" size={18} color={colors.coral} /><Text style={s.codeGuardText}>{codeChangeGuardError}</Text></View>}
+                    {!!codeChangeGuardError && !scheduleContextLoading && <View style={s.codeGuard}><Ionicons name="alert-circle-outline" size={18} color={appearanceColor(colors.coral, 'accent')} /><Text style={s.codeGuardText}>{codeChangeGuardError}</Text></View>}
                     <Text style={s.inputLabel}>New shift code</Text>
                     <ShiftCodeSelectionButton label="New assignment" code={newShiftCode} area={area} loading={scheduleContextLoading} disabled={!!codeChangeGuardError || scheduleContextLoading || !!scheduleContextError} onPress={() => setCodePickerMode('code_change')} />
                     <InlineFieldError message={fieldError('newShiftCode')} />
@@ -2538,13 +3073,13 @@ function NewEventModal({
                     <ShiftCodeSelectionButton label={`${selectedType.label} assignment`} code={code} area={area} loading={scheduleContextLoading} disabled={scheduleContextLoading || !!scheduleContextError} onPress={() => setCodePickerMode('support')} />
                     <InlineFieldError message={fieldError('code')} />
                     <Text style={s.inputLabel}>Hours</Text>
-                    <SemanticTextInput semanticType="number" minimum={0} step="0.25" style={s.input} value={hours} onChangeText={setHours} placeholder="0.00" placeholderTextColor={colors.mutedText} keyboardType="decimal-pad" />
+                    <SemanticTextInput semanticType="number" minimum={0} step="0.25" style={s.input} value={hours} onChangeText={setHours} placeholder="0.00" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} keyboardType="decimal-pad" />
                     <InlineFieldError message={fieldError('hours')} />
                   </>
                 )}
                 {!!eventAccessError && (
                   <View style={s.codeGuard}>
-                    <Ionicons name="lock-closed-outline" size={18} color={colors.coral} />
+                    <Ionicons name="lock-closed-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
                     <Text style={s.codeGuardText}>{eventAccessError}</Text>
                   </View>
                 )}
@@ -2558,10 +3093,13 @@ function NewEventModal({
                   onChoose={(itemKey) => setTrainerPickerItemKey(itemKey)}
                   onUseAll={applyTrainerToAllCoverage}
                 />
+                {chairpersonFormAllowed && actingEligibleEvent ? (
+                  <ActingChairpersonField value={actingChairperson} onChange={setActingChairperson} excludeEmployeeId={selectedEmployee?.employeeId || ''} />
+                ) : null}
                 <Text style={s.inputLabel}>Reason <Text style={s.optionalLabel}>(optional)</Text></Text>
-                <TextInput style={[s.input, s.textArea]} value={reason} onChangeText={setReason} placeholder="Add context if helpful" placeholderTextColor={colors.mutedText} multiline />
+                <TextInput style={[s.input, s.textArea]} value={reason} onChangeText={setReason} placeholder="Add context if helpful" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} multiline />
                 <Text style={s.inputLabel}>Notes</Text>
-                <TextInput style={[s.input, s.textArea]} value={notes} onChangeText={setNotes} placeholder="Optional notes" placeholderTextColor={colors.mutedText} multiline />
+                <TextInput style={[s.input, s.textArea]} value={notes} onChangeText={setNotes} placeholder="Optional notes" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} multiline />
               </>
             )}
 
@@ -2570,7 +3108,7 @@ function NewEventModal({
                 <View style={s.reviewSummaryCard}>
                   <View style={s.reviewSummaryHead}>
                     <View style={s.reviewSummaryIcon}>
-                      <Ionicons name={selectedType.icon as any} size={22} color={colors.purple} />
+                      <Ionicons name={selectedType.icon as any} size={22} color={appearanceColor(colors.purple, 'violet')} />
                     </View>
                     <View style={{ flex: 1, minWidth: 0 }}>
                       <Text style={s.reviewSummaryKicker}>{isAmendMode ? `AMEND · REVISION ${amendmentRevision}` : 'REVIEW'}</Text>
@@ -2589,6 +3127,9 @@ function NewEventModal({
                       <FieldRow label="Duration" value={draftValidation.normalized ? `${draftValidation.normalized.durationDays} day(s)` : 'Incomplete'} />
                     </>
                   )}
+                  {chairpersonFormAllowed && actingEligibleEvent ? (
+                    <FieldRow label="Acting Department Chairperson" value={actingChairperson?.fullName || 'Not selected'} />
+                  ) : null}
                   <FieldRow label="Shift" value={capitalize(shift)} />
                   <FieldRow label="Area" value={formatArea(area === 'all' ? selectedEmployee?.area : area)} />
                   {!!originalShiftCode && <FieldRow label="Current Code" value={originalShiftCode} />}
@@ -2598,12 +3139,12 @@ function NewEventModal({
                 {!!traineeCoverageItems.length && (
                   <View style={s.reviewCoverageCard}>
                     <View style={s.reviewCoverageHead}>
-                      <View style={s.reviewCoverageIcon}><Ionicons name="people" size={18} color={colors.sage} /></View>
+                      <View style={s.reviewCoverageIcon}><Ionicons name="people" size={18} color={appearanceColor(colors.sage, 'success')} /></View>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={s.reviewCoverageKicker}>ORIENTEE COVERAGE</Text>
                         <Text style={s.reviewCoverageTitle}>{traineeCoverageComplete ? 'Fully covered' : `${traineeCoverageSelectedCount} of ${traineeCoverageItems.length} covered`}</Text>
                       </View>
-                      {traineeCoverageComplete && <Ionicons name="checkmark-circle" size={22} color={colors.sage} />}
+                      {traineeCoverageComplete && <Ionicons name="checkmark-circle" size={22} color={appearanceColor(colors.sage, 'success')} />}
                     </View>
                     {traineeCoverageItems.map((item) => {
                       const selectedId = traineeCoverageSelections[item.itemKey];
@@ -2666,7 +3207,7 @@ function NewEventModal({
             <SafeAreaView style={s.inlineConfirmSafe} edges={['top', 'bottom']}>
               <View style={s.discardCard}>
                 <View style={s.discardIcon}>
-                  <Ionicons name="warning-outline" size={24} color={colors.coral} />
+                  <Ionicons name="warning-outline" size={24} color={appearanceColor(colors.coral, 'accent')} />
                 </View>
                 <Text style={s.discardTitle}>{isAmendMode ? 'Discard amendment?' : 'Discard event?'}</Text>
                 <Text style={s.discardText}>{isAmendMode ? 'Your amendment changes will be lost. The original Event will stay unchanged.' : 'The event details you entered will be lost.'}</Text>
@@ -2688,7 +3229,9 @@ function NewEventModal({
 }
 
 function ShiftCodeSelectionButton({ label, code, area, loading, disabled, onPress }: { label: string; code: string; area: string; loading: boolean; disabled: boolean; onPress: () => void }) {
-  return <TouchableOpacity style={[s.shiftCodeSelector, disabled && s.buttonDisabled]} onPress={onPress} disabled={disabled} activeOpacity={0.88} hitSlop={HIT_SLOP_8}><View style={s.shiftCodeSelectorIcon}><Ionicons name="grid-outline" size={19} color={colors.purple} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.shiftCodeSelectorLabel}>{label}</Text><Text style={[s.shiftCodeSelectorValue, !code && s.shiftCodeSelectorPlaceholder]}>{loading ? 'Checking availability...' : code ? `${code} · ${shiftCodeAreaLabel(area)}` : 'Select an available shift code'}</Text></View>{loading ? <ActivityIndicator color={colors.coral} size="small" /> : <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />}</TouchableOpacity>;
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
+  return <TouchableOpacity style={[s.shiftCodeSelector, disabled && s.buttonDisabled]} onPress={onPress} disabled={disabled} activeOpacity={0.88} hitSlop={HIT_SLOP_8}><View style={s.shiftCodeSelectorIcon}><Ionicons name="grid-outline" size={19} color={appearanceColor(colors.purple, 'violet')} /></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.shiftCodeSelectorLabel}>{label}</Text><Text style={[s.shiftCodeSelectorValue, !code && s.shiftCodeSelectorPlaceholder]}>{loading ? 'Checking availability...' : code ? `${code} · ${shiftCodeAreaLabel(area)}` : 'Select an available shift code'}</Text></View>{loading ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" /> : <Ionicons name="chevron-forward" size={19} color={appearanceColor(colors.mutedText, 'secondary')} />}</TouchableOpacity>;
 }
 
 function coverageInitials(name: string) {
@@ -2715,13 +3258,15 @@ function TraineeCoverageCard({
   onChoose: (itemKey: string) => void;
   onUseAll: (candidate: TraineeCoverageCandidate) => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   if (!loading && !error && !preview?.required) return null;
   const items = preview?.items || [];
   const selectedCount = items.filter((item) => !!selections[item.itemKey]).length;
   const complete = items.length > 0 && selectedCount === items.length;
   return (
     <LinearGradient
-      colors={['#F8FBFF', '#F4F7FF']}
+      colors={[appearanceColor('#F8FBFF', 'surface'), appearanceColor('#F4F7FF', 'elevated')]}
       start={{ x: 0, y: 0 }}
       end={{ x: 1, y: 1 }}
       style={s.traineeCoverageCard}
@@ -2730,7 +3275,7 @@ function TraineeCoverageCard({
       <View pointerEvents="none" style={s.traineeCoverageOrbTwo} />
       <View style={s.traineeCoverageHead}>
         <View style={s.traineeCoverageHeroIcon}>
-          <Ionicons name="people-outline" size={22} color={colors.purple} />
+          <Ionicons name="people-outline" size={22} color={appearanceColor(colors.purple, 'violet')} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={s.traineeCoverageKicker}>TRAINING COVERAGE</Text>
@@ -2750,11 +3295,11 @@ function TraineeCoverageCard({
         )}
       </View>
 
-      {loading && <View style={s.traineeCoverageLoading}><ActivityIndicator color={colors.purple} /><Text style={s.traineeCoverageLoadingText}>Looking across the selected shifts…</Text></View>}
+      {loading && <View style={s.traineeCoverageLoading}><ActivityIndicator color={appearanceColor(colors.purple, 'violet')} /><Text style={s.traineeCoverageLoadingText}>Looking across the selected shifts…</Text></View>}
 
       {!!error && !loading && (
         <TouchableOpacity style={s.traineeCoverageRetry} onPress={onRetry} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>
-          <Ionicons name="refresh" size={17} color={colors.purple} />
+          <Ionicons name="refresh" size={17} color={appearanceColor(colors.purple, 'violet')} />
           <Text style={s.traineeCoverageRetryText}>Try again</Text>
         </TouchableOpacity>
       )}
@@ -2797,14 +3342,14 @@ function TraineeCoverageCard({
               </Text>
               {!!selected && <Text style={s.traineeCoverageMeta}>{[selected.shiftCode, selected.area ? formatArea(selected.area) : ''].filter(Boolean).join(' · ')}</Text>}
             </View>
-            <Ionicons name={selected ? 'checkmark-circle' : 'chevron-forward'} size={21} color={selected ? colors.sage : noCandidates ? colors.coral : colors.mutedText} />
+            <Ionicons name={selected ? 'checkmark-circle' : 'chevron-forward'} size={21} color={selected ? appearanceColor(colors.sage, 'success') : noCandidates ? appearanceColor(colors.coral, 'accent') : appearanceColor(colors.mutedText, 'secondary')} />
           </TouchableOpacity>
         );
       })}
 
       {!loading && !error && complete && (
         <View style={s.traineeCoverageComplete}>
-          <Ionicons name="checkmark-circle" size={18} color={colors.sage} />
+          <Ionicons name="checkmark-circle" size={18} color={appearanceColor(colors.sage, 'success')} />
           <Text style={s.traineeCoverageCompleteText}>All affected training days are covered</Text>
         </View>
       )}
@@ -2819,6 +3364,8 @@ function TrainerCoveragePickerOverlay({ visible, item, selectedId, onClose, onSe
   onClose: () => void;
   onSelect: (candidate: TraineeCoverageCandidate) => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   const [search, setSearch] = useState('');
   useEffect(() => { if (!visible) setSearch(''); }, [visible]);
   const candidates = item?.candidates || [];
@@ -2838,11 +3385,11 @@ function TrainerCoveragePickerOverlay({ visible, item, selectedId, onClose, onSe
             <Text style={s.trainerPickerTitle} numberOfLines={1}>{item.traineeName}</Text>
             <Text style={s.codePickerSub}>{formatHumanDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' })} · {capitalize(item.shift)}</Text>
           </View>
-          <TouchableOpacity style={s.codePickerClose} onPress={onClose} hitSlop={HIT_SLOP_10}><Ionicons name="close" size={22} color={colors.text} /></TouchableOpacity>
+          <TouchableOpacity style={s.codePickerClose} onPress={onClose} hitSlop={HIT_SLOP_10}><Ionicons name="close" size={22} color={appearanceColor(colors.text, 'text')} /></TouchableOpacity>
         </View>
         <View style={s.codePickerSearch}>
-          <Ionicons name="search-outline" size={18} color={colors.mutedText} />
-          <TextInput value={search} onChangeText={setSearch} placeholder="Search available preceptors" placeholderTextColor={colors.mutedText} style={s.codePickerSearchInput} />
+          <Ionicons name="search-outline" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
+          <TextInput value={search} onChangeText={setSearch} placeholder="Search available preceptors" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.codePickerSearchInput} />
         </View>
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }} keyboardShouldPersistTaps="handled">
           {filtered.length ? filtered.map((candidate) => {
@@ -2853,11 +3400,11 @@ function TrainerCoveragePickerOverlay({ visible, item, selectedId, onClose, onSe
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={s.trainerPickerNameRow}>
                     <Text style={s.trainerPickerName} numberOfLines={1}>{candidate.employeeName}</Text>
-                    {candidate.recommended && <View style={s.bestMatchBadge}><Ionicons name="sparkles" size={10} color={colors.purple} /><Text style={s.bestMatchBadgeText}>BEST MATCH</Text></View>}
+                    {candidate.recommended && <View style={s.bestMatchBadge}><Ionicons name="sparkles" size={10} color={appearanceColor(colors.purple, 'violet')} /><Text style={s.bestMatchBadgeText}>BEST MATCH</Text></View>}
                   </View>
                   <Text style={s.trainerPickerMeta}>{[candidate.shiftCode, candidate.area ? formatArea(candidate.area) : ''].filter(Boolean).join(' · ')}</Text>
                 </View>
-                <Ionicons name={active ? 'checkmark-circle' : 'chevron-forward'} size={21} color={active ? colors.sage : colors.mutedText} />
+                <Ionicons name={active ? 'checkmark-circle' : 'chevron-forward'} size={21} color={active ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.mutedText, 'secondary')} />
               </TouchableOpacity>
             );
           }) : <EmptyBox title="No preceptors available" subtitle="Try another date or adjust the Event before continuing." />}
@@ -2868,15 +3415,19 @@ function TrainerCoveragePickerOverlay({ visible, item, selectedId, onClose, onSe
 }
 
 function ShiftCodePickerOverlay({ visible, mode, targets, selectedCode, selectedArea, shift, dateCount, onClose, onSelect }: { visible: boolean; mode: 'code_change' | 'support'; targets: ShiftCodeTarget[]; selectedCode: string; selectedArea: string; shift: ShiftKey; dateCount: number; onClose: () => void; onSelect: (target: ShiftCodeTarget) => void }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   const [search, setSearch] = useState('');
   useEffect(() => { if (!visible) setSearch(''); }, [visible]);
   const filtered = useMemo(() => { const needle = search.trim().toLowerCase(); return needle ? targets.filter((target) => `${target.code} ${target.areaLabel}`.toLowerCase().includes(needle)) : targets; }, [targets, search]);
   const groups = useMemo(() => ['cc', 'gc', 'er', 'cctt_bronch', 'ambulatory'].map((area) => ({ area, label: shiftCodeAreaLabel(area), items: filtered.filter((target) => target.area === area) })).filter((group) => group.items.length), [filtered]);
   if (!visible) return null;
-  return <View style={[StyleSheet.absoluteFillObject, s.codePickerOverlay, s.inlineModalOverlay]} accessibilityViewIsModal><SafeAreaView style={s.codePickerSheet} edges={['bottom']}><View style={s.codePickerHandle} /><View style={s.codePickerHeader}><View style={{ flex: 1 }}><Text style={s.codePickerKicker}>{mode === 'code_change' ? 'NEW ASSIGNMENT' : 'SUPPORT ASSIGNMENT'}</Text><Text style={s.codePickerTitle}>Available {shift === 'night' ? 'Night' : 'Day'} Codes</Text><Text style={s.codePickerSub}>{dateCount === 1 ? 'Available on the selected date' : `Available across all ${dateCount} selected days`}</Text></View><TouchableOpacity style={s.codePickerClose} onPress={onClose} hitSlop={HIT_SLOP_10}><Ionicons name="close" size={22} color={colors.text} /></TouchableOpacity></View><View style={s.codePickerSearch}><Ionicons name="search-outline" size={18} color={colors.mutedText} /><TextInput value={search} onChangeText={setSearch} placeholder="Search code or area" placeholderTextColor={colors.mutedText} style={s.codePickerSearchInput} autoCapitalize="characters" /></View><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>{groups.length ? groups.map((group) => <View key={group.area} style={s.codeGroup}><View style={s.codeGroupHead}><Text style={s.codeGroupTitle}>{group.label}</Text><Text style={s.codeGroupCount}>{group.items.length} available</Text></View><View style={s.codeGrid}>{group.items.map((target) => { const active = target.code === String(selectedCode || '').trim().toUpperCase() && target.area === selectedArea; return <TouchableOpacity key={target.key} style={[s.codeTile, target.kind === 'supervisor' && s.codeTileSupervisor, active && s.codeTileActive]} onPress={() => onSelect(target)} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>{target.kind === 'supervisor' && <View style={s.supervisorCodeBadge}><Ionicons name="star" size={9} color={colors.purple} /><Text style={s.supervisorCodeBadgeText}>SUP</Text></View>}<Text style={[s.codeTileText, target.kind === 'supervisor' && s.codeTileSupervisorText, active && s.codeTileTextActive]}>{target.code}</Text>{active && <Ionicons name="checkmark-circle" size={16} color={colors.sage} />}</TouchableOpacity>; })}</View></View>) : <EmptyBox title="No available codes" subtitle={mode === 'code_change' ? 'No shift code is free for the selected shift.' : 'No shift code is free across every selected day.'} />}</ScrollView></SafeAreaView></View>;
+  return <View style={[StyleSheet.absoluteFillObject, s.codePickerOverlay, s.inlineModalOverlay]} accessibilityViewIsModal><SafeAreaView style={s.codePickerSheet} edges={['bottom']}><View style={s.codePickerHandle} /><View style={s.codePickerHeader}><View style={{ flex: 1 }}><Text style={s.codePickerKicker}>{mode === 'code_change' ? 'NEW ASSIGNMENT' : 'SUPPORT ASSIGNMENT'}</Text><Text style={s.codePickerTitle}>Available {shift === 'night' ? 'Night' : 'Day'} Codes</Text><Text style={s.codePickerSub}>{dateCount === 1 ? 'Available on the selected date' : `Available across all ${dateCount} selected days`}</Text></View><TouchableOpacity style={s.codePickerClose} onPress={onClose} hitSlop={HIT_SLOP_10}><Ionicons name="close" size={22} color={appearanceColor(colors.text, 'text')} /></TouchableOpacity></View><View style={s.codePickerSearch}><Ionicons name="search-outline" size={18} color={appearanceColor(colors.mutedText, 'secondary')} /><TextInput value={search} onChangeText={setSearch} placeholder="Search code or area" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.codePickerSearchInput} autoCapitalize="characters" /></View><ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ paddingBottom: 24 }}>{groups.length ? groups.map((group) => <View key={group.area} style={s.codeGroup}><View style={s.codeGroupHead}><Text style={s.codeGroupTitle}>{group.label}</Text><Text style={s.codeGroupCount}>{group.items.length} available</Text></View><View style={s.codeGrid}>{group.items.map((target) => { const active = target.code === String(selectedCode || '').trim().toUpperCase() && target.area === selectedArea; return <TouchableOpacity key={target.key} style={[s.codeTile, target.kind === 'supervisor' && s.codeTileSupervisor, active && s.codeTileActive]} onPress={() => onSelect(target)} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>{target.kind === 'supervisor' && <View style={s.supervisorCodeBadge}><Ionicons name="star" size={9} color={appearanceColor(colors.purple, 'violet')} /><Text style={s.supervisorCodeBadgeText}>SUP</Text></View>}<Text style={[s.codeTileText, target.kind === 'supervisor' && s.codeTileSupervisorText, active && s.codeTileTextActive]}>{target.code}</Text>{active && <Ionicons name="checkmark-circle" size={16} color={appearanceColor(colors.sage, 'success')} />}</TouchableOpacity>; })}</View></View>) : <EmptyBox title="No available codes" subtitle={mode === 'code_change' ? 'No shift code is free for the selected shift.' : 'No shift code is free across every selected day.'} />}</ScrollView></SafeAreaView></View>;
 }
 
 function EmployeeOptionRow({ item, active, onPress }: { item: EmployeeOption; active: boolean; onPress: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   return (
     <TouchableOpacity style={[s.employeeRow, active && s.employeeRowActive]} onPress={onPress} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
       <View style={{ flex: 1 }}>
@@ -2884,7 +3435,7 @@ function EmployeeOptionRow({ item, active, onPress }: { item: EmployeeOption; ac
         <Text style={s.employeeMeta}>{item.employeeId}  |  {item.shiftCode || 'No code'}  |  {item.sourceLabel || formatArea(item.area)}</Text>
         {!!item.warning && <Text style={s.warningText}>{item.warning}</Text>}
       </View>
-      <Ionicons name={active ? 'checkmark-circle' : 'chevron-forward'} size={20} color={active ? colors.sage : colors.mutedText} />
+      <Ionicons name={active ? 'checkmark-circle' : 'chevron-forward'} size={20} color={active ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.mutedText, 'secondary')} />
     </TouchableOpacity>
   );
 }
@@ -2902,6 +3453,7 @@ function EventWorkspaceHero({
   onNewEvent: () => void;
   operationalContext: EventsOperationalContext;
 }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   const isNight = operationalContext.shift === 'night';
   return (
     <LinearGradient
@@ -2972,6 +3524,7 @@ function EventWorkspaceHero({
 }
 
 function EventWorkspaceHeroGraphic({ night }: { night: boolean }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   return (
     <View pointerEvents="none" accessibilityElementsHidden style={s.heroVisual}>
       <View style={s.heroVisualOrbitOuter} />
@@ -3004,6 +3557,7 @@ function EventWorkspaceHeroGraphic({ night }: { night: boolean }) {
 }
 
 function SummaryItem({ label, value }: { label: string; value: number | string }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   return (
     <View style={s.summaryItem}>
       <Text style={s.summaryValue}>{value}</Text>
@@ -3013,16 +3567,19 @@ function SummaryItem({ label, value }: { label: string; value: number | string }
 }
 
 function InlineFieldError({ message }: { message?: string }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   return message ? <Text style={s.fieldErrorText}>{message}</Text> : null;
 }
 
 function OperationalMutationConflictCard({ error }: { error: ShiftEventOperationalMutationError }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   const details = error.details || ({} as any);
   const slot = [details.date, details.shift ? capitalize(details.shift) : ''].filter(Boolean).join(' · ');
   const target = [details.code, details.group ? String(details.group).toUpperCase() : ''].filter(Boolean).join(' · ');
   return (
     <View style={s.mutationConflictCard} accessibilityLiveRegion="assertive">
-      <View style={s.mutationConflictIcon}><Ionicons name="shield-outline" size={22} color={colors.coral} /></View>
+      <View style={s.mutationConflictIcon}><Ionicons name="shield-outline" size={22} color={appearanceColor(colors.coral, 'accent')} /></View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={s.mutationConflictKicker}>OPERATIONAL CONFLICT</Text>
         <Text style={s.mutationConflictTitle}>This shift changed before you saved</Text>
@@ -3035,6 +3592,7 @@ function OperationalMutationConflictCard({ error }: { error: ShiftEventOperation
 }
 
 function FilterChip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   return (
     <TouchableOpacity style={[s.chip, active && s.chipActive]} onPress={onPress} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>
       <Text style={[s.chipText, active && s.chipTextActive]}>{label}</Text>
@@ -3043,6 +3601,7 @@ function FilterChip({ label, active, onPress }: { label: string; active: boolean
 }
 
 function ShiftIdentityChip({ shift, current = false, compact = false }: { shift: ShiftKey; current?: boolean; compact?: boolean }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   const night = shift === 'night';
   const shiftColors = night ? eventShiftIdentityColors.night : eventShiftIdentityColors.day;
   return (
@@ -3069,6 +3628,7 @@ function OperationalSlotHeader({
   relation: EventTimelineRelation;
   section: EventSection;
 }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   const night = slot.shift === 'night';
   const shiftColors = night ? eventShiftIdentityColors.night : eventShiftIdentityColors.day;
   return (
@@ -3090,6 +3650,7 @@ function OperationalSlotHeader({
 }
 
 function SegmentButton({ label, active, onPress, shiftTone }: { label: string; active: boolean; onPress: () => void; shiftTone?: ShiftKey }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   const isDay = shiftTone === 'day';
   const isNight = shiftTone === 'night';
   const shiftColors = isNight ? eventShiftIdentityColors.night : eventShiftIdentityColors.day;
@@ -3118,6 +3679,30 @@ function SegmentButton({ label, active, onPress, shiftTone }: { label: string; a
       ]}>{label}</Text>
     </TouchableOpacity>
   );
+}
+
+/** Managed availability is computed on the server from ALL staff impacts,
+ * but only authorized code keys and managed rows reach the client. Never
+ * rebuild a global slot count from the manager's redacted staff list. */
+function selectVerifiedEventTargets(
+  context: EventScheduleContext,
+  dates: string[], shift: ShiftKey,
+  excludedEmployeeId: string, includeSupervisor: boolean,
+): ShiftCodeTarget[] {
+  if (context.authorizedAvailableCodeKeys) {
+    if (dates.some((date) => !context.authorizedAvailableCodeKeys?.[date])) return [];
+    const targets = buildAssignableShiftCodeTargets(shift, {
+      includeSupervisor,
+      includeAmbulatoryCodeChange: includeSupervisor,
+    });
+    return targets.filter((target) => dates.every((date) =>
+      (context.authorizedAvailableCodeKeys?.[date]?.[shift] || []).includes(target.key),
+    ));
+  }
+  return selectAvailableShiftCodeTargets({
+    days: context.days, shift, excludedEmployeeId,
+    includeSupervisor, includeAmbulatoryCodeChange: includeSupervisor,
+  });
 }
 
 function setBoundedLocalCache<T>(cache: Map<string, T>, key: string, value: T, limit: number) {
@@ -3537,7 +4122,7 @@ function parseIsoDate(value: string) {
   return Number.isNaN(date.getTime()) ? new Date() : date;
 }
 
-const s = StyleSheet.create({
+const baseScreenStyles = StyleSheet.create({
   eventsHero: { borderRadius: 28, padding: 15, marginBottom: 12, minHeight: 206, overflow: 'hidden', ...shadow.soft },
   heroOrbLarge: { position: 'absolute', width: 214, height: 214, borderRadius: 107, right: -90, top: -104 },
   heroOrbLargeDay: { backgroundColor: 'rgba(245,166,35,0.14)' },
@@ -3868,10 +4453,36 @@ const s = StyleSheet.create({
   reviewNote: { color: eventExperienceColors.mutedText, fontSize: 12.5, fontWeight: '700', lineHeight: 18, marginTop: 12 },
   sheetActions: { flexShrink: 0, flexDirection: 'row', gap: 10, paddingTop: 12 },
   primaryButton: { flex: 1, minHeight: 50, borderRadius: 17, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
-  primaryButtonText: { color: '#fff', fontSize: 14.5, fontWeight: '900' },
+  primaryButtonText: { color: colors.navy, fontSize: 14.5, fontWeight: '900' },
   secondaryButton: { flex: 1, minHeight: 50, borderRadius: 17, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
   secondaryButtonText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
   rejectButton: { backgroundColor: colors.redSoft, borderColor: colors.redSoft },
   rejectButtonText: { color: colors.red, fontSize: 15, fontWeight: '900' },
   detailsHead: { marginBottom: 8 },
+});
+const s = baseScreenStyles;
+
+
+// Bulk selection is deliberately below the frozen Events Hero.
+const bulkUiStyles = StyleSheet.create({
+  findIdButton: { minHeight: 44, paddingHorizontal: 12, borderRadius: 11, alignItems: 'center', justifyContent: 'center' },
+  findIdButtonText: { color: '#fff', fontSize: 12, fontWeight: '800' },
+  nameResults: {marginTop: 8, gap: 4},
+  nameResultButton: {minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 10, borderWidth: 1},
+  searchHint: { fontSize: 12, lineHeight: 17, marginTop: 8, paddingHorizontal: 3 },
+  selectButton: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, borderRadius: 12 },
+  selectButtonText: { fontSize: 13, fontWeight: '800' },
+  toolbar: { marginTop: 12, padding: 14, borderRadius: 16, gap: 8 },
+  toolbarTitle: { fontSize: 15, lineHeight: 20, fontWeight: '800' },
+  toolbarSubtitle: { fontSize: 12.5, lineHeight: 18, fontWeight: '600' },
+  actionRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 9, marginTop: 4 },
+  actionButton: { minHeight: 44, justifyContent: 'center', alignItems: 'center', borderRadius: 12, paddingHorizontal: 14, paddingVertical: 9, alignSelf: 'flex-start' },
+  actionButtonText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
+  outcomeDismiss: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', paddingHorizontal: 8 },
+  overlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.55)', justifyContent: 'center', alignItems: 'center', padding: 20 },
+  confirmCard: { width: '100%', maxWidth: 420, borderRadius: 22, padding: 20, gap: 16 },
+  confirmTitle: { fontSize: 20, fontWeight: '900' },
+  confirmBody: { fontSize: 15, lineHeight: 22 },
+  confirmRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12 },
+  cancelButton: { minHeight: 44, paddingHorizontal: 15, justifyContent: 'center', alignItems: 'center' },
 });

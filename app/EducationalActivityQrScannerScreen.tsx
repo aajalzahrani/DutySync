@@ -1,3 +1,6 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
@@ -23,12 +26,16 @@ import {
   normalizeEducationalScanError,
   parseEducationalAttendanceQr,
 } from './educationalActivities/educationalAttendanceQr';
-import { EducationalButton, educationalStyles } from './educationalActivities/EducationalActivitiesUI';
+import { EducationalButton, useEducationalStyles } from './educationalActivities/EducationalActivitiesUI';
 import { useAppSession } from './session/AppSessionContext';
 
 type ScannerState = 'camera' | 'processing' | 'error' | 'success';
 
 export default function EducationalActivityQrScannerScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationQrScanner);
+  const styles = appearance.styles;
+  const educationalStyles = useEducationalStyles();
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const [permission, requestPermission] = useCameraPermissions();
@@ -107,7 +114,7 @@ export default function EducationalActivityQrScannerScreen({ navigation, route }
         <ScannerHeader onClose={backToBooking} />
         <ScannerContext activityTitle={activityTitle} startsAt={startsAt} endsAt={endsAt} />
         <View style={styles.centerState}>
-          <ActivityIndicator color={colors.coral} />
+          <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
         </View>
       </SafeAreaView>
     );
@@ -119,7 +126,7 @@ export default function EducationalActivityQrScannerScreen({ navigation, route }
         <ScannerHeader onClose={backToBooking} />
         <ScannerContext activityTitle={activityTitle} startsAt={startsAt} endsAt={endsAt} />
         <View style={styles.permission}>
-          <Ionicons name="camera-outline" size={42} color={colors.coral} />
+          <Ionicons name="camera-outline" size={42} color={appearanceColor(colors.coral, 'accent')} />
           <Text style={styles.permissionTitle}>Camera access is required</Text>
           <Text style={styles.permissionMessage}>Allow camera access to scan the Session QR.</Text>
           {permission.canAskAgain && (
@@ -213,6 +220,9 @@ export default function EducationalActivityQrScannerScreen({ navigation, route }
 }
 
 function ScannerHeader({ onClose, light = false }: { onClose: () => void; light?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationQrScanner);
+  const styles = appearance.styles;
   return (
     <View style={[styles.header, !light && styles.headerSolid]}>
       <Text style={[styles.headerTitle, light && styles.lightText]}>Scan Attendance QR</Text>
@@ -222,7 +232,7 @@ function ScannerHeader({ onClose, light = false }: { onClose: () => void; light?
         accessibilityRole="button"
         accessibilityLabel="Cancel Scanner"
       >
-        <Ionicons name="close" size={24} color={light ? colors.white : colors.text} />
+        <Ionicons name="close" size={24} color={light ? colors.white : appearanceColor(colors.text, 'text')} />
       </TouchableOpacity>
     </View>
   );
@@ -237,6 +247,9 @@ function ScannerContext({
   startsAt: any;
   endsAt: any;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationQrScanner);
+  const styles = appearance.styles;
+  const educationalStyles = useEducationalStyles();
   return (
     <View style={styles.contextCard}>
       <Text style={styles.contextTitle}>{activityTitle}</Text>
@@ -267,11 +280,15 @@ function ScannerMessageScreen({
   onAction: () => void;
   success?: boolean;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationQrScanner);
+  const styles = appearance.styles;
+  const educationalStyles = useEducationalStyles();
   return (
     <SafeAreaView style={educationalStyles.screen} edges={['top', 'bottom']}>
       <View style={styles.messageScreen}>
         <View style={[styles.messageIcon, success && styles.successIcon]}>
-          <Ionicons name={icon} size={46} color={success ? colors.sage : colors.coral} />
+          <Ionicons name={icon} size={46} color={success ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.coral, 'accent')} />
         </View>
         <Text
           style={styles.messageTitle}
@@ -294,7 +311,7 @@ function ScannerMessageScreen({
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#000' },
   overlay: { flex: 1 },
   header: { minHeight: 64, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', gap: 12 },

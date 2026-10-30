@@ -77,11 +77,13 @@ assert.strictEqual(settings.enforcement.blockDaysOff, false);
 const rules = fs.readFileSync(path.join(__dirname, "..", "firestore.rules"), "utf8");
 assert(rules.includes("match /personnelFiles/{employeeId}"), "Personnel Files must have an explicit rules block");
 assert(rules.includes("allow write: if false;"), "Personnel Files must be server-authoritative");
-assert(rules.includes("principal.data.role in ['owner', 'operation', 'line_manager']"), "Authorized management roles must retain Personnel read access");
+assert(rules.includes('function canReadPersonnelFile(personnelEmployeeId)') && rules.includes('allow read: if canReadPersonnelFile(employeeId);'), 'Personnel must use the explicit scoped predicate, not a global management grant');
+assert(rules.includes('principal.data.employeeId in get(/databases/$(database)/documents/employeeAccessScopes/$(personnelEmployeeId)).data.managerIds'), 'Line Manager Personnel reads must retain protected manager scope');
 assert(rules.includes("collectionId != 'personnelFiles'"), "Generic signed-in fallback must exclude Personnel Files");
 assert(rules.includes("collectionId != 'personnelRequirementCatalog'"), "Generic fallback must exclude Requirement Catalog");
 assert(rules.includes("collectionId != 'personnelAuditEvents'"), "Generic fallback must exclude Personnel audit events");
-assert(rules.includes("settingId != 'personnelFile'"), "Direct Personnel settings writes must be denied");
+const writableSettings=rules.match(/settingId in \[([\s\S]*?)\]/)?.[1] || '';
+assert(writableSettings.includes("'coverage'") && !writableSettings.includes("'personnelFile'"), "Direct settings writes must use an explicit allowlist excluding Personnel settings");
 
 const storageRules = fs.readFileSync(path.join(__dirname, "..", "storage.rules"), "utf8");
 assert(storageRules.includes("match /personnel-submissions/{document=**}"));

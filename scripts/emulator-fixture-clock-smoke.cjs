@@ -1,0 +1,15 @@
+'use strict';
+const assert=require('node:assert/strict');
+process.env.GCLOUD_PROJECT='demo-fixture-clock-proof';process.env.FIRESTORE_EMULATOR_HOST='127.0.0.1:8291';
+const {clockAfterCommittedFixture}=require('./helpers/emulator-fixture-clock.cjs');
+const T=require('../functions/node_modules/firebase-admin').firestore.Timestamp;
+const {legacyCreationInWindow}=require('../functions/notificationHistory');
+const now=Date.now(),base=T.fromMillis(now),future=new T(base.seconds,base.nanoseconds+1),snapshot={createTime:future,data:()=>({createdAt:base})};
+assert.equal(legacyCreationInWindow(base,future,now),false,'Real future timestamp must stay rejected');
+const aligned=clockAfterCommittedFixture(snapshot,now);
+assert.equal(legacyCreationInWindow(base,future,aligned),true,'Positive fixture clock follows its immutable commit');
+assert.equal(legacyCreationInWindow(T.fromMillis(now-604800001),future,aligned),false,'Old createdAt still denied');
+assert.throws(()=>clockAfterCommittedFixture({createTime:T.fromMillis(now+6000),data:()=>({createdAt:base})},now),/skew/);
+assert.throws(()=>clockAfterCommittedFixture({createTime:base,data:()=>({})},now),/timestamp/);
+process.env.GCLOUD_PROJECT='staff-request-app';assert.throws(()=>clockAfterCommittedFixture(snapshot,now),/Disposable/);
+console.log('Fixture clock proof: 6/6 PASS; production window guard unchanged; no database access.');

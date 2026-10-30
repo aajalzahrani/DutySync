@@ -1,0 +1,134 @@
+{
+  "schema": "DUTYSYNC_DASHBOARD_UNIVERSAL_VISIBILITY_R1",
+  "intent": "Read-only viewer parity after server-verified Dashboard eligibility; preserve historical R3 inputs",
+  "delta": {
+    "functions/dashboardCoverageRead.js": {
+      "beforeSha256": "7DAA04485DF7890788C455E999C171CDC0F4BC3AAC15313060D8A33F1E066EC5",
+      "afterSha256": "936E3DC6325A88A1CC8CCD5BE60CD3FCA3653FAB7C23728209B5FE750A8171B1",
+      "beforeBytes": 18766,
+      "afterBytes": 18511,
+      "pairs": [
+        [
+          "if(!acting||slots.some(s=>!slotAllowed(acting,{targetDate:s.date,targetShift:s.shift,targetArea:s.area})))fail();",
+          "if(!acting||slots.some(s=>s.area!=='all'&&!slotAllowed(acting,{targetDate:s.date,targetShift:s.shift,targetArea:s.area})))fail();"
+        ],
+        [
+          "else if(viewerRole==='line_manager'){const scope=await database.collection('employeeAccessScopes').doc(employeeId).get();const s=scope.exists?scope.data()||{}:{};const roleOnlyPreview=preview&&payload.viewAsPreview.mode==='role';if(roleOnlyPreview&&s.managedScopeReady!==true){managerIds=[employeeId];}else{if(s.managedScopeReady!==true||!Array.isArray(s.managedEmployeeIds)||s.managedEmployeeIds.length>2000)fail();managerIds=[...new Set([employeeId,...s.managedEmployeeIds.map(id).filter(Boolean)])].sort();}}",
+          "else if(viewerRole==='line_manager'){/* Dashboard visibility is role-wide; management mutations retain independent employee scope. */}"
+        ],
+        [
+          "const types=who.acting?[who.acting.area]:TYPES;",
+          "const types=who.acting&&slots.every(s=>s.area!=='all')?[who.acting.area]:TYPES;"
+        ],
+        [
+          "detailsScope:who.role==='line_manager'?'managed':who.acting?'acting':'operational'",
+          "detailsScope:slot.area==='all'?'operational':who.acting?'acting':'operational'"
+        ],
+        [
+          "if(who.acting&&(String(r.area||r.targetArea||'').toLowerCase()!==who.acting.area||String(r.shift||r.targetShift||r.sourceShift||'').toUpperCase()!==slot.shift))continue;",
+          "if(who.acting&&slot.area!=='all'&&(String(r.area||r.targetArea||'').toLowerCase()!==who.acting.area||String(r.shift||r.targetShift||r.sourceShift||'').toUpperCase()!==slot.shift))continue;"
+        ],
+        [
+          "if(who.role==='line_manager'&&!await managerCanName(database,who,rid,detailProofs,detailNames))continue;",
+          "/* Verified Dashboard viewers receive the same roster staff rows; no Line Manager name filter. */"
+        ],
+        [
+          "if(who.role==='line_manager')clean.employeeName=detailNames.get(rid)||'Employee';",
+          "/* Keep the source-derived name for every verified Dashboard viewer. */"
+        ],
+        [
+          "if(!who.acting||k===who.acting.area+(slot.shift==='NIGHT'?'Night':'Day')||k===who.acting.area+'Staff')out[k]=day[k];",
+          "if(!who.acting||slot.area==='all'||k===who.acting.area+(slot.shift==='NIGHT'?'Night':'Day')||k===who.acting.area+'Staff')out[k]=day[k];"
+        ],
+        [
+          "if(!who.acting)out.availableCodeKeys=",
+          "if(!who.acting||slot.area==='all')out.availableCodeKeys="
+        ],
+        [
+          "out.onDutyStaffDay=slot.shift==='DAY'||!who.acting?",
+          "out.onDutyStaffDay=slot.shift==='DAY'||!who.acting||slot.area==='all'?"
+        ],
+        [
+          "out.onDutyStaffNight=slot.shift==='NIGHT'||!who.acting?",
+          "out.onDutyStaffNight=slot.shift==='NIGHT'||!who.acting||slot.area==='all'?"
+        ]
+      ]
+    },
+    "app/OperationsDashboardScreen.tsx": {
+      "beforeSha256": "75D02B384FB9893560B12B8F85F06036AF82229E8FC70F97D344003A227CF635",
+      "afterSha256": "5B87D16AAD5CA0BF1136B89F8DFF4472C6CE3C22527024C887E3B0CE7154B6EA",
+      "beforeBytes": 312771,
+      "afterBytes": 312187,
+      "pairs": [
+        [
+          "requested.push({ date, shift, area: actingSupervisorAccess?.area || 'all' });",
+          "requested.push({ date, shift, area: 'all' });"
+        ],
+        [
+          "if (!actingSupervisorRequested) dashboardRosterCoverageDates(loadContext).forEach(date => add(date, 'DAY'));",
+          "dashboardRosterCoverageDates(loadContext).forEach(date => add(date, 'DAY'));"
+        ],
+        [
+          "if (selectedDetail && !actingSupervisorRequested && requested.some(slot => slot.date === selectedDetail.date)) {",
+          "if (selectedDetail && requested.some(slot => slot.date === selectedDetail.date)) {"
+        ],
+        [
+          "setDashboardProjectionInterest(plan.priority, actingSupervisorRequested ? 'acting' : currentRole === 'line_manager' ? 'managed' : 'operational');",
+          "setDashboardProjectionInterest(plan.priority, 'operational');"
+        ],
+        [
+          "if (!actingSupervisorRequested) {\n          const dates = dashboardRosterCoverageDates(loadContext);",
+          "{\n          const dates = dashboardRosterCoverageDates(loadContext);"
+        ],
+        [
+          "actingSupervisorRequested ? Promise.resolve([]) : loadOnCallForwardWeek(loadContext),",
+          "loadOnCallForwardWeek(loadContext),"
+        ],
+        [
+          "const items = actingSupervisorAccess\n        ? hydratedItems.filter((item) => String(item.area || '').trim().toLowerCase() === actingSupervisorAccess.area)\n        : hydratedItems;",
+          "const items = hydratedItems;"
+        ],
+        [
+          "total: actingSupervisorAccess ? items.reduce((sum, item) => sum + safeNumber(item.value), 0) : block.total,",
+          "total: block.total,"
+        ],
+        [
+          "allowedArea={actingSupervisorAccess?.area}",
+          "allowedArea={undefined}"
+        ],
+        [
+          "{!actingSupervisorAccess && (",
+          "{("
+        ],
+        [
+          "subtitle={actingSupervisorAccess ? 'Your assigned area across the current and immediate next shift' : 'Current and next shift readiness at a glance'}",
+          "subtitle=\"Current and next shift readiness at a glance\""
+        ],
+        [
+          "{rawStaff.length ? 'No staff matched your search.' : 'Names will appear after the next successful schedule sync.'}",
+          "{rawStaff.length ? 'No staff matched your search.' : Number(currentSelected?.value || 0) > 0 ? 'Staff list is temporarily unavailable. Refresh to retry.' : 'No staff scheduled for this shift.'}"
+        ],
+        [
+          "), [rawStaff.length]);",
+          "), [rawStaff.length, currentSelected?.value]);"
+        ],
+        [
+          "    if (!actingSupervisorAccess) return baseContext;\n    return scopeDashboardContextForActingSupervisor(baseContext, actingSupervisorAccess, selectedTile);",
+          "    // Dashboard read context is universal; mutations validate their own Acting slot.\n    return baseContext;"
+        ]
+      ]
+    },
+    "scripts/helpers/reviewed-dashboard-coverage-r3.cjs": {
+      "beforeSha256": "C4E194D078BB8FB1F1F8A334C2DCE6EC78088B899926406E37FB7E02038F6165",
+      "afterSha256": "D78716BD240A763B12E8F4CFD6A43784CD75FE6928DAA5AF8999EDE861742856",
+      "beforeBytes": 2152,
+      "afterBytes": 2284,
+      "pairs": [
+        [
+          "function verifyBytes(file,bytes){const reviewed=file==='functions/index.js'?m13.original(file,bytes):bytes;assert.equal(sha(reviewed),contract.sourcePins[file],'Unreviewed Dashboard R3 source '+file);}",
+          "function verifyBytes(file,bytes){const reviewed=file==='functions/index.js'?m13.original(file,bytes):file==='functions/dashboardCoverageRead.js'?require('./reviewed-dashboard-universal-visibility-r1.cjs').originalCoverageRead(bytes):bytes;assert.equal(sha(reviewed),contract.sourcePins[file],'Unreviewed Dashboard R3 source '+file);}"
+        ]
+      ]
+    }
+  }
+}

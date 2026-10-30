@@ -1,3 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { resolvePremiumCardTone, resolvePremiumStatusTone } from './appearance/premiumCardTones';
+import { useScreenAppearance } from './appearance/premiumScreenAppearance';
+import { premiumScreenSlots } from './appearance/premiumScreenSlots';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -31,7 +36,7 @@ import {
   getInitials,
   roleKey,
   formatHumanDate,
-  ui,
+  useDutySyncUI,
 } from './DutySyncUI';
 import { getDemoRecentRequests, getDemoRequests, isDemoUser } from './demoData';
 import { PersonnelFileRecord, loadPersonnelFileForUser } from './personnelFileService';
@@ -66,7 +71,12 @@ import { useActingSupervisorAccess } from './actingSupervisor/useActingSuperviso
 import { HomeEducationLearningGraphic, HomeInstrumentGraphic, HomeShiftRhythmGraphic } from './home/HomePremiumVisuals';
 import TimeBalanceEntryCard from './timeBalance/TimeBalanceEntryCard';
 import { EducatorHubHomeCard, canUseEducatorHubFromHomeContext } from './educatorHub/EducatorHubHomeCard';
-import { loadTraineeEventHome } from './educatorHub/educatorHubService';
+import {
+  loadTraineeEventHome,
+  isRiyadhWeekendDateKey,
+  resolveVerifiedEducatorWeekendAccess,
+  verifyEducatorHubAccess,
+} from './educatorHub/educatorHubService';
 import type { TraineeEventHomeData } from './educatorHub/educatorHubTypes';
 import MyEvaluationsHomeCard from './educatorHub/MyEvaluationsHomeCard';
 import DailyClinicalProgressHomeCard from './dailyClinicalProgress/DailyClinicalProgressHomeCard';
@@ -77,6 +87,7 @@ import { scheduleChangeAffectsEmployee, subscribeToScheduleChanges } from './sch
 import OwnerExcellenceEntry from './excellence/OwnerExcellenceEntry';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
+const EDUCATOR_WEEKEND_PROOF_TTL_MS = 60 * 1000;
 
 const loadBoundedHomeRosterUploadId = createBoundedHomeRosterUploadLookup({
   readTopLevel: async (rosterType) => {
@@ -103,6 +114,9 @@ type RecentRequest = {
 };
 
 export default function HomeScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/HomeScreen.tsx']);
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const insets = useSafeAreaInsets();
@@ -127,7 +141,7 @@ export default function HomeScreen({ navigation, route }: any) {
   const homeRosterOrienteeMode = isOrientee || !!homeTodayShift?.isOrientee;
   const isOwner = currentRole === 'owner' && !isDemoUser(user);
   const { unreadCount } = useNotificationCenter();
-  const educatorHubHomeAccess = useMemo(
+  const rosterEducatorHubAccess = useMemo(
     () => canUseEducatorHubFromHomeContext({
       user,
       employeeId,
@@ -137,6 +151,78 @@ export default function HomeScreen({ navigation, route }: any) {
     }),
     [currentRole, employeeId, homeClockNow, rosterItems],
   );
+  const educatorDateKey = buildDashboardTimeContext(homeClockNow).riyadhCalendarDateKey;
+  const weekendVerificationKey = [session.authUid, employeeId, session.viewAsKey, educatorDateKey].join('|');
+  const [weekend9DProof, setWeekend9DProof] = useState<{
+    key: string;
+    allowed: boolean;
+    education9DDays: number;
+    expiresAt: number;
+  } | null>(null);
+  const recentWeekendProofRef = useRef<{
+    key: string;
+    checkedAt: number;
+    proof: { allowed: boolean; education9DDays: number };
+  } | null>(null);
+  const shouldVerifyWeekend9D = !loading && !rosterEducatorHubAccess.allowed
+    && !showcase && !session.isViewAsActive && !isDemoUser(user)
+    && session.verificationStatus === 'verified' && !!session.authUid && !!employeeId
+    && isRiyadhWeekendDateKey(educatorDateKey);
+
+  useEffect(() => {
+    let active = true;
+    // This request runs only for a real, verified account on Friday/Saturday.
+    // Home already refreshes homeClockNow on focus, foreground and day rollover.
+    if (!shouldVerifyWeekend9D) {
+      setWeekend9DProof(null);
+      return undefined;
+    }
+    const cachedProof = recentWeekendProofRef.current;
+    if (cachedProof?.key === weekendVerificationKey && Date.now() - cachedProof.checkedAt < EDUCATOR_WEEKEND_PROOF_TTL_MS) {
+      setWeekend9DProof({ key: weekendVerificationKey, ...cachedProof.proof, expiresAt: cachedProof.checkedAt + EDUCATOR_WEEKEND_PROOF_TTL_MS });
+      return undefined;
+    }
+    setWeekend9DProof(null);
+    verifyEducatorHubAccess()
+      .then((response) => {
+        if (!active) return;
+        const proof = resolveVerifiedEducatorWeekendAccess(response, educatorDateKey);
+        recentWeekendProofRef.current = { key: weekendVerificationKey, checkedAt: Date.now(), proof };
+        setWeekend9DProof({ key: weekendVerificationKey, ...proof, expiresAt: Date.now() + EDUCATOR_WEEKEND_PROOF_TTL_MS });
+      })
+      .catch((error: any) => {
+        // Cache definitive permission denials briefly; retry transient outages
+        // on the next focus instead of exposing restricted content.
+        if (!active) return;
+        const proof = { allowed: false, education9DDays: 0 };
+        if (String(error?.code || '').toLowerCase().includes('permission-denied')) {
+          recentWeekendProofRef.current = { key: weekendVerificationKey, checkedAt: Date.now(), proof };
+        }
+        setWeekend9DProof({ key: weekendVerificationKey, ...proof, expiresAt: Date.now() + EDUCATOR_WEEKEND_PROOF_TTL_MS });
+      });
+    return () => { active = false; };
+  }, [shouldVerifyWeekend9D, weekendVerificationKey, homeClockNow]);
+
+  useEffect(() => {
+    if (!weekend9DProof) return undefined;
+    const expiry = setTimeout(() => setWeekend9DProof((current) => current === weekend9DProof ? null : current),
+      Math.max(0, weekend9DProof.expiresAt - Date.now()));
+    return () => clearTimeout(expiry);
+  }, [weekend9DProof]);
+
+  const educatorHubHomeAccess = useMemo(() => {
+    if (rosterEducatorHubAccess.allowed) return rosterEducatorHubAccess;
+    if (shouldVerifyWeekend9D && weekend9DProof?.key === weekendVerificationKey && weekend9DProof.allowed
+      && weekend9DProof.expiresAt > Date.now()) {
+      return {
+        allowed: true,
+        reason: 'education_9d' as const,
+        weekendCoverage: true,
+        education9DDays: weekend9DProof.education9DDays,
+      };
+    }
+    return rosterEducatorHubAccess;
+  }, [rosterEducatorHubAccess, shouldVerifyWeekend9D, weekend9DProof, weekendVerificationKey]);
 
   const [recentRequests, setRecentRequests] = useState<RecentRequest[]>([]);
   const [requestStats, setRequestStats] = useState({ total: 0, approved: 0, pending: 0, rejected: 0 });
@@ -562,7 +648,7 @@ export default function HomeScreen({ navigation, route }: any) {
             accessibilityLabel="Open Swap Auto Approval owner control"
           >
             <View style={s.ownerControlIcon}>
-              <Ionicons name="flash-outline" size={20} color={colors.coral} />
+              <Ionicons name="flash-outline" size={20} color={appearanceColor(colors.coral, 'accent')} />
             </View>
             <View style={s.ownerControlCopy}>
               <Text style={s.ownerControlKicker}>OWNER CONTROL</Text>
@@ -581,7 +667,7 @@ export default function HomeScreen({ navigation, route }: any) {
                   : s.ownerControlStatusOff,
               ]}>
                 {loadingOwnerAutoApproval ? (
-                  <ActivityIndicator size="small" color={colors.coral} />
+                  <ActivityIndicator size="small" color={appearanceColor(colors.coral, 'accent')} />
                 ) : (
                   <Text style={[
                     s.ownerControlStatusText,
@@ -591,13 +677,13 @@ export default function HomeScreen({ navigation, route }: any) {
                   </Text>
                 )}
               </View>
-              <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+              <Ionicons name="chevron-forward" size={20} color={appearanceColor(colors.mutedText, 'secondary')} />
             </View>
           </TouchableOpacity>
         )}
 
         {loading || (homeRosterOrienteeMode && loadingHomeRosterLink) ? (
-          <View style={s.loader}><ActivityIndicator color={colors.coral} /></View>
+          <View style={s.loader}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /></View>
         ) : (
           <>
             {!!actingSupervisorAccess && (
@@ -798,7 +884,7 @@ export default function HomeScreen({ navigation, route }: any) {
                   <View style={s.attentionCount}>
                     <Text style={s.attentionCountText}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={19} color={colors.navy} />
+                  <Ionicons name="chevron-forward" size={19} color={appearanceColor(colors.navy, 'text')} />
                 </TouchableOpacity>
               </>
             )}
@@ -812,7 +898,7 @@ export default function HomeScreen({ navigation, route }: any) {
                   onPress={() => navigation.navigate('RequestsTab', { user })}
                 />
                 {loadingRequests ? (
-                  <View style={s.loaderSmall}><ActivityIndicator color={colors.coral} /></View>
+                  <View style={s.loaderSmall}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /></View>
                 ) : recentRequests.length ? (
                   <View style={s.requestListCard}>
                     {recentRequests.map((item, index) => (
@@ -853,6 +939,8 @@ function HomeInstrumentTile({
   graphicStatus?: 'ok' | 'warning' | 'neutral';
   onPress: () => void;
 }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/HomeScreen.tsx']);
+  const { resolved } = usePremiumAppearance();
   const toneMap = {
     blue: { bg: '#F2F7FF', border: '#D7E4F8', iconBg: '#E4EEFF', fg: '#345EA8' },
     lavender: { bg: '#F7F5FF', border: '#E2DDF9', iconBg: '#ECE8FF', fg: '#6651C7' },
@@ -861,7 +949,7 @@ function HomeInstrumentTile({
     teal: { bg: '#EFF9F9', border: '#D5ECEC', iconBg: '#DFF2F1', fg: '#278783' },
     coral: { bg: '#FFF4F0', border: '#F3D7CF', iconBg: '#FFE5DD', fg: '#C55B4F' },
   } as const;
-  const t = toneMap[tone];
+  const t = resolvePremiumCardTone(resolved, tone, toneMap[tone]);
   return (
     <TouchableOpacity
       activeOpacity={0.86}
@@ -878,7 +966,7 @@ function HomeInstrumentTile({
           style={[s.instrumentTitle, title === 'Equipment' && s.instrumentTitleSingle]}
           numberOfLines={title === 'Equipment' ? 1 : 2}
           adjustsFontSizeToFit
-          minimumFontScale={0.78}
+          minimumFontScale={title === 'Equipment' ? 0.92 : 0.78}
           maxFontSizeMultiplier={1.12}
         >{title}</Text>
       </View>
@@ -929,6 +1017,9 @@ function EducationalHomeCard({
   summary: EducationalHomeSummary | null;
   onOpen: () => void;
 }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/HomeScreen.tsx']);
+  const { resolved } = usePremiumAppearance();
+  const onDark = resolved === 'dark';
   const { width, fontScale } = useWindowDimensions();
   const compact = paired || width < 380 || fontScale > 1.12;
   const pairedLargeText = paired && fontScale > 1.08;
@@ -978,8 +1069,8 @@ function EducationalHomeCard({
     badge = 'MANAGED';
   }
 
-  const accent = hasMandatoryAction ? '#B9443A' : '#6651C7';
-  const badgeBackground = hasMandatoryAction ? '#FFF0EE' : '#EEEAFE';
+  const accent = onDark ? (hasMandatoryAction ? '#FFC0B6' : '#DCCFFF') : (hasMandatoryAction ? '#B9443A' : '#6651C7');
+  const badgeBackground = onDark ? (hasMandatoryAction ? '#4B2B31' : '#383054') : (hasMandatoryAction ? '#FFF0EE' : '#EEEAFE');
 
   return (
     <View style={[
@@ -989,9 +1080,9 @@ function EducationalHomeCard({
       pairedLargeText && s.educationCardShellPairedLargeText,
     ]}>
       <LinearGradient
-        colors={hasMandatoryAction
-          ? ['#FFF8F4', '#FFF0EE', '#F8EEFF']
-          : ['#FCFBFF', '#F1F2FF', '#EAF6FC']}
+        colors={onDark
+          ? (hasMandatoryAction ? ['#372730', '#30263C', '#252C42'] : ['#23283E', '#242941', '#173648'])
+          : (hasMandatoryAction ? ['#FFF8F4', '#FFF0EE', '#F8EEFF'] : ['#FCFBFF', '#F1F2FF', '#EAF6FC'])}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={StyleSheet.absoluteFillObject}
@@ -1136,6 +1227,7 @@ function TodayShiftCard({
   overnightCarry: boolean;
   onAlerts: () => void;
 }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/HomeScreen.tsx']);
   const { width, fontScale } = useWindowDimensions();
   const compactHero = width < 390 || fontScale > 1.15;
   const tightHero = width < 350 || fontScale > 1.3;
@@ -1309,11 +1401,16 @@ function MiniShiftCard({
   tone: 'purple' | 'sage';
   graphic: 'next' | 'off';
 }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/HomeScreen.tsx']);
+  const { resolved } = usePremiumAppearance();
   const isSage = tone === 'sage';
-  const backgroundColor = isSage ? '#F2F9F1' : '#FFF3EE';
-  const borderColor = isSage ? '#D9E9D7' : '#F2D5CC';
-  const accent = isSage ? '#4A8056' : '#D76757';
-  const iconBackground = isSage ? '#E2F0DF' : '#FFE0D7';
+  const cardTone = resolvePremiumCardTone(resolved, isSage ? 'sage' : 'coral', {
+    bg: isSage ? '#F2F9F1' : '#FFF3EE',
+    border: isSage ? '#D9E9D7' : '#F2D5CC',
+    fg: isSage ? '#4A8056' : '#D76757',
+    iconBg: isSage ? '#E2F0DF' : '#FFE0D7',
+  });
+  const { bg: backgroundColor, border: borderColor, fg: accent, iconBg: iconBackground } = cardTone;
   const value = item?.shiftCode || (item ? 'OFF' : '—');
   const date = item?.date ? formatHumanDate(item.date, { weekday: 'short', month: 'short', day: 'numeric' }) : empty;
   const time = item?.startTime && item?.endTime ? `${item.startTime} – ${item.endTime}` : item?.shiftLabel || '';
@@ -1350,10 +1447,12 @@ function HomeSectionHeader({
   action: string;
   onPress: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/HomeScreen.tsx']);
   return (
     <View style={s.homeSectionHeader}>
       <View style={s.homeSectionTitleRow}>
-        <Ionicons name={icon} size={19} color={colors.navy} />
+        <Ionicons name={icon} size={19} color={appearanceColor(colors.navy, 'text')} />
         <Text style={s.homeSectionTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.82} maxFontSizeMultiplier={1.15}>{title}</Text>
       </View>
       <TouchableOpacity
@@ -1370,11 +1469,18 @@ function HomeSectionHeader({
 }
 
 function RequestRow({ item, isLast }: { item: RecentRequest; isLast: boolean }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/HomeScreen.tsx']);
+  const { resolved } = usePremiumAppearance();
   const type = normalizeRequestType(item.type);
   const period = [item.from, item.to].filter(Boolean).join('  ');
   const icon = type.includes('Swap') ? 'swap-horizontal-outline' : type.includes('OFF') ? 'leaf-outline' : 'airplane-outline';
-  const tone = type.includes('Swap') ? colors.purpleSoft : type.includes('OFF') ? colors.blueSoft : colors.sageSoft;
-  const fg = type.includes('Swap') ? colors.purple : type.includes('OFF') ? colors.blue : colors.sage;
+  const originalTone = type.includes('Swap') ? colors.purpleSoft : type.includes('OFF') ? colors.blueSoft : colors.sageSoft;
+  const originalFg = type.includes('Swap') ? colors.purple : type.includes('OFF') ? colors.blue : colors.sage;
+  const resolvedTone = resolvePremiumCardTone(resolved, type.includes('Swap') ? 'lavender' : type.includes('OFF') ? 'blue' : 'sage', {
+    bg: originalTone, border: 'transparent', iconBg: originalTone, fg: originalFg,
+  });
+  const tone = resolvedTone.iconBg;
+  const fg = resolvedTone.fg;
   return (
     <View style={[s.requestRow, isLast && s.requestRowLast]}>
       <View style={[s.requestIcon, { backgroundColor: tone }]}>
@@ -1390,13 +1496,19 @@ function RequestRow({ item, isLast }: { item: RecentRequest; isLast: boolean }) 
 }
 
 function RequestStatusPill({ status }: { status: string }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/HomeScreen.tsx']);
+  const { resolved } = usePremiumAppearance();
   const value = String(status || 'Pending');
   const lower = value.toLowerCase();
   const approved = lower.includes('approved') || lower.includes('confirmed');
   const rejected = lower.includes('rejected') || lower.includes('cancelled');
   const sent = lower.includes('sent');
-  const backgroundColor = approved ? '#E6F3E8' : rejected ? '#FDE8E4' : sent ? '#EEEAFE' : '#FFF0E4';
-  const color = approved ? '#2B7655' : rejected ? '#B9443A' : sent ? '#6651C7' : '#A85A21';
+  const statusTone = resolvePremiumStatusTone(resolved,
+    approved ? 'success' : rejected ? 'danger' : sent ? 'violet' : 'warning', {
+      backgroundColor: approved ? '#E6F3E8' : rejected ? '#FDE8E4' : sent ? '#EEEAFE' : '#FFF0E4',
+      color: approved ? '#2B7655' : rejected ? '#B9443A' : sent ? '#6651C7' : '#A85A21',
+    });
+  const { backgroundColor, color } = statusTone;
   const icon = approved ? 'checkmark-circle-outline' : rejected ? 'close-circle-outline' : sent ? 'paper-plane-outline' : 'time-outline';
   return (
     <View style={[s.requestStatusPill, { backgroundColor }]}>
@@ -1407,6 +1519,7 @@ function RequestStatusPill({ status }: { status: string }) {
 }
 
 function SummaryItem({ value, label }: { value: number; label: string }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/HomeScreen.tsx']);
   return (
     <View style={s.summaryItem}>
       <Text style={s.summaryValue}>{value}</Text>
@@ -1439,7 +1552,7 @@ function chooseNearestOffLeave(nextVacation?: RosterItem | null, nextOff?: Roste
   return vacationDate < offDate ? nextVacation : nextOff;
 }
 
-const s = StyleSheet.create({
+const baseScreenStyles = StyleSheet.create({
   homeScrollContent: { width: '100%', maxWidth: 960, alignSelf: 'center' },
   ownerControlCard: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 10, backgroundColor: '#fff', borderRadius: 20, borderWidth: 1, borderColor: '#FFD8D2', paddingHorizontal: 12, paddingVertical: 10, marginBottom: 10, ...shadow.soft },
   ownerControlCardOn: { borderColor: '#A6DEC2', backgroundColor: '#F7FCF9' },
@@ -1596,3 +1709,4 @@ const s = StyleSheet.create({
   summaryValue: { color: '#fff', fontSize: 24, fontWeight: '900' },
   summaryLabel: { color: 'rgba(255,255,255,0.65)', fontSize: 10, fontWeight: '800', marginTop: 4 },
 });
+const s = baseScreenStyles;

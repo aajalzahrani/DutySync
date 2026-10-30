@@ -44,7 +44,7 @@ export default function ExcellenceHomeCard({
         <Text style={[s.subtitle, paired && s.subtitlePaired]} numberOfLines={paired ? 3 : 2}>Clinical challenges, achievements and meaningful recognition.</Text>
         <View style={[s.openRow, paired && s.openRowPaired]}>
           <Text style={[s.openText, paired && s.openTextPaired]} numberOfLines={paired ? 2 : 1}>Explore Challenges</Text>
-          <View style={[s.arrow, paired && s.arrowPaired]}><Ionicons name="arrow-forward" size={paired ? 14 : 15} color="#FFFFFF" /></View>
+          <View style={[s.arrow, paired && s.arrowPaired]}><Ionicons name="arrow-forward" size={paired ? 14 : 15} color={colors.navy} /></View>
         </View>
       </View>
       <View style={[s.graphicWrap, compact && s.graphicWrapCompact, paired && s.graphicWrapPaired, tight && s.graphicWrapTight]}>

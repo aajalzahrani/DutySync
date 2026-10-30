@@ -52,11 +52,15 @@ for (const status of crossSystemStatuses) {
     ['Dashboard Coverage', coverageSelectors],
     ['Operations Pulse', operationsPulse],
     ['Educator Hub', educatorHub],
-    ['Educator Summative', educatorSummative],
+    // Summative consumes the shared protected-lock duty projection; its old
+    // unreferenced local status array was not part of the execution path.
+    ['Educator Summative shared duty projection', educatorHub],
   ]) {
     ok(source.includes(`'${status}'`) || source.includes(`"${status}"`), `${surface} recognizes ${status}`);
   }
 }
+
+ok(educatorSummative.includes('applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), locks, canonicalEmployeeId)'), 'Summative uses the canonical protected-lock duty projection, not a private status array');
 
 ok(shiftMutation.includes('TIME_BALANCE_COVERAGE_SOURCE = "time_balance_coverage"'), 'Coverage automation is scoped to the explicit Time Balance handoff source');
 ok(shiftMutation.includes('coverageClaimId') && shiftMutation.includes('coverageOpportunityId'), 'Coverage Event linkage retains Claim and Opportunity identities');

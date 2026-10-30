@@ -331,7 +331,7 @@ const styles = StyleSheet.create({
   stateTitle: { color: '#FFFFFF', fontSize: 18, fontWeight: '900' },
   stateText: { color: '#B9C3D0', fontSize: 13, lineHeight: 19, fontWeight: '700', textAlign: 'center' },
   retryButton: { minHeight: 44, paddingHorizontal: 20, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EF7D70' },
-  retryText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
+  retryText: { color: '#061B35', fontSize: 13, fontWeight: '900' },
   footerShell: { justifyContent: 'flex-start', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#364153' },
   footer: { height: 64, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   pageControls: { flexDirection: 'row', alignItems: 'center', gap: 7 },

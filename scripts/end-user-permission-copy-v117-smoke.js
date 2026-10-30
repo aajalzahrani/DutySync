@@ -137,8 +137,16 @@ check('Daily Statistics View As keeps mutation controls disabled without duplica
   assert(!files.daily.includes('DutySync will move the entry to the next review step'));
 });
 
-check('48-hour status is concise and does not explain internal automation', () => {
-  assert(files.daily.includes('remaining</Text>'));
+check('48-hour status distinguishes correction reminders from pending review time', () => {
+  const start = files.daily.indexOf('function ActionDueCard(');
+  const end = files.daily.indexOf('function ReadOnlyRecord(', start);
+  assert(start >= 0 && end > start, 'Daily Statistics action due card must be present');
+  const card = files.daily.slice(start, end);
+  const returned = "status === 'returned_to_trainee' || status === 'returned_to_trainer'";
+  assert(card.includes("const remainingHours = Math.max(0, Math.ceil("), 'Remaining hours are calculated');
+  assert(card.includes(`${returned} ? 'Reminder in about ' : 'About '`), 'Returned records must describe a reminder, not an automatic advance');
+  assert(card.includes(`${returned} ? '' : ' remaining'`), 'Only pending Preceptor review uses the remaining-time label');
+  assert(card.includes('}{remainingHours} hour'), 'Status text must display the calculated hours');
   assert(!files.daily.includes('TIME TO ACT'));
   assert(!files.preceptor.includes('48-hour action window'));
 });

@@ -189,9 +189,9 @@ function parseWheres(text) {
   return filters;
 }
 
-function scanMultiRangeQueries() {
+function scanMultiRangeQueries(sourceFiles = walkSourceFiles()) {
   const sites = [];
-  for (const filePath of walkSourceFiles()) {
+  for (const filePath of sourceFiles) {
     const text = fs.readFileSync(filePath, 'utf8');
     const constantMaps = parseSimpleConstantMaps(text);
 
@@ -201,14 +201,17 @@ function scanMultiRangeQueries() {
       if (argEnd < 0) continue;
       const collectionExpr = text.slice(open + 1, argEnd - 1);
       const collection = resolveCollectionExpression(collectionExpr, constantMaps);
-      let end = text.indexOf(';', argEnd);
-      const getIndex = text.indexOf('.get(', argEnd);
-      if (getIndex >= 0 && (end < 0 || getIndex < end)) {
-        const getOpen = text.indexOf('(', getIndex);
-        const getEnd = findBalancedCall(text, getOpen, 1000);
-        if (getEnd > 0) end = getEnd;
+      let end = argEnd;
+      // Read this query's fluent chain only. A semicolon can terminate an
+      // entire Promise.all and must not combine its independent queries.
+      for (;;) {
+        const next = text.slice(end).match(/^\s*\.\s*[A-Za-z_$][\w$]*\s*\(/);
+        if (!next) break;
+        const callOpen = end + next[0].lastIndexOf('(');
+        const callEnd = findBalancedCall(text, callOpen, 5000);
+        if (callEnd < 0) throw new Error(`Unterminated query chain in ${relative(filePath)}`);
+        end = callEnd;
       }
-      if (end < 0 || end - match.index > 5000) end = Math.min(text.length, match.index + 5000);
       const chunk = text.slice(match.index, end);
       const filters = parseWheres(chunk);
       const inequalityFields = new Set(filters.filter((f) => INEQUALITY_OPERATORS.has(f.operator)).map((f) => f.field));
@@ -285,8 +288,7 @@ function parseJsonFromOutput(output) {
 }
 
 function parseFunctionsList(output) {
-  const clean = String(output || '')
-    .replace(/\x1b\[[0-9;]*m/g, '')
+  const clean = require('../functions/shared/asciiControls').stripAnsiSgr(String(output || ''))
     .replace(/Γöé/g, '│');
   const rows = [];
   for (const rawLine of clean.split(/\r?\n/)) {
@@ -316,7 +318,7 @@ function deployedTriggerClass(trigger) {
   if (trigger === 'https') return 'https';
   if (trigger === 'scheduled') return 'scheduled';
   if (trigger === 'taskQueue') return 'taskQueue';
-  if (trigger.includes('cloud.firestore') && trigger.endsWith('document.create')) return 'firestore:create';
+  if (trigger.includes('cloud.firestore') && (trigger.endsWith('document.create') || /^google\.cloud\.firestore\.document\.v[0-9]+\.created(?:\.withAuthContext)?$/.test(trigger))) return 'firestore:create';
   if (trigger.includes('cloud.firestore')) return 'firestore:write';
   return trigger;
 }
@@ -995,4 +997,5 @@ module.exports = {
   prepareSpawn,
   quoteWindowsShellArg,
   databaseCliArgs,
+  verifyProtectedFiles,
 };

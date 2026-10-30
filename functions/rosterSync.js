@@ -1,6 +1,8 @@
-﻿const XLSX = require("xlsx");
+const XLSX = require("xlsx");
 
 const { createBoundedBatchWriter } = require("./rosterImportBatchWriter");
+const rosterAuthority = require("./shared/domain/manpowerRosterAuthority");
+const { rosterRepairRequired } = require("./shared/domain/manpowerRosterImportRepair");
 
 const {
   classifyScheduleCode,
@@ -115,9 +117,7 @@ function normalizeShiftCode(value) {
   return normalizeScheduleCode(value);
 }
 
-function startsWithLetterCode(value) {
-  return /^[A-Z]/.test(normalizeShiftCode(value));
-}
+
 
 function isValidationEligibleCode(value) {
   const code = normalizeShiftCode(value);
@@ -142,7 +142,7 @@ function logOrienteeDebug(event, payload) {
   if (!ORIENTEE_DEBUG) return;
   try {
     console.log(`[orientee:${event}]`, JSON.stringify(payload));
-  } catch (error) {
+  } catch  {
     console.log(`[orientee:${event}]`, payload);
   }
 }
@@ -555,7 +555,7 @@ function findRowIndex(matrix, keyword) {
   return matrix.findIndex((row) => row.some((cell) => String(cell || "").trim().toUpperCase() === keyword));
 }
 
-function getDateColumns(matrix, gregorianRowIndex, weekdayRowIndex) {
+function getDateColumns(matrix, gregorianRowIndex) {
   const fallbackCols = Array.from({ length: 42 }, (_, i) => i + 1);
   const fallbackStart = extractPeriodStartDate(matrix);
   const fallbackDates = fallbackStart
@@ -604,7 +604,7 @@ function parseGregorianCell(value) {
   }
   const text = String(value || "").trim();
   if (!text) return null;
-  const iso = text.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  const iso = text.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
   if (iso) {
     const year = Number(iso[1]);
     const month = Number(iso[2]);
@@ -613,7 +613,7 @@ function parseGregorianCell(value) {
       return new Date(year, month - 1, day);
     }
   }
-  const dmy = text.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  const dmy = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
   if (dmy) {
     const day = Number(dmy[1]);
     const month = Number(dmy[2]);
@@ -626,11 +626,7 @@ function parseGregorianCell(value) {
   return null;
 }
 
-function ensureSixWeekDateColumns(columns) {
-  const clean = [...new Set(columns)].filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
-  if (clean.length >= 42) return clean.slice(0, 42);
-  return Array.from({ length: 42 }, (_, i) => i + 1);
-}
+
 
 function parseEmployeeCell(cell) {
   const text = String(cell || "").trim();
@@ -1449,6 +1445,17 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile, uploadKe
 
   const entries = Object.values(grouped).map((summary) => ({ ...summary, summaryHash: makeSummaryHash(summary) }));
   const existingDocs = await loadExistingDocsByIds(ctx, "rosterDailyCoverage", entries.map((summary) => `${summary.date}_${rosterType}`));
+  // Only the exact unchanged candidates need a second source read. This
+  // bounded bulk lookup is performed once per import (no live listeners).
+  const certifiedIds = rosterAuthority.KEYS.includes(rosterType) && importId
+    ? entries.filter((summary) => {
+        const id = `${summary.date}_${rosterType}`;
+        return existingDocs.get(id)?.summaryHash === summary.summaryHash;
+      }).map((summary) => `${summary.date}_${rosterType}`)
+    : [];
+  const existingProofs = certifiedIds.length
+    ? await loadExistingDocsByIds(ctx, rosterAuthority.COLLECTION, certifiedIds)
+    : new Map();
   const writer = createRosterImportWriter(ctx, "buildingCoverage");
   let written = 0;
   let created = 0;
@@ -1456,21 +1463,34 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile, uploadKe
   let skipped = 0;
   for (const summary of entries) {
     const id = `${summary.date}_${rosterType}`;
-    const oldHash = existingDocs.get(id) ? String(existingDocs.get(id).summaryHash || "") : "";
-    if (oldHash === summary.summaryHash) {
+    const oldRoster = existingDocs.get(id);
+    const certified = rosterAuthority.KEYS.includes(rosterType) && !!importId;
+    // A matching summaryHash is NOT sufficient: the old staffing fields can
+    // have been changed through the legacy client roster import. Compare the
+    // exact routing digest to the incoming canonical server summary too.
+    if (!rosterRepairRequired({oldRoster,newRoster:summary,
+      attestation:existingProofs.get(id),rosterId:id,certified})) {
       skipped++;
       continue;
     }
-    await writer.set(
-      db.collection("rosterDailyCoverage").doc(id),
-      {
-        ...summary,
-        ...(uploadKey ? { uploadKey } : {}),
-        ...(importId ? { importId } : {}),
-        uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
-      },
-      { merge: false }
-    );
+    const rosterRef = db.collection("rosterDailyCoverage").doc(id);
+    const record = {
+      ...summary,
+      ...(uploadKey ? { uploadKey } : {}),
+      ...(importId ? { importId } : {}),
+      uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    if (certified) {
+      // The pair is reserved and queued atomically in the bounded writer;
+      // never split across two batches at a size/operation threshold.
+      await writer.setPair(rosterRef, record, {merge:false},
+        db.collection(rosterAuthority.COLLECTION).doc(id),
+        {...rosterAuthority.attestationForRoster(summary,id,importId),
+          createdAt:admin.firestore.FieldValue.serverTimestamp()},
+        {merge:false});
+    } else {
+      await writer.set(rosterRef, record, {merge:false});
+    }
     written++;
     if (existingDocs.has(id)) updated++;
     else created++;
@@ -2032,6 +2052,7 @@ module.exports = {
   importScheduleFromBase64,
   __debug: {
     analyzeCoverageCode,
+    cleanCodeToken,
     classifyShift,
     extractPeriodStartDate,
     findRowIndex,

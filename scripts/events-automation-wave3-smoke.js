@@ -76,14 +76,14 @@ ok(index.includes('lineManagerClosures = transitions.filter((item) => item.kind 
 ok(index.includes('.schedule("10 7,10,19 * * *")'), 'Wave 3 reuses the three existing bounded lifecycle checkpoints');
 
 ok(workflow.includes("status === 'schedule_updated_pending_line_manager_closure'") && workflow.includes("type === 'early_leave' || type === 'late_coming'"), 'client grants the closure action only to Line Manager for explicit attendance closure state');
-ok(workflow.includes('isActionableEvent(event, role) || canCompleteEventFollowUp(event, role)'), 'My Actions retains approval tasks and adds closure tasks without making closure an approval');
+ok(workflow.includes('canTakeEventAction(event, role, userEmployeeId, managedEmployeeIds)'), 'My Actions retains approval tasks and adds closure tasks without making closure an approval');
 ok(queryPagination.includes("purpose: 'pending_closure'"), 'Line Manager My Actions has one bounded closure stream');
 ok(queryPagination.includes("value: 'schedule_updated_pending_line_manager_closure'"), 'closure stream reads only the explicit closure-ready status');
 ok(queryPagination.includes("{ field: 'employeeIdNormalized', operator: 'in', value: ids }"), 'closure stream remains server-query scoped to managed employees');
 ok(!queryPagination.includes("pending:closure:global"), 'Wave 3 adds no global Line Manager closure query');
 
-ok(eventStatus.includes("Approved · Awaiting shift end"), 'approved attendance Event copy reflects the real lifecycle rather than a fake schedule update');
-ok(eventStatus.includes('Ready for Line Manager Closure'), 'closure-ready status is clear to the final user');
+ok(eventStatus.includes("status === 'approved_schedule_pending_update') return 'Active'"), 'approved attendance Event copy reflects the real lifecycle rather than a fake schedule update');
+ok(eventStatus.includes("status === 'schedule_updated_pending_line_manager_closure') return 'Ready to close'"), 'closure-ready status is clear to the final user');
 ok(detail.includes("{ key: 'schedule_update', label: 'Shift End' }"), 'attendance workflow journey replaces misleading Schedule Update copy with Shift End');
 ok(detail.includes("lastAutomatedAction === 'line_manager_closure_due'"), 'activity timeline shows the DutySync system transition');
 ok(detail.includes('lineManagerClosedAt') && detail.includes('lineManagerClosedByName'), 'activity timeline shows the human closure');

@@ -1,4 +1,7 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -6,14 +9,13 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Ionicons from './icons/DutySyncIonicons';
-import { EmptyBox, PremiumCard, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, useDutySyncUI } from './DutySyncUI';
 import { colors } from './theme';
 import { useAppSession } from './session/AppSessionContext';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
@@ -64,6 +66,9 @@ function monthsBetween(startIso: string, endIso: string) {
 }
 
 export default function EducatorSpotCheckScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.spotCheckEditor);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const insets = useSafeAreaInsets();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
@@ -195,13 +200,13 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
           <View style={s.shell}>
             <EducatorHubHero eyebrow="CLINICAL SPOT CHECK" title="New Spot Check" subtitle={trainee?.displayName || "Clinical feedback"} onBack={back} />
             <StepRail step={step} />
-            {!!error && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{error}</Text></View>}
+            {!!error && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color={appearance.color("#B85247", 'danger')} /><Text style={s.errorText}>{error}</Text></View>}
 
             {step === 0 && <>
               <SectionHeading title="Clinical context" subtitle="Orientee, placement and preceptor" icon="navigate-outline" />
               <PremiumCard style={s.surfaceCard}>
                 <IdentityRow label="Orientee" value={trainee?.displayName || 'Orientee'} meta={[trainee?.orienteeId, trainee?.level].filter(Boolean).join(' · ')} icon="person-outline" />{trainee?.activeEvent ? <TraineeEventBadge event={trainee.activeEvent} /> : null}{fieldErrors.trainee ? <Text style={s.inlineError}>{fieldErrors.trainee}</Text> : null}
-                <View style={s.contextSignal}><View style={s.contextSignalIcon}><Ionicons name={loadingDutyContext ? 'sync-outline' : dutyContext?.matched ? 'shield-checkmark-outline' : 'alert-circle-outline'} size={20} color={dutyContext?.matched ? '#2B7655' : '#6651C7'} /></View><View style={{ flex: 1 }}><Text style={s.contextSignalTitle}>{loadingDutyContext ? 'Loading clinical context' : dutyContext?.matched ? 'Clinical context ready' : 'Check clinical context'}</Text></View></View>
+                <View style={s.contextSignal}><View style={s.contextSignalIcon}><Ionicons name={loadingDutyContext ? 'sync-outline' : dutyContext?.matched ? 'shield-checkmark-outline' : 'alert-circle-outline'} size={20} color={dutyContext?.matched ? appearance.color('#2B7655', 'success') : appearance.color('#6651C7', 'info')} /></View><View style={{ flex: 1 }}><Text style={s.contextSignalTitle}>{loadingDutyContext ? 'Loading clinical context' : dutyContext?.matched ? 'Clinical context ready' : 'Check clinical context'}</Text></View></View>
                 <AdaptiveGrid minItemWidth={136} maxColumns={2} gap={9} style={s.twoCol}>
                   <ReadOnlyContextField label="Date" value={dateKey} icon="calendar-outline" />
                   <ReadOnlyContextField label="Shift" value={shift || 'Not available'} icon="time-outline" />
@@ -218,7 +223,7 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
 
               <SectionHeading title="Clinical Activity" subtitle="Assignment activity for this Spot Check" icon="pulse-outline" />
               <PremiumCard style={s.workloadCard}>
-                <View style={s.workloadHero}><View><Text style={s.cardEyebrow}>ACTIVITY</Text><Text style={s.workloadActivityTitle}>{handled} of {total}</Text><Text style={s.workloadCaption}>Handled · Total</Text></View><View style={s.workloadGraphic}><Ionicons name="pulse-outline" size={28} color="#6651C7" /></View></View>
+                <View style={s.workloadHero}><View><Text style={s.cardEyebrow}>ACTIVITY</Text><Text style={s.workloadActivityTitle}>{handled} of {total}</Text><Text style={s.workloadCaption}>Handled · Total</Text></View><View style={s.workloadGraphic}><Ionicons name="pulse-outline" size={28} color={appearance.color("#6651C7", 'info')} /></View></View>
                 <AdaptiveGrid minItemWidth={125} maxColumns={2} gap={8} style={s.activityFields}><Field label="Handled" value={workloadHandled} onChangeText={(value: string) => { setWorkloadHandled(value); setFieldErrors((current) => ({ ...current, workloadHandled: '' })); }} error={fieldErrors.workloadHandled} placeholder="0" keyboardType="number-pad" /><Field label="Total" value={workloadTotal} onChangeText={setWorkloadTotal} placeholder="0" keyboardType="number-pad" /></AdaptiveGrid>
                 {workloadPercent !== null ? <View style={s.activityProgress}><View style={s.track}><View style={[s.trackFill, { width: `${workloadPercent}%` as any }]} /></View><Text style={s.activityPercent}>{workloadPercent}%</Text></View> : null}
                 
@@ -235,7 +240,7 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
             {step === 2 && <>
               <SectionHeading title="Review & submit" subtitle="Confirm before submit" icon="shield-checkmark-outline" />
               <PremiumCard style={s.reviewSummaryCard}>
-                <View style={s.reviewSummaryTop}><View style={{ flex: 1, minWidth: 0 }}><Text style={s.cardEyebrow}>READY TO SUBMIT</Text><Text style={s.reviewSummaryName}>{trainee?.displayName || 'Orientee'}</Text><Text style={s.reviewSummaryMeta}>{dateKey}{shift ? ` · ${shift}` : ''} · {clinicalPlacement}</Text></View><View style={s.reviewSignal}><Ionicons name="chatbox-ellipses-outline" size={25} color="#2B7655" /></View></View>
+                <View style={s.reviewSummaryTop}><View style={{ flex: 1, minWidth: 0 }}><Text style={s.cardEyebrow}>READY TO SUBMIT</Text><Text style={s.reviewSummaryName}>{trainee?.displayName || 'Orientee'}</Text><Text style={s.reviewSummaryMeta}>{dateKey}{shift ? ` · ${shift}` : ''} · {clinicalPlacement}</Text></View><View style={s.reviewSignal}><Ionicons name="chatbox-ellipses-outline" size={25} color={appearance.color("#2B7655", 'success')} /></View></View>
                 <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Preceptor</Text><Text style={s.reviewInfoValue}>{selectedPreceptor?.displayName || 'Not selected'}</Text></View>
                 <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Training Context</Text><Text style={s.reviewInfoValue}>{months} months · {LEVELS.find((item) => item.key === level)?.label || level}</Text></View>
                 <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Clinical Activity</Text><Text style={s.reviewInfoValue}>{handled} handled · {total} total{workloadPercent !== null ? ` · ${workloadPercent}%` : ''}</Text></View>
@@ -248,7 +253,7 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
         </ScrollView>
         <View style={[s.sticky, { paddingBottom: Math.max(insets.bottom, 10) }]}>
           <View style={s.stickyCounts}><Text style={s.stickyText}>Step <Text style={s.doneText}>{step + 1}</Text> of {STEPS.length}</Text><Text style={s.stickyText}>{STEPS[step]}</Text></View>
-          <View style={s.stickyActions}>{step > 0 && <TouchableOpacity style={s.backAction} onPress={back} activeOpacity={0.86}><Ionicons name="chevron-back" size={18} color={colors.navy} /><Text style={s.backActionText}>Back</Text></TouchableOpacity>}<TouchableOpacity style={[s.continueAction, (submitting || (step === 2 && viewAsPreview)) && s.actionDisabled]} onPress={() => step === 2 ? void submit() : next()} disabled={submitting || (step === 2 && viewAsPreview)} activeOpacity={0.86} accessibilityRole="button">{submitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.continueText}>{step === 2 ? 'Submit Spot Check' : 'Continue'}</Text>}{!submitting && <Ionicons name={step === 2 ? 'checkmark-circle-outline' : 'arrow-forward'} size={18} color="#FFFFFF" />}</TouchableOpacity></View>
+          <View style={s.stickyActions}>{step > 0 && <TouchableOpacity style={s.backAction} onPress={back} activeOpacity={0.86}><Ionicons name="chevron-back" size={18} color={appearance.color(colors.navy, 'text')} /><Text style={s.backActionText}>Back</Text></TouchableOpacity>}<TouchableOpacity style={[s.continueAction, (submitting || (step === 2 && viewAsPreview)) && s.actionDisabled]} onPress={() => step === 2 ? void submit() : next()} disabled={submitting || (step === 2 && viewAsPreview)} activeOpacity={0.86} accessibilityRole="button">{submitting ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.continueText}>{step === 2 ? 'Submit Spot Check' : 'Continue'}</Text>}{!submitting && <Ionicons name={step === 2 ? 'checkmark-circle-outline' : 'arrow-forward'} size={18} color="#FFFFFF" />}</TouchableOpacity></View>
         </View>
       </KeyboardAvoidingView>
     </SafeAreaView>
@@ -256,6 +261,8 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
 }
 
 function StepRail({ step }: { step: number }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.spotCheckEditor);
+  const s = appearance.styles;
   return (
     <View style={s.stepRail}>
       {STEPS.map((label, index) => (
@@ -274,27 +281,33 @@ function StepRail({ step }: { step: number }) {
 }
 
 function IdentityRow({ label, value, meta, icon }: { label: string; value: string; meta?: string; icon: keyof typeof Ionicons.glyphMap }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.spotCheckEditor);
+  const s = appearance.styles;
   return (
     <View style={s.identityRow}>
-      <View style={s.identityIcon}><Ionicons name={icon} size={19} color="#6651C7" /></View>
+      <View style={s.identityIcon}><Ionicons name={icon} size={19} color={appearance.color("#6651C7", 'info')} /></View>
       <View style={{ flex: 1 }}><Text style={s.fieldLabel}>{label}</Text><Text style={s.identityValue}>{value}</Text>{!!meta && <Text style={s.identityMeta}>{meta}</Text>}</View>
     </View>
   );
 }
 
 function ReadOnlyContextField({ label, value, icon, helper }: { label: string; value: string; icon: keyof typeof Ionicons.glyphMap; helper?: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.spotCheckEditor);
+  const s = appearance.styles;
   return (
     <View style={s.fieldWrap}>
       <Text style={s.fieldLabel}>{label}</Text>
       <View style={s.readOnlyContext}>
         <View style={{ flex: 1, minWidth: 0 }}><Text style={s.readOnlyValue}>{value || 'Not available'}</Text>{!!helper && <Text style={s.readOnlyHelper}>{helper}</Text>}</View>
-        <Ionicons name={icon} size={19} color={colors.navy} />
+        <Ionicons name={icon} size={19} color={appearance.color(colors.navy, 'text')} />
       </View>
     </View>
   );
 }
 
 function ChoiceField({ label, value, options, open, onToggle, onSelect }: { label: string; value: string; options: string[]; open: boolean; onToggle: () => void; onSelect: (value: string) => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.spotCheckEditor);
+  const s = appearance.styles;
   const unique = Array.from(new Set((options || []).filter(Boolean)));
   const disabled = unique.length === 0;
   return (
@@ -302,14 +315,14 @@ function ChoiceField({ label, value, options, open, onToggle, onSelect }: { labe
       <Text style={s.fieldLabel}>{label}</Text>
       <TouchableOpacity style={[s.choiceControl, disabled && s.choiceDisabled]} onPress={onToggle} disabled={disabled} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ expanded: open, disabled }}>
         <Text numberOfLines={1} style={[s.choiceValue, !value && s.choicePlaceholder]}>{value || (disabled ? 'Not available in roster' : `Select ${label.toLowerCase()}`)}</Text>
-        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={disabled ? colors.mutedText : colors.navy} />
+        <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={17} color={disabled ? appearance.color(colors.mutedText, 'secondary') : appearance.color(colors.navy, 'text')} />
       </TouchableOpacity>
       {open && unique.length > 0 && (
         <View style={s.choicePanel}>
           {unique.map((option) => (
             <TouchableOpacity key={option} style={[s.choiceOption, option === value && s.choiceOptionOn]} onPress={() => onSelect(option)} activeOpacity={0.84} accessibilityRole="button" accessibilityState={{ selected: option === value }}>
               <Text style={[s.choiceOptionText, option === value && s.choiceOptionTextOn]} numberOfLines={2}>{option}</Text>
-              {option === value && <Ionicons name="checkmark" size={16} color="#2B7655" />}
+              {option === value && <Ionicons name="checkmark" size={16} color={appearance.color("#2B7655", 'success')} />}
             </TouchableOpacity>
           ))}
         </View>
@@ -319,6 +332,8 @@ function ChoiceField({ label, value, options, open, onToggle, onSelect }: { labe
 }
 
 function PreceptorField({ selected, candidates, query, open, onToggle, onQuery, onSelect, onClear }: { selected: EducatorDutyStaffOption | null; candidates: EducatorDutyStaffOption[]; query: string; open: boolean; onToggle: () => void; onQuery: (value: string) => void; onSelect: (item: EducatorDutyStaffOption) => void; onClear: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.spotCheckEditor);
+  const s = appearance.styles;
   return (
     <View style={s.fieldWrap}>
       <Text style={s.fieldLabel}>Preceptor</Text>
@@ -331,21 +346,21 @@ function PreceptorField({ selected, candidates, query, open, onToggle, onQuery, 
         ) : (
           <Text numberOfLines={1} style={[s.choiceValue, s.choicePlaceholder]}>Select from on-duty staff</Text>
         )}
-        <Ionicons name={open ? 'chevron-up' : 'people-outline'} size={18} color={colors.navy} />
+        <Ionicons name={open ? 'chevron-up' : 'people-outline'} size={18} color={appearance.color(colors.navy, 'text')} />
       </TouchableOpacity>
       {open && (
         <View style={s.preceptorPanel}>
           <View style={s.preceptorSearchRow}>
-            <Ionicons name="search-outline" size={17} color={colors.mutedText} />
-            <TextInput value={query} onChangeText={onQuery} placeholder="Filter today's staff" placeholderTextColor={colors.mutedText} style={s.preceptorSearchInput} autoCapitalize="none" autoCorrect={false} />
-            {!!query && <TouchableOpacity onPress={() => onQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}><Ionicons name="close" size={17} color={colors.mutedText} /></TouchableOpacity>}
+            <Ionicons name="search-outline" size={17} color={appearance.color(colors.mutedText, 'secondary')} />
+            <TextInput value={query} onChangeText={onQuery} placeholder="Filter today's staff" placeholderTextColor={appearance.color(colors.mutedText, 'secondary')} style={s.preceptorSearchInput} autoCapitalize="none" autoCorrect={false} />
+            {!!query && <TouchableOpacity onPress={() => onQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}><Ionicons name="close" size={17} color={appearance.color(colors.mutedText, 'secondary')} /></TouchableOpacity>}
           </View>
           {selected && <TouchableOpacity style={s.preceptorClear} onPress={onClear}><Text style={s.preceptorClearText}>Clear selection</Text></TouchableOpacity>}
           {candidates.length ? candidates.map((item) => {
             const context = [item.shift, item.section || item.unit].filter(Boolean).join(' · ');
             return (
               <TouchableOpacity key={`${item.employeeId}-${item.shift}-${item.unit}`} style={[s.preceptorRow, selected?.employeeId === item.employeeId && s.choiceOptionOn]} onPress={() => onSelect(item)} activeOpacity={0.84} accessibilityRole="button" accessibilityState={{ selected: selected?.employeeId === item.employeeId }}>
-                <View style={s.preceptorAvatar}><Ionicons name="person-outline" size={17} color="#6651C7" /></View>
+                <View style={s.preceptorAvatar}><Ionicons name="person-outline" size={17} color={appearance.color("#6651C7", 'info')} /></View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <View style={s.preceptorCandidateHeader}>
                     <Text style={s.preceptorName} numberOfLines={1}>{item.displayName || item.employeeId}</Text>
@@ -353,7 +368,7 @@ function PreceptorField({ selected, candidates, query, open, onToggle, onQuery, 
                   </View>
                   {!!context && <Text style={s.preceptorContext} numberOfLines={1}>{context}</Text>}
                 </View>
-                {selected?.employeeId === item.employeeId && <Ionicons name="checkmark-circle" size={19} color="#2B7655" />}
+                {selected?.employeeId === item.employeeId && <Ionicons name="checkmark-circle" size={19} color={appearance.color("#2B7655", 'success')} />}
               </TouchableOpacity>
             );
           }) : <Text style={s.noChoiceText}>No matching on-duty staff.</Text>}
@@ -363,6 +378,8 @@ function PreceptorField({ selected, candidates, query, open, onToggle, onQuery, 
   );
 }
 function Field({ label, value, onChangeText, placeholder, keyboardType, autoCapitalize, error }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.spotCheckEditor);
+  const s = appearance.styles;
   return (
     <View style={s.fieldWrap}>
       <Text style={s.fieldLabel}>{label}</Text>
@@ -371,7 +388,7 @@ function Field({ label, value, onChangeText, placeholder, keyboardType, autoCapi
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={colors.mutedText}
+        placeholderTextColor={appearance.color(colors.mutedText, 'secondary')}
         keyboardType={keyboardType}
         autoCapitalize={autoCapitalize}
         maxLength={200}
@@ -382,6 +399,8 @@ function Field({ label, value, onChangeText, placeholder, keyboardType, autoCapi
 }
 
 function NoteCard({ label, helper, value, onChangeText, error }: { label: string; helper?: string; value: string; onChangeText: (text: string) => void; error?: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.spotCheckEditor);
+  const s = appearance.styles;
   return (
     <PremiumCard style={s.noteCard}>
       <Text style={s.noteLabel}>{label}</Text>
@@ -391,7 +410,7 @@ function NoteCard({ label, helper, value, onChangeText, error }: { label: string
         value={value}
         onChangeText={onChangeText}
         placeholder="Add note"
-        placeholderTextColor={colors.mutedText}
+        placeholderTextColor={appearance.color(colors.mutedText, 'secondary')}
         multiline
         textAlignVertical="top"
         maxLength={4000}
@@ -402,7 +421,7 @@ function NoteCard({ label, helper, value, onChangeText, error }: { label: string
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: 8 },
   shell: { width: '100%', maxWidth: 980, alignSelf: 'center' },
   stepRail: { minHeight: 72, borderRadius: 22, backgroundColor: '#FFFDFC', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, marginBottom: 14 },

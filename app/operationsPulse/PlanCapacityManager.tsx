@@ -1,4 +1,8 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { TextInput } from '../components/AppearanceTextInput';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -6,7 +10,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -147,6 +150,9 @@ export default function PlanCapacityManager({
   anchorDate?: string;
   onUpdated?: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.planCapacity);
+  const s = appearance.styles;
   const owner = roleKey(user?.role) === 'owner';
   const requestedAnchor = anchorDate || riyadhOperationalContext(new Date()).serviceDate;
   const [controlAnchor, setControlAnchor] = useState(requestedAnchor);
@@ -320,7 +326,7 @@ export default function PlanCapacityManager({
       <KeyboardAvoidingView style={s.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={s.header}>
           <View style={s.headerIcon}>
-            <Ionicons name="layers-outline" size={22} color={colors.coral} />
+            <Ionicons name="layers-outline" size={22} color={appearanceColor(colors.coral, 'accent')} />
           </View>
           <View style={s.headerCopy}>
             <Text style={s.eyebrow}>OPERATIONS INTELLIGENCE</Text>
@@ -328,19 +334,19 @@ export default function PlanCapacityManager({
             <Text style={s.subtitle}>Separate reporting plan, staffing requirement and available shift capacity.</Text>
           </View>
           <TouchableOpacity onPress={onClose} style={s.closeButton} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Close Plan Baseline settings">
-            <Ionicons name="close" size={23} color={colors.text} />
+            <Ionicons name="close" size={23} color={appearanceColor(colors.text, 'text')} />
           </TouchableOpacity>
         </View>
 
         {loading && !control ? (
-          <View style={s.centerState}><ActivityIndicator color={colors.coral} /><Text style={s.stateText}>Loading period controls…</Text></View>
+          <View style={s.centerState}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.stateText}>Loading period controls…</Text></View>
         ) : (
           <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-            {!!error && <View style={s.errorBox}><Ionicons name="warning-outline" size={18} color={colors.red} /><Text style={s.errorText}>{error}</Text></View>}
+            {!!error && <View style={s.errorBox}><Ionicons name="warning-outline" size={18} color={appearanceColor(colors.red, 'danger')} /><Text style={s.errorText}>{error}</Text></View>}
             {!!notice && (
               <View style={[s.noticeBox, notice.tone === 'success' ? s.noticeSuccess : s.noticeWarning]}>
-                <Ionicons name={notice.tone === 'success' ? 'checkmark-circle-outline' : 'information-circle-outline'} size={18} color={notice.tone === 'success' ? colors.sage : colors.amber} />
-                <Text style={[s.noticeText, { color: notice.tone === 'success' ? colors.sage : colors.amber }]}>{notice.text}</Text>
+                <Ionicons name={notice.tone === 'success' ? 'checkmark-circle-outline' : 'information-circle-outline'} size={18} color={notice.tone === 'success' ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.amber, 'warning')} />
+                <Text style={[s.noticeText, { color: notice.tone === 'success' ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.amber, 'warning') }]}>{notice.text}</Text>
               </View>
             )}
 
@@ -361,7 +367,7 @@ export default function PlanCapacityManager({
                   <Text style={s.cardValue}>{baseline?.activeVersionId || 'Not available yet'}</Text>
                   <Text style={s.cardMeta}>{baseline?.activeVersion?.source === 'manual_override' ? 'Manual override' : baseline?.activeVersionId ? 'Automatic first-import capture' : 'Waiting for a clean baseline'}</Text>
                 </View>
-                <View style={s.versionOrb}><Ionicons name="git-branch-outline" size={23} color={colors.purple} /></View>
+                <View style={s.versionOrb}><Ionicons name="git-branch-outline" size={23} color={appearanceColor(colors.purple, 'violet')} /></View>
               </View>
 
               <View style={s.sourceGrid}>
@@ -407,7 +413,7 @@ export default function PlanCapacityManager({
 
               <View style={s.actionRow}>
                 <TouchableOpacity style={s.secondaryButton} onPress={() => void stageBaseline()} disabled={uploading || activating} accessibilityRole="button">
-                  {uploading ? <ActivityIndicator color={colors.navy} /> : <Ionicons name="document-attach-outline" size={19} color={colors.navy} />}
+                  {uploading ? <ActivityIndicator color={appearanceColor(colors.navy, 'text')} /> : <Ionicons name="document-attach-outline" size={19} color={appearanceColor(colors.navy, 'text')} />}
                   <Text style={s.secondaryButtonText}>{uploading ? 'Validating…' : 'Stage baseline file'}</Text>
                 </TouchableOpacity>
                 {!!baseline?.draftVersionId && (
@@ -422,7 +428,7 @@ export default function PlanCapacityManager({
             <SectionTitle icon="analytics-outline" title="Operational Capacity" subtitle="Daily requirement × schedule days, compared with Group A/B staff shift capacity." />
             {capacityStatus === 'inherited' && (
               <View style={s.inheritedBox}>
-                <Ionicons name="copy-outline" size={19} color={colors.amber} />
+                <Ionicons name="copy-outline" size={19} color={appearanceColor(colors.amber, 'warning')} />
                 <View style={{ flex: 1 }}>
                   <Text style={s.inheritedTitle}>Previous period defaults loaded</Text>
                   <Text style={s.inheritedText}>Review and confirm these values before DutySync treats them as this period’s official capacity.</Text>
@@ -502,7 +508,7 @@ export default function PlanCapacityManager({
             </View>
 
             <TouchableOpacity style={s.saveButton} onPress={() => void saveCapacity()} disabled={saving} accessibilityRole="button">
-              {saving ? <ActivityIndicator color="#fff" /> : <Ionicons name="save-outline" size={20} color="#fff" />}
+              {saving ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Ionicons name="save-outline" size={20} color={appearanceColor(colors.navy, 'onFilledAction')} />}
               <Text style={s.saveButtonText}>{saving ? 'Saving…' : capacityStatus === 'inherited' ? 'Confirm period capacity' : 'Save capacity'}</Text>
             </TouchableOpacity>
             <Text style={s.safetyNote}>This screen never changes the operational roster, OneDrive sync, Power Automate, or Upload Schedule.</Text>
@@ -514,15 +520,20 @@ export default function PlanCapacityManager({
 }
 
 function SectionTitle({ icon, title, subtitle }: { icon: any; title: string; subtitle: string }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.planCapacity);
+  const s = appearance.styles;
   return (
     <View style={s.sectionTitleRow}>
-      <View style={s.sectionIcon}><Ionicons name={icon} size={20} color={colors.coral} /></View>
+      <View style={s.sectionIcon}><Ionicons name={icon} size={20} color={appearanceColor(colors.coral, 'accent')} /></View>
       <View style={{ flex: 1 }}><Text style={s.sectionTitle}>{title}</Text><Text style={s.sectionSubtitle}>{subtitle}</Text></View>
     </View>
   );
 }
 
 function NumericInput({ value, onChange, width, integer = false }: { value: number; onChange: (value: number) => void; width?: number; integer?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.planCapacity);
+  const s = appearance.styles;
   return (
     <TextInput
       value={String(Number.isFinite(value) ? value : 0)}
@@ -536,6 +547,8 @@ function NumericInput({ value, onChange, width, integer = false }: { value: numb
 }
 
 function Field({ label, value, onChange, compact = false }: { label: string; value: number; onChange: (value: number) => void; compact?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.planCapacity);
+  const s = appearance.styles;
   return (
     <View style={[s.field, compact && s.fieldCompact]}>
       <Text style={s.fieldLabel}>{label}</Text>
@@ -545,6 +558,8 @@ function Field({ label, value, onChange, compact = false }: { label: string; val
 }
 
 function Metric({ label, value, strong = false, light = false }: { label: string; value: string; strong?: boolean; light?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.planCapacity);
+  const s = appearance.styles;
   return (
     <View style={s.metric}>
       <Text style={[s.metricLabel, light && s.metricLabelLight]}>{label}</Text>
@@ -554,24 +569,30 @@ function Metric({ label, value, strong = false, light = false }: { label: string
 }
 
 function BalancePill({ value }: { value: number }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.planCapacity);
+  const s = appearance.styles;
   const positive = value >= 0;
   return (
     <View style={[s.balancePill, positive ? s.balancePositive : s.balanceNegative]}>
-      <Ionicons name={positive ? 'trending-up-outline' : 'trending-down-outline'} size={14} color={positive ? colors.sage : colors.red} />
-      <Text style={[s.balanceText, { color: positive ? colors.sage : colors.red }]}>{value > 0 ? '+' : ''}{formatNumber(value)}</Text>
+      <Ionicons name={positive ? 'trending-up-outline' : 'trending-down-outline'} size={14} color={positive ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.red, 'danger')} />
+      <Text style={[s.balanceText, { color: positive ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.red, 'danger') }]}>{value > 0 ? '+' : ''}{formatNumber(value)}</Text>
     </View>
   );
 }
 
 function StatusPill({ label, tone }: { label: string; tone: 'good' | 'warn' }) {
-  return <View style={[s.statusPill, tone === 'good' ? s.statusGood : s.statusWarn]}><Text style={[s.statusText, { color: tone === 'good' ? colors.sage : colors.amber }]}>{String(label || '').toUpperCase()}</Text></View>;
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.planCapacity);
+  const s = appearance.styles;
+  return <View style={[s.statusPill, tone === 'good' ? s.statusGood : s.statusWarn]}><Text style={[s.statusText, { color: tone === 'good' ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.amber, 'warning') }]}>{String(label || '').toUpperCase()}</Text></View>;
 }
 
 function formatNumber(value: number) {
   return Math.round(numberValue(value)).toLocaleString('en-US');
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.cream },
   header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 18, paddingTop: 18, paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: colors.lightBorder, backgroundColor: '#FFFDF9' },
   headerIcon: { width: 44, height: 44, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
@@ -664,7 +685,7 @@ const s = StyleSheet.create({
   totalMetricRow: { flexDirection: 'row', gap: 10, marginTop: 18 },
   staffCheck: { color: '#CBD5E1', fontSize: 10, fontWeight: '700', lineHeight: 15, marginTop: 15 },
   saveButton: { minHeight: 56, borderRadius: 20, backgroundColor: colors.coral, flexDirection: 'row', gap: 9, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
-  saveButtonText: { color: '#fff', fontSize: 14, fontWeight: '900' },
+  saveButtonText: { color: colors.navy, fontSize: 14, fontWeight: '900' },
   safetyNote: { color: colors.mutedText, textAlign: 'center', fontSize: 10, fontWeight: '700', lineHeight: 15, paddingHorizontal: 18 },
   statusPill: { borderRadius: 13, paddingHorizontal: 10, paddingVertical: 7 },
   statusGood: { backgroundColor: colors.sageSoft },

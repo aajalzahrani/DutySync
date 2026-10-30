@@ -299,6 +299,31 @@ function coverageSummary(date, dayEmployeeId = "", nightEmployeeId = "") {
   };
 }
 
+// R3: The notification producer requires a currently verified UID principal.
+// The test's employee rows alone are no longer recipient authority.
+function seedVerifiedNotificationPrincipal(seed, employeeDocumentId) {
+  const row = seed[`employees/${employeeDocumentId}`];
+  assert(row && row.employeeId, 'A seeded employee is required for notification authority');
+  const uid = `uid_${employeeDocumentId}`;
+  const employeeIdExact = String(row.employeeId);
+  row.authUid = uid;
+  row.employeeIdExact = employeeIdExact;
+  seed[`employeeAccessPrincipals/${uid}`] = {
+    uid,
+    employeeId: String(row.employeeIdNormalized || row.employeeId),
+    employeeIdExact,
+    employeeDocumentId,
+    role: row.role,
+    isActive: true,
+    accessApproved: true,
+    manuallyDisabled: false,
+    sourceAccessRequired: true,
+    sourceRecordEligible: true,
+    accessStartsAt: null,
+    accessEndsAt: null,
+  };
+}
+
 function baseSeed(autoApprovalEnabled) {
   const dates = [];
   for (let day = 7; day <= 18; day += 1) dates.push(`2026-08-${String(day).padStart(2, "0")}`);
@@ -373,6 +398,7 @@ function baseSeed(autoApprovalEnabled) {
       if (candidates.length) seed[`swapAvailabilityIndex/${date}_cc_${shiftKey}`] = { id: `${date}_cc_${shiftKey}`, date, rosterType: "cc", shift: shiftKey, sourceFile: "smoke.xlsx", candidates, hash: "seed" };
     });
   });
+  ['1001', '1002', '9001'].forEach((id) => seedVerifiedNotificationPrincipal(seed, id));
   return seed;
 }
 
@@ -380,6 +406,7 @@ function baseSeed(autoApprovalEnabled) {
 function linkedSeed(autoApprovalEnabled = true) {
   const seed = baseSeed(autoApprovalEnabled);
   seed["employees/1003"] = { employeeId: "1003", employeeIdNormalized: "1003", fullName: "Receiver C", role: "employee", isActive: true };
+  seedVerifiedNotificationPrincipal(seed, '1003');
   const allDates = [];
   for (let day = 4; day <= 24; day += 1) allDates.push(`2026-08-${String(day).padStart(2, "0")}`);
   const requesterRoster = seed["employeeRosters/cc_1001_2026_p8"];
@@ -786,6 +813,9 @@ async function run() {
     const managementNotifications = db.entries("notifications/").filter(([, value]) => value.recipientEmployeeId === "9001");
     assert.equal(managementNotifications.length, 1);
     assert.equal(managementNotifications[0][1].targetRoute, "SwapApprovals");
+    assert.equal(managementNotifications[0][1].recipientAuthUid, "uid_9001");
+    assert.equal(managementNotifications[0][1].recipientEmployeeDocumentId, "9001");
+    assert.equal(managementNotifications[0][1].recipientIdentitySchemaVersion, 2);
     const repeated = await respondToSwapTransaction({
       db,
       admin,
@@ -1395,6 +1425,29 @@ async function run() {
   }
 
 
+  // R3: A disabled or absent source-backed principal must never receive an
+  // identity-less management alert, even when the swap itself is valid.
+  for (const principalState of ["missing", "revoked"]) {
+    const seed = baseSeed(false);
+    const principalKey = "employeeAccessPrincipals/uid_9001";
+    if (principalState === "missing") delete seed[principalKey];
+    else seed[principalKey].sourceRecordEligible = false;
+    const db = new MockFirestore(seed);
+    const created = await create(db);
+    const accepted = await respondToSwapTransaction({
+      db,
+      admin,
+      actor: actor("1002", "Receiver"),
+      swapId: created.swapId,
+      response: "accept",
+      now: NOW,
+    });
+    assert.equal(accepted.outcome, "pending_operation");
+    assert.equal(db.data(`swaps/${created.swapId}`).status, "pending_supervisor");
+    assert.equal(db.entries("notifications/").filter(([, value]) => value.recipientEmployeeId === "9001").length, 0);
+    assert(db.entries("notifications/").every(([, value]) => typeof value.recipientAuthUid === "string" && value.recipientAuthUid.length > 0));
+  }
+
   // Linked Smart Swap: one request, two private responses, one grouped finalization.
   {
     const db = new MockFirestore(linkedSeed(true));
@@ -1405,7 +1458,10 @@ async function run() {
     assert.equal(storedAtCreation.linkedLegs.length, 2);
     assert.equal(storedAtCreation.responseSummary.required, 2);
     assert.equal(storedAtCreation.responseSummary.accepted, 0);
-    assert.equal(db.entries("notifications/").filter(([, value]) => ["1002", "1003"].includes(value.recipientEmployeeId)).length, 2);
+    const linkedNotifications = db.entries("notifications/").filter(([, value]) => ["1002", "1003"].includes(value.recipientEmployeeId));
+    assert.equal(linkedNotifications.length, 2);
+    assert.deepEqual(linkedNotifications.map(([, value]) => value.recipientAuthUid).sort(), ["uid_1002", "uid_1003"]);
+    assert(linkedNotifications.every(([, value]) => value.recipientIdentitySchemaVersion === 2));
 
     const requesterBefore = JSON.stringify(db.data("employeeRosters/cc_1001_2026_p8"));
     const receiverBBefore = JSON.stringify(db.data("employeeRosters/cc_1002_2026_p8"));

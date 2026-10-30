@@ -1,4 +1,7 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from '../components/AppearanceTextInput';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -8,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -186,10 +188,13 @@ export default function ViewAsSheet({ visible, onClose }: Props) {
 }
 
 function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.viewAs);
+  const s = appearance.styles;
   const insets = useSafeAreaInsets();
   const session = useAppSession();
   const { employees, loading, error } = useViewAsEmployees();
   const [searchQuery, setSearchQuery] = useState('');
+  const [activationError, setActivationError] = useState('');
 
   const matches = useMemo(() => {
     if (!searchQuery.trim()) return [] as ViewAsEmployee[];
@@ -197,21 +202,24 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
   }, [employees, searchQuery]);
 
   function activateRole(role: CanonicalRole) {
-    session.startViewAsRole(role);
+    const result = session.startViewAsRole(role);
+    if (result.ok === false) { setActivationError(result.message); return; }
+    setActivationError('');
     onClose();
   }
 
   function activateEmployee(employee: ViewAsEmployee) {
-    if (!evaluateEffectiveEmployeeAccess(employee).allowed) return;
     const access = evaluateEffectiveEmployeeAccess(employee);
-    if (!access.allowed) return;
+    if (!access.allowed) { setActivationError('This employee is not available for preview.'); return; }
     const sourceView = getEmployeeSourceView(employee);
-    session.startViewAsEmployee({
+    const result = session.startViewAsEmployee({
       ...employee,
       fullName: sourceView.effectiveFullName || employee.fullName || employee.employeeName,
       employeeName: sourceView.effectiveFullName || employee.employeeName || employee.fullName,
       email: sourceView.effectiveEmail || employee.email,
     });
+    if (result.ok === false) { setActivationError(result.message); return; }
+    setActivationError('');
     onClose();
   }
 
@@ -225,8 +233,8 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
             <View style={s.headerGraphic} pointerEvents="none">
               <View style={s.eyeOrbitOuter} />
               <View style={s.eyeOrbitInner} />
-              <View style={s.headerIcon}><Ionicons name="eye-outline" size={23} color="#6651C7" /></View>
-              <View style={s.headerLock}><Ionicons name="lock-closed" size={10} color="#6651C7" /></View>
+              <View style={s.headerIcon}><Ionicons name="eye-outline" size={23} color={appearance.color("#6651C7", 'info')} /></View>
+              <View style={s.headerLock}><Ionicons name="lock-closed" size={10} color={appearance.color("#6651C7", 'info')} /></View>
             </View>
             <View style={s.headerCopy}>
               <Text style={s.kicker}>OWNER PREVIEW CONSOLE</Text>
@@ -234,17 +242,27 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
               <Text style={s.subtitle}>Preview DutySync as another role or employee.</Text>
             </View>
             <TouchableOpacity accessibilityRole="button" accessibilityLabel="Close View As" style={s.closeButton} onPress={onClose} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Ionicons name="close" size={22} color={colors.text} />
+              <Ionicons name="close" size={22} color={appearance.color(colors.text, 'text')} />
             </TouchableOpacity>
           </View>
 
           <View style={s.readOnlyNotice}>
-            <View style={s.readOnlyIcon}><Ionicons name="lock-closed-outline" size={17} color="#6651C7" /></View>
+            <View style={s.readOnlyIcon}><Ionicons name="lock-closed-outline" size={17} color={appearance.color("#6651C7", 'info')} /></View>
             <View style={s.readOnlyCopy}>
               <Text style={s.readOnlyTitle}>Preview only</Text>
               <Text style={s.readOnlyText}>Changes are unavailable until you exit View As.</Text>
             </View>
           </View>
+
+          {!!activationError && (
+            <View accessibilityLiveRegion="polite" style={{
+              marginTop: 10, borderRadius: 14, paddingHorizontal: 13, paddingVertical: 10,
+              borderWidth: 1, borderColor: appearance.resolved === 'dark' ? '#7D424A' : '#EFC6C1',
+              backgroundColor: appearance.resolved === 'dark' ? '#482D36' : '#FFF4F2',
+            }}>
+              <Text style={[s.emptyText, { marginTop: 0, color: appearance.resolved === 'dark' ? '#FFD8D3' : '#8B3B37' }]}>{activationError}</Text>
+            </View>
+          )}
 
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={s.scrollContent}>
             <View style={s.sectionHeader}>
@@ -252,18 +270,18 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
                 <Text style={s.sectionLabel}>PREVIEW BY ROLE</Text>
                 <Text style={s.sectionTitle}>Choose an experience</Text>
               </View>
-              <Ionicons name="git-branch-outline" size={20} color="#6651C7" />
+              <Ionicons name="git-branch-outline" size={20} color={appearance.color("#6651C7", 'info')} />
             </View>
             <Text style={s.sectionHint}>Keeps your real Owner identity and changes only the visible role experience.</Text>
             <AdaptiveGrid minItemWidth={132} maxColumns={2} gap={9} style={s.roleGrid}>
               {ROLE_OPTIONS.map((option) => (
                 <TouchableOpacity key={option.role} style={s.roleCard} activeOpacity={0.86} onPress={() => activateRole(option.role)} accessibilityRole="button" accessibilityLabel={`View as ${option.label}`}>
-                  <View style={s.roleIcon}><Ionicons name={option.icon} size={20} color="#6651C7" /></View>
+                  <View style={s.roleIcon}><Ionicons name={option.icon} size={20} color={appearance.color("#6651C7", 'info')} /></View>
                   <View style={s.roleCopy}>
                     <Text style={s.roleTitle}>{option.label}</Text>
                     <Text style={s.roleHint}>Role preview</Text>
                   </View>
-                  <Ionicons name="arrow-forward" size={17} color="#6651C7" />
+                  <Ionicons name="arrow-forward" size={17} color={appearance.color("#6651C7", 'info')} />
                 </TouchableOpacity>
               ))}
             </AdaptiveGrid>
@@ -280,13 +298,15 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
             <Text style={s.sectionHint}>Search by name, employee ID, email, department, area or group.</Text>
 
             <View style={s.searchBox}>
-              <Ionicons name="search-outline" size={20} color={colors.mutedText} />
+              <Ionicons name="search-outline" size={20} color={appearance.color(colors.mutedText, 'secondary')} />
               <TextInput
                 value={searchQuery}
-                onChangeText={setSearchQuery}
+                onChangeText={(text) => { setSearchQuery(text); setActivationError(''); }}
                 placeholder="Search name, employee ID, email, area or group"
-                placeholderTextColor={colors.mutedText}
+                placeholderTextColor={appearance.color(colors.mutedText, 'secondary')}
                 style={s.searchInput}
+                keyboardAppearance={appearance.resolved === 'dark' ? 'dark' : undefined}
+                selectionColor={appearance.resolved === 'dark' ? appearance.palette.focus : undefined}
                 autoCapitalize="none"
                 autoCorrect={false}
                 returnKeyType="search"
@@ -294,22 +314,22 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
               />
               {!!searchQuery && (
                 <TouchableOpacity accessibilityRole="button" accessibilityLabel="Clear employee search" onPress={() => setSearchQuery('')} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-                  <Ionicons name="close-circle" size={20} color={colors.mutedText} />
+                  <Ionicons name="close-circle" size={20} color={appearance.color(colors.mutedText, 'secondary')} />
                 </TouchableOpacity>
               )}
             </View>
 
             {loading ? (
-              <View style={s.loadingRow}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading employee records</Text></View>
+              <View style={s.loadingRow}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} /><Text style={s.loadingText}>Loading employee records</Text></View>
             ) : error ? (
               <View style={s.errorState}>
-                <View style={s.errorIcon}><Ionicons name="alert-circle-outline" size={24} color={colors.red} /></View>
+                <View style={s.errorIcon}><Ionicons name="alert-circle-outline" size={24} color={appearance.color(colors.red, 'danger')} /></View>
                 <Text style={s.emptyTitle}>Could not load employees</Text>
                 <Text style={s.emptyText}>{error}</Text>
               </View>
             ) : !searchQuery.trim() ? (
               <View style={s.emptyState}>
-                <View style={s.emptyIcon}><Ionicons name="people-outline" size={25} color="#4E79BD" /></View>
+                <View style={s.emptyIcon}><Ionicons name="people-outline" size={25} color={appearance.color("#4E79BD", 'info')} /></View>
                 <Text style={s.emptyTitle}>Search across {employees.length} employee record{employees.length === 1 ? '' : 's'}</Text>
                 <Text style={s.emptyText}>Type a name, employee ID, email, department, area or group.</Text>
               </View>
@@ -351,7 +371,7 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
                             </View>
                           </View>
                           <View style={[s.rowAction, !access.allowed && s.rowActionDisabled]}>
-                            <Ionicons name={access.allowed ? 'arrow-forward' : 'lock-closed'} size={17} color={access.allowed ? colors.navy : colors.mutedText} />
+                            <Ionicons name={access.allowed ? 'arrow-forward' : 'lock-closed'} size={17} color={access.allowed ? appearance.color(colors.navy, 'text') : appearance.color(colors.mutedText, 'secondary')} />
                           </View>
                         </TouchableOpacity>
                         {index < matches.length - 1 ? <View style={s.resultDivider} /> : null}
@@ -362,7 +382,7 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
               </View>
             ) : (
               <View style={s.emptyState}>
-                <View style={s.emptyIcon}><Ionicons name="search-outline" size={25} color="#4E79BD" /></View>
+                <View style={s.emptyIcon}><Ionicons name="search-outline" size={25} color={appearance.color("#4E79BD", 'info')} /></View>
                 <Text style={s.emptyTitle}>No matching employee record</Text>
                 <Text style={s.emptyText}>Try another name, employee ID, email, department, area or group.</Text>
               </View>
@@ -374,7 +394,7 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   modalRoot: { flex: 1, justifyContent: 'flex-end' },
   backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(6,27,53,0.58)' },
   sheet: { maxHeight: '93%', backgroundColor: colors.cream, borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 18, paddingTop: 10, borderWidth: 1, borderBottomWidth: 0, borderColor: 'rgba(16,33,61,0.08)', ...shadow.soft },

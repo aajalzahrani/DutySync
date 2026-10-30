@@ -248,7 +248,8 @@ async function main() {
     assert.match(source, /handleDashboardFocus\(\)/);
     assert.match(source, /loadStatsRefreshOptions\?\.authoritative/);
     assert.match(source, /loadDashboardLoadStats\(\[slotsForLoad\.current, slotsForLoad\.next\]/);
-    assert.match(source, /Refreshing load stats\.\.\./);
+    assert.match(source, /Updating hours\.\.\./);
+    assert.match(source, /notifyDashboardLoadStatsSaved|loadStatsFreshnessRef/);
   });
 
   await test('editor Save communicates the exact selection without a Firebase write helper', () => {

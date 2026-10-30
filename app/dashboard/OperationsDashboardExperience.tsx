@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -42,6 +44,8 @@ export function OperationsDashboardHero({
   nextRefreshLabel,
   onRefresh,
 }: DashboardHeroProps) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.dashboardExperience);
+  const styles = appearance.styles;
   const isNight = String(shiftLabel).toLowerCase() === 'night';
   const { width } = useWindowDimensions();
   const compact = !portal && width < 370;
@@ -159,6 +163,8 @@ function OperationsPulseGraphic({
   gcCount: number;
   erCount: number;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.dashboardExperience);
+  const styles = appearance.styles;
   return (
     <View style={[styles.visual, compact && styles.visualCompact, portal && styles.visualPortal]} pointerEvents="none" accessibilityElementsHidden>
       <View style={styles.orbitOuter} />
@@ -214,6 +220,8 @@ function HeroSignal({
   tone: 'sage' | 'coral' | 'blue';
   compactValue?: boolean;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.dashboardExperience);
+  const styles = appearance.styles;
   const iconStyle = tone === 'sage'
     ? styles.signalIconSage
     : tone === 'blue'
@@ -245,6 +253,8 @@ export function DashboardChapter({
   icon: any;
   tone?: 'coral' | 'sage' | 'purple' | 'blue';
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.dashboardExperience);
+  const styles = appearance.styles;
   const iconToneStyle = tone === 'sage'
     ? styles.chapterIconSage
     : tone === 'purple'
@@ -268,7 +278,7 @@ export function DashboardChapter({
         : '#B9443A';
   return (
     <View style={styles.chapter}>
-      <View style={[styles.chapterIcon, iconToneStyle]}><Ionicons name={icon} size={18} color={iconColor} /></View>
+      <View style={[styles.chapterIcon, iconToneStyle]}><Ionicons name={icon} size={18} color={appearance.color(iconColor, tone === 'sage' ? 'success' : tone === 'purple' ? 'violet' : tone === 'blue' ? 'info' : 'accent')} /></View>
       <View style={styles.chapterCopy}>
         <Text style={[styles.chapterEyebrow, eyebrowToneStyle]}>{eyebrow}</Text>
         <Text style={styles.chapterTitle}>{title}</Text>
@@ -280,6 +290,8 @@ export function DashboardChapter({
 }
 
 export function DashboardLoadingState() {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.dashboardExperience);
+  const styles = appearance.styles;
   return (
     <View style={styles.loadingWrap} accessibilityRole="progressbar" accessibilityLabel="Loading dashboard">
       <LinearGradient colors={['#0A2344', '#173E74']} style={styles.loadingHero}>
@@ -300,7 +312,7 @@ export function DashboardLoadingState() {
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   hero: {
     position: 'relative',
     overflow: 'hidden',

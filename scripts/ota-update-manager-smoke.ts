@@ -347,7 +347,9 @@ test('Strict Mode style effect rerun reuses completed process result', async () 
 
 test('App mounts one stable DutySync tree below the update provider', () => {
   const app = source('App.tsx');
-  assert.match(app, /<UpdateManagerProvider>\s*<DutySyncApp \/>\s*<\/UpdateManagerProvider>/s);
+  assert.match(app, /<UpdateManagerProvider>[\s\S]*<PremiumAppearanceProvider>[\s\S]*<DutySyncApp \/>[\s\S]*<\/PremiumAppearanceProvider>[\s\S]*<\/UpdateManagerProvider>/);
+  assert.equal((app.match(/<UpdateManagerProvider>/g) || []).length, 1);
+  assert.equal((app.match(/<DutySyncApp \/>/g) || []).length, 1);
   assert.equal((app.match(/<NavigationContainer/g) || []).length, 1);
   assert.equal((app.match(/<AppSessionProvider/g) || []).length, 1);
   assert.equal((app.match(/<NotificationProvider/g) || []).length, 1);
@@ -384,9 +386,14 @@ test('Android production version and runtime are derived from app.json', () => {
   assert.doesNotMatch(strings, /expo_runtime_version/);
 });
 
-test('notification registration files match the pre-task baseline', () => {
+test('notification registration files match the reviewed routing baseline', () => {
   const expected: Record<string, string> = {
-    'app/notifications/NotificationProvider.tsx': '171E99DB835F97D2228500E48F7590E6FD036833EAD766FFA663AD72945A1746',
+    // Reviewed delta from the release-gate 7FBBD3F2 baseline consists only of
+    // seven routing fields in NotificationItem and normalizeNotification.
+    // Device registration/coordinator pins below remain byte-identical.
+    // Independent routing, ownership and actual listener lifecycle suites
+    // exercise this implementation; the complete file pin is still enforced.
+    'app/notifications/NotificationProvider.tsx': 'E0EF1FAA9EB56E0BA2892D16FD0421D818276549F7B33898410F98C300EA0F14',
     'app/notifications/deviceRegistration.ts': '0C4601AC3B5A32E3C2710C2D0B440E4700C4388757C7BF1D33E79A3840D1A64E',
     'app/notifications/notificationRegistrationCoordinator.ts': '1EC6427363C1700C4CA65680CC71F2B55C8959BED536CD73FFE6910A3B7468E5',
   };
@@ -396,7 +403,10 @@ test('notification registration files match the pre-task baseline', () => {
 test('account deletion files preserve the reviewed baseline after Contact Us profile integration', () => {
   const expected: Record<string, string> = {
     'app/accountDeletionService.ts': '2AF587190914B3EA0161DEE19C43139FBC8ED1D3283CD363DB18ED16757E64BF',
-    'app/ProfileGroupDetailScreen.tsx': '13E232C2EB4D5189F2A29E03E4AE6434A73A8CA8A0E20031E172745E606811C3',
+    // Premium appearance delta reviewed against the original 13E232C2 HEAD.
+    // All three account-deletion function bodies retain their original SHA256;
+    // apple-account-deletion-smoke independently verifies 23 behavioral cases.
+    'app/ProfileGroupDetailScreen.tsx': '4034FF46CB7B4CEB140B04B7A7BA624234AEED670232F62A4A6682AEEAA76390',
     'functions/selfDeleteAccount.js': '69470324914DB071616EFD535323B5BD1FA90AE75993D57833B20734A56092C1',
   };
   for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);

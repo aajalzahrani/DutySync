@@ -1,3 +1,6 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useScreenAppearance } from '../appearance/premiumScreenAppearance';
+import { premiumScreenSlots } from '../appearance/premiumScreenSlots';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,6 +20,10 @@ import Ionicons from '../icons/DutySyncIonicons';
 import { AppHeader, EmptyBox, PremiumCard, roleKey, ui } from '../DutySyncUI';
 import AdaptiveGrid from '../components/AdaptiveGrid';
 import DutySyncDateRangeCalendar from '../components/DutySyncDateRangeCalendar';
+import { useAppSession } from '../session/AppSessionContext';
+import { loadOperationalReportDay } from '../events/eventScheduleContext';
+import { loadValidatedManpowerCoverage, type ManpowerDailyCoverage } from '../manpower/manpowerOperationalService';
+import { projectOperationalPulse } from './operationalPulseProjection';
 import { colors, shadow } from '../theme';
 import { eventShiftIdentityColors } from '../events/eventExperienceTokens';
 import PlanCapacityManager from './PlanCapacityManager';
@@ -70,7 +77,12 @@ export default function OperationsPulseContent({
   presentation?: 'mobile' | 'web';
   contentBottomPadding?: number;
 }) {
-  const canView = ['owner', 'operation'].includes(roleKey(user?.role));
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
+  const session = useAppSession();
+  const canView = session.verificationStatus === 'verified'
+    && ['owner', 'operation'].includes(roleKey(session.viewerUser?.role || session.currentUser?.role || user?.role));
+  const accessKey = `${session.authUid}|${session.verificationStatus}|${session.viewerEmployeeId}|${session.isViewAsActive}|${session.isShowcaseActive}`;
   const { width } = useWindowDimensions();
   const wide = width >= 900 || presentation === 'web';
   const [rangeAnchorDate, setRangeAnchorDate] = useState(() => riyadhOperationalContext(new Date()).serviceDate);
@@ -84,7 +96,9 @@ export default function OperationsPulseContent({
   const [planCapacityVisible, setPlanCapacityVisible] = useState(false);
   const [group, setGroup] = useState<PulseGroupFilter>('all');
   const [shift, setShift] = useState<PulseShiftFilter>('all');
-  const [data, setData] = useState<OperationsPulseData | null>(null);
+  const [loadedData, setData] = useState<OperationsPulseData | null>(null);
+  const [loadedAccessKey, setLoadedAccessKey] = useState('');
+  const data = loadedAccessKey === accessKey ? loadedData : null;
   const [loading, setLoading] = useState(canView);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -102,6 +116,7 @@ export default function OperationsPulseContent({
       const next = await loadOperationsPulse({ user, range, refresh, retrySources });
       if (requestId !== requestSequence.current) return;
       setData(next);
+      setLoadedAccessKey(accessKey);
     } catch (loadError) {
       if (requestId !== requestSequence.current) return;
       console.log('Operations Pulse load error:', loadError);
@@ -112,11 +127,31 @@ export default function OperationsPulseContent({
         setRefreshing(false);
       }
     }
-  }, [canView, range, user]);
+  }, [canView, range, user, accessKey]);
 
   useEffect(() => {
     void load(false);
+    return () => { requestSequence.current++; };
   }, [load]);
+
+  const operationalEnabled=canView && session.verificationStatus==='verified'
+    && !session.isViewAsActive && !session.isShowcaseActive;
+  const [operationalState,setOperationalState]=useState<{
+    key:string;day:Awaited<ReturnType<typeof loadOperationalReportDay>>|null;
+    models:Partial<Record<'DAY'|'NIGHT',ManpowerDailyCoverage>>;
+  }>({key:'',day:null,models:{}});
+  useEffect(()=>{
+    if(!operationalEnabled)return;
+    let active=true;
+    const key=`${accessKey}:${selectedDate}`;
+    void Promise.all([
+      loadOperationalReportDay(selectedDate).catch(()=>null),
+      loadValidatedManpowerCoverage({dateKey:selectedDate,shift:'DAY'}).catch(()=>null),
+      loadValidatedManpowerCoverage({dateKey:selectedDate,shift:'NIGHT'}).catch(()=>null),
+    ]).then(([day,dayModel,nightModel])=>{if(active)setOperationalState({key,day,
+      models:{...(dayModel?{DAY:dayModel}:{}),...(nightModel?{NIGHT:nightModel}:{})}});});
+    return()=>{active=false;};
+  },[operationalEnabled,accessKey,selectedDate,data]);
 
   useEffect(() => {
     if (selectedDate < range.start || selectedDate > range.end) setSelectedDate(range.start);
@@ -130,9 +165,12 @@ export default function OperationsPulseContent({
     );
   }
 
-  const selected = selectPulseCoveragePoint(data, selectedDate, group, shift);
-  const selectedRosterAvailable = !!selected && selected.rosterStatus !== 'missing';
-  const groupPoints = selectPulseGroupRangePoints(data, group, shift);
+  const operationalCurrent=operationalEnabled && operationalState.key===`${accessKey}:${selectedDate}`;
+  const projectedData=data?projectOperationalPulse(data,selectedDate,
+    operationalCurrent?operationalState.day:null,operationalCurrent?operationalState.models:{}):null;
+  const selected = selectPulseCoveragePoint(projectedData, selectedDate, group, shift);
+  const selectedRosterAvailable = !!selected && selected.actual !== null;
+  const groupPoints = selectPulseGroupRangePoints(projectedData, group, shift);
   const selectedDrivers = selectPulseEventDrivers(data, group, shift, selectedDate);
   const rangeDrivers = selectPulseEventDrivers(data, group, shift);
   const eventReport = selectPulseEventReport(data, group, shift);
@@ -145,7 +183,7 @@ export default function OperationsPulseContent({
     <ScrollView
       contentContainerStyle={[s.scrollContent, { paddingBottom: contentBottomPadding }, embedded && s.embeddedScroll, wide && s.wideScroll]}
       showsVerticalScrollIndicator={false}
-      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true, false)} tintColor={colors.coral} />}
+      refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void load(true, false)} tintColor={appearanceColor(colors.coral, 'accent')} />}
     >
       {!embedded && presentation !== 'web' && (
         <AppHeader title="Operations Pulse" subtitle="Demand, staffing and operational impact" user={user} navigation={navigation} showBack />
@@ -210,8 +248,8 @@ export default function OperationsPulseContent({
               ) : (
                 <>
                   <SourceUnavailable
-                    title="Plan data unavailable for this date"
-                    message="DutySync will not present zero staffing as real coverage when the reporting plan is missing. Choose another date or refresh after Plan Baseline data is available."
+                    title="Staffing unavailable for this date"
+                    message="Staffing information is unavailable for this date. Refresh or choose another date."
                     onRetry={() => void load(true, true)}
                   />
                   <OperationalMap points={groupPoints} selectedDate={selectedDate} onSelectDate={setSelectedDate} />
@@ -231,7 +269,7 @@ export default function OperationsPulseContent({
           <SourceHealthStrip data={data} completeness={completeness} />
 
           <View style={s.footerMeta}>
-            <Ionicons name="sync-outline" size={15} color={colors.mutedText} />
+            <Ionicons name="sync-outline" size={15} color={appearanceColor(colors.mutedText, 'secondary')} />
             <Text style={s.footerMetaText}>
               {updatedAt ? `Latest Load Stats update ${new Date(updatedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : 'Load Stats update time unavailable'}
             </Text>
@@ -274,6 +312,8 @@ function ContextRail({
   onManagePlan,
   updating,
 }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const [customRangeField, setCustomRangeField] = useState<'start' | 'end' | null>(null);
 
   return (
@@ -286,7 +326,7 @@ function ContextRail({
             <Text style={s.contextSub}>{selectedDateLabel} · {group.toUpperCase()} · {shiftLabel(shift)}</Text>
             {updating ? (
               <View style={s.contextUpdating}>
-                <ActivityIndicator size="small" color={colors.coral} />
+                <ActivityIndicator size="small" color={appearanceColor(colors.coral, 'accent')} />
                 <Text style={s.contextUpdatingText}>Updating</Text>
               </View>
             ) : null}
@@ -330,12 +370,12 @@ function ContextRail({
                 accessibilityRole="button"
                 accessibilityState={{ selected: customRangeField === 'start' }}
               >
-                <Ionicons name="calendar-outline" size={16} color={colors.navy} />
+                <Ionicons name="calendar-outline" size={16} color={appearanceColor(colors.navy, 'text')} />
                 <Text style={s.customDateButtonText}>{customStartDraft}</Text>
               </TouchableOpacity>
             </View>
             <View style={s.customRangeArrow}>
-              <Ionicons name="arrow-forward" size={16} color={colors.mutedText} />
+              <Ionicons name="arrow-forward" size={16} color={appearanceColor(colors.mutedText, 'secondary')} />
             </View>
             <View style={s.customDateField}>
               <Text style={s.customDateLabel}>TO</Text>
@@ -346,7 +386,7 @@ function ContextRail({
                 accessibilityRole="button"
                 accessibilityState={{ selected: customRangeField === 'end' }}
               >
-                <Ionicons name="calendar-outline" size={16} color={colors.navy} />
+                <Ionicons name="calendar-outline" size={16} color={appearanceColor(colors.navy, 'text')} />
                 <Text style={s.customDateButtonText}>{customEndDraft}</Text>
               </TouchableOpacity>
             </View>
@@ -378,14 +418,17 @@ function ContextRail({
 }
 
 function IconButton({ icon, label, onPress }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <TouchableOpacity style={s.iconButton} onPress={onPress} activeOpacity={0.86} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel={label}>
-      <Ionicons name={icon} size={19} color={colors.navy} />
+      <Ionicons name={icon} size={19} color={appearanceColor(colors.navy, 'text')} />
     </TouchableOpacity>
   );
 }
 
 function FilterChip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <TouchableOpacity
       style={[s.filterChip, selected && s.filterChipSelected]}
@@ -401,6 +444,7 @@ function FilterChip({ label, selected, onPress }: { label: string; selected: boo
 }
 
 function ShiftFilterChip({ shift, selected, onPress }: { shift: PulseShiftFilter; selected: boolean; onPress: () => void }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const identity = shift === 'all'
     ? { activeBorder: colors.navy, border: colors.lightBorder, activeBackground: colors.navy, background: colors.cream, activeText: '#FFFFFF', text: colors.navy, icon: colors.mutedText }
     : eventShiftIdentityColors[shift];
@@ -427,10 +471,11 @@ function ShiftFilterChip({ shift, selected, onPress }: { shift: PulseShiftFilter
 }
 
 function OperationalHero({ selected, group, shift, drivers, dateLabel }: any) {
-  const need = selected?.need ?? 0;
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
+  const need = selected?.need ?? null;
   const plan = selected?.plan ?? 0;
-  const actual = selected?.actual ?? 0;
-  const gap = selected?.gap ?? 0;
+  const actual = selected?.actual ?? null;
+  const gap = selected?.gap ?? null;
   const planImpact = selected?.planImpact ?? 0;
   const shiftIdentity = shift === 'all'
     ? { border: 'rgba(255,255,255,0.30)', background: 'rgba(255,255,255,0.12)', icon: '#FFFFFF', text: '#FFFFFF', heroIcon: '#63A7FF' }
@@ -459,15 +504,15 @@ function OperationalHero({ selected, group, shift, drivers, dateLabel }: any) {
 
         <View style={s.heroMetrics}>
           <HeroMetric label="NEED" value={need} tone="#A78BFA" note="Required staff" />
-          <HeroMetric label="PLAN" value={plan} tone="#63A7FF" note="Rostered staff" />
-          <HeroMetric label="ACTUAL" value={actual} tone="#6BC795" note="Available staff" />
+          <HeroMetric label="PLAN" value={plan} tone="#63A7FF" note="Planning baseline" />
+          <HeroMetric label="ACTUAL" value={actual} tone="#6BC795" note="Scheduled staff" />
           <HeroMetric label="GAP" value={gap} tone={gap < 0 ? '#FF7C72' : '#6BC795'} prefix={gap > 0 ? '+' : ''} note="vs Need" />
         </View>
 
         <View style={s.pulseVisual}>
-          <PulseTrack label="Need" value={need} max={Math.max(need, plan, actual, 1)} tone="#A78BFA" dashed />
-          <PulseTrack label="Plan" value={plan} max={Math.max(need, plan, actual, 1)} tone="#63A7FF" />
-          <PulseTrack label="Actual" value={actual} max={Math.max(need, plan, actual, 1)} tone={gap < 0 ? '#FF7C72' : '#6BC795'} />
+          <PulseTrack label="Need" value={need} max={Math.max(need??0, plan, actual??0, 1)} tone="#A78BFA" dashed />
+          <PulseTrack label="Plan" value={plan} max={Math.max(need??0, plan, actual??0, 1)} tone="#63A7FF" />
+          <PulseTrack label="Actual" value={actual} max={Math.max(need??0, plan, actual??0, 1)} tone={gap < 0 ? '#FF7C72' : '#6BC795'} />
           <View style={s.heroImpactRow}>
             <View style={s.heroImpactPill}>
               <Text style={s.heroImpactLabel}>PLAN IMPACT</Text>
@@ -487,7 +532,7 @@ function OperationalHero({ selected, group, shift, drivers, dateLabel }: any) {
 
         <View style={[s.heroAlert, selected?.rosterStatus === 'complete' && gap >= 0 && s.heroAlertGood]}>
           <Ionicons name={selected?.rosterStatus === 'partial' || gap < 0 ? 'warning-outline' : 'checkmark-circle-outline'} size={18} color={selected?.rosterStatus === 'partial' || gap < 0 ? '#FFC267' : '#8FE0B4'} />
-          <Text style={s.heroAlertText}>{selected?.rosterStatus === 'partial'
+          <Text style={s.heroAlertText}>{gap === null ? 'Staffing need is not available for this selection.' : selected?.rosterStatus === 'partial'
             ? `Roster source is partial (${selected.rosterDocuments}/${4} expected coverage documents). Staffing values may be incomplete.`
             : gap < 0
               ? `Actual coverage is ${Math.abs(gap)} below required need.`
@@ -498,7 +543,8 @@ function OperationalHero({ selected, group, shift, drivers, dateLabel }: any) {
   );
 }
 
-function PulseConstellation({ need, plan, actual, gap, shift }: { need: number; plan: number; actual: number; gap: number; shift: PulseShiftFilter }) {
+function PulseConstellation({ need, plan, actual, gap, shift }: { need: number|null; plan: number; actual: number|null; gap: number|null; shift: PulseShiftFilter }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const reducedMotion = useReducedMotion();
   const progress = useSharedValue(reducedMotion ? 1 : 0);
   const identity = shift === 'all' ? { heroIcon: '#63A7FF' } : eventShiftIdentityColors[shift];
@@ -510,7 +556,7 @@ function PulseConstellation({ need, plan, actual, gap, shift }: { need: number; 
     opacity: 0.38 + progress.value * 0.62,
     transform: [{ scale: 0.92 + progress.value * 0.08 }],
   }));
-  const actualTone = gap < 0 ? '#FF7C72' : '#6BC795';
+  const actualTone = gap !== null && gap < 0 ? '#FF7C72' : '#6BC795';
   return (
     <View style={s.constellationRow} pointerEvents="none">
       <Animated.View style={[s.constellation, animatedStyle]}>
@@ -523,15 +569,16 @@ function PulseConstellation({ need, plan, actual, gap, shift }: { need: number; 
         <View style={s.constellationCore}><Ionicons name="pulse" size={18} color="#FFFFFF" /></View>
       </Animated.View>
       <View style={s.constellationLegend}>
-        <ConstellationFact label="Need" value={need} ratio={need / max} tone="#A78BFA" />
+        <ConstellationFact label="Need" value={need} ratio={(need??0) / max} tone="#A78BFA" />
         <ConstellationFact label="Plan" value={plan} ratio={plan / max} tone="#63A7FF" />
-        <ConstellationFact label="Actual" value={actual} ratio={actual / max} tone={actualTone} />
+        <ConstellationFact label="Actual" value={actual} ratio={(actual??0) / max} tone={actualTone} />
       </View>
     </View>
   );
 }
 
-function ConstellationFact({ label, value, ratio, tone }: { label: string; value: number; ratio: number; tone: string }) {
+function ConstellationFact({ label, value, ratio, tone }: { label: string; value: number|null; ratio: number; tone: string }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <View style={s.constellationFact}>
       <View style={s.constellationFactHead}><View style={[s.constellationFactDot, { backgroundColor: tone }]} /><Text style={s.constellationFactLabel}>{label}</Text></View>
@@ -542,6 +589,7 @@ function ConstellationFact({ label, value, ratio, tone }: { label: string; value
 }
 
 function HeroMetric({ label, value, tone, prefix = '', note }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <View style={s.heroMetric}>
       <Text style={[s.heroMetricLabel, { color: tone }]}>{label}</Text>
@@ -552,6 +600,7 @@ function HeroMetric({ label, value, tone, prefix = '', note }: any) {
 }
 
 function PulseTrack({ label, value, max, tone, dashed = false }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const width = `${Math.max(3, Math.min(100, (safeMetric(value) / Math.max(1, safeMetric(max))) * 100))}%` as any;
   return (
     <View style={s.trackRow}>
@@ -565,6 +614,7 @@ function PulseTrack({ label, value, max, tone, dashed = false }: any) {
 }
 
 function OperationalMap({ points, selectedDate, onSelectDate }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <Reveal delay={70}>
       <PremiumCard style={s.mapCard}>
@@ -572,7 +622,7 @@ function OperationalMap({ points, selectedDate, onSelectDate }: any) {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.mapRail}>
           {points.map((point: any) => {
             const selected = point.date === selectedDate;
-            const incompleteRoster = point.rosterStatus !== 'complete';
+            const incompleteRoster = point.rosterStatus !== 'complete' || point.gap === null;
             const status = incompleteRoster ? 'incomplete' : point.gap < 0 ? 'deficit' : point.gap < 1 ? 'tight' : 'adequate';
             return (
               <TouchableOpacity
@@ -603,7 +653,9 @@ function OperationalMap({ points, selectedDate, onSelectDate }: any) {
 }
 
 function RangeBrief({ points, drivers }: { points: readonly any[]; drivers: readonly PulseEventDriver[] }) {
-  const complete = points.filter((point) => point.rosterStatus === 'complete');
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
+  const complete = points.filter((point) => point.rosterStatus === 'complete' && point.gap !== null);
   if (!complete.length) return null;
   const metNeed = complete.filter((point) => point.gap >= 0).length;
   const coverageRate = Math.round((metNeed / complete.length) * 100);
@@ -614,7 +666,7 @@ function RangeBrief({ points, drivers }: { points: readonly any[]; drivers: read
     <Reveal delay={95}>
       <PremiumCard style={s.briefCard}>
         <View style={s.briefLead}>
-          <View style={s.briefIcon}><Ionicons name="sparkles-outline" size={18} color={colors.coral} /></View>
+          <View style={s.briefIcon}><Ionicons name="sparkles-outline" size={18} color={appearanceColor(colors.coral, 'accent')} /></View>
           <View style={{ flex: 1 }}>
             <Text style={s.briefKicker}>RANGE SIGNAL</Text>
             <Text style={s.briefTitle}>Operational Brief</Text>
@@ -622,7 +674,7 @@ function RangeBrief({ points, drivers }: { points: readonly any[]; drivers: read
         </View>
         <View style={s.briefGrid}>
           <View style={s.briefMetric}>
-            <Text style={[s.briefValue, { color: coverageRate >= 80 ? colors.sage : coverageRate >= 60 ? '#B8790A' : colors.red }]}>{coverageRate}%</Text>
+            <Text style={[s.briefValue, { color: coverageRate >= 80 ? appearanceColor(colors.sage, 'success') : coverageRate >= 60 ? '#B8790A' : appearanceColor(colors.red, 'danger') }]}>{coverageRate}%</Text>
             <Text style={s.briefLabel}>Met required need</Text>
             <Text style={s.briefSub}>{metNeed} of {complete.length} selected shifts</Text>
           </View>
@@ -637,7 +689,7 @@ function RangeBrief({ points, drivers }: { points: readonly any[]; drivers: read
             <Text style={s.briefSub}>{parseIsoDate(strongest.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</Text>
           </View>
           <View style={s.briefMetric}>
-            <Text style={[s.briefValue, topDriver ? (topDriver.value < 0 ? s.negativeText : s.positiveText) : { color: colors.mutedText }]}>{topDriver ? `${topDriver.value > 0 ? '+' : ''}${formatMetric(topDriver.value)}` : '—'}</Text>
+            <Text style={[s.briefValue, topDriver ? (topDriver.value < 0 ? s.negativeText : s.positiveText) : { color: appearanceColor(colors.mutedText, 'secondary') }]}>{topDriver ? `${topDriver.value > 0 ? '+' : ''}${formatMetric(topDriver.value)}` : '—'}</Text>
             <Text style={s.briefLabel}>Top coverage driver</Text>
             <Text style={s.briefSub} numberOfLines={1}>{topDriver?.label || 'No coverage-changing events'}</Text>
           </View>
@@ -649,6 +701,7 @@ function RangeBrief({ points, drivers }: { points: readonly any[]; drivers: read
 }
 
 function RangeSignalStrip({ points }: { points: readonly any[] }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const maxAbs = Math.max(1, ...points.map((point) => Math.abs(safeMetric(point?.gap))));
   return (
     <View style={s.rangeSignal}>
@@ -671,6 +724,7 @@ function RangeSignalStrip({ points }: { points: readonly any[] }) {
 }
 
 function GapSignalBar({ value, max }: { value: number; max: number }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const reduceMotion = useReducedMotion();
   const progress = useSharedValue(0);
   useEffect(() => {
@@ -699,10 +753,11 @@ function formatSignalDate(value: string) {
 }
 
 function CoverageStory({ selected, style }: any) {
-  const need = selected?.need ?? 0;
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
+  const need = selected?.need ?? null;
   const plan = selected?.plan ?? 0;
-  const actual = selected?.actual ?? 0;
-  const max = Math.max(need, plan, actual, 1);
+  const actual = selected?.actual ?? null;
+  const max = Math.max(need??0, plan, actual??0, 1);
   return (
     <Reveal delay={110} style={style}>
       <PremiumCard style={StyleSheet.flatten([s.sectionCard, style])}>
@@ -712,7 +767,7 @@ function CoverageStory({ selected, style }: any) {
         <MetricBar label="Actual" value={actual} max={max} tone="#55A976" />
         <View style={s.splitMetrics}>
           <MiniKpi label="Plan Impact" value={(selected?.planImpact ?? 0)} note="vs Plan" />
-          <MiniKpi label="Coverage Gap" value={(selected?.gap ?? 0)} note="vs Need" />
+          <MiniKpi label="Coverage Gap" value={(selected?.gap ?? null)} note="vs Need" />
         </View>
       </PremiumCard>
     </Reveal>
@@ -720,6 +775,7 @@ function CoverageStory({ selected, style }: any) {
 }
 
 function WhyItChanged({ selected, drivers, style }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const { width } = useWindowDimensions();
   const compact = width < 390;
   const start = (
@@ -762,6 +818,7 @@ function WhyItChanged({ selected, drivers, style }: any) {
 }
 
 function LoadIntelligence({ data, date, shift, wide }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const rows = (['cc', 'gc', 'er'] as PulseGroup[]).map((group) => ({ group, point: selectPulseCoveragePoint(data, date, group, shift) }));
   return (
     <Reveal delay={190}>
@@ -779,10 +836,10 @@ function LoadIntelligence({ data, date, shift, wide }: any) {
                   <Text style={s.loadHours}>{point?.loadStatus === 'submitted' ? `${formatMetric(point.loadHours ?? 0, 1)} working hrs` : 'Load Stats not submitted'}</Text>
                 </View>
               </View>
-              <CompactMetricRow label="Need" value={point?.need ?? 0} tone="#8B6CE7" />
+              <CompactMetricRow label="Need" value={point?.need ?? null} tone="#8B6CE7" />
               <CompactMetricRow label="Plan" value={point?.plan ?? 0} tone="#4A90E2" />
-              <CompactMetricRow label="Actual" value={point?.actual ?? 0} tone="#55A976" />
-              <CompactMetricRow label="Gap" value={point?.gap ?? 0} tone={(point?.gap ?? 0) < 0 ? colors.red : colors.sage} signed />
+              <CompactMetricRow label="Actual" value={point?.actual ?? null} tone="#55A976" />
+              <CompactMetricRow label="Gap" value={point?.gap ?? null} tone={(point?.gap ?? 0) < 0 ? colors.red : colors.sage} signed />
             </View>
           ))}
         </View>
@@ -792,6 +849,7 @@ function LoadIntelligence({ data, date, shift, wide }: any) {
 }
 
 function RequestsFlow({ data, style }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const request = data.requests;
   const swap = data.swaps;
   const requestsReady = data.sourceState.requests === 'ready';
@@ -828,6 +886,8 @@ function RequestsFlow({ data, style }: any) {
 }
 
 function EventsImpact({ data, drivers, selectedGroup, style }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const total = drivers.reduce((sum: number, driver: PulseEventDriver) => sum + driver.value, 0);
   return (
     <Reveal delay={270} style={style}>
@@ -840,7 +900,7 @@ function EventsImpact({ data, drivers, selectedGroup, style }: any) {
           {drivers.slice(0, 6).map((driver: PulseEventDriver) => (
             <View key={driver.key} style={s.eventDriverRow}>
               <View style={[s.eventDriverIcon, { backgroundColor: driver.value < 0 ? colors.coralSoft : colors.sageSoft }]}>
-                <Ionicons name={driver.value < 0 ? 'arrow-down-outline' : 'arrow-up-outline'} size={15} color={driver.value < 0 ? colors.red : colors.sage} />
+                <Ionicons name={driver.value < 0 ? 'arrow-down-outline' : 'arrow-up-outline'} size={15} color={driver.value < 0 ? appearanceColor(colors.red, 'danger') : appearanceColor(colors.sage, 'success')} />
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={s.eventDriverTitle}>{driver.label}</Text>
@@ -862,6 +922,7 @@ function EventsImpact({ data, drivers, selectedGroup, style }: any) {
 }
 
 function EducationCard({ data, style }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const education = data.education;
   return (
     <Reveal delay={310} style={style}>
@@ -884,6 +945,8 @@ function EducationCard({ data, style }: any) {
 }
 
 function LeaveOutlook({ data, style }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const bookings = data.bookings;
   return (
     <Reveal delay={350} style={style}>
@@ -900,7 +963,7 @@ function LeaveOutlook({ data, style }: any) {
           <OutlookBar label="Cancelled" value={bookings.cancelled} max={Math.max(bookings.total, 1)} tone={colors.mutedText} />
         </View>
         <View style={s.shiftDaysPill}>
-          <Ionicons name="calendar-number-outline" size={15} color={colors.navy} />
+          <Ionicons name="calendar-number-outline" size={15} color={appearanceColor(colors.navy, 'text')} />
           <Text style={s.shiftDaysText}>{bookings.confirmedShiftDays} confirmed leave-days overlap this range</Text>
         </View>
         </>)}
@@ -910,6 +973,7 @@ function LeaveOutlook({ data, style }: any) {
 }
 
 function ClinicalLoad({ data, clinic, style }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const rows = [
     ['PFT', clinic?.pft ?? 0, '#4A90E2'],
     ['PR', clinic?.pr ?? 0, '#8B6CE7'],
@@ -943,11 +1007,13 @@ function ClinicalLoad({ data, clinic, style }: any) {
 }
 
 function PlanSourceNotice({ source, status }: { source: string; status: string }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const fallback = source !== 'plan_baseline';
   return (
     <Reveal delay={35}>
       <View style={[s.planSourceNotice, fallback ? s.planSourceWarn : s.planSourceGood]}>
-        <Ionicons name={fallback ? 'information-circle-outline' : 'shield-checkmark-outline'} size={18} color={fallback ? colors.amber : colors.sage} />
+        <Ionicons name={fallback ? 'information-circle-outline' : 'shield-checkmark-outline'} size={18} color={fallback ? appearanceColor(colors.amber, 'warning') : appearanceColor(colors.sage, 'success')} />
         <View style={{ flex: 1 }}>
           <Text style={s.planSourceTitle}>{fallback ? 'Plan Baseline not active yet' : 'Plan Baseline active'}</Text>
           <Text style={s.planSourceText}>{fallback
@@ -960,15 +1026,18 @@ function PlanSourceNotice({ source, status }: { source: string; status: string }
 }
 
 function StaffingLoadSection({ data, group, shift, points }: { data: OperationsPulseData; group: PulseGroupFilter; shift: PulseShiftFilter; points: readonly any[] }) {
-  const valid = points.filter((point) => point.rosterStatus !== 'missing');
-  const planShifts = valid.reduce((sum, point) => sum + safeMetric(point.plan), 0);
-  const actualShifts = valid.reduce((sum, point) => sum + safeMetric(point.actual), 0);
-  const needShifts = valid.reduce((sum, point) => sum + safeMetric(point.need), 0);
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
+  const valid = points.filter((point) => point.actual !== null);
+  const completeRange = points.length > 0 && points.every(point => point.actual !== null && point.need !== null);
+  const planShifts = points.reduce((sum, point) => sum + safeMetric(point.plan), 0);
+  const planningNeedShifts = points.reduce((sum, point) => sum + safeMetric(point.planningNeed), 0);
+  const actualShifts = completeRange ? valid.reduce((sum, point) => sum + point.actual, 0) : null;
+  const needShifts = completeRange ? valid.reduce((sum, point) => sum + point.need, 0) : null;
   const loadPoints = valid.filter((point) => point.loadStatus === 'submitted' && Number.isFinite(Number(point.loadHours)));
   const loadHours = loadPoints.map((point) => safeMetric(point.loadHours));
   const loadNeeds = loadPoints.map((point) => safeMetric(point.loadNeed));
   const areaCapacity: any = group === 'all' ? data.capacity?.calculated || null : data.capacity?.calculated?.areas?.[group] || null;
-  const rangeImpact = actualShifts - planShifts;
+  const rangeImpact = actualShifts === null ? null : actualShifts - planShifts;
   return (
     <Reveal delay={150}>
       <PremiumCard style={s.intelligenceCard}>
@@ -976,7 +1045,7 @@ function StaffingLoadSection({ data, group, shift, points }: { data: OperationsP
         <Text style={s.sectionLead}>Range totals for {group.toUpperCase()} · {shiftLabel(shift)} — each number answers a different operational question.</Text>
         <View style={s.rangeMetricGrid}>
           <RangeMetric label="REQUIRED" value={formatMetric(needShifts)} note="staff-shifts from Need" tone={colors.purple} />
-          <RangeMetric label="PLANNED" value={formatMetric(planShifts)} note="baseline staff-shifts" tone={colors.blue} />
+          <RangeMetric label="PLANNED" value={formatMetric(planShifts)} note={`Planning need ${formatMetric(planningNeedShifts)}`} tone={colors.blue} />
           <RangeMetric label="ACTUAL" value={formatMetric(actualShifts)} note="after qualifying events" tone={rangeImpact < 0 ? colors.red : colors.sage} />
           <RangeMetric label="EVENT IMPACT" value={`${rangeImpact > 0 ? '+' : ''}${formatMetric(rangeImpact)}`} note="Actual − Plan" tone={rangeImpact < 0 ? colors.red : colors.sage} />
         </View>
@@ -1029,6 +1098,7 @@ function StaffingLoadSection({ data, group, shift, points }: { data: OperationsP
 }
 
 function RangeMetric({ label, value, note, tone }: { label: string; value: string; note: string; tone: string }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <View style={s.rangeMetric}>
       <View style={[s.rangeMetricDot, { backgroundColor: tone }]} />
@@ -1040,15 +1110,19 @@ function RangeMetric({ label, value, note, tone }: { label: string; value: strin
 }
 
 function BalanceBadge({ value }: { value: number }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const good = value >= 0;
   return (
     <View style={[s.balanceBadge, { backgroundColor: good ? colors.sageSoft : colors.redSoft }]}>
-      <Text style={[s.balanceBadgeText, { color: good ? colors.sage : colors.red }]}>{value > 0 ? '+' : ''}{formatMetric(value)}</Text>
+      <Text style={[s.balanceBadgeText, { color: good ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.red, 'danger') }]}>{value > 0 ? '+' : ''}{formatMetric(value)}</Text>
     </View>
   );
 }
 
 function EventReportPanel({ rows, group, shift, style }: { rows: readonly any[]; group: PulseGroupFilter; shift: PulseShiftFilter; style?: any }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const [showAll, setShowAll] = useState(false);
   useEffect(() => setShowAll(false), [group, shift, rows.length]);
   const visibleRows = showAll ? rows : rows.slice(0, 14);
@@ -1080,7 +1154,7 @@ function EventReportPanel({ rows, group, shift, style }: { rows: readonly any[];
             {visibleRows.map((row) => (
               <View key={row.id} style={s.eventReportRow}>
                 <View style={[s.eventImpactOrb, { backgroundColor: row.impact < 0 ? colors.redSoft : row.impact > 0 ? colors.sageSoft : colors.cream2 }]}>
-                  <Text style={[s.eventImpactValue, { color: row.impact < 0 ? colors.red : row.impact > 0 ? colors.sage : colors.mutedText }]}>{row.impact > 0 ? '+' : ''}{formatMetric(row.impact)}</Text>
+                  <Text style={[s.eventImpactValue, { color: row.impact < 0 ? appearanceColor(colors.red, 'danger') : row.impact > 0 ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.mutedText, 'secondary') }]}>{row.impact > 0 ? '+' : ''}{formatMetric(row.impact)}</Text>
                 </View>
                 <View style={{ flex: 1, minWidth: 0 }}>
                   <Text style={s.eventReportTitle} numberOfLines={1}>{row.eventTypeLabel || row.eventType}</Text>
@@ -1097,7 +1171,7 @@ function EventReportPanel({ rows, group, shift, style }: { rows: readonly any[];
                 onPress={() => setShowAll((value) => !value)}
                 style={s.eventReportExpandButton}
               >
-                <Ionicons name={showAll ? 'chevron-up' : 'chevron-down'} size={16} color={colors.coral} />
+                <Ionicons name={showAll ? 'chevron-up' : 'chevron-down'} size={16} color={appearanceColor(colors.coral, 'accent')} />
                 <Text style={s.eventReportExpandText}>{showAll ? 'Show fewer events' : `Show all ${rows.length} events`}</Text>
               </TouchableOpacity>
             )}
@@ -1109,6 +1183,7 @@ function EventReportPanel({ rows, group, shift, style }: { rows: readonly any[];
 }
 
 function PeopleMovementSection({ data }: { data: OperationsPulseData }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const leave = data.leave;
   return (
     <Reveal delay={285}>
@@ -1135,6 +1210,7 @@ function PeopleMovementSection({ data }: { data: OperationsPulseData }) {
 }
 
 function LearningClinicalSection({ data, clinic }: { data: OperationsPulseData; clinic: any }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <View style={[s.twoColumn, s.learningClinicalRow]}>
       <EducationCard data={data} style={s.columnCard} />
@@ -1144,6 +1220,7 @@ function LearningClinicalSection({ data, clinic }: { data: OperationsPulseData; 
 }
 
 function SourceHealthStrip({ data, completeness }: { data: OperationsPulseData; completeness: any }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const items = [
     ['Plan', data.plan.source === 'plan_baseline' ? 'Baseline' : 'Fallback', data.plan.source === 'plan_baseline'],
     ['Roster', `${completeness.roster}%`, data.sourceState.coverage === 'ready'],
@@ -1165,6 +1242,8 @@ function SourceHealthStrip({ data, completeness }: { data: OperationsPulseData; 
 }
 
 function SourceUnavailable({ title, message, onRetry }: { title: string; message: string; onRetry: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <Reveal delay={90}>
       <PremiumCard style={s.sourceUnavailableCard}>
@@ -1176,7 +1255,7 @@ function SourceUnavailable({ title, message, onRetry }: { title: string; message
           <Text style={s.sourceUnavailableMessage}>{message}</Text>
         </View>
         <TouchableOpacity style={s.sourceRetryButton} onPress={onRetry} activeOpacity={0.86} hitSlop={HIT_SLOP} accessibilityRole="button">
-          <Ionicons name="refresh-outline" size={17} color={colors.navy} />
+          <Ionicons name="refresh-outline" size={17} color={appearanceColor(colors.navy, 'text')} />
           <Text style={s.sourceRetryText}>Retry</Text>
         </TouchableOpacity>
       </PremiumCard>
@@ -1185,6 +1264,7 @@ function SourceUnavailable({ title, message, onRetry }: { title: string; message
 }
 
 function InlineSourceError({ message, compact = false }: { message: string; compact?: boolean }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <View style={[s.inlineSourceError, compact && s.inlineSourceErrorCompact]}>
       <Ionicons name="warning-outline" size={17} color="#9A6200" />
@@ -1194,6 +1274,7 @@ function InlineSourceError({ message, compact = false }: { message: string; comp
 }
 
 function DataReliability({ completeness, data }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const sourceErrors = Object.values(data.sourceState).filter((value) => value === 'error').length;
   return (
     <Reveal delay={430}>
@@ -1216,9 +1297,11 @@ function DataReliability({ completeness, data }: any) {
 }
 
 function SectionHead({ icon, title, subtitle }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <View style={s.sectionHead}>
-      <View style={s.sectionIcon}><Ionicons name={icon} size={18} color={colors.coral} /></View>
+      <View style={s.sectionIcon}><Ionicons name={icon} size={18} color={appearanceColor(colors.coral, 'accent')} /></View>
       <View style={{ flex: 1, minWidth: 0 }}>
         <Text style={s.sectionTitle}>{title}</Text>
         <Text style={s.sectionSubtitle}>{subtitle}</Text>
@@ -1228,6 +1311,7 @@ function SectionHead({ icon, title, subtitle }: any) {
 }
 
 function DomainHeader({ icon, title, tone, soft }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <View style={s.domainHeader}>
       <View style={[s.domainIcon, { backgroundColor: soft }]}><Ionicons name={icon} size={19} color={tone} /></View>
@@ -1237,6 +1321,7 @@ function DomainHeader({ icon, title, tone, soft }: any) {
 }
 
 function MetricBar({ label, value, max, tone }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const pct = Math.max(0, Math.min(100, (safeMetric(value) / Math.max(1, safeMetric(max))) * 100));
   return (
     <View style={s.metricBarRow}>
@@ -1260,6 +1345,7 @@ function AnimatedBarFill({ pct, tone, style, minPct = 0 }: { pct: number; tone: 
 }
 
 function MiniKpi({ label, value, note }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const negative = value < 0;
   return (
     <View style={s.miniKpi}>
@@ -1271,17 +1357,20 @@ function MiniKpi({ label, value, note }: any) {
 }
 
 function CompactMetricRow({ label, value, tone, signed = false }: any) {
-  const numberValue = safeMetric(value);
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
+  const available = typeof value === 'number' && Number.isFinite(value);
+  const numberValue = available ? value : 0;
   return (
     <View style={s.compactMetricRow}>
       <Text style={s.compactMetricLabel}>{label}</Text>
       <View style={s.compactMetricRail}><AnimatedBarFill pct={Math.min(100, Math.abs(numberValue) * 5)} tone={tone} style={s.compactMetricFill} minPct={4} /></View>
-      <Text style={[s.compactMetricValue, { color: tone }]}>{signed && numberValue > 0 ? '+' : ''}{formatMetric(numberValue, Number.isInteger(numberValue) ? 0 : 1)}</Text>
+      <Text style={[s.compactMetricValue, { color: tone }]}>{signed && numberValue > 0 ? '+' : ''}{formatMetric(available ? numberValue : null, Number.isInteger(numberValue) ? 0 : 1)}</Text>
     </View>
   );
 }
 
 function RequestTile({ icon, label, value, tone, soft }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <View style={s.requestTile}>
       <View style={[s.requestTileIcon, { backgroundColor: soft }]}><Ionicons name={icon} size={18} color={tone} /></View>
@@ -1292,18 +1381,23 @@ function RequestTile({ icon, label, value, tone, soft }: any) {
 }
 
 function FlowStat({ label, value }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return <View style={s.flowStat}><Text style={s.flowStatValue}>{value}</Text><Text style={s.flowStatLabel}>{label}</Text></View>;
 }
 
 function FlowArrow() {
-  return <View style={s.flowArrow}><Ionicons name="arrow-forward" size={16} color={colors.mutedText} /></View>;
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
+  return <View style={s.flowArrow}><Ionicons name="arrow-forward" size={16} color={appearanceColor(colors.mutedText, 'secondary')} /></View>;
 }
 
 function DomainFact({ label, value }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return <View style={s.domainFact}><Text style={s.domainFactLabel}>{label}</Text><Text style={s.domainFactValue}>{formatMetric(value)}</Text></View>;
 }
 
 function OutlookBar({ label, value, max, tone }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const pct = Math.max(0, Math.min(100, (safeMetric(value) / Math.max(1, safeMetric(max))) * 100));
   return (
     <View style={s.outlookRow}>
@@ -1315,6 +1409,7 @@ function OutlookBar({ label, value, max, tone }: any) {
 }
 
 function ReliabilityMetric({ label, value }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   const tone = value >= 90 ? colors.sage : value >= 70 ? '#B8790A' : colors.red;
   return (
     <View style={s.reliabilityMetric}>
@@ -1326,19 +1421,23 @@ function ReliabilityMetric({ label, value }: any) {
 }
 
 function LegendDot({ color, label }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return <View style={s.legendItem}><View style={[s.legendDot, { backgroundColor: color }]} /><Text style={s.legendText}>{label}</Text></View>;
 }
 
 function InlineEmpty({ icon, title, subtitle }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <View style={s.inlineEmpty}>
-      <View style={s.inlineEmptyIcon}><Ionicons name={icon} size={19} color={colors.mutedText} /></View>
+      <View style={s.inlineEmptyIcon}><Ionicons name={icon} size={19} color={appearanceColor(colors.mutedText, 'secondary')} /></View>
       <View style={{ flex: 1 }}><Text style={s.inlineEmptyTitle}>{title}</Text><Text style={s.inlineEmptySub}>{subtitle}</Text></View>
     </View>
   );
 }
 
 function PulseLoading() {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <View>
       <LinearGradient colors={['#061B35', '#0B274A']} style={[s.hero, s.loadingHero]}>
@@ -1352,9 +1451,11 @@ function PulseLoading() {
 }
 
 function ErrorState({ message, onRetry }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/operationsPulse/OperationsPulseContent.tsx']);
   return (
     <PremiumCard style={s.errorCard}>
-      <View style={s.errorIcon}><Ionicons name="cloud-offline-outline" size={25} color={colors.red} /></View>
+      <View style={s.errorIcon}><Ionicons name="cloud-offline-outline" size={25} color={appearanceColor(colors.red, 'danger')} /></View>
       <Text style={s.errorTitle}>Report unavailable</Text>
       <Text style={s.errorSub}>{message}</Text>
       <TouchableOpacity style={s.retryButton} onPress={onRetry} activeOpacity={0.86} accessibilityRole="button"><Ionicons name="refresh" size={17} color="#fff" /><Text style={s.retryText}>Retry</Text></TouchableOpacity>
@@ -1392,7 +1493,7 @@ function safeMetric(value: unknown) {
   return Number.isFinite(numberValue) ? numberValue : 0;
 }
 
-const s = StyleSheet.create({
+const baseScreenStyles = StyleSheet.create({
   embeddedState: { paddingTop: 8 },
   scrollContent: { paddingHorizontal: 18, paddingTop: Platform.OS === 'ios' ? 8 : 14, paddingBottom: 32 },
   embeddedScroll: { paddingTop: 4 },
@@ -1705,3 +1806,4 @@ const s = StyleSheet.create({
   sourceHealthLabel: { color: colors.mutedText, fontSize: 9.5, fontWeight: '800' },
   sourceHealthValue: { color: colors.text, fontSize: 9.5, fontWeight: '900' },
 });
+const s = baseScreenStyles;

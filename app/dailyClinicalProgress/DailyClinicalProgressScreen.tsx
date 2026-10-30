@@ -1,4 +1,8 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from '../components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -6,7 +10,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -16,7 +19,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useIsFocused } from '@react-navigation/native';
 
 import Ionicons from '../icons/DutySyncIonicons';
-import { EmptyBox, PremiumCard, ui } from '../DutySyncUI';
+import { EmptyBox, PremiumCard, useDutySyncUI } from '../DutySyncUI';
 import { colors } from '../theme';
 import { APP_HOME_FALLBACK, goBackOrFallback, useAndroidNoHistoryBackFallback } from '../navigation/navigationBackPolicy';
 import { useAppSession } from '../session/AppSessionContext';
@@ -53,6 +56,10 @@ type WizardStep =
   | { key: 'review'; title: string };
 
 export default function DailyClinicalProgressScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
+  const ui = useDutySyncUI();
   const requestedDateKey = String(route?.params?.dateKey || '').trim();
   const focused = useIsFocused();
   const session = useAppSession();
@@ -242,7 +249,7 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
   }
 
   if (loading && !home) {
-    return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}><View style={styles.center}><ActivityIndicator color={colors.purple} /></View></SafeAreaView>;
+    return <SafeAreaView style={ui.screen} edges={['top', 'bottom']}><View style={styles.center}><ActivityIndicator color={appearanceColor(colors.purple, 'violet')} /></View></SafeAreaView>;
   }
 
   if (!record && !home?.context?.eligible) {
@@ -329,7 +336,7 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
           {!!error && <ErrorBanner text={error} />}
           {record.status === 'returned_to_trainee' && (record.trainerReturnReason || record.educatorReturnReason) ? (
             <View style={styles.returnBox}>
-              <View style={styles.returnIcon}><Ionicons name="return-down-back-outline" size={18} color="#B65B47" /></View>
+              <View style={styles.returnIcon}><Ionicons name="return-down-back-outline" size={18} color={appearanceColor("#B65B47", 'warning')} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.returnTitle}>{record.educatorReturnReason ? 'Educator requested an update' : 'Preceptor requested an update'}</Text>
                 <Text style={styles.returnText}>{record.educatorReturnReason || record.trainerReturnReason}</Text>
@@ -371,7 +378,7 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
 
               <View style={styles.footerNav}>
                 <TouchableOpacity style={[styles.secondary, stepIndex === 0 && styles.secondaryDisabled]} disabled={stepIndex === 0 || saving} onPress={() => setStepIndex((value) => Math.max(0, value - 1))}>
-                  <Ionicons name="arrow-back" size={16} color={stepIndex === 0 ? '#AEB5BD' : colors.text} /><Text style={[styles.secondaryText, stepIndex === 0 && styles.secondaryTextDisabled]}>Back</Text>
+                  <Ionicons name="arrow-back" size={16} color={stepIndex === 0 ? appearanceColor('#AEB5BD', 'disabledText') : appearanceColor(colors.text, 'text')} /><Text style={[styles.secondaryText, stepIndex === 0 && styles.secondaryTextDisabled]}>Back</Text>
                 </TouchableOpacity>
                 {currentStep?.key === 'review' ? (
                   <TouchableOpacity style={[styles.submit, (viewAsPreview || shiftSatisfaction < 1 || shiftSatisfaction > 5 || reflection.trim().length < MIN_NOTE_CHARACTERS || reflection.trim().length > MAX_NOTE_CHARACTERS) && { opacity: 0.58 }]} disabled={saving || viewAsPreview || shiftSatisfaction < 1 || shiftSatisfaction > 5 || reflection.trim().length < MIN_NOTE_CHARACTERS || reflection.trim().length > MAX_NOTE_CHARACTERS} onPress={() => void submit()} activeOpacity={0.86}>
@@ -383,7 +390,7 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
                   </TouchableOpacity>
                 )}
               </View>
-              {!viewAsPreview ? <View style={styles.autoSaveStatus}><Ionicons name={autoSaveState === 'error' ? 'cloud-offline-outline' : autoSaveState === 'saving' ? 'cloud-upload-outline' : 'cloud-done-outline'} size={13} color={autoSaveState === 'error' ? '#A8473D' : '#66758A'} /><Text style={[styles.autoSaveNote, autoSaveState === 'error' && { color: '#A8473D' }]}>{autoSaveState === 'saving' ? 'Saving securely...' : autoSaveState === 'error' ? 'Save pending · will retry after the next change' : 'Saved'}</Text></View> : null}
+              {!viewAsPreview ? <View style={styles.autoSaveStatus}><Ionicons name={autoSaveState === 'error' ? 'cloud-offline-outline' : autoSaveState === 'saving' ? 'cloud-upload-outline' : 'cloud-done-outline'} size={13} color={autoSaveState === 'error' ? appearanceColor('#A8473D', 'danger') : appearanceColor('#66758A', 'secondary')} /><Text style={[styles.autoSaveNote, autoSaveState === 'error' && { color: appearanceColor('#A8473D', 'danger') }]}>{autoSaveState === 'saving' ? 'Saving securely...' : autoSaveState === 'error' ? 'Save pending · will retry after the next change' : 'Saved'}</Text></View> : null}
               <View style={{ height: 10 }} />
               <DailyClinicalProgressTimeline timeline={record.timeline} />
             </>
@@ -395,6 +402,9 @@ export default function DailyClinicalProgressScreen({ navigation, route }: any) 
 }
 
 function Journey({ requiresTrainer, status }: { requiresTrainer: boolean; status: string }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   const labels = requiresTrainer ? ['You', 'Preceptor', 'Educator', 'Complete'] : ['You', 'Educator', 'Complete'];
   const index = status === 'finalized' ? labels.length
     : status === 'pending_educator' ? (requiresTrainer ? 2 : 1)
@@ -409,7 +419,7 @@ function Journey({ requiresTrainer, status }: { requiresTrainer: boolean; status
             {position > 0 ? <View style={[styles.journeyLine, position <= index && styles.journeyLineOn]} /> : null}
             <View style={styles.journeyStep}>
               <View style={[styles.journeyDot, done && styles.journeyDotDone, current && styles.journeyDotCurrent]}>
-                {done ? <Ionicons name="checkmark" size={10} color="#0D4B52" /> : <Text style={styles.journeyNumber}>{position + 1}</Text>}
+                {done ? <Ionicons name="checkmark" size={10} color={appearanceColor("#0D4B52", 'info')} /> : <Text style={styles.journeyNumber}>{position + 1}</Text>}
               </View>
               <Text style={styles.journeyLabel}>{label}</Text>
             </View>
@@ -421,9 +431,12 @@ function Journey({ requiresTrainer, status }: { requiresTrainer: boolean; status
 }
 
 function TodayStep({ record }: { record: DailyClinicalProgressRecord }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   return (
     <PremiumCard>
-      <View style={styles.sectionIcon}><Ionicons name="sparkles-outline" size={20} color="#17677A" /></View>
+      <View style={styles.sectionIcon}><Ionicons name="sparkles-outline" size={20} color={appearanceColor("#17677A", 'info')} /></View>
       <Text style={styles.cardKicker}>TODAY</Text>
       <Text style={styles.cardTitle}>Clinical day</Text>
       <View style={styles.factGrid}>
@@ -437,9 +450,12 @@ function TodayStep({ record }: { record: DailyClinicalProgressRecord }) {
 }
 
 function ExposureStep({ section, values, compact, disabled = false, onChange }: { section: any; values: Record<string, number>; compact: boolean; disabled?: boolean; onChange: (id: string, value: number) => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   return (
     <PremiumCard>
-      <View style={styles.sectionHeaderRow}><View style={styles.sectionIcon}><Ionicons name="analytics-outline" size={20} color="#17677A" /></View><View style={{ flex: 1 }}><Text style={styles.cardKicker}>CLINICAL EXPOSURE</Text><Text style={styles.cardTitle}>{section.label}</Text></View></View>
+      <View style={styles.sectionHeaderRow}><View style={styles.sectionIcon}><Ionicons name="analytics-outline" size={20} color={appearanceColor("#17677A", 'info')} /></View><View style={{ flex: 1 }}><Text style={styles.cardKicker}>CLINICAL EXPOSURE</Text><Text style={styles.cardTitle}>{section.label}</Text></View></View>
       <View style={styles.fieldGrid}>
         {(section.items || []).map((field: any) => (
           <NumericStepper key={field.id} label={field.label} unit={field.unit} value={Number(values[field.id] || 0)} compact={compact} disabled={disabled} onChange={(value) => onChange(field.id, value)} />
@@ -450,9 +466,12 @@ function ExposureStep({ section, values, compact, disabled = false, onChange }: 
 }
 
 function EducationStep({ education, observationOnly, shiftSatisfaction, compact, disabled = false, onEducation, onObservationOnly, onShiftSatisfaction }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   return (
     <PremiumCard>
-      <View style={styles.sectionHeaderRow}><View style={styles.sectionIcon}><Ionicons name="school-outline" size={20} color="#6651C7" /></View><View style={{ flex: 1 }}><Text style={styles.cardKicker}>EDUCATION & SHIFT</Text><Text style={styles.cardTitle}>Capture the rest of today</Text></View></View>
+      <View style={styles.sectionHeaderRow}><View style={styles.sectionIcon}><Ionicons name="school-outline" size={20} color={appearanceColor("#6651C7", 'violet')} /></View><View style={{ flex: 1 }}><Text style={styles.cardKicker}>EDUCATION & SHIFT</Text><Text style={styles.cardTitle}>Capture the rest of today</Text></View></View>
       <View style={styles.fieldGrid}>
         {DOMAIN.COMMON_EDUCATION_ITEMS.map((field: any) => <NumericStepper key={field.id} label={field.label} unit={field.unit} value={Number(education[field.id] || 0)} compact={compact} disabled={disabled} onChange={(value) => onEducation(field.id, value)} />)}
         <SatisfactionPicker value={shiftSatisfaction} disabled={disabled} onChange={onShiftSatisfaction} />
@@ -463,17 +482,23 @@ function EducationStep({ education, observationOnly, shiftSatisfaction, compact,
 }
 
 function ReflectionStep({ value, onChange, disabled = false }: { value: string; onChange: (value: string) => void; disabled?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   return (
     <PremiumCard>
-      <View style={styles.sectionHeaderRow}><View style={styles.sectionIcon}><Ionicons name="create-outline" size={20} color="#B65B47" /></View><View style={{ flex: 1 }}><Text style={styles.cardKicker}>ORIENTEE COMMENT · REQUIRED</Text><Text style={styles.cardTitle}>Your clinical note</Text></View></View>
+      <View style={styles.sectionHeaderRow}><View style={styles.sectionIcon}><Ionicons name="create-outline" size={20} color={appearanceColor("#B65B47", 'warning')} /></View><View style={{ flex: 1 }}><Text style={styles.cardKicker}>ORIENTEE COMMENT · REQUIRED</Text><Text style={styles.cardTitle}>Your clinical note</Text></View></View>
       <Text style={styles.copy}>Summarize today’s learning and areas where you want more exposure.</Text>
-      <TextInput value={value} onChangeText={onChange} editable={!disabled} maxLength={MAX_NOTE_CHARACTERS} multiline textAlignVertical="top" placeholder="Write your Orientee Comment…" placeholderTextColor="#9AA3AD" style={styles.textArea} />
+      <TextInput value={value} onChangeText={onChange} editable={!disabled} maxLength={MAX_NOTE_CHARACTERS} multiline textAlignVertical="top" placeholder="Write your Orientee Comment…" placeholderTextColor={appearanceColor("#9AA3AD", 'placeholder')} style={styles.textArea} />
       <Text style={[styles.charCount, (value.trim().length < MIN_NOTE_CHARACTERS || value.trim().length > MAX_NOTE_CHARACTERS) && styles.charCountNeeded]}>{value.trim().length.toLocaleString()} / {MAX_NOTE_CHARACTERS.toLocaleString()} · minimum {MIN_NOTE_CHARACTERS}</Text>
     </PremiumCard>
   );
 }
 
 function ReviewStep({ record, template, statistics, education, reflection, shiftSatisfaction, observationOnly }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   const activeStatistics = (template?.sections || []).flatMap((section: any) => section.items || []).filter((field: any) => Number(statistics[field.id] || 0) > 0);
   const educationItems = DOMAIN.COMMON_EDUCATION_ITEMS.filter((field: any) => Number(education[field.id] || 0) > 0);
   return (
@@ -489,8 +514,8 @@ function ReviewStep({ record, template, statistics, education, reflection, shift
           {educationItems.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={education[field.id]} />)}
         </View>
         {!activeStatistics.length && !educationItems.length ? <Text style={styles.emptyText}>No clinical counters were recorded today.</Text> : null}
-        {observationOnly ? <View style={styles.observationPill}><Ionicons name="eye-outline" size={14} color="#5B5B96" /><Text style={styles.observationText}>Observation only</Text></View> : null}
-        {observationOnly && activeStatistics.length ? <View style={styles.observationWarning}><Ionicons name="information-circle-outline" size={15} color="#8A6B2F" /><Text style={styles.observationWarningText}>Observation only is on while clinical activity counts are recorded. Confirm this accurately reflects the day before submitting.</Text></View> : null}
+        {observationOnly ? <View style={styles.observationPill}><Ionicons name="eye-outline" size={14} color={appearanceColor("#5B5B96", 'violet')} /><Text style={styles.observationText}>Observation only</Text></View> : null}
+        {observationOnly && activeStatistics.length ? <View style={styles.observationWarning}><Ionicons name="information-circle-outline" size={15} color={appearanceColor("#8A6B2F", 'warning')} /><Text style={styles.observationWarningText}>Observation only is on while clinical activity counts are recorded. Confirm this accurately reflects the day before submitting.</Text></View> : null}
       </PremiumCard>
       <PremiumCard><Text style={styles.cardKicker}>ORIENTEE COMMENT · REQUIRED</Text><Text style={styles.reflectionPreview}>{reflection || 'Orientee Comment is required before submission.'}</Text></PremiumCard>
     </View>
@@ -498,13 +523,16 @@ function ReviewStep({ record, template, statistics, education, reflection, shift
 }
 
 function NumericStepper({ label, unit, value, onChange, minimum = 0, maximum = 99999, compact = false, disabled = false }: { label: string; unit?: string; value: number; onChange: (value: number) => void; minimum?: number; maximum?: number; compact?: boolean; disabled?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   const normalized = Number.isFinite(value) ? Math.min(maximum, Math.max(minimum, value)) : minimum;
   const commit = (next: number) => { const rounded = unit === 'count' || !unit ? Math.round(next) : Math.round(next * 10) / 10; onChange(Math.min(maximum, Math.max(minimum, rounded))); };
   return (
     <View style={[styles.numericCard, compact && styles.numericCardCompact]}>
       <View style={styles.numericHead}><Text style={styles.numericLabel}>{label}</Text>{unit && unit !== 'count' ? <Text style={styles.unitPill}>{unit}</Text> : null}</View>
       <View style={[styles.stepperRow, compact && styles.stepperRowCompact]}>
-        <TouchableOpacity hitSlop={{ top: 5, bottom: 5, left: 7, right: 7 }} style={[styles.stepperButton, compact && styles.stepperButtonCompact, disabled && { opacity: 0.5 }]} disabled={disabled} onPress={() => commit(normalized - 1)} accessibilityRole="button" accessibilityLabel={`Decrease ${label}`}><Ionicons name="remove" size={18} color="#315268" /></TouchableOpacity>
+        <TouchableOpacity hitSlop={{ top: 5, bottom: 5, left: 7, right: 7 }} style={[styles.stepperButton, compact && styles.stepperButtonCompact, disabled && { opacity: 0.5 }]} disabled={disabled} onPress={() => commit(normalized - 1)} accessibilityRole="button" accessibilityLabel={`Decrease ${label}`}><Ionicons name="remove" size={18} color={appearanceColor("#315268", 'text')} /></TouchableOpacity>
         <TextInput
           value={String(normalized)}
           onChangeText={(text) => {
@@ -526,6 +554,8 @@ function NumericStepper({ label, unit, value, onChange, minimum = 0, maximum = 9
 }
 
 function SatisfactionPicker({ value, disabled, onChange }: { value: number; disabled?: boolean; onChange: (value: number) => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   return <View style={styles.satisfactionBlock}>
     <View style={styles.satisfactionHead}><View><Text style={styles.satisfactionLabel}>SHIFT SATISFACTION · REQUIRED</Text><Text style={styles.satisfactionCopy}>Select one score from 1 to 5.</Text></View><View style={styles.satisfactionValue}><Text style={styles.satisfactionValueText}>{value >= 1 ? value : '—'}</Text></View></View>
     <View style={styles.satisfactionChoices}>{[1,2,3,4,5].map((score) => <TouchableOpacity key={score} disabled={disabled} style={[styles.satisfactionChoice, value === score && styles.satisfactionChoiceOn, disabled && { opacity:.58 }]} onPress={() => onChange(score)}><Text style={[styles.satisfactionChoiceText, value === score && styles.satisfactionChoiceTextOn]}>{score}</Text></TouchableOpacity>)}</View>
@@ -533,22 +563,30 @@ function SatisfactionPicker({ value, disabled, onChange }: { value: number; disa
 }
 
 function SnapshotTile({ label, value }: { label: string; value: number }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   return <View style={styles.snapshotTile}><Text style={styles.snapshotValue}>{Number.isInteger(Number(value)) ? Number(value) : Math.round(Number(value) * 100) / 100}</Text><Text style={styles.snapshotLabel}>{label}</Text></View>;
 }
 
 function ActionDueCard({ dueAtMs, status }: { dueAtMs: number; status: string }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   const remainingHours = Math.max(0, Math.ceil((dueAtMs - Date.now()) / (60 * 60 * 1000)));
   const label = status === 'returned_to_trainee' ? 'Update requested' : status === 'returned_to_trainer' ? 'Preceptor follow-up' : 'Preceptor review';
-  return <View style={styles.dueCard}><View style={styles.dueIcon}><Ionicons name="timer-outline" size={18} color="#6651C7" /></View><View style={{flex:1}}><Text style={styles.dueTitle}>{label}</Text><Text style={styles.dueText}>About {remainingHours} hour{remainingHours === 1 ? '' : 's'} remaining</Text></View></View>;
+  return <View style={styles.dueCard}><View style={styles.dueIcon}><Ionicons name="timer-outline" size={18} color={appearanceColor("#6651C7", 'violet')} /></View><View style={{flex:1}}><Text style={styles.dueTitle}>{label}</Text><Text style={styles.dueText}>{status === 'returned_to_trainee' || status === 'returned_to_trainer' ? 'Reminder in about ' : 'About '}{remainingHours} hour{remainingHours === 1 ? '' : 's'}{status === 'returned_to_trainee' || status === 'returned_to_trainer' ? '' : ' remaining'}</Text></View></View>;
 }
 
 function ReadOnlyRecord({ record, template }: { record: DailyClinicalProgressRecord; template: any }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles;
   const effectiveStats = { ...(record.statistics || {}), ...(record.requiresTrainer === false ? (record.educatorVerifiedStatistics || {}) : (record.trainerVerifiedStatistics || {})) };
   const allStats = (template?.sections || []).flatMap((section: any) => section.items || []).filter((field: any) => Object.prototype.hasOwnProperty.call(effectiveStats || {}, field.id));
   const educationItems = DOMAIN.COMMON_EDUCATION_ITEMS.filter((field: any) => Object.prototype.hasOwnProperty.call(record.education || {}, field.id));
   const statusTitle = record.status === 'finalized' ? 'Completed' : record.status === 'pending_educator' ? 'Awaiting Educator review' : record.status === 'returned_to_trainer' ? 'With Preceptor for re-review' : 'Awaiting Preceptor review';
   return <View style={styles.reviewStack}>
-    <PremiumCard><View style={styles.readOnlyIcon}><Ionicons name={record.status === 'finalized' ? 'checkmark-circle-outline' : 'time-outline'} size={26} color={record.status === 'finalized' ? '#2F7659' : '#6651C7'} /></View><Text style={styles.cardKicker}>CURRENT STATUS</Text><Text style={styles.cardTitle}>{statusTitle}</Text></PremiumCard>
+    <PremiumCard><View style={styles.readOnlyIcon}><Ionicons name={record.status === 'finalized' ? 'checkmark-circle-outline' : 'time-outline'} size={26} color={record.status === 'finalized' ? appearanceColor('#2F7659', 'success') : appearanceColor('#6651C7', 'violet')} /></View><Text style={styles.cardKicker}>CURRENT STATUS</Text><Text style={styles.cardTitle}>{statusTitle}</Text></PremiumCard>
     <PremiumCard><Text style={styles.cardKicker}>CLINICAL SUMMARY</Text><View style={styles.snapshotGrid}>{allStats.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={Number(effectiveStats?.[field.id] || 0)} />)}{educationItems.map((field: any) => <SnapshotTile key={field.id} label={field.label} value={Number(record.education?.[field.id] || 0)} />)}</View>{!allStats.length && !educationItems.length ? <Text style={styles.emptyText}>No clinical counters were recorded.</Text> : null}<View style={styles.readOnlySatisfaction}><Text style={styles.readOnlySatisfactionLabel}>SHIFT SATISFACTION</Text><Text style={styles.readOnlySatisfactionValue}>{record.shiftSatisfaction || '—'} / 5</Text></View></PremiumCard>
     <PremiumCard><Text style={styles.cardKicker}>ORIENTEE COMMENT</Text><Text style={record.traineeReflection ? styles.reflectionPreview : styles.emptyText}>{record.traineeReflection || 'No comment recorded.'}</Text></PremiumCard>
     <PremiumCard><Text style={styles.cardKicker}>{record.requiresTrainer ? 'PRECEPTOR REVIEW' : 'EDUCATOR CLINICAL EVALUATION'}</Text>{DOMAIN.EVALUATION_DOMAINS.map((domain: any) => { const rating = record.requiresTrainer ? record.trainerRatings?.[domain.id] : record.educatorRatings?.[domain.id]; const criterionComment = record.requiresTrainer ? record.trainerCriterionComments?.[domain.id] : record.educatorCriterionComments?.[domain.id]; return <View key={domain.id} style={styles.readOnlyRating}><View style={{flex:1}}><Text style={styles.readOnlyRatingLabel}>{domain.label}</Text>{criterionComment ? <Text style={styles.readOnlyCriterionComment}>{criterionComment}</Text> : null}</View><Text style={styles.readOnlyRatingValue}>{rating ? DOMAIN.RATING_LABELS[rating] : 'Not recorded'}</Text></View>; })}{record.requiresTrainer ? <><Text style={styles.noteLabel}>PRECEPTOR COMMENT</Text><Text style={record.preceptorComment ? styles.reflectionPreview : styles.emptyText}>{record.preceptorComment || 'No comment recorded.'}</Text>{record.assignment ? <><Text style={[styles.noteLabel,{marginTop:12}]}>ASSIGNMENT</Text><Text style={styles.reflectionPreview}>{record.assignment}</Text></> : null}</> : null}</PremiumCard>
@@ -557,12 +595,21 @@ function ReadOnlyRecord({ record, template }: { record: DailyClinicalProgressRec
   </View>;
 }
 
-function MetaPill({ icon, text }: { icon: string; text: string }) { return <View style={styles.metaPill}><Ionicons name={icon as any} size={13} color="#DFF8F4" /><Text style={styles.metaPillText}>{text}</Text></View>; }
-function Fact({ label, value }: { label: string; value: string }) { return <View style={styles.fact}><Text style={styles.factLabel}>{label}</Text><Text style={styles.factValue} numberOfLines={2}>{value || '—'}</Text></View>; }
-function ReviewMetric({ value, label }: { value: number; label: string }) { return <View style={styles.reviewMetric}><Text style={styles.reviewMetricValue}>{Number.isInteger(value) ? value : Math.round(value * 100) / 100}</Text><Text style={styles.reviewMetricLabel}>{label}</Text></View>; }
-function ErrorBanner({ text }: { text: string }) { return <View style={styles.error}><Ionicons name="alert-circle-outline" size={18} color="#A8473D" /><Text style={styles.errorText}>{text}</Text></View>; }
+function MetaPill({ icon, text }: { icon: string; text: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles; return <View style={styles.metaPill}><Ionicons name={icon as any} size={13} color="#DFF8F4" /><Text style={styles.metaPillText}>{text}</Text></View>; }
+function Fact({ label, value }: { label: string; value: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles; return <View style={styles.fact}><Text style={styles.factLabel}>{label}</Text><Text style={styles.factValue} numberOfLines={2}>{value || '—'}</Text></View>; }
+function ReviewMetric({ value, label }: { value: number; label: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles; return <View style={styles.reviewMetric}><Text style={styles.reviewMetricValue}>{Number.isInteger(value) ? value : Math.round(value * 100) / 100}</Text><Text style={styles.reviewMetricLabel}>{label}</Text></View>; }
+function ErrorBanner({ text }: { text: string }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+  const styles = appearance.styles; return <View style={styles.error}><Ionicons name="alert-circle-outline" size={18} color={appearanceColor("#A8473D", 'danger')} /><Text style={styles.errorText}>{text}</Text></View>; }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   centerPad: { flex: 1, padding: 20, alignItems: 'center', justifyContent: 'center', gap: 14 },
   launchScroll: { paddingHorizontal: 16, paddingTop: 12, paddingBottom: 40 },

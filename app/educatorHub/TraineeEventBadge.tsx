@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
@@ -26,6 +28,8 @@ function tone(event: TraineeEventItem) {
 }
 
 export function TraineeEventBadge({ event, compact = false }: { event?: TraineeEventItem | null; compact?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeEventBadge);
+  const s = appearance.styles;
   if (!event || event.status === 'cancelled') return null;
   const palette = tone(event);
   const detail = event.impactKind === 'code_change' && event.newShiftCode
@@ -33,10 +37,10 @@ export function TraineeEventBadge({ event, compact = false }: { event?: TraineeE
     : event.hours > 0
       ? ` · ${event.hours}h`
       : '';
-  return <View style={[s.pill, compact && s.pillCompact, { backgroundColor: palette.bg }]}><Ionicons name={palette.icon as any} size={compact ? 11 : 12} color={palette.fg} /><Text numberOfLines={1} style={[s.text, compact && s.textCompact, { color: palette.fg }]}>{event.eventTypeLabel}{detail}</Text></View>;
+  return <View style={[s.pill, compact && s.pillCompact, { backgroundColor: appearance.color(palette.bg, event.impactKind === 'unavailable' ? 'dangerSoft' : event.impactKind === 'code_change' ? 'violetSoft' : event.impactKind === 'timing' ? 'warningSoft' : event.impactKind === 'support' ? 'successSoft' : 'infoSoft') }]}><Ionicons name={palette.icon as any} size={compact ? 11 : 12} color={appearance.color(palette.fg, event.impactKind === 'unavailable' ? 'danger' : event.impactKind === 'code_change' ? 'violet' : event.impactKind === 'timing' ? 'warning' : event.impactKind === 'support' ? 'success' : 'info')} /><Text numberOfLines={1} style={[s.text, compact && s.textCompact, { color: appearance.color(palette.fg, event.impactKind === 'unavailable' ? 'danger' : event.impactKind === 'code_change' ? 'violet' : event.impactKind === 'timing' ? 'warning' : event.impactKind === 'support' ? 'success' : 'info') }]}>{event.eventTypeLabel}{detail}</Text></View>;
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   pill: { alignSelf: 'flex-start', minHeight: 25, maxWidth: '100%', borderRadius: 999, flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, marginTop: 5 },
   pillCompact: { minHeight: 22, paddingHorizontal: 6, marginTop: 3 },
   text: { flexShrink: 1, fontSize: 9.5, lineHeight: 13, fontWeight: '900', letterSpacing: 0.1 },

@@ -1,5 +1,6 @@
 import React, { Suspense, memo, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { TextInput } from './components/AppearanceTextInput';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from './icons/DutySyncIonicons';
 
 import { useAppSession } from './session/AppSessionContext';
@@ -8,14 +9,15 @@ import { PORTAL_MODULES, portalModuleByKey, type PortalModuleDefinition } from '
 import { portalComponentFor } from './portal/portalModuleComponentCache';
 import { PortalPresentationProvider } from './portal/PortalPresentationContext';
 import { PortalIconButton, PortalStatusBadge } from './portal/ui/PortalPrimitives';
-import { portalTheme, portalViewportForWidth } from './portal/ui/portalTheme';
+import { portalTheme, usePortalStyles, type PortalTheme, portalViewportForWidth } from './portal/ui/portalTheme';
 
 const sectionOrder: PortalModuleDefinition['section'][] = ['Operations', 'People', 'Services', 'Owner'];
 
 function AccessState({ title, message, action }: { title: string; message: string; action?: React.ReactNode }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return (
     <View style={styles.stateScreen}>
-      <View style={styles.stateIcon}><Ionicons name="shield-checkmark-outline" size={28} color={portalTheme.colors.navy} /></View>
+      <View style={styles.stateIcon}><Ionicons name="shield-checkmark-outline" size={28} color={portalTheme.colors.iconPrimary} /></View>
       <Text style={styles.stateTitle}>{title}</Text>
       <Text style={styles.stateMessage}>{message}</Text>
       {action}
@@ -24,6 +26,7 @@ function AccessState({ title, message, action }: { title: string; message: strin
 }
 
 const PortalModuleHost = memo(function PortalModuleHost({ module, navigation, session }: { module: PortalModuleDefinition; navigation: any; session: any }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   const ModuleComponent = portalComponentFor(module);
   return (
     <Suspense fallback={<View style={styles.moduleLoading}><ActivityIndicator color={portalTheme.colors.coral} /><Text style={styles.moduleLoadingText}>Loading {module.title}</Text></View>}>
@@ -33,6 +36,7 @@ const PortalModuleHost = memo(function PortalModuleHost({ module, navigation, se
 });
 
 export default function OperationsPortalScreen({ navigation, route }: any) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   const session = useAppSession();
   const { width } = useWindowDimensions();
   const viewport = portalViewportForWidth(width);
@@ -216,7 +220,7 @@ function initialsFor(user: any) {
   return name.split(/\s+/).slice(0, 2).map((part) => part.charAt(0).toUpperCase()).join('') || 'DS';
 }
 
-const styles = StyleSheet.create({
+const createPortalStyles = (portalTheme:PortalTheme) => StyleSheet.create({
   root: { flex: 1, flexDirection: 'row', backgroundColor: portalTheme.colors.canvas },
   sidebar: {
     width: portalTheme.layout.sidebarWidth,
@@ -287,7 +291,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 14,
-    backgroundColor: 'rgba(255,255,255,0.98)',
+    backgroundColor: portalTheme.colors.headerSurface,
     borderBottomWidth: 1,
     borderBottomColor: portalTheme.colors.border,
     paddingHorizontal: 20,
@@ -348,3 +352,4 @@ const styles = StyleSheet.create({
   focused: { outlineStyle: 'solid', outlineColor: portalTheme.colors.focus, outlineWidth: 2, outlineOffset: 2 } as any,
   pressed: { opacity: 0.84 },
 });
+const styles = createPortalStyles(portalTheme);

@@ -7,7 +7,7 @@ import {
   writeBatch as firebaseWriteBatch,
 } from 'firebase/firestore';
 
-import { assertViewAsMutationAllowed, isViewAsActive } from './viewAsRuntime';
+import { assertViewAsMutationAllowed, isViewAsActive, viewAsGeneration, ViewAsReadOnlyError } from './viewAsRuntime';
 import { assertExecutiveShowcaseProductionAllowed, isExecutiveShowcaseRuntimeActive } from '../showcase/executiveShowcaseRuntime';
 
 function guardMutation(action: string) {
@@ -37,10 +37,32 @@ export const updateDoc: typeof firebaseUpdateDoc = ((...args: any[]) => {
 
 export const writeBatch: typeof firebaseWriteBatch = ((...args: any[]) => {
   guardMutation('Firestore batch write');
-  return (firebaseWriteBatch as any)(...args);
+  const generation = viewAsGeneration();
+  const batch = (firebaseWriteBatch as any)(...args);
+  let guarded: any;
+  guarded = new Proxy(batch, { get(target, key) {
+    const member = Reflect.get(target, key, target);
+    if (typeof member !== 'function') return member;
+    return (...values: any[]) => {
+      guardMutation('Firestore batch write');
+      if (generation !== viewAsGeneration()) throw new ViewAsReadOnlyError();
+      const result = member.apply(target, values);
+      return result === target ? guarded : result;
+    };
+  } });
+  return guarded;
 }) as typeof firebaseWriteBatch;
 
 export const runTransaction: typeof firebaseRunTransaction = ((...args: any[]) => {
   guardMutation('Firestore transaction');
-  return (firebaseRunTransaction as any)(...args);
+  const generation = viewAsGeneration();
+  const [db, update, options] = args;
+  return (firebaseRunTransaction as any)(db, async (transaction: any) => {
+    guardMutation('Firestore transaction');
+    if (generation !== viewAsGeneration()) throw new ViewAsReadOnlyError();
+    const result = await update(transaction);
+    guardMutation('Firestore transaction');
+    if (generation !== viewAsGeneration()) throw new ViewAsReadOnlyError();
+    return result;
+  }, options);
 }) as typeof firebaseRunTransaction;

@@ -1,6 +1,7 @@
 "use strict";
 
 const viewAsConfig = require("./shared/viewAsConfig.json");
+const chairpersonPolicy = require("./shared/domain/manpowerChairpersonAssignments");
 
 const MANAGEMENT_ROLES = new Set(["owner", "operation"]);
 const MAX_LOOKUP_IDS = 500;
@@ -57,8 +58,10 @@ function principalBoundaryMillis(value) {
 function principalHasCurrentAccess(principal, uid, nowMs = Date.now()) {
   if (!principal || clean(principal.uid, 200) !== clean(uid, 200)) return false;
   if (principal.isActive !== true || principal.accessApproved !== true || principal.manuallyDisabled === true) return false;
-  if (principal.sourceAccessRequired === false) return principal.legacyAccessAllowed === true;
-  if (principal.sourceAccessRequired !== true || principal.sourceRecordEligible !== true) return false;
+  const validSource = principal.sourceAccessRequired === false
+    ? principal.legacyAccessAllowed === true
+    : principal.sourceAccessRequired === true && principal.sourceRecordEligible === true;
+  if (!validSource) return false;
   const startMs = principalBoundaryMillis(principal.accessStartsAt);
   const endMs = principalBoundaryMillis(principal.accessEndsAt);
   if (Number.isNaN(startMs) || Number.isNaN(endMs)) return false;
@@ -185,7 +188,6 @@ function sortRecords(records) {
 function createEmployeeDirectoryReadHandler({
   functions,
   db,
-  canonicalEmployeeId,
   normalizeRole,
   viewAsOwnerEmail = viewAsConfig?.ownerEmail,
 }) {
@@ -330,6 +332,40 @@ function createEmployeeDirectoryReadHandler({
     }
 
     const actor = await resolveActor(context);
+    if (action === 'view_as_calendar') {
+      assertViewAsOwner(actor);
+      const preview = payload?.viewAsPreview;
+      const documentId = clean(preview?.employeeDocumentId, 240);
+      if (preview?.mode !== 'employee' || !documentId || /[\/\\\x00-\x1f]/.test(documentId)) {
+        throw new HttpsError('invalid-argument', 'Select an employee to preview.');
+      }
+      const target = await db.collection('employees').doc(documentId).get();
+      const { canonicalEmployeeId, evaluateEmployeeAccess, todayIsoRiyadh } = require('./employeeIdentity');
+      if (!target.exists || !evaluateEmployeeAccess(target.data(), todayIsoRiyadh()).allowed) {
+        throw new HttpsError('permission-denied', 'This calendar is unavailable.');
+      }
+      const raw = target.data();
+      const identities = new Set();
+      for (const value of [raw.employeeId, raw.employeeIdNormalized, raw.employeeIdExact,
+        raw.staffProfile?.employeeId, raw.orienteeProfileSummary?.employeeId, raw.orienteeProfileSummary?.orienteeId]) {
+        try { const id = canonicalEmployeeId(value); if (id) identities.add(id); } catch { /* optional invalid field */ }
+      }
+      let requested = '';
+      try { requested = canonicalEmployeeId(payload.employeeId); } catch { /* reject below */ }
+      if (identities.size !== 1 || !requested || !identities.has(requested)) {
+        throw new HttpsError('permission-denied', 'This calendar is unavailable.');
+      }
+      // Reuse the bounded read-only transaction; do not activate the deferred
+      // standalone Scheduling callable or read whole-workforce documents on client.
+      return require('./publishedSchedulingCalendarRead').createPublishedSchedulingCalendarHandler({db, functions})({
+        employeeId: payload.employeeId, startDate: payload.startDate, endDate: payload.endDate,
+      }, context);
+    }
+    if (action === "manpower_chairpersons") {
+      const snap = await db.collection(chairpersonPolicy.COLLECTION).doc(chairpersonPolicy.DOCUMENT).get();
+      const configuration = chairpersonPolicy.normalizeConfiguration(snap.exists ? snap.data() : null);
+      return {ok: true, ...configuration};
+    }
     if (action === "search_records") {
       return { ok: true, records: await searchRecords(payload?.query) };
     }
@@ -346,7 +382,18 @@ function createEmployeeDirectoryReadHandler({
     if (action === "view_as_directory") {
       assertViewAsOwner(actor);
       const snapshot = await db.collection("employees").get();
-      return { ok: true, records: sortRecords(snapshot.docs.map(baseEmployeeRecord)) };
+      // A preview selector must distinguish a Firestore document key from a
+      // personnel identifier. Keep legacy projections for all other actions,
+      // but never manufacture identity fields for the Owner's preview picker.
+      return { ok: true, records: sortRecords(snapshot.docs.map((document) => {
+        const raw = document.data() || {};
+        return { ...baseEmployeeRecord(document),
+          employeeId: clean(raw.employeeId, 120),
+          employeeIdNormalized: clean(raw.employeeIdNormalized, 120),
+          employeeIdRaw: clean(raw.employeeIdRaw, 160),
+          employeeIdExact: clean(raw.employeeIdExact, 160),
+        };
+      })) };
     }
 
     throw new HttpsError("invalid-argument", "Unsupported employee read action.");

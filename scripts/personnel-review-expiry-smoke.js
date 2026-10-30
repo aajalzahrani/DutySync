@@ -175,6 +175,7 @@ async function main() {
     await assert.rejects(() => h.review({ reviewerExpiryDate: "2027-09-21" }), (error) => error.code === "invalid-argument" && /reviewer note/i.test(error.message));
     checks += 1;
     check(h.submission.status === "needs_review", "Supplying expiry alone cannot silently clear another review blocker");
+    check(h.personnelFile.items.length === 0 && h.audits.length === 0, "Rejected ambiguous-identity approval writes no canonical credential or success audit");
     await h.review({ reviewerExpiryDate: "2027-09-21", reviewReason: "Identity reviewed against the submitted document." });
     check(h.submission.reviewResolution.remainingReasonCodes.includes("employee_identity_ambiguous"), "Deliberate human approval preserves unresolved structured findings");
   }

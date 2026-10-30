@@ -248,6 +248,8 @@ function baseSeed(overrides = {}) {
     "employees/1306": {
       employeeId: "001306",
       employeeIdNormalized: "1306",
+      employeeIdExact: "001306",
+      authUid: "uid-requester",
       fullName: "Requester One",
       role: "employee",
       isActive: true,
@@ -255,9 +257,31 @@ function baseSeed(overrides = {}) {
     "employees/2407": {
       employeeId: "002407",
       employeeIdNormalized: "2407",
+      employeeIdExact: "002407",
+      authUid: "uid-receiver",
       fullName: "Receiver Two",
       role: "employee",
       isActive: true,
+    },
+    "employeeAccessPrincipals/uid-requester": {
+      uid: "uid-requester",
+      employeeDocumentId: "1306",
+      employeeId: "1306",
+      employeeIdExact: "001306",
+      isActive: true,
+      accessApproved: true,
+      sourceAccessRequired: false,
+      legacyAccessAllowed: true,
+    },
+    "employeeAccessPrincipals/uid-receiver": {
+      uid: "uid-receiver",
+      employeeDocumentId: "2407",
+      employeeId: "2407",
+      employeeIdExact: "002407",
+      isActive: true,
+      accessApproved: true,
+      sourceAccessRequired: false,
+      legacyAccessAllowed: true,
     },
     "employeeRosters/from-roster": {
       employeeId: "001306",
@@ -384,7 +408,7 @@ test("all three screens call one callable", () => {
 test("no screen directly performs a final swap write", () => {
   ["SwapApprovalsScreen.tsx", "RequestsScreen.tsx", "OperationsPortalScreen.tsx"].forEach((file) => {
     const source = screenSource(file);
-    assert(!/updateDoc\s*\(\s*doc\s*\(\s*db\s*,\s*['\"]swaps['\"]/.test(source), `${file} directly updates swaps`);
+    assert(!/updateDoc\s*\(\s*doc\s*\(\s*db\s*,\s*['"]swaps['"]/.test(source), `${file} directly updates swaps`);
   });
 });
 
@@ -396,7 +420,7 @@ test("no screen directly mutates employeeRosters", () => {
 
 test("no screen separately creates final-decision notifications", () => {
   ["SwapApprovalsScreen.tsx", "RequestsScreen.tsx", "OperationsPortalScreen.tsx"].forEach((file) => {
-    assert(!/type:\s*['\"]swap['\"]/.test(screenSource(file)), `${file} creates a final swap notification`);
+    assert(!/type:\s*['"]swap['"]/.test(screenSource(file)), `${file} creates a final swap notification`);
   });
 });
 
@@ -571,7 +595,7 @@ test("notifications are created once", async () => {
 test("push failure does not revert the decision", async () => {
   const db = new FakeFirestore(baseSeed());
   await decide(db);
-  try { throw new Error("simulated_push_failure_after_commit"); } catch {}
+  try { throw new Error("simulated_push_failure_after_commit"); } catch { /* Simulated post-commit transport failure must not undo the transaction. */ }
   assert.equal(db.read("swaps/swap-1").status, "approved");
   assert.equal(db.collectionRows("notifications").length, 2);
 });

@@ -1,5 +1,8 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useMemo, useState } from 'react';
-import { ActivityIndicator, Keyboard, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { TextInput } from '../components/AppearanceTextInput';
+import { ActivityIndicator, Keyboard, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import Ionicons from '../icons/DutySyncIonicons';
@@ -32,6 +35,8 @@ function localOption(item: EducatorDutyStaffOption): PickerOption {
 function normalized(value: unknown) { return String(value || '').trim().toLowerCase(); }
 
 export default function SummativePreceptorPicker({ visible, localCandidates, selectedEmployeeId, onClose, onSelect }: Props) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summativePreceptorPicker);
+  const s = appearance.styles;
   const [query, setQuery] = useState('');
   const [remote, setRemote] = useState<PickerOption[]>([]);
   const [searching, setSearching] = useState(false);
@@ -79,16 +84,16 @@ export default function SummativePreceptorPicker({ visible, localCandidates, sel
             <View style={s.handle} />
             <View style={s.head}>
               <View><Text style={s.kicker}>PRECEPTOR</Text><Text style={s.title}>Select Staff</Text></View>
-              <TouchableOpacity onPress={onClose} style={s.close} accessibilityRole="button" accessibilityLabel="Close preceptor picker"><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity>
+              <TouchableOpacity onPress={onClose} style={s.close} accessibilityRole="button" accessibilityLabel="Close preceptor picker"><Ionicons name="close" size={20} color={appearance.color(colors.navy, 'text')} /></TouchableOpacity>
             </View>
 
             <View style={s.searchShell}>
-              <Ionicons name="search" size={18} color={colors.mutedText} />
+              <Ionicons name="search" size={18} color={appearance.color(colors.mutedText, 'secondary')} />
               <TextInput
                 value={query}
                 onChangeText={(value) => { setQuery(value); setRemote([]); setError(''); }}
                 placeholder="Search name or employee ID"
-                placeholderTextColor={colors.mutedText}
+                placeholderTextColor={appearance.color(colors.mutedText, 'secondary')}
                 style={s.input}
                 returnKeyType="search"
                 onSubmitEditing={() => void runDirectorySearch()}
@@ -98,7 +103,7 @@ export default function SummativePreceptorPicker({ visible, localCandidates, sel
               </TouchableOpacity>
             </View>
             <Text style={s.localMeta}>ON-DUTY MATCHES · LOCAL FILTER</Text>
-            {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={16} color="#B4483E" /><Text style={s.errorText}>{error}</Text></View>}
+            {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={16} color={appearance.color("#B4483E", 'danger')} /><Text style={s.errorText}>{error}</Text></View>}
 
             <ScrollView keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false} contentContainerStyle={s.list}>
               {combined.map((item) => {
@@ -107,11 +112,11 @@ export default function SummativePreceptorPicker({ visible, localCandidates, sel
                   <TouchableOpacity key={`${item.source}:${item.employeeDocumentId || item.employeeId}`} style={[s.row, selected && s.rowOn]} onPress={() => choose(item)} activeOpacity={0.84} accessibilityRole="button">
                     <View style={[s.avatar, item.source === 'directory' && s.avatarDirectory]}><Text style={s.avatarText}>{String(item.displayName || 'S').slice(0, 1).toUpperCase()}</Text></View>
                     <View style={s.rowCopy}><Text numberOfLines={1} style={s.name}>{item.displayName}</Text><Text numberOfLines={1} style={s.meta}>{[item.employeeId && `ID ${item.employeeId}`, item.source === 'duty' ? 'On duty' : 'Staff directory'].filter(Boolean).join(' · ')}</Text></View>
-                    {selected ? <Ionicons name="checkmark-circle" size={21} color={colors.sage} /> : <Ionicons name="chevron-forward" size={17} color={colors.mutedText} />}
+                    {selected ? <Ionicons name="checkmark-circle" size={21} color={appearance.color(colors.sage, 'success')} /> : <Ionicons name="chevron-forward" size={17} color={appearance.color(colors.mutedText, 'secondary')} />}
                   </TouchableOpacity>
                 );
               })}
-              {!combined.length && <View style={s.empty}><Ionicons name="people-outline" size={25} color={colors.mutedText} /><Text style={s.emptyText}>{query.trim() ? 'No local match. Use Search Staff.' : 'No on-duty matches.'}</Text></View>}
+              {!combined.length && <View style={s.empty}><Ionicons name="people-outline" size={25} color={appearance.color(colors.mutedText, 'secondary')} /><Text style={s.emptyText}>{query.trim() ? 'No local match. Use Search Staff.' : 'No on-duty matches.'}</Text></View>}
             </ScrollView>
           </View>
         </SafeAreaView>
@@ -120,7 +125,7 @@ export default function SummativePreceptorPicker({ visible, localCandidates, sel
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(4,15,31,0.54)', justifyContent: 'flex-end' }, safe: { maxHeight: '92%', width: '100%', justifyContent: 'flex-end' }, sheet: { maxHeight: '100%', backgroundColor: '#FBFAF8', borderTopLeftRadius: 30, borderTopRightRadius: 30, paddingHorizontal: 16, paddingTop: 9, paddingBottom: 8, shadowColor: '#061B35', shadowOffset: { width: 0, height: -12 }, shadowOpacity: 0.16, shadowRadius: 28, elevation: 16 },
   handle: { width: 42, height: 5, borderRadius: 4, backgroundColor: '#D8D5D1', alignSelf: 'center', marginBottom: 12 }, head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 13 }, kicker: { color: colors.purple, fontSize: 9.5, fontWeight: '900', letterSpacing: 1 }, title: { color: colors.navy, fontSize: 23, lineHeight: 28, fontWeight: '900', marginTop: 2 }, close: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
   searchShell: { minHeight: 56, borderRadius: 19, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 13, paddingRight: 7 }, input: { flex: 1, minWidth: 0, minHeight: 50, color: colors.text, fontSize: 14, fontWeight: '800' }, searchButton: { minHeight: 42, borderRadius: 14, backgroundColor: colors.navy, paddingHorizontal: 12, alignItems: 'center', justifyContent: 'center', minWidth: 92 }, searchButtonOff: { opacity: 0.36 }, searchButtonText: { color: '#FFFFFF', fontSize: 11, fontWeight: '900' }, localMeta: { color: colors.mutedText, fontSize: 9, fontWeight: '900', letterSpacing: 0.8, marginTop: 10, marginLeft: 3 },

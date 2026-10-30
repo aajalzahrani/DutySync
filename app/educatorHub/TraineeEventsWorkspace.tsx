@@ -1,11 +1,14 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useRef, useState } from 'react';
+import { TextInput } from '../components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -15,7 +18,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import AdaptiveGrid from '../components/AdaptiveGrid';
 import DutySyncDateRangeCalendar from '../components/DutySyncDateRangeCalendar';
-import { EmptyBox, PremiumCard, ui } from '../DutySyncUI';
+import { EmptyBox, PremiumCard, useDutySyncUI } from '../DutySyncUI';
 import { EVENT_TYPE_OPTIONS, iconForEventType } from '../events/eventTypes';
 import Ionicons from '../icons/DutySyncIonicons';
 import { keyboardAwareScrollProps } from '../layout/keyboardAwareScroll';
@@ -132,6 +135,8 @@ function eventSubtitle(item: TraineeEventItem) {
 }
 
 function Metric({ value, label, tone = colors.navy }: { value: string | number; label: string; tone?: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeEvents);
+  const s = appearance.styles;
   return (
     <View style={s.metric}>
       <Text style={[s.metricValue, { color: tone }]}>{value}</Text>
@@ -141,19 +146,22 @@ function Metric({ value, label, tone = colors.navy }: { value: string | number; 
 }
 
 function Stepper({ label, value, suffix, onMinus, onPlus, disabled }: { label: string; value: string | number; suffix?: string; onMinus: () => void; onPlus: () => void; disabled?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeEvents);
+  const s = appearance.styles;
   return (
     <View style={s.stepperShell}>
       <Text style={s.fieldLabel}>{label}</Text>
       <View style={s.stepper}>
         <TouchableOpacity style={[s.stepperButton, disabled && s.disabled]} onPress={onMinus} disabled={disabled} accessibilityRole="button" accessibilityLabel={`Decrease ${label}`}>
-          <Ionicons name="remove" size={19} color={colors.navy} />
+          <Ionicons name="remove" size={19} color={appearanceColor(colors.navy, 'text')} />
         </TouchableOpacity>
         <View style={s.stepperValueWrap}>
           <Text style={s.stepperValue}>{value}</Text>
           {!!suffix && <Text style={s.stepperSuffix}>{suffix}</Text>}
         </View>
         <TouchableOpacity style={[s.stepperButton, disabled && s.disabled]} onPress={onPlus} disabled={disabled} accessibilityRole="button" accessibilityLabel={`Increase ${label}`}>
-          <Ionicons name="add" size={19} color={colors.navy} />
+          <Ionicons name="add" size={19} color={appearanceColor(colors.navy, 'text')} />
         </TouchableOpacity>
       </View>
     </View>
@@ -161,18 +169,23 @@ function Stepper({ label, value, suffix, onMinus, onPlus, disabled }: { label: s
 }
 
 function OverviewTypeBar({ item, value, maximum }: { item: (typeof REPORT_EVENT_META)[number]; value: number; maximum: number }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeEvents);
+  const s = appearance.styles;
   const width = maximum > 0 ? Math.max(value > 0 ? 7 : 0, Math.round((value / maximum) * 100)) : 0;
   return (
     <View style={s.breakdownRow}>
-      <View style={[s.breakdownIcon, { backgroundColor: item.bg }]}><Ionicons name={iconForEventType(item.key) as any} size={15} color={item.tone} /></View>
+      <View style={[s.breakdownIcon, { backgroundColor: appearance.color(item.bg, 'elevated') }]}><Ionicons name={iconForEventType(item.key) as any} size={15} color={appearance.color(item.tone, item.key === 'sick_leave' ? 'danger' : item.key === 'emergency_leave' ? 'accent' : item.key === 'death_leave' ? 'secondary' : item.key === 'absence' ? 'warning' : item.key === 'code_change' ? 'violet' : item.key === 'early_leave' ? 'info' : 'success')} /></View>
       <Text style={s.breakdownLabel} numberOfLines={1}>{item.label}</Text>
       <View style={s.breakdownTrack}><View style={[s.breakdownFill, { width: `${width}%` as any, backgroundColor: item.tone }]} /></View>
-      <Text style={[s.breakdownValue, { color: item.tone }]}>{value}</Text>
+      <Text style={[s.breakdownValue, { color: appearance.color(item.tone, item.key === 'sick_leave' ? 'danger' : item.key === 'emergency_leave' ? 'accent' : item.key === 'death_leave' ? 'secondary' : item.key === 'absence' ? 'warning' : item.key === 'code_change' ? 'violet' : item.key === 'early_leave' ? 'info' : 'success') }]}>{value}</Text>
     </View>
   );
 }
 
 function TraineeOverviewCard({ row, width, onPress }: { row: TraineeEventOverviewRow; width: number; onPress: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeEvents);
+  const s = appearance.styles;
   const compact = width < 430;
   const columns = width >= 900 ? 7 : width >= 640 ? 4 : 2;
   return (
@@ -186,14 +199,14 @@ function TraineeOverviewCard({ row, width, onPress }: { row: TraineeEventOvervie
           </View>
           <View style={s.trainingAgePill}><Text style={s.trainingAgeValue}>{trainingMonthsLabel(row)}</Text><Text style={s.trainingAgeLabel}>in training</Text></View>
           <View style={s.totalPill}><Text style={s.totalPillValue}>{row.eventCount}</Text><Text style={s.totalPillLabel}>events</Text></View>
-          <Ionicons name="chevron-forward" size={17} color={colors.mutedText} />
+          <Ionicons name="chevron-forward" size={17} color={appearanceColor(colors.mutedText, 'secondary')} />
         </View>
         <AdaptiveGrid minItemWidth={compact ? 118 : 102} maxColumns={columns} gap={7} style={s.overviewEventGrid}>
           {REPORT_EVENT_META.map((item) => {
             const value = Number(row.typeTotals?.[item.key] || 0);
             return (
-              <View key={item.key} style={[s.overviewEventMetric, { backgroundColor: item.bg }]}>
-                <View style={s.overviewEventMetricTop}><Ionicons name={iconForEventType(item.key) as any} size={14} color={item.tone} /><Text style={[s.overviewEventMetricValue, { color: item.tone }]}>{value}</Text></View>
+              <View key={item.key} style={[s.overviewEventMetric, { backgroundColor: appearance.color(item.bg, 'elevated') }]}>
+                <View style={s.overviewEventMetricTop}><Ionicons name={iconForEventType(item.key) as any} size={14} color={appearance.color(item.tone, item.key === 'sick_leave' ? 'danger' : item.key === 'emergency_leave' ? 'accent' : item.key === 'death_leave' ? 'secondary' : item.key === 'absence' ? 'warning' : item.key === 'code_change' ? 'violet' : item.key === 'early_leave' ? 'info' : 'success')} /><Text style={[s.overviewEventMetricValue, { color: appearance.color(item.tone, item.key === 'sick_leave' ? 'danger' : item.key === 'emergency_leave' ? 'accent' : item.key === 'death_leave' ? 'secondary' : item.key === 'absence' ? 'warning' : item.key === 'code_change' ? 'violet' : item.key === 'early_leave' ? 'info' : 'success') }]}>{value}</Text></View>
                 <Text style={s.overviewEventMetricLabel} numberOfLines={1}>{item.shortLabel}</Text>
               </View>
             );
@@ -205,6 +218,9 @@ function TraineeOverviewCard({ row, width, onPress }: { row: TraineeEventOvervie
 }
 
 function EventCard({ item, onEdit, readOnly }: { item: TraineeEventItem; onEdit: () => void; readOnly: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeEvents);
+  const s = appearance.styles;
   const tone = eventTone(item);
   return (
     <PremiumCard style={s.eventCard}>
@@ -221,7 +237,7 @@ function EventCard({ item, onEdit, readOnly }: { item: TraineeEventItem; onEdit:
       {!!item.reason && <Text style={s.eventReason} numberOfLines={2}>{item.reason}</Text>}
       {!readOnly && item.status !== 'cancelled' && (
         <View style={s.eventFooter}>
-          <TouchableOpacity onPress={onEdit} style={s.smallAction} accessibilityRole="button"><Ionicons name="create-outline" size={15} color={colors.navy} /><Text style={s.smallActionText}>Manage</Text></TouchableOpacity>
+          <TouchableOpacity onPress={onEdit} style={s.smallAction} accessibilityRole="button"><Ionicons name="create-outline" size={15} color={appearanceColor(colors.navy, 'text')} /><Text style={s.smallActionText}>Manage</Text></TouchableOpacity>
         </View>
       )}
     </PremiumCard>
@@ -229,6 +245,10 @@ function EventCard({ item, onEdit, readOnly }: { item: TraineeEventItem; onEdit:
 }
 
 export default function TraineeEventsWorkspace({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeEvents);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const readOnly = session.isViewAsActive && isViewAsEmployeePreview();
@@ -476,7 +496,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
   }
 
   if (blocked) {
-    return <SafeAreaView style={ui.screen}><View style={s.centerState}><Ionicons name="lock-closed-outline" size={28} color={colors.coral} /><Text style={s.centerTitle}>Orientee Events unavailable</Text><Text style={s.centerText}>Available after exiting View As.</Text></View></SafeAreaView>;
+    return <SafeAreaView style={ui.screen}><View style={s.centerState}><Ionicons name="lock-closed-outline" size={28} color={appearanceColor(colors.coral, 'accent')} /><Text style={s.centerTitle}>Orientee Events unavailable</Text><Text style={s.centerText}>Available after exiting View As.</Text></View></SafeAreaView>;
   }
 
   return (
@@ -499,24 +519,24 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
           </LinearGradient>
 
           <View style={s.segment}>
-            <TouchableOpacity style={[s.segmentButton, mode === 'manage' && s.segmentButtonOn]} onPress={() => setMode('manage')} accessibilityState={{ selected: mode === 'manage' }}><Ionicons name="calendar-outline" size={17} color={mode === 'manage' ? '#FFFFFF' : colors.navy} /><Text style={[s.segmentText, mode === 'manage' && s.segmentTextOn]}>Manage</Text></TouchableOpacity>
-            <TouchableOpacity style={[s.segmentButton, mode === 'report' && s.segmentButtonOn]} onPress={() => setMode('report')} accessibilityState={{ selected: mode === 'report' }}><Ionicons name="analytics-outline" size={17} color={mode === 'report' ? '#FFFFFF' : colors.navy} /><Text style={[s.segmentText, mode === 'report' && s.segmentTextOn]}>Reports</Text></TouchableOpacity>
+            <TouchableOpacity style={[s.segmentButton, mode === 'manage' && s.segmentButtonOn]} onPress={() => setMode('manage')} accessibilityState={{ selected: mode === 'manage' }}><Ionicons name="calendar-outline" size={17} color={mode === 'manage' ? '#FFFFFF' : appearanceColor(colors.navy, 'text')} /><Text style={[s.segmentText, mode === 'manage' && s.segmentTextOn]}>Manage</Text></TouchableOpacity>
+            <TouchableOpacity style={[s.segmentButton, mode === 'report' && s.segmentButtonOn]} onPress={() => setMode('report')} accessibilityState={{ selected: mode === 'report' }}><Ionicons name="analytics-outline" size={17} color={mode === 'report' ? '#FFFFFF' : appearanceColor(colors.navy, 'text')} /><Text style={[s.segmentText, mode === 'report' && s.segmentTextOn]}>Reports</Text></TouchableOpacity>
           </View>
 
           {mode === 'manage' && <PremiumCard style={s.selectorCard}>
             <View style={s.selectorHeader}>
-              <View style={s.selectorIcon}><Ionicons name="person-outline" size={20} color={colors.purple} /></View>
+              <View style={s.selectorIcon}><Ionicons name="person-outline" size={20} color={appearanceColor(colors.purple, 'violet')} /></View>
               <View style={{ flex: 1 }}><Text style={s.selectorTitle}>{selected ? selected.displayName : 'Select orientee'}</Text><Text style={s.selectorSub}>{selected ? [selected.orienteeId, selected.level].filter(Boolean).join(' · ') : 'Search by orientee name or orientee ID.'}</Text></View>
-              {loadingSelected ? <ActivityIndicator color={colors.coral} /> : null}
+              {loadingSelected ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : null}
             </View>
             <View style={s.searchRow}>
-              <TextInput value={queryText} onChangeText={setQueryText} placeholder="Name or orientee ID" placeholderTextColor={colors.mutedText} style={s.searchInput} returnKeyType="search" onSubmitEditing={() => void runSearch()} />
+              <TextInput value={queryText} onChangeText={setQueryText} placeholder="Name or orientee ID" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.searchInput} returnKeyType="search" onSubmitEditing={() => void runSearch()} />
               <TouchableOpacity style={[s.searchButton, (queryText.trim().length < 2 || searching) && s.disabled]} disabled={queryText.trim().length < 2 || searching} onPress={() => void runSearch()}>{searching ? <ActivityIndicator color="#fff" /> : <Ionicons name="search" size={18} color="#fff" />}</TouchableOpacity>
             </View>
-            {!!results.length && <View style={s.searchResults}>{results.map((trainee) => <TouchableOpacity key={trainee.directoryId} style={s.searchResult} onPress={() => chooseTrainee(trainee)}><View style={s.resultAvatar}><Text style={s.resultAvatarText}>{(trainee.displayName || trainee.orienteeId).slice(0, 2).toUpperCase()}</Text></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.resultName}>{trainee.displayName}</Text><Text style={s.resultMeta}>{[trainee.orienteeId, trainee.level].filter(Boolean).join(' · ')}</Text></View><Ionicons name="chevron-forward" size={17} color={colors.mutedText} /></TouchableOpacity>)}</View>}
+            {!!results.length && <View style={s.searchResults}>{results.map((trainee) => <TouchableOpacity key={trainee.directoryId} style={s.searchResult} onPress={() => chooseTrainee(trainee)}><View style={s.resultAvatar}><Text style={s.resultAvatarText}>{(trainee.displayName || trainee.orienteeId).slice(0, 2).toUpperCase()}</Text></View><View style={{ flex: 1, minWidth: 0 }}><Text style={s.resultName}>{trainee.displayName}</Text><Text style={s.resultMeta}>{[trainee.orienteeId, trainee.level].filter(Boolean).join(' · ')}</Text></View><Ionicons name="chevron-forward" size={17} color={appearanceColor(colors.mutedText, 'secondary')} /></TouchableOpacity>)}</View>}
           </PremiumCard>}
 
-          {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color="#B54539" /><Text style={s.errorText}>{error}</Text><TouchableOpacity onPress={() => setError('')}><Ionicons name="close" size={17} color="#B54539" /></TouchableOpacity></View>}
+          {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color={appearanceColor("#B54539", 'danger')} /><Text style={s.errorText}>{error}</Text><TouchableOpacity onPress={() => setError('')}><Ionicons name="close" size={17} color={appearanceColor("#B54539", 'danger')} /></TouchableOpacity></View>}
 
           {mode === 'manage' ? (
             !selected ? <EmptyBox title="Choose an orientee" subtitle="Events will appear here." /> : <>
@@ -524,39 +544,39 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
 
               {editorOpen && (
                 <PremiumCard style={s.editorCard}>
-                  <View style={s.editorHead}><View style={s.editorHeadIcon}><Ionicons name={editing ? 'create-outline' : 'sparkles-outline'} size={20} color={colors.purple} /></View><View style={{ flex: 1 }}><Text style={s.editorKicker}>{editing ? 'EDIT EVENT' : 'NEW ORIENTEE EVENT'}</Text><Text style={s.editorTitle}>{selected.displayName}</Text></View><TouchableOpacity style={s.close} onPress={() => setEditorOpen(false)} disabled={saving}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
+                  <View style={s.editorHead}><View style={s.editorHeadIcon}><Ionicons name={editing ? 'create-outline' : 'sparkles-outline'} size={20} color={appearanceColor(colors.purple, 'violet')} /></View><View style={{ flex: 1 }}><Text style={s.editorKicker}>{editing ? 'EDIT EVENT' : 'NEW ORIENTEE EVENT'}</Text><Text style={s.editorTitle}>{selected.displayName}</Text></View><TouchableOpacity style={s.close} onPress={() => setEditorOpen(false)} disabled={saving}><Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity></View>
 
                   <Text style={s.fieldLabel}>Event type</Text>
                   <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRail}>
                     {EVENT_TYPE_META.map((option) => {
                       const active = eventType === option.key;
-                      return <TouchableOpacity key={option.key} style={[s.typeChip, active && s.typeChipOn]} onPress={() => { setEventType(option.key); if (option.key === 'code_change') { setEndDate(startDate); if (!newShiftCode) { const nextCode = codeSuggestions.find((code) => code !== context?.schedule?.shiftCode); if (nextCode) setNewShiftCode(nextCode); } } }}><Ionicons name={option.icon as any} size={15} color={active ? '#fff' : colors.navy} /><Text style={[s.typeChipText, active && s.typeChipTextOn]}>{option.label}</Text></TouchableOpacity>;
+                      return <TouchableOpacity key={option.key} style={[s.typeChip, active && s.typeChipOn]} onPress={() => { setEventType(option.key); if (option.key === 'code_change') { setEndDate(startDate); if (!newShiftCode) { const nextCode = codeSuggestions.find((code) => code !== context?.schedule?.shiftCode); if (nextCode) setNewShiftCode(nextCode); } } }}><Ionicons name={option.icon as any} size={15} color={active ? '#fff' : appearanceColor(colors.navy, 'text')} /><Text style={[s.typeChipText, active && s.typeChipTextOn]}>{option.label}</Text></TouchableOpacity>;
                     })}
                   </ScrollView>
 
                   <TouchableOpacity style={s.dateButton} onPress={() => setCalendarOpen(true)} accessibilityRole="button">
-                    <View style={s.dateIcon}><Ionicons name="calendar-outline" size={19} color={colors.purple} /></View>
-                    <View style={{ flex: 1 }}><Text style={s.fieldLabel}>Event period</Text><Text style={s.dateValue}>{formatDate(startDate)}{isCodeChange || startDate === endDate ? '' : ` → ${formatDate(endDate)}`}</Text></View><Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
+                    <View style={s.dateIcon}><Ionicons name="calendar-outline" size={19} color={appearanceColor(colors.purple, 'violet')} /></View>
+                    <View style={{ flex: 1 }}><Text style={s.fieldLabel}>Event period</Text><Text style={s.dateValue}>{formatDate(startDate)}{isCodeChange || startDate === endDate ? '' : ` → ${formatDate(endDate)}`}</Text></View><Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
                   </TouchableOpacity>
                   {calendarOpen && <DutySyncDateRangeCalendar mode={isCodeChange ? 'single' : 'range'} title={isCodeChange ? 'Code Change Date' : 'Orientee Event Period'} subtitle={isCodeChange ? 'Select the date.' : 'Select the event period.'} startDate={isoToDate(startDate)} endDate={isoToDate(endDate)} singleDate={isoToDate(startDate)} fallbackDate={isoToDate(startDate)} onApplyDate={(date) => { const next = dateToIso(date); setStartDate(next); setEndDate(next); setCalendarOpen(false); }} onApplyRange={(start, end) => { setStartDate(dateToIso(start)); setEndDate(dateToIso(end)); setCalendarOpen(false); }} onClose={() => setCalendarOpen(false)} />}
 
                   {!isCodeChange && <Stepper label="Duration" value={duration} suffix={duration === 1 ? 'day' : 'days'} onMinus={() => setDuration(duration - 1)} onPlus={() => setDuration(duration + 1)} disabled={saving} />}
 
                   {isCodeChange && <View style={s.contextBox}>
-                    <View style={s.contextTop}><View style={s.contextIcon}><Ionicons name="git-branch-outline" size={17} color={colors.sage} /></View><View style={{ flex: 1 }}><Text style={s.contextTitle}>Current schedule</Text><Text style={s.contextSub}>{contextLoading ? 'Loading…' : context?.schedule?.matched ? [context.schedule.shiftCode, context.schedule.shift].filter(Boolean).join(' · ') : 'Schedule unavailable'}</Text></View>{contextLoading && <ActivityIndicator size="small" color={colors.coral} />}</View>
+                    <View style={s.contextTop}><View style={s.contextIcon}><Ionicons name="git-branch-outline" size={17} color={appearanceColor(colors.sage, 'success')} /></View><View style={{ flex: 1 }}><Text style={s.contextTitle}>Current schedule</Text><Text style={s.contextSub}>{contextLoading ? 'Loading…' : context?.schedule?.matched ? [context.schedule.shiftCode, context.schedule.shift].filter(Boolean).join(' · ') : 'Schedule unavailable'}</Text></View>{contextLoading && <ActivityIndicator size="small" color={appearanceColor(colors.coral, 'accent')} />}</View>
                   </View>}
 
                   {isCodeChange && (
                     <View>
                       <Text style={s.fieldLabel}>New code</Text>
                       {!!codeSuggestions.length && <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRail}>{codeSuggestions.map((code) => <TouchableOpacity key={code} style={[s.codeChip, newShiftCode === code && s.codeChipOn]} onPress={() => setNewShiftCode(code)}><Text style={[s.codeChipText, newShiftCode === code && s.codeChipTextOn]}>{code}</Text></TouchableOpacity>)}</ScrollView>}
-                      <TextInput value={newShiftCode} onChangeText={(value) => setNewShiftCode(value.toUpperCase().replace(/\s+/g, ''))} placeholder="Orientee code" placeholderTextColor={colors.mutedText} style={s.textInput} autoCapitalize="characters" maxLength={20} />
+                      <TextInput value={newShiftCode} onChangeText={(value) => setNewShiftCode(value.toUpperCase().replace(/\s+/g, ''))} placeholder="Orientee code" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.textInput} autoCapitalize="characters" maxLength={20} />
                       {!!context?.schedule?.shiftCode && <Text style={s.helper}>Current: {context.schedule.shiftCode}</Text>}
                       <Text style={s.fieldLabel}>Effective shift</Text>
                       <View style={s.shiftChoiceRow}>
                         {(['day', 'night'] as const).map((shiftOption) => {
                           const active = newShift === shiftOption;
-                          return <TouchableOpacity key={shiftOption} style={[s.shiftChoice, active && s.shiftChoiceOn]} onPress={() => setNewShift(shiftOption)} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ selected: active }}><Ionicons name={shiftOption === 'night' ? 'moon-outline' : 'sunny-outline'} size={16} color={active ? '#FFFFFF' : colors.navy} /><Text style={[s.shiftChoiceText, active && s.shiftChoiceTextOn]}>{shiftOption === 'night' ? 'Night' : 'Day'}</Text></TouchableOpacity>;
+                          return <TouchableOpacity key={shiftOption} style={[s.shiftChoice, active && s.shiftChoiceOn]} onPress={() => setNewShift(shiftOption)} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ selected: active }}><Ionicons name={shiftOption === 'night' ? 'moon-outline' : 'sunny-outline'} size={16} color={active ? '#FFFFFF' : appearanceColor(colors.navy, 'text')} /><Text style={[s.shiftChoiceText, active && s.shiftChoiceTextOn]}>{shiftOption === 'night' ? 'Night' : 'Day'}</Text></TouchableOpacity>;
                         })}
                       </View>
                     </View>
@@ -565,24 +585,24 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
                   {usesHours && <Stepper label="Hours" value={hours.toFixed(2).replace(/\.00$/, '')} suffix="hours" onMinus={() => setHours((value) => Math.max(0.25, Math.round((value - 0.25) * 4) / 4))} onPlus={() => setHours((value) => Math.min(24, Math.round((value + 0.25) * 4) / 4))} disabled={saving} />}
 
                   <Text style={s.fieldLabel}>Reason <Text style={s.optional}>optional</Text></Text>
-                  <TextInput value={reason} onChangeText={setReason} style={s.longInput} placeholder="Add context only when useful" placeholderTextColor={colors.mutedText} multiline maxLength={4000} textAlignVertical="top" />
+                  <TextInput value={reason} onChangeText={setReason} style={s.longInput} placeholder="Add context only when useful" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} multiline maxLength={4000} textAlignVertical="top" />
                   {reason.length > 0 && <Text style={s.counter}>{reason.length}/4000</Text>}
 
-                  {editing && !readOnly && <TouchableOpacity style={s.cancelLink} onPress={() => setCancelOpen((value) => !value)}><Ionicons name="close-circle-outline" size={17} color="#B54539" /><Text style={s.cancelLinkText}>Cancel this event</Text></TouchableOpacity>}
-                  {cancelOpen && <View style={s.cancelPanel}><Text style={s.cancelTitle}>Cancellation reason</Text><TextInput value={cancelReason} onChangeText={setCancelReason} style={s.longInput} placeholder="At least 5 characters" placeholderTextColor={colors.mutedText} multiline maxLength={4000} /><View style={s.actionRow}><TouchableOpacity style={s.secondaryAction} onPress={() => setCancelOpen(false)}><Text style={s.secondaryActionText}>Keep Event</Text></TouchableOpacity><TouchableOpacity style={[s.dangerAction, cancelReason.trim().length < 5 && s.disabled]} disabled={cancelReason.trim().length < 5 || saving} onPress={() => void commitCancel()}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={s.dangerActionText}>Confirm Cancel</Text>}</TouchableOpacity></View></View>}
+                  {editing && !readOnly && <TouchableOpacity style={s.cancelLink} onPress={() => setCancelOpen((value) => !value)}><Ionicons name="close-circle-outline" size={17} color={appearanceColor("#B54539", 'danger')} /><Text style={s.cancelLinkText}>Cancel this event</Text></TouchableOpacity>}
+                  {cancelOpen && <View style={s.cancelPanel}><Text style={s.cancelTitle}>Cancellation reason</Text><TextInput value={cancelReason} onChangeText={setCancelReason} style={s.longInput} placeholder="At least 5 characters" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} multiline maxLength={4000} /><View style={s.actionRow}><TouchableOpacity style={s.secondaryAction} onPress={() => setCancelOpen(false)}><Text style={s.secondaryActionText}>Keep Event</Text></TouchableOpacity><TouchableOpacity style={[s.dangerAction, cancelReason.trim().length < 5 && s.disabled]} disabled={cancelReason.trim().length < 5 || saving} onPress={() => void commitCancel()}>{saving ? <ActivityIndicator color="#fff" /> : <Text style={s.dangerActionText}>Confirm Cancel</Text>}</TouchableOpacity></View></View>}
 
                   {!readOnly && <TouchableOpacity style={[s.saveButton, !canSave && s.disabled]} disabled={!canSave} onPress={() => void commitSave()}>{saving ? <ActivityIndicator color="#fff" /> : <><Ionicons name="checkmark-circle-outline" size={18} color="#fff" /><Text style={s.saveText}>{editing ? 'Update Event' : 'Create Event'}</Text></>}</TouchableOpacity>}
                 </PremiumCard>
               )}
 
-              {loadingItems ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading Orientee Events…</Text></View> : items.length ? items.map((item) => <EventCard key={item.id} item={item} readOnly={readOnly} onEdit={() => resetEditor(item)} />) : <EmptyBox title="No Orientee Events" subtitle="Add the first event for this orientee." />}
+              {loadingItems ? <View style={s.loading}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.loadingText}>Loading Orientee Events…</Text></View> : items.length ? items.map((item) => <EventCard key={item.id} item={item} readOnly={readOnly} onEdit={() => resetEditor(item)} />) : <EmptyBox title="No Orientee Events" subtitle="Add the first event for this orientee." />}
             </>
           ) : (
             <>
               <View style={s.sectionHead}><View><Text style={s.sectionTitle}>All Orientees</Text><Text style={s.sectionCaption}>A simple event count for every active orientee.</Text></View></View>
               <PremiumCard style={s.reportControls}>
                 <View style={s.reportControlHead}>
-                  <View style={s.reportControlIcon}><Ionicons name="calendar-outline" size={19} color={colors.purple} /></View>
+                  <View style={s.reportControlIcon}><Ionicons name="calendar-outline" size={19} color={appearanceColor(colors.purple, 'violet')} /></View>
                   <View style={{ flex: 1 }}><Text style={s.reportControlTitle}>Report period</Text><Text style={s.reportControlSub}>Choose one period or combine several.</Text></View>
                 </View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.presetRail}>
@@ -591,15 +611,15 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
                   <TouchableOpacity style={s.presetChip} onPress={() => replaceReportPeriod(trailingDaysRange(90))}><Text style={s.presetText}>90 days</Text></TouchableOpacity>
                   <TouchableOpacity style={s.presetChip} onPress={() => replaceReportPeriod(yearRange())}><Text style={s.presetText}>This year</Text></TouchableOpacity>
                 </ScrollView>
-                <View style={s.periodList}>{reportPeriods.map((period, index) => <View key={period.id} style={s.periodPill}><View style={s.periodNumber}><Text style={s.periodNumberText}>{index + 1}</Text></View><Text style={s.periodText}>{formatDate(period.startDate)} → {formatDate(period.endDate)}</Text><TouchableOpacity disabled={reportPeriods.length <= 1} style={reportPeriods.length <= 1 && s.disabled} onPress={() => { setReportPeriods((current) => current.filter((item) => item.id !== period.id)); setOverview(null); }}><Ionicons name="close" size={16} color={colors.mutedText} /></TouchableOpacity></View>)}</View>
+                <View style={s.periodList}>{reportPeriods.map((period, index) => <View key={period.id} style={s.periodPill}><View style={s.periodNumber}><Text style={s.periodNumberText}>{index + 1}</Text></View><Text style={s.periodText}>{formatDate(period.startDate)} → {formatDate(period.endDate)}</Text><TouchableOpacity disabled={reportPeriods.length <= 1} style={reportPeriods.length <= 1 && s.disabled} onPress={() => { setReportPeriods((current) => current.filter((item) => item.id !== period.id)); setOverview(null); }}><Ionicons name="close" size={16} color={appearanceColor(colors.mutedText, 'secondary')} /></TouchableOpacity></View>)}</View>
                 <View style={s.reportActionRow}>
-                  {reportPeriods.length < MAX_PERIODS && <TouchableOpacity style={s.addPeriod} onPress={() => setReportCalendarOpen(true)}><Ionicons name="add-circle-outline" size={17} color={colors.purple} /><Text style={s.addPeriodText}>Add period</Text></TouchableOpacity>}
+                  {reportPeriods.length < MAX_PERIODS && <TouchableOpacity style={s.addPeriod} onPress={() => setReportCalendarOpen(true)}><Ionicons name="add-circle-outline" size={17} color={appearanceColor(colors.purple, 'violet')} /><Text style={s.addPeriodText}>Add period</Text></TouchableOpacity>}
                   <TouchableOpacity style={[s.generateButton, s.reportGenerate, (!reportPeriods.length || reportLoading) && s.disabled]} disabled={!reportPeriods.length || reportLoading} onPress={() => void generateReport()}>{reportLoading ? <ActivityIndicator color="#fff" /> : <><Ionicons name="refresh" size={17} color="#fff" /><Text style={s.generateText}>Refresh overview</Text></>}</TouchableOpacity>
                 </View>
                 {reportCalendarOpen && <DutySyncDateRangeCalendar mode="range" title="Report Period" subtitle="Select a date range." fallbackDate={new Date()} onApplyRange={addReportPeriod} onClose={() => setReportCalendarOpen(false)} />}
               </PremiumCard>
 
-              {reportLoading && !overview ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading orientee overview…</Text></View> : overview ? <>
+              {reportLoading && !overview ? <View style={s.loading}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.loadingText}>Loading orientee overview…</Text></View> : overview ? <>
                 <LinearGradient colors={['#0A2340', '#173D68', '#4B3D92']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={s.overviewHero}>
                   <View style={s.overviewHeroOrb} />
                   <View style={s.overviewHeroTop}>
@@ -630,7 +650,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 34 },
   shell: { width: '100%', maxWidth: 1040, alignSelf: 'center' },
   hero: { minHeight: 246, borderRadius: 30, padding: 18, overflow: 'hidden', marginBottom: 12 },

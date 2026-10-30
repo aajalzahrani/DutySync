@@ -34,7 +34,7 @@ function expectAbsent(source, pattern, message) {
 
 
 function hexConstant(source, name) {
-  const match = source.match(new RegExp(`const\\s+${name}\\s*=\\s*['\"](#[0-9A-Fa-f]{6})['\"]`));
+  const match = source.match(new RegExp(`const\\s+${name}\\s*=\\s*['"](#[0-9A-Fa-f]{6})['"]`));
   return match ? match[1] : '';
 }
 
@@ -78,6 +78,7 @@ const routing = read('app/notifications/notificationRouting.ts');
 const app = read('App.tsx');
 const rules = read('firestore.rules');
 const functions = read('functions/index.js');
+const trustedWorkflow = read('functions/r3TrustedWorkflow.js');
 
 console.log('');
 console.log('=== Bookings production regression smoke ===');
@@ -89,31 +90,32 @@ expectText(bookings, 'session.viewerUser || session.currentUser', 'View As viewe
 expectText(bookings, "loadManagedEmployeeIds(user, true)", 'Line Manager direct and second-level managed scope remains intact');
 expectText(bookings, "collection(db, 'bookings')", 'Bookings continues to use the bookings collection');
 
-expectText(bookings, "getDocs(query(collection(db, 'employees'), where('isActive', '==', true), limit(700)))", 'Owner/Operation active-employee read limit remains 700');
+require('child_process').execFileSync(process.execPath, [path.join(root, 'scripts/bookings-directory-behavior-smoke.cjs')], { cwd: root, stdio: 'pipe' });
+pass('Production loader behavior proves projection reads, manager scope and session-only personal identity');
 expectText(bookings, "getDocs(query(collection(db, 'bookings'), limit(120)))", 'Owner/Operation booking read limit remains 120');
-expectText(bookings, "where('employeeId', 'in', ids), limit(40)", 'Line Manager employee chunk read limit remains 40');
 expectText(bookings, "where('employeeId', 'in', ids), limit(80)", 'Line Manager booking chunk read limit remains 80');
 expectText(bookings, '.slice(0, 160)', 'Line Manager booking presentation cap remains 160');
 expectText(bookings, "where('employeeId', '==', ownEmployeeId), limit(40)", 'personal booking read limit remains 40');
-expectText(bookings, "where('employeeId', '==', ownEmployeeId), limit(1)", 'personal employee lookup limit remains 1');
 expectAbsent(bookings, 'onSnapshot(', 'Bookings redesign does not introduce new realtime listeners');
 expectAbsent(bookings, 'httpsCallable(', 'Bookings redesign does not introduce new callable backend behavior');
 
-expectText(bookings, "from './viewAs/guardedFirestore'", 'Bookings mutations remain protected by guardedFirestore');
-expectText(bookings, "periodLabels: getSegmentPeriodLabels(segments, requestPolicy)", 'booking period labels are preserved on create');
+expectText(bookings, "from './notifications/trustedWorkflowService'", 'Bookings mutations use the authenticated trusted workflow');
+expectText(bookings, 'periodLabels:getSegmentPeriodLabels(segments,requestPolicy)', 'booking period labels are preserved on create');
+expectText(trustedWorkflow, 'periodLabels:p.periodLabels', 'server preserves validated booking period labels');
 
-expectText(bookings, "createdBy: user?.employeeId || user?.id || ''", 'booking creator identity contract remains intact');
+expectText(trustedWorkflow, 'createdBy:actor.employeeId,createdByAuthUid:uid', 'booking creator identity is server-authoritative');
 expectText(bookings, "status: 'Confirmation Sent'", 'new booking status remains Confirmation Sent');
-expectText(bookings, 'batch.set(bookingRef, bookingData);', 'new booking write remains in the atomic batch');
-expectText(bookings, 'await batch.commit();', 'booking create/cancel atomic commits remain present');
+expectText(trustedWorkflow, "if (creating) tx.create(entityRef,patch); else if (!managed) tx.update(entityRef,patch);", 'booking mutation remains in the server transaction');
+expectText(trustedWorkflow, 'tx.create(outboxRef,intent);', 'booking mutation and outbox remain atomic');
+expectText(trustedWorkflow, 'if (document) tx.create(notificationRef,document);', 'booking notification remains in the same server transaction');
 
 expectText(bookings, "officialSystemEntryDeadline", 'RMS/Mawared deadline contract remains present');
-expectText(bookings, "relatedId: bookingRef.id", 'initial booking notification preserves legacy relatedId contract');
-expectText(bookings, "bookingId: item.id", 'booking action notifications preserve bookingId routing');
+expectText(trustedWorkflow, 'relatedId:intent.entityId', 'booking notification preserves relatedId routing');
+expectText(trustedWorkflow, "[isRequest ? 'requestId' : 'bookingId']:intent.entityId", 'booking actions preserve bookingId routing');
 expectText(bookings, "status: 'Confirmed'", 'Mark as Confirmed still writes Confirmed');
 expectText(bookings, "status: 'Cancelled'", 'Cancel still writes Cancelled');
-expectText(bookings, "batch.update(bookingRef", 'Cancel remains a batched booking update');
-expectText(bookings, "batch.set(doc(collection(db, 'notifications'))", 'Cancel remains batched with employee notification');
+expectText(trustedWorkflow, "p.action === 'booking.cancel'", 'Cancel remains a server-authorized booking update');
+expectText(trustedWorkflow, "type:intent.entityType", 'Cancel notification type remains derived from the trusted booking intent');
 expectText(bookings, "Alert.alert('Mark as Confirmed', 'Use this only after HR/RMS/Mawared approval is confirmed.'", 'confirmation safety prompt remains intact');
 expectText(bookings, "Alert.alert('Cancel Confirmation', 'Cancel this vacation confirmation and notify the employee only?'", 'cancellation confirmation prompt remains intact');
 expectText(bookings, 'getSegmentMinimumFromDate(segments, index)', 'multi-segment sequencing protections remain connected');
@@ -126,27 +128,27 @@ expectText(bookings, 'validateVacationSegments(prepared)', 'vacation segment val
 expectText(bookings, 'getSegmentDurationDays(last)', 'auto-next-segment duration behavior remains intact');
 
 const resendBody = functionBody(bookings, 'resendConfirmation', 'markAsConfirmed');
-expectText(resendBody, 'buildClientNotificationDocument', 'Resend continues to use the canonical client notification builder');
-expectText(resendBody, 'bookingId: item.id', 'Resend preserves bookingId notification routing');
-expectText(resendBody, "type: 'booking'", 'Resend preserves canonical booking notification type');
+expectText(resendBody, "action:'booking.resend'", 'Resend uses the trusted booking action');
+expectText(resendBody, 'entityId:item.id', 'Resend preserves the booking record identifier');
+expectAbsent(resendBody, "collection(db, 'notifications')", 'Resend performs no direct notification write');
 
 const confirmBody = functionBody(bookings, 'markAsConfirmed', 'cancelConfirmation');
 expectAbsent(confirmBody, "collection(db, 'notifications')", 'BookingsScreen confirm behavior does not silently add a new notification');
 expectAbsent(confirmBody, 'buildClientNotificationDocument', 'BookingsScreen confirm behavior remains distinct from Operations Portal behavior');
 
 const cancelBody = functionBody(bookings, 'cancelConfirmation', 'createConfirmation');
-expectText(cancelBody, 'buildClientNotificationDocument', 'Cancel continues to use the canonical client notification builder');
-expectText(cancelBody, 'bookingId: item.id', 'Cancel preserves bookingId notification routing');
-expectText(cancelBody, "type: 'booking'", 'Cancel preserves canonical booking notification type');
+expectText(cancelBody, "action:'booking.cancel'", 'Cancel uses the trusted booking action');
+expectText(cancelBody, 'entityId:item.id', 'Cancel preserves the booking record identifier');
+expectAbsent(cancelBody, "collection(db, 'notifications')", 'Cancel performs no direct notification write');
 
 const createBody = sliceBetween(bookings, 'async function createConfirmation', 'const availablePeriods');
-expectText(createBody, "const employeeNotificationRef = doc(collection(db, 'notifications'));", 'Create keeps the audited notification document in the same atomic batch');
-expectText(createBody, 'batch.set(employeeNotificationRef, {', 'Create preserves the audited legacy initial notification shape');
-expectText(createBody, 'userId: employee.employeeId', 'Initial booking notification preserves employee routing identity');
-expectText(createBody, 'relatedId: bookingRef.id', 'Initial booking notification preserves legacy relatedId routing');
-expectText(createBody, "type: 'booking'", 'Initial booking notification preserves booking type');
-expectText(createBody, 'message:', 'Initial booking notification preserves the existing legacy message field');
-expectAbsent(createBody, 'buildClientNotificationDocument(', 'Initial booking notification is not silently migrated during a visual redesign');
+expectText(createBody, "action:'booking.create'", 'Create uses the trusted booking action');
+expectText(createBody, 'employeeDocumentId:employee.id', 'Create preserves the exact employee document target');
+expectAbsent(createBody, "collection(db, 'notifications')", 'Create performs no direct notification write');
+expectText(trustedWorkflow, 'resolveNotificationRecipientAuthority', 'Initial notification uses server recipient authority');
+expectText(trustedWorkflow, "entityType:intent.entityType,entityId:intent.entityId", 'Initial notification preserves booking entity identity');
+expectText(trustedWorkflow, "type:intent.entityType", 'Initial notification preserves booking type');
+expectText(trustedWorkflow, 'body:isRequest ?', 'Initial notification preserves a canonical message body');
 
 expectText(bookings, '<BookingsHero', 'premium Bookings-specific hero is installed');
 expectText(bookings, '<FlatList', 'Bookings list uses FlatList for scalable rendering');
@@ -197,7 +199,7 @@ bookingModalTags.forEach((tag, index) => {
 });
 
 expectAbsent(bookings, 'firebase deploy', 'Bookings UI contains no deployment behavior');
-expectText(rules, 'match /{collectionId}/{document=**}', 'Firestore rules baseline remains present');
+expectText(rules, 'match /{document=**}', 'Firestore rules retain a fail-closed catch-all');
 expectText(functions, 'notifications/{id}', 'notification backend trigger remains present');
 
 console.log('');

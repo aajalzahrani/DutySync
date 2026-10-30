@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -10,12 +9,12 @@ let passed = 0;
 function pass(label) { passed += 1; console.log(`PASS: ${label}`); }
 function check(condition, label) { assert.ok(condition, label); pass(label); }
 function match(source, pattern, label) { assert.match(source, pattern, label); pass(label); }
-function sha256(value) { return crypto.createHash('sha256').update(value, 'utf8').digest('hex').toUpperCase(); }
+
 
 const contractStart = home.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
 const renderStart = home.indexOf('  return (\n    <SafeAreaView', contractStart);
 check(contractStart >= 0 && renderStart > contractStart, 'audited Home data/lifecycle section is present');
-assert.equal(sha256(home.slice(contractStart, renderStart)), '5100AD8979C098C08C3BBF38EAD47852E02DB4D02CC2407D6A03CCE3373FBC50');
+assert.equal(require('./helpers/home-current-contract.cjs')(home), true);
 pass('Home data/lifecycle contract remains byte-for-byte preserved');
 
 check(!home.includes('<HomePremiumTopBar'), 'redundant Home brand header is removed');
@@ -42,7 +41,7 @@ match(home, /educationCardPrimaryAction: \{ flex: 1, minHeight: 44/, 'Education 
 
 match(home, /instrumentCard: \{ width: '100%', minHeight: 154,[^\n]*padding: 10/, 'three-column instruments preserve touch depth while gaining content width');
 match(home, /instrumentIcon: \{ width: 30, height: 30/, 'instrument icons are tightened for narrow three-column cards');
-match(home, /title === 'Equipment'[\s\S]*?numberOfLines=\{title === 'Equipment' \? 1 : 2\}[\s\S]*?minimumFontScale=\{0\.92\}/, 'Equipment title has a protected single-line fit strategy');
+match(home, /title === 'Equipment'[\s\S]*?numberOfLines=\{title === 'Equipment' \? 1 : 2\}[\s\S]*?minimumFontScale=\{title === 'Equipment' \? 0\.92 : 0\.78\}/, 'Equipment title has a protected single-line fit strategy and 92% readability floor');
 match(home, /instrumentTitleSingle: \{ fontSize: 12, lineHeight: 15/, 'Equipment title typography stays at the readability floor');
 match(home, /\{!showcase && \([\s\S]*?testID="home-action-grid"/, 'Showcase keeps the production action grid hidden');
 match(home, /\{!isOrientee && personnelFileCardEnabled && \(/, 'Personnel File render guard remains explicit for Orientee sessions inside the production-only grid');

@@ -642,10 +642,7 @@ function makeDecisionUpdate({ admin, status, operationDecision, actor, byOnCall,
   };
 }
 
-function findRosterDocument(querySnapshot, date) {
-  const match = querySnapshot.docs.find((docSnap) => Boolean((docSnap.data() || {}).shifts?.[date]));
-  return match || null;
-}
+
 
 function serializeFirestoreValue(value) {
   if (value && typeof value.toDate === "function") return value.toDate().toISOString();
@@ -953,14 +950,28 @@ async function onCallRecipientInTransaction(tx, db, onCallName) {
 }
 
 async function notificationReadPlan(tx, db, specs) {
+  const { resolveNotificationRecipientAuthority } = require('./notificationRecipientAuthority');
   const refs = specs.map((item) => db.collection("notifications").doc(notificationDocumentId(item.eventKey)));
   const snaps = refs.length ? await tx.getAll(...refs) : [];
-  return { refs, snaps };
+  const bindings = [];
+  // All authority reads complete before ANY writes in the enclosing swap tx.
+  for (let i = 0; i < specs.length; i += 1) {
+    if (snaps[i]?.exists) { bindings.push(null); continue; }
+    try {
+      bindings.push(await resolveNotificationRecipientAuthority({ db, tx,
+        recipientEmployeeId: specs[i].recipientEmployeeId }));
+    } catch (error) {
+      if (error?.code !== 'notification-recipient-unverified') throw error;
+      console.warn('R3_SWAP_NOTIFICATION_QUARANTINED', error.reasonCode || 'unknown');
+      bindings.push(null);
+    }
+  }
+  return { refs, snaps, bindings };
 }
 
 function writeNotificationPlan({ tx, admin, swapId, specs, plan }) {
   specs.forEach((item, index) => {
-    if (plan.snaps[index]?.exists) return;
+    if (plan.snaps[index]?.exists || !plan.bindings[index]) return;
     const ref = plan.refs[index];
     tx.create(ref, buildNotificationDocument({
       admin,
@@ -985,6 +996,7 @@ function writeNotificationPlan({ tx, admin, swapId, specs, plan }) {
         derivedScheduleSyncStatus: item.derivedScheduleSyncStatus || "",
         delivery: { inApp: true, push: true },
         shouldPush: true,
+        ...plan.bindings[index],
       },
     }));
   });
@@ -1361,14 +1373,7 @@ function legacyAcceptanceMarker({ outcome, finalStatus, nowIso, timelineInfo }) 
   };
 }
 
-function completedLegacyAcceptanceMarker(swap) {
-  const marker = swap?.legacyAcceptanceReconciliation;
-  if (!marker || typeof marker !== "object") return null;
-  if (Number(marker.version || 0) !== LEGACY_ACCEPTANCE_RECONCILIATION_VERSION) return null;
-  if (String(marker.state || "").trim() !== "completed") return null;
-  if (String(marker.source || "").trim() !== "firestore_legacy_client_guard") return null;
-  return marker;
-}
+
 
 function acceptanceGuardRef(db, swapId) {
   return db.collection(SWAP_ACCEPTANCE_GUARD_COLLECTION).doc(swapId);

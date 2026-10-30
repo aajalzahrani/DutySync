@@ -330,7 +330,7 @@ ${status == null ? "" : `<div>Certificate Status: ${status}</div>`}
 <h3>About Us</h3>
 </body></html>`;
 
-for (const [key, course] of [
+for (const [, course] of [
   ["bls_certificate", "SHA BLS Provider"],
   ["acls_certificate", "SHA ACLS Provider"],
   ["pals_certificate", "SHA PALS Provider"],
@@ -507,7 +507,7 @@ pass("name comparison tolerates extra middle names but not another person", () =
     console.log("PASS AHA specific official eCard link can be verified server-side"); checks += 1;
 
     let invalidCalls = 0;
-    global.fetch = async (url, options = {}) => {
+    global.fetch = async () => {
       invalidCalls += 1;
       if (invalidCalls === 1) return { status: 200, ok: true, headers: { getSetCookie: () => [], get: () => null }, text: async () => `<form action="/Certificates/VerifyECertificate"><input name="eCertificateID" placeholder="Enter eCertificate ID"></form>` };
       return { status: 200, ok: true, headers: { get: () => null }, text: async () => `<html><body>Invalid eCertificate ID</body></html>` };

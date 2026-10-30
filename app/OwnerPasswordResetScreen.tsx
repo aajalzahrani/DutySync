@@ -1,4 +1,7 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -7,7 +10,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -17,12 +19,15 @@ import { httpsCallable } from './viewAs/guardedFunctions';
 
 import { auth, cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { PremiumCard, roleKey, ui } from './DutySyncUI';
+import { PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
 import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 export default function OwnerPasswordResetScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.ownerPassword);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isOwner = roleKey(user?.role) === 'owner';
@@ -112,15 +117,15 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
               value={employeeIdOrEmail}
               onChangeText={setEmployeeIdOrEmail}
               placeholder="Employee ID or email"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
               style={s.input}
               autoCorrect={false}
               autoCapitalize="none"
             />
-            <TextInput value={password} onChangeText={setPassword} placeholder="Temporary Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
-            <TextInput value={confirm} onChangeText={setConfirm} placeholder="Confirm Temporary Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
+            <TextInput value={password} onChangeText={setPassword} placeholder="Temporary Password" placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')} style={s.input} secureTextEntry />
+            <TextInput value={confirm} onChangeText={setConfirm} placeholder="Confirm Temporary Password" placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')} style={s.input} secureTextEntry />
             <TouchableOpacity style={[s.button, (!isOwner || saving) && { opacity: 0.55 }]} onPress={resetPassword} disabled={!isOwner || saving} activeOpacity={0.88}>
-              {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Reset Password</Text>}
+              {saving ? <ActivityIndicator color={appearance.palette.onCoralAction} /> : <Text style={s.buttonText}>Reset Password</Text>}
             </TouchableOpacity>
           </PremiumCard>
         </ScrollView>
@@ -136,7 +141,7 @@ function friendlyError(message: string) {
   return 'Could not reset employee password. Please try again.';
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   journeyScroll: { width: '100%', maxWidth: 820, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
@@ -146,5 +151,5 @@ const s = StyleSheet.create({
   helper: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 6, marginBottom: 14 },
   input: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15, marginBottom: 12 },
   button: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
-  buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
+  buttonText: { color: colors.navy, fontWeight: '900', fontSize: 15 },
 });

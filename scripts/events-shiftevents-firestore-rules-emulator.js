@@ -137,17 +137,19 @@ async function main() {
 
     for (const client of clients) {
       const prefix = `${client.label}`;
-      await allowed(
+      const canReadOperationalQueue = ['owner', 'operation', 'supervisor', 'acting_supervisor'].includes(client.label);
+      const assertQueueRead = canReadOperationalQueue ? allowed : denied;
+      await assertQueueRead(
         getDoc(doc(client.db, 'shiftEvents', 'seed-event')),
-        `${prefix} retains authenticated shiftEvents document read.`,
+        `${prefix} ${canReadOperationalQueue ? 'retains' : 'cannot use'} operational shiftEvents document access.`,
       );
-      await allowed(
+      await assertQueueRead(
         getDocs(query(collection(client.db, 'shiftEvents'), where('status', '==', 'pending_operation_review'), limit(10))),
-        `${prefix} retains authenticated bounded shiftEvents query read.`,
+        `${prefix} ${canReadOperationalQueue ? 'retains' : 'cannot use'} the operational shiftEvents queue query.`,
       );
-      await allowed(
+      await denied(
         getDoc(doc(client.db, 'shiftEvents', 'seed-event', 'revisions', '3')),
-        `${prefix} retains authenticated Event revision read.`,
+        `${prefix} cannot read backend-only Event revisions.`,
       );
 
       await denied(
@@ -187,12 +189,12 @@ async function main() {
     console.log('SHIFT EVENTS FIRESTORE DIRECT-WRITE BOUNDARY: 64 PASS, 0 FAIL');
   } finally {
     for (const client of clients) {
-      try { await deleteApp(client.app); } catch {}
+      try { await deleteApp(client.app); } catch { /* Best-effort teardown: do not mask the original test outcome. */ }
     }
     if (unauthenticatedApp) {
-      try { await deleteApp(unauthenticatedApp); } catch {}
+      try { await deleteApp(unauthenticatedApp); } catch { /* Best-effort teardown: do not mask the original test outcome. */ }
     }
-    try { await adminApp.delete(); } catch {}
+    try { await adminApp.delete(); } catch { /* Best-effort teardown: do not mask the original test outcome. */ }
   }
 }
 

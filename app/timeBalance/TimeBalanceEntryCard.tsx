@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -30,6 +32,8 @@ function balanceCopy(summary: TimeBalanceHomeSummary) {
 }
 
 function OpportunityMiniGraphic() {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalanceEntry);
+  const s = appearance.styles;
   return (
     <View pointerEvents="none" style={s.graphic}>
       <View style={[s.graphicStrip, s.graphicStripA]}><View style={s.dotLavender} /><View style={s.lineA} /></View>
@@ -49,6 +53,8 @@ export default function TimeBalanceEntryCard({
   onPress: () => void;
   disabled?: boolean;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalanceEntry);
+  const s = appearance.styles;
   const session = useAppSession();
   const directManagerEntry = !session.isViewAsActive
     && (session.canonicalRole === 'owner' || session.canonicalRole === 'operation');
@@ -186,7 +192,7 @@ export default function TimeBalanceEntryCard({
       style={[s.homeCard, (disabled || loading) && s.disabled]}
     >
       <View style={s.homeIconWrap}>
-        <View style={s.homeIcon}>{loading ? <ActivityIndicator size="small" color={colors.coral} /> : <Ionicons name={error ? 'refresh-outline' : 'time-outline'} size={22} color={colors.coral} />}</View>
+        <View style={s.homeIcon}>{loading ? <ActivityIndicator size="small" color={appearance.color(colors.coral, 'accent')} /> : <Ionicons name={error ? 'refresh-outline' : 'time-outline'} size={22} color={appearance.color(colors.coral, 'accent')} />}</View>
         <View style={s.homeAccentDot} />
       </View>
       <View style={s.homeCopy}>
@@ -194,12 +200,12 @@ export default function TimeBalanceEntryCard({
         <Text style={s.homeTitle}>{title}</Text>
         <Text style={s.homeSubtitle} numberOfLines={1}>{subtitle}</Text>
       </View>
-      <Ionicons name="chevron-forward" size={20} color={colors.navy} />
+      <Ionicons name="chevron-forward" size={20} color={appearance.color(colors.navy, 'text')} />
     </TouchableOpacity>
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   disabled: { opacity: 0.5 },
   profileCard: {
     minHeight: 164,

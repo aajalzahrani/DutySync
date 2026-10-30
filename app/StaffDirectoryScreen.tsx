@@ -1,9 +1,12 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import Ionicons from './icons/DutySyncIonicons';
 import React, { useState } from 'react';
-import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { TextInput } from './components/AppearanceTextInput';
+import { ActivityIndicator, Alert, Linking, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { EmptyBox, PremiumCard, formatDateTime, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, formatDateTime, useDutySyncUI } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { useAppSession } from './session/AppSessionContext';
@@ -35,6 +38,9 @@ function formatIsoDateForDisplay(value: any) {
 }
 
 export default function StaffDirectoryScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffDirectory);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isPortalPresentation = route?.params?.presentation === 'web';
@@ -117,7 +123,7 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
                 value={searchText}
                 onChangeText={setSearchText}
                 placeholder="Search by name or employee ID"
-                placeholderTextColor={colors.mutedText}
+                placeholderTextColor={appearance.color(colors.mutedText, 'secondary')}
                 style={s.input}
                 autoCapitalize="none"
                 returnKeyType="search"
@@ -145,7 +151,7 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
                       <Text style={s.resultSub} numberOfLines={1}>Employee ID: {staffDisplayId(record)}</Text>
                       <Text style={[s.statusText, record.staffActive ? s.activeText : s.inactiveText]}>{record.staffActive ? 'Active' : 'Inactive'}</Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+                    <Ionicons name="chevron-forward" size={20} color={appearance.color(colors.mutedText, 'secondary')} />
                   </TouchableOpacity>
                 ))}
               </PremiumCard>
@@ -160,6 +166,8 @@ export default function StaffDirectoryScreen({ navigation, route }: any) {
 }
 
 function StaffDetails({ record, navigation, user, demo }: { record: StaffDirectoryRecord; navigation: any; user: any; demo: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffDirectory);
+  const s = appearance.styles;
   const profile = record.staffProfile || {};
   const phone = String(profile.mobile || '').trim();
   const email = String(profile.email || '').trim();
@@ -190,12 +198,14 @@ function StaffDetails({ record, navigation, user, demo }: { record: StaffDirecto
         <ContactButton icon="call-outline" label="Call" disabled={!phone} onPress={() => demo ? Alert.alert('Demo contact action') : Linking.openURL(`tel:${phone}`)} />
         <ContactButton icon="mail-outline" label="Email" disabled={!email} onPress={() => demo ? Alert.alert('Demo contact action') : Linking.openURL(`mailto:${email}`)} />
       </View>
-      {canUseMobileSchedulingOperations(['owner', 'operation'].includes(String(user?.role || '').trim().toLowerCase())) ? <TouchableOpacity style={s.scheduleProfileButton} onPress={() => navigation.navigate('SchedulingEmployeeProfileEditor', { user, employeeId: staffDisplayId(record) })}><Ionicons name="calendar-outline" size={19} color={colors.navy} /><Text style={s.scheduleProfileText}>Review Scheduling Eligibility</Text></TouchableOpacity> : null}
+      {canUseMobileSchedulingOperations(['owner', 'operation'].includes(String(user?.role || '').trim().toLowerCase())) ? <TouchableOpacity style={s.scheduleProfileButton} onPress={() => navigation.navigate('SchedulingEmployeeProfileEditor', { user, employeeId: staffDisplayId(record) })}><Ionicons name="calendar-outline" size={19} color={appearance.color(colors.navy, 'text')} /><Text style={s.scheduleProfileText}>Review Scheduling Eligibility</Text></TouchableOpacity> : null}
     </PremiumCard>
   );
 }
 
 function Info({ label, value }: { label: string; value: any }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffDirectory);
+  const s = appearance.styles;
   return (
     <View style={s.infoItem}>
       <Text style={s.infoLabel}>{label}</Text>
@@ -205,6 +215,8 @@ function Info({ label, value }: { label: string; value: any }) {
 }
 
 function ContactButton({ icon, label, disabled, onPress }: { icon: any; label: string; disabled?: boolean; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffDirectory);
+  const s = appearance.styles;
   return (
     <TouchableOpacity style={[s.contactBtn, disabled && { opacity: 0.45 }]} onPress={onPress} disabled={disabled} activeOpacity={0.85}>
       <Ionicons name={icon} size={20} color="#fff" />
@@ -213,7 +225,7 @@ function ContactButton({ icon, label, disabled, onPress }: { icon: any; label: s
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
   backBtn: { width: 54, height: 54, borderRadius: 18, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },

@@ -13,7 +13,7 @@ const {
 
 const TIME_ZONE = "Asia/Riyadh";
 const MAX_EMPLOYEE_DOCS = 1500;
-const MAX_DEVICE_DOCS = 1500;
+
 const MAX_SEARCH_RESULTS = 30;
 const MAX_PREVIEW_RECIPIENTS = 24;
 const MAX_SPECIFIC_EMPLOYEES = 100;

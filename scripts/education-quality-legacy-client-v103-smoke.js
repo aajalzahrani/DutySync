@@ -46,10 +46,15 @@ function runDecision(action, input = {}, recordPatch = {}) {
     delete: doc => operations.push({ type: 'delete', ref: doc.id }),
   };
   const deps = {
+    DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION: 'daily_progress_educator_decide_v3',
+    DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION: V2,
+    // Unit fixtures represent separately proven historical records. Security of
+    // provenance establishment is exercised by the real-transaction floor suite.
+    readDailyProgressApprovalContract: async () => ({ ref: ref('contract/RECORD'), policy: { minimumVersion: 1, revision: 1 } }),
     clean: (value, limit = 200) => String(value ?? '').trim().slice(0, limit),
     DAILY_PROGRESS_STATUS: status,
     DAILY_PROGRESS_EVALUATION_DOMAINS: [{ id:'area', label:'Area' }],
-    dailyProgressRecordRef: (_directoryId, _recordId) => ref('daily/RECORD'),
+    dailyProgressRecordRef: () => ref('daily/RECORD'),
     dailyProgressEducatorQueue: () => ({ doc: id => ref(`educator/${id}`) }),
     dailyProgressRecordDto: (_id, raw) => ({ ...raw }),
     dailyProgressOptionalNote: value => String(value ?? '').trim(),
@@ -61,7 +66,7 @@ function runDecision(action, input = {}, recordPatch = {}) {
     resolveEducationQualityApprovalContract: resolve,
     wasPreceptorAutoForwarded: () => false,
     HttpsError,
-    db: { runTransaction: fn => fn(tx) },
+    db: { runTransaction: fn => fn({ ...tx, update: (doc, patch) => operations.push({ type: 'update', ref: doc.id, patch }) }) },
     applyDailyProgressTimeout: () => 0,
     appendDailyProgressTimeline: () => ({ lastWorkflowSnapshot: {status:'ok'} }),
     admin: { firestore: { FieldValue: { serverTimestamp: () => '__server_timestamp__' } } },
@@ -157,6 +162,23 @@ function runDecision(action, input = {}, recordPatch = {}) {
     const x=runDecision(V2,{decision:'return', reason:'Additional review is required.'});
     const value=await x.result;assert.equal(value.record.status,'returned_to_trainer');
     assert.equal(x.operations.filter(y=>y.type==='create' && y.ref.startsWith('privateQuality')).length,0);
+  });
+  await check('Return with blank approval comment preserves prior comment and history', async () => {
+    for (const action of [V1,V2,'daily_progress_educator_decide_v3']) {
+      const x=runDecision(action, { decision:'return', educatorComment:'', reason:'This review requires a corrected entry.' },
+        { educatorComment:'Previously saved approval text' });
+      const value=await x.result; assert.equal(value.record.status,'returned_to_trainer');
+      const saved=x.operations.find(y=>y.type==='set' && y.ref==='daily/RECORD').patch;
+      assert.equal(saved.educatorComment,'Previously saved approval text');
+      assert.equal(saved.educatorReturnReason,'This review requires a corrected entry.');
+      assert.equal(x.operations.filter(y=>y.type==='create' && y.ref.startsWith('privateQuality')).length,0);
+    }
+  });
+  await check('Return on direct route accepts incomplete low-rating comment', async () => {
+    const x=runDecision(V2,{ decision:'return', educatorComment:'', reason:'The entry needs correction before approval.',
+      ratings:{area:'below_average'}, criterionComments:{} }, {requiresTrainer:false,trainerEmployeeId:'',trainerApprovedAtMs:0,educatorComment:'Existing note'});
+    const value=await x.result; assert.equal(value.record.status,'returned_to_trainee');
+    assert.equal(x.operations.find(y=>y.type==='set' && y.ref==='daily/RECORD').patch.educatorComment,'Existing note');
   });
   console.log(`EDUCATION QUALITY LEGACY-CLIENT COMPATIBILITY v1.0.3: ${passed}/${passed} PASS`);
 })().catch(error=>{console.error(error.stack || error);process.exitCode=1;});

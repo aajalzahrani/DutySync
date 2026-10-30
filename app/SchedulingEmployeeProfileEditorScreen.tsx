@@ -1,6 +1,7 @@
 import Ionicons from './icons/DutySyncIonicons';
 import DateTimePicker from './components/SemanticDateTimePicker';
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -8,13 +9,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { AppHeader, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import type {
   EmployeeSchedulingProfile,
@@ -67,6 +67,7 @@ function ProfileDateField({ label, value, fallback, emptyLabel = 'Use Respirator
 }
 
 export default function SchedulingEmployeeProfileEditorScreen({ navigation, route }: any) {
+  const ui = useDutySyncUI();
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
   const allowed = ['owner', 'operation'].includes(roleKey(user?.role));

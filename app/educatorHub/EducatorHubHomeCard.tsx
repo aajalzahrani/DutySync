@@ -69,7 +69,7 @@ function ClinicalPathGraphic() {
       <View style={s.pathLineA} />
       <View style={s.pathLineB} />
       <View style={[s.node, s.nodeA]}><Ionicons name="person-outline" size={17} color="#DDEAFF" /></View>
-      <View style={[s.node, s.nodeB]}><Ionicons name="checkmark" size={18} color="#FFFFFF" /></View>
+      <View style={[s.node, s.nodeB]}><Ionicons name="checkmark" size={18} color={colors.navy} /></View>
       <View style={[s.node, s.nodeC]}><Ionicons name="trending-up-outline" size={17} color="#E5F8EE" /></View>
     </View>
   );
@@ -95,7 +95,7 @@ export function EducatorHubHomeCard({ onPress, weekendCoverage = false, educatio
           <Text style={s.subtitle}>Spot checks, orientee progress & follow-up</Text>
           <View style={s.action}>
             <Text style={s.actionText}>Open workspace</Text>
-            <Ionicons name="arrow-forward" size={16} color="#FFFFFF" />
+            <Ionicons name="arrow-forward" size={16} color={colors.navy} />
           </View>
         </View>
         {!compact && <ClinicalPathGraphic />}
@@ -129,7 +129,7 @@ const s = StyleSheet.create({
   title: { color: '#FFFFFF', fontSize: 21, lineHeight: 25, fontWeight: '900', letterSpacing: 0, marginTop: 3 },
   subtitle: { color: '#D6E2F1', fontSize: 12.25, lineHeight: 17, fontWeight: '700', marginTop: 3 },
   action: { marginTop: 11, minHeight: 40, paddingHorizontal: 12, borderRadius: 13, flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 6, backgroundColor: colors.coral },
-  actionText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
+  actionText: { color: colors.navy, fontSize: 12, fontWeight: '900' },
   graphic: { position: 'absolute', right: 6, top: 13, width: 102, height: 116 },
   pathLineA: { position: 'absolute', width: 3, height: 50, right: 49, top: 28, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.19)', transform: [{ rotate: '36deg' }] },
   pathLineB: { position: 'absolute', width: 3, height: 47, right: 35, top: 60, borderRadius: 3, backgroundColor: 'rgba(255,255,255,0.19)', transform: [{ rotate: '-36deg' }] },

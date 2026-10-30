@@ -11,13 +11,22 @@ export async function validateNotificationTarget(
 ) {
   if (!target.authorized) return false;
   if (!target.entityCollection || !target.entityId) return true;
-  const entitySnap = await getDoc(doc(db, target.entityCollection, target.entityId));
-  return entitySnap.exists()
-    && notificationEntityBelongsToUser(
-      entitySnap.data(),
-      employeeId,
-      role,
-      target.entityCollection,
-    );
+  try {
+    const entitySnap = await getDoc(doc(db, target.entityCollection, target.entityId));
+    return entitySnap.exists()
+      && notificationEntityBelongsToUser(
+        entitySnap.data(),
+        employeeId,
+        role,
+        target.entityCollection,
+      );
+  } catch (error) {
+    // A revoked/deleted target must not leave a push tap pending forever.
+    // Only an authoritative denial is an unavailable target. Connectivity and
+    // authentication failures still propagate so callers preserve their retry.
+    const code = (error as { code?: string })?.code;
+    if (code === 'permission-denied' || code === 'firestore/permission-denied') return false;
+    throw error;
+  }
 }
 

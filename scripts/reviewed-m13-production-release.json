@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "projectId": "staff-request-app",
+  "originalExpectedFunctionsCount": 164,
+  "postReleaseExpectedFunctionsCount": 167,
+  "originalFunctionsJsonSha256": "47D37C279D1BCC6ACCBCE0BCADE51CB3379C3A09BE6F4F58FD4DF2A6DAC3D208",
+  "onlyNewFunctions": [
+    {
+      "name": "issueManpowerNeededAt1300",
+      "version": "v1",
+      "trigger": "scheduled",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
+      "name": "reconcileManpowerBookingOnWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
+      "name": "submitManpowerNeededResponse",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    }
+  ],
+  "originalM13SourceManifestSha256": "E5CCAEB808EF870C9015A3EF0270B3DF71B1E9C280853979048B5CC54630E10E",
+  "schedule": "0 13 * * 0-4",
+  "timeZone": "Asia/Riyadh",
+  "responseDeadline": "16:00",
+  "rosterAuthority": "onedrive_attested_roster_code_9",
+  "chairAuthority": "employee_management_directory",
+  "actingAuthority": "event_or_certified_booking_grant",
+  "noRules": true,
+  "noOTA": true,
+  "historicalDeferredNamesStillPinnedForR3Regression": true
+}

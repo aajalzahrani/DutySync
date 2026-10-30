@@ -1,13 +1,13 @@
 // App.tsx
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, Image, Linking, Platform, ScrollView, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
-import { NavigationContainer, createNavigationContainerRef } from '@react-navigation/native';
+import { ActivityIndicator, Image, InteractionManager, Linking, Platform, ScrollView, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { createNavigationContainerRef } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import Ionicons from './app/icons/DutySyncIonicons';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { StatusBar } from 'expo-status-bar';
+import { PremiumNavigationContainer as NavigationContainer, PremiumStatusBar as StatusBar } from './app/appearance/PremiumNavigationAppearance';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { httpsCallable } from './app/viewAs/guardedFunctions';
 import { collection, doc, getDocFromServer, getDocs, limit, query, where } from 'firebase/firestore';
@@ -15,6 +15,9 @@ import { signOut } from 'firebase/auth';
 import * as Application from 'expo-application';
 
 import { colors, getRoleConfig } from './app/theme';
+import { PremiumAppearanceProvider, usePremiumAppearance } from './app/appearance/PremiumAppearanceContext';
+import { useScreenAppearance } from './app/appearance/premiumScreenAppearance';
+import { forceUpdateSlots, onboardingSlots, tabBadgeSlots } from './app/appearance/premiumRootAppearance';
 import { canUseDashboard, isManagementRole, roleKey } from './app/DutySyncUI';
 import { AppAlertProvider } from './app/AppAlert';
 import { hasAcceptedCurrentPolicy } from './app/policy';
@@ -110,6 +113,36 @@ import { getFloatingTabBarLayout } from './app/layout/responsiveLayout';
 const Stack = createStackNavigator();
 const Tab   = createBottomTabNavigator();
 const navigationRef = createNavigationContainerRef<any>();
+
+function ViewAsNavigationCoordinator() {
+  const session = useAppSession();
+  const previousKey = React.useRef(session.viewAsKey);
+
+  React.useLayoutEffect(() => {
+    const before = previousKey.current;
+    const after = session.viewAsKey;
+    previousKey.current = after;
+    if (session.isViewAsActive && ['blocked', 'signed_out'].includes(session.verificationStatus)) {
+      if (navigationRef.isReady()) navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+      return;
+    }
+    if (before === after) return;
+    // Do not interfere with Login, Policy, forced updates, or Showcase transitions.
+    if (!before.startsWith('view-as:') && !after.startsWith('view-as:')) return;
+    if (!session.currentUser) {
+      if (navigationRef.isReady()) navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+      return;
+    }
+    if (session.verificationStatus !== 'verified') return;
+    if (!navigationRef.isReady()) return;
+    // Invalidate the entire previous navigation history (including stack pages),
+    // not just the tabs, before showing the selected employee's Home.
+    navigationRef.reset({ index: 0, routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }] });
+  }, [session.viewAsKey, session.currentUser, session.verificationStatus]);
+
+  return null;
+}
+
 function PolicyScreenWrapper({ navigation, route }: any) {
   const user = route?.params?.user;
   const requireAccept = route?.params?.requireAccept ?? true;
@@ -171,6 +204,8 @@ const RespiratoryEquipmentScreen = blockedDuringExecutiveShowcase(RespiratoryEqu
 const RespiratoryEquipmentAdminScreen = blockedDuringExecutiveShowcase(RespiratoryEquipmentAdminScreenBase, 'Respiratory Equipment Admin');
 
 function MainTabs({ route, navigation }: any) {
+  const {palette,resolved}=usePremiumAppearance();
+  const badge=useScreenAppearance(baseBadge,tabBadgeSlots);
   const session = useAppSession();
   useAndroidAppBackCoordinator(navigationRef);
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
@@ -211,10 +246,15 @@ function MainTabs({ route, navigation }: any) {
       }
     }
 
-    void cleanLegacySyncAlerts();
+    // R5.1: Owner-only historical alert cleanup must not contend with
+    // authenticated startup or the Home screen's first interactive frame.
+    const deferredCleanup = InteractionManager.runAfterInteractions(() => {
+      if (mounted) void cleanLegacySyncAlerts();
+    });
 
     return () => {
       mounted = false;
+      deferredCleanup.cancel();
     };
   }, [session.canonicalRole, session.currentUser?.employeeId, session.isShowcaseActive, session.isViewAsActive]);
 
@@ -249,18 +289,18 @@ function MainTabs({ route, navigation }: any) {
           paddingTop: tabLayout.paddingTop,
           paddingBottom: tabLayout.paddingBottom,
           borderRadius: 30,
-          backgroundColor: 'rgba(255,255,255,0.97)',
+          backgroundColor: resolved==='dark'?palette.surface:'rgba(255,255,255,0.97)',
           borderTopWidth: 0,
           borderWidth: 1,
-          borderColor: colors.lightBorder || colors.border,
+          borderColor: resolved==='dark'?palette.controlBorder:colors.lightBorder || colors.border,
           elevation: 12,
           shadowColor: '#061B35',
           shadowOffset: { width: 0, height: 16 },
           shadowOpacity: 0.16,
           shadowRadius: 22,
         },
-        tabBarActiveTintColor: colors.coral || colors.accent,
-        tabBarInactiveTintColor: colors.mutedText || colors.subtle,
+        tabBarActiveTintColor: resolved==='dark'?palette.accent:colors.coral || colors.accent,
+        tabBarInactiveTintColor: resolved==='dark'?palette.secondary:colors.mutedText || colors.subtle,
         tabBarLabelStyle: { fontSize: 10, fontWeight: '900', letterSpacing: 0 },
         tabBarIcon: ({ color, focused }) => {
           const tab = tabs.find((t) => t.name === r.name);
@@ -310,6 +350,7 @@ function getPostLoginRoute(user: any) {
 }
 
 function OnboardingScreen({ navigation, route }: any) {
+  const onboarding=useScreenAppearance(baseOnboarding,onboardingSlots);
   const session = useAppSession();
   const user = route?.params?.user;
   const [page, setPage] = useState(0);
@@ -393,6 +434,7 @@ function OnboardingScreen({ navigation, route }: any) {
 }
 
 function OnboardingRow({ icon, title, text }: any) {
+  const onboarding=useScreenAppearance(baseOnboarding,onboardingSlots);
   return (
     <View style={onboarding.row}>
       <View style={onboarding.rowIcon}><Ionicons name={icon} size={20} color={colors.coral} /></View>
@@ -515,6 +557,7 @@ async function revalidateCachedUser(cachedUser: any) {
 }
 
 function ForceUpdateScreen({ state, onRetry }: { state: ForceUpdateState; onRetry: () => void }) {
+  const forceUpdate=useScreenAppearance(baseForceUpdate,forceUpdateSlots);
   async function openStore() {
     if (!state.storeUrl) return;
     try {
@@ -549,6 +592,7 @@ function ForceUpdateScreen({ state, onRetry }: { state: ForceUpdateState; onRetr
 }
 
 function DutySyncApp() {
+  const {palette,resolved}=usePremiumAppearance();
   const [initialUser, setInitialUser] = useState<any>(null);
   const [initialSessionStatus, setInitialSessionStatus] = useState<SessionVerificationStatus>('signed_out');
   const [hasSeenOnboarding, setHasSeenOnboarding] = useState(false);
@@ -681,7 +725,7 @@ function DutySyncApp() {
 
   if (booting) {
     return (
-      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream }}>
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: resolved==='dark'?palette.background:colors.cream }}>
         <ActivityIndicator color={colors.coral} />
       </View>
     );
@@ -713,7 +757,6 @@ function DutySyncApp() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
     <SafeAreaProvider>
-    <StatusBar style="dark" translucent={false} backgroundColor={colors.cream} />
     <AppSessionProvider initialUser={initialUser} initialStatus={initialSessionStatus}>
     <BiometricLockProvider
       onSignedOut={() => {
@@ -736,12 +779,13 @@ function DutySyncApp() {
         setForegroundNotificationContext(route?.name || '', route?.params as any);
       }}
     >
+      <ViewAsNavigationCoordinator />
       <NotificationResponseCoordinator navigationRef={navigationRef} />
       <Stack.Navigator
         initialRouteName={initialRouteName}
         screenOptions={({ route }) => ({
           headerShown: false,
-          cardStyle: { backgroundColor: colors.cream },
+          cardStyle: { backgroundColor: resolved==='dark'?palette.background:colors.cream },
           ...buildRootStackGestureOptions(route.name, route.params as Record<string, unknown> | undefined),
         })}
       >
@@ -837,12 +881,15 @@ function DutySyncApp() {
 export default function App() {
   return (
     <UpdateManagerProvider>
+      <PremiumAppearanceProvider>
+      <StatusBar style="dark" translucent={false} backgroundColor={colors.cream} />
       <DutySyncApp />
+      </PremiumAppearanceProvider>
     </UpdateManagerProvider>
   );
 }
 
-const forceUpdate = {
+const baseForceUpdate = {
   screen: {
     flex: 1,
     backgroundColor: colors.cream,
@@ -905,7 +952,7 @@ const forceUpdate = {
   secondaryButtonText: { color: colors.text, fontSize: 14, fontWeight: '900' as const },
 };
 
-const badge = {
+const baseBadge = {
   offlineBanner: { backgroundColor: '#FFF4D6', borderBottomWidth: 1, borderBottomColor: '#E7C868', paddingHorizontal: 16, paddingVertical: 9 },
   offlineText: { color: '#5C4711', fontSize: 12, fontWeight: '800' as const, lineHeight: 17, textAlign: 'center' as const },
   wrap: {
@@ -926,7 +973,7 @@ const badge = {
   tabLabel: { fontSize: 10, fontWeight: '900' as const, lineHeight: 13, textAlign: 'center' as const, letterSpacing: 0 },
 };
 
-const onboarding = {
+const baseOnboarding = {
   screen: {
     flex: 1,
     backgroundColor: colors.cream,

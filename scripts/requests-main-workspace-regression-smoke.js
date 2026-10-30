@@ -13,7 +13,7 @@ function ok(condition, message) {
 }
 function has(text, message) { ok(source.includes(text), message); }
 function lacks(text, message) { ok(!source.includes(text), message); }
-function matches(regex, message) { ok(regex.test(source), message); }
+
 
 // Premium Requests workspace presentation.
 has("import { LinearGradient } from 'expo-linear-gradient';", 'uses the existing Expo gradient dependency');
@@ -63,10 +63,16 @@ has("collection(db, 'swaps')", 'swap approvals collection remains');
 has("item.status === 'pending_supervisor'", 'actionability remains derived from the canonical server status');
 
 // Mutation and notification contracts are preserved.
-has("import { addDoc, updateDoc } from './viewAs/guardedFirestore';", 'View As guarded Firestore writes remain');
-has("await updateDoc(doc(db, 'requests', item.id), updates);", 'ordinary request decision write remains');
-has("collection(db, 'notifications')", 'request decision notification write remains');
-has('buildClientNotificationDocument', 'notification document builder remains');
+has("import { mutateTrustedWorkflow, workflowVersion } from './notifications/trustedWorkflowService';", 'trusted ID-token Callable service is the sole request-decision writer');
+has("await mutateTrustedWorkflow(session.authUid, {action:status === 'Approved' ? 'request.approve' : 'request.reject'", 'request decisions are delegated to protected server transaction');
+has('...workflowVersion(item)', 'request decisions enforce a stable optimistic revision');
+lacks("import { addDoc, updateDoc } from './viewAs/guardedFirestore';", 'legacy guardedFirestore request mutation is removed');
+lacks("await updateDoc(doc(db, 'requests', item.id), updates);", 'no separate client-side request decision write');
+lacks("collection(db, 'notifications')", 'request decisions do not directly create notifications');
+lacks('buildClientNotificationDocument', 'request writer cannot supply an unverified UID notification');
+const trustedSource=fs.readFileSync(path.join(root,'app','notifications','trustedWorkflowService.ts'),'utf8');
+ok(trustedSource.includes('httpsCallable') && trustedSource.includes('r3MutateClientWorkflow'), 'client service targets the single trusted callable');
+ok(trustedSource.includes('View As') || trustedSource.includes('viewAs') || trustedSource.includes('isViewAs'), 'trusted service protects View As mutation');
 has('finalizeSwapDecision(item.id, decision, verificationStatus, reasonCode, reasonNote)', 'swap approval continues through canonical decision service with a friendly rejection reason');
 lacks("updateDoc(doc(db, 'swaps'", 'Requests screen never directly updates a swap document');
 lacks("updateDoc(doc(db, 'employeeRosters'", 'Requests screen does not directly mutate rosters');

@@ -38,9 +38,7 @@ function ahaHomeForm() {
   return '<form action="https://ecards.heart.org/student/myecards"><div>Employer Verify AHA eCards</div><textarea name="eCardCode" placeholder="eCard Code"></textarea><button type="submit" name="verify" value="Verify">Verify</button></form>';
 }
 
-function shaHomeForm() {
-  return '<form action="https://shacpr.org.sa/Certificates/VerifyECertificate"><div>Enter eCertificate ID</div><input name="eCertificateID" placeholder="Enter eCertificate ID"><button type="submit" name="verify" value="Verify">Verify</button></form>';
-}
+
 
 function ahaResolutionArgs(overrides = {}) {
   return {

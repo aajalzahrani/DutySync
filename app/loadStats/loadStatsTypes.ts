@@ -26,6 +26,8 @@ export type LoadStatsPersistedData = {
   totalPatients?: unknown;
   schemaVersion?: unknown;
   submissionStatus?: unknown;
+  explicitInputSchemaVersion?: unknown;
+  explicitAreas?: unknown;
   submittedAt?: unknown;
   updatedAt?: unknown;
   updatedBy?: unknown;
@@ -41,7 +43,10 @@ export type LoadStatsGroupSummary = {
   totalRequiredStaff: number;
   totalPatients?: number;
   schemaVersion?: number;
+  verifiedInputAreas?: string[];
   submissionStatus?: string;
+  explicitInputSchemaVersion?: number;
+  explicitAreas?: string[];
   submittedAt?: unknown;
   updatedAt?: unknown;
   updatedBy?: string;
@@ -90,6 +95,7 @@ export type LoadStatsActor = Readonly<{
 }>;
 
 export type LoadStatsSaveInput = Readonly<{
+  expectedRevision?: number;
   selection: LoadStatsSelection;
   areas: readonly string[];
   values: LoadStatsEditableValues;

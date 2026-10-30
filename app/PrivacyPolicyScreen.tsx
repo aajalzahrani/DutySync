@@ -1,3 +1,5 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -6,7 +8,7 @@ import { doc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { PremiumCard, ui } from './DutySyncUI';
+import { PremiumCard, useDutySyncUI } from './DutySyncUI';
 import { POLICY_VERSION, PRIVACY_POLICY_TEXT, USER_POLICY_TEXT } from './policy';
 import { hasCompletedOnboarding } from './onboarding';
 import { useAppSession } from './session/AppSessionContext';
@@ -15,6 +17,9 @@ import { setDoc } from './viewAs/guardedFirestore';
 import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 export default function PrivacyPolicyScreen({ navigation, route, user: propUser, requireAccept = false, onAccept }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.privacy);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const { currentUser, setSessionUser } = useAppSession();
   const user = currentUser || propUser || route?.params?.user || {};
   const mustAccept = requireAccept || route?.params?.requireAccept;
@@ -109,6 +114,8 @@ export default function PrivacyPolicyScreen({ navigation, route, user: propUser,
 }
 
 function PolicyBlock({ icon, title, text }: { icon: any; title: string; text: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.privacy);
+  const s = appearance.styles;
   return (
     <PremiumCard>
       <View style={s.blockHead}>
@@ -121,6 +128,8 @@ function PolicyBlock({ icon, title, text }: { icon: any; title: string; text: st
 }
 
 function PolicyPoint({ text }: { text: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.privacy);
+  const s = appearance.styles;
   return (
     <View style={s.pointRow}>
       <Ionicons name="checkmark-circle" size={17} color={colors.sage} />
@@ -129,7 +138,7 @@ function PolicyPoint({ text }: { text: string }) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   journeyScroll: { width: '100%', maxWidth: 900, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },

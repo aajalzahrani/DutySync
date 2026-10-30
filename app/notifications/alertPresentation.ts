@@ -73,6 +73,7 @@ function basePresentation(type: string, status: string, personnelNotificationKin
   if (type === 'swap') return { category: 'Shift Swap', tone: 'purple', icon: 'swap-horizontal-outline' };
   if (type === 'event') return { category: 'Schedule & Events', tone: 'coral', icon: 'calendar-number-outline' };
   if (type === 'load_stats_reminder') return { category: 'Load Stats', tone: 'blue', icon: 'stats-chart-outline' };
+  if (type === 'manpower_needed') return { category: 'Manpower Needed', tone: 'coral', icon: 'people-outline' };
   if (['educational_activity', 'educational_session_reminder', 'attendance'].includes(type)) {
     return { category: 'Learning', tone: 'purple', icon: 'school-outline' };
   }

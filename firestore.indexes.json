@@ -713,6 +713,50 @@
                                            "order":  "ASCENDING"
                                        }
                                    ]
+                    },
+                    {
+                        "collectionGroup": "bookings",
+                        "queryScope": "COLLECTION",
+                        "fields": [
+                            { "fieldPath": "manpowerBookingManaged", "order": "ASCENDING" },
+                            { "fieldPath": "periodLabels", "arrayConfig": "CONTAINS" }
+                        ]
+                    },
+                    {
+                        "collectionGroup": "notifications",
+                        "queryScope": "COLLECTION",
+                        "fields": [
+                            { "fieldPath": "userId", "order": "ASCENDING" },
+                            { "fieldPath": "createdAt", "order": "DESCENDING" }
+                        ]
+                    },
+                    {
+                        "collectionGroup": "shiftEvents",
+                        "queryScope": "COLLECTION",
+                        "fields": [
+                            { "fieldPath": "employeeIdNormalized", "order": "ASCENDING" },
+                            { "fieldPath": "status", "order": "ASCENDING" },
+                            { "fieldPath": "endDate", "order": "ASCENDING" }
+                        ]
+                    },
+                    {
+                        "collectionGroup": "shiftEvents",
+                        "queryScope": "COLLECTION",
+                        "fields": [
+                            { "fieldPath": "employeeIdNormalized", "order": "ASCENDING" },
+                            { "fieldPath": "status", "order": "ASCENDING" },
+                            { "fieldPath": "eventType", "order": "ASCENDING" },
+                            { "fieldPath": "endDate", "order": "ASCENDING" }
+                        ]
+                    },
+                    {
+                        "collectionGroup": "shiftEvents",
+                        "queryScope": "COLLECTION",
+                        "fields": [
+                            { "fieldPath": "status", "order": "ASCENDING" },
+                            { "fieldPath": "eventType", "order": "ASCENDING" },
+                            { "fieldPath": "endDate", "order": "ASCENDING" }
+                        ]
                     }
                 ],
     "fieldOverrides":  [

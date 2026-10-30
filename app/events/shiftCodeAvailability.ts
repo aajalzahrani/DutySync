@@ -124,7 +124,8 @@ export function selectAvailableShiftCodeTargets(input: {
   });
   if (!input.days.length) return [];
   const usedByDay = input.days.map((day) => usedTargetKeys(day, input.shift, input.excludedEmployeeId));
-  return targets.filter((target) => usedByDay.every((used) => !used.has(target.key)));
+  return targets.filter((target) => usedByDay.every((used) => !used.has(target.key))
+    && input.days.every(day => !day.projectionTotalsAuthoritative || !day.availableCodeKeys || day.availableCodeKeys[input.shift].includes(target.key)));
 }
 
 export function selectCodeChangeEligibilityAssignments(context: EventScheduleContext | null, dates: string[]) {

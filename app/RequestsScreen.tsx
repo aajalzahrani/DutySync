@@ -1,4 +1,10 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { resolvePremiumWorkflowTone } from './appearance/premiumWorkflowTones';
+import { useScreenAppearance } from './appearance/premiumScreenAppearance';
+import { premiumScreenSlots } from './appearance/premiumScreenSlots';
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -7,7 +13,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -19,7 +24,7 @@ import { collection, doc, getDocs, limit, onSnapshot, query, where, Timestamp, o
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
 import { getPeriodForDate } from './usePeriodCalculation';
-import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, isManagementRole, roleKey, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, isManagementRole, roleKey, useDutySyncUI } from './DutySyncUI';
 import { RequestTimelineEvent, makeTimelineEvent } from './requestTimeline';
 import { chunkIds, loadManagedEmployeeIds } from './managerScope';
 import { getDemoRequests, getDemoSwaps, isDemoUser } from './demoData';
@@ -27,8 +32,7 @@ import { dispatchDemoAction } from './demo/demoStore';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { useAppSession } from './session/AppSessionContext';
 import { finalizeSwapDecision, type SwapOperationReasonCode } from './swapDecisionService';
-import { buildClientNotificationDocument } from './notifications/notificationDocument';
-import { addDoc, updateDoc } from './viewAs/guardedFirestore';
+import { mutateTrustedWorkflow, workflowVersion } from './notifications/trustedWorkflowService';
 import { requestExperienceColors, REQUEST_TOUCH_HIT_SLOP } from './requests/requestExperienceTokens';
 import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 import { swapReviewPresentation, swapTimelineNoteLabel } from './swapReviewReason';
@@ -39,6 +43,8 @@ const ACTIVE_REQUEST_STATUSES = ['Pending', 'Pending Employee Response', 'Pendin
 
 type StaffRequest = {
   id: string;
+  r3Revision?: number;
+  updatedAt?: any;
   requestType: string;
   employeeId: string;
   employeeName: string;
@@ -124,6 +130,9 @@ type SwapDetailFilters = {
 const DEFAULT_SWAP_FILTERS: SwapDetailFilters = { type: 'all', shape: 'all', approval: 'all', result: 'all' };
 
 export default function RequestsScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
+  const ui = useDutySyncUI();
   const insets = useSafeAreaInsets();
   const session = useAppSession();
   const { verificationStatus } = session;
@@ -325,42 +334,9 @@ export default function RequestsScreen({ navigation, route }: any) {
         style: status === 'Rejected' ? 'destructive' : 'default',
         onPress: async () => {
           try {
-            const decisionBy = user?.fullName || user?.employeeId || user?.id || 'Operation';
-            const decisionDate = new Date().toISOString();
-            const timelineEntry = makeTimelineEvent(
-              status === 'Approved' ? 'approved' : 'rejected',
-              status,
-              decisionBy,
-            );
-            const baseTimeline = item.timeline?.length
-              ? item.timeline
-              : [{ step: 'submitted', label: 'Submitted', at: item.createdAt || null, by: item.employeeName || item.employeeId || '' }];
-            const updates = {
-              status,
-              decisionBy,
-              decisionDate,
-              updatedAt: decisionDate,
-              timeline: [...baseTimeline, timelineEntry],
-            };
-            await updateDoc(doc(db, 'requests', item.id), updates);
-
-            const notificationTitle = status === 'Approved' ? 'Request Approved' : 'Request Rejected';
-            const notificationMessage = status === 'Approved'
-              ? 'Your request has been approved by Operation.'
-              : 'Your request has been rejected by Operation.';
-
-            await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
-              recipientEmployeeId: item.employeeId,
-              title: notificationTitle,
-              body: notificationMessage,
-              type: 'request',
-              requestId: item.id,
-              status,
-              createdAt: Timestamp.now(),
-            }));
-
-            
-            setRequests((prev) => prev.map((r) => (r.id === item.id ? { ...r, ...updates } : r)));
+            await mutateTrustedWorkflow(session.authUid, {action:status === 'Approved' ? 'request.approve' : 'request.reject',
+              entityId:item.id,...workflowVersion(item)});
+            await loadRequests();
           } catch (error) {
             console.log('Request decision error:', error);
             Alert.alert('Error', 'Could not update request.');
@@ -513,7 +489,7 @@ export default function RequestsScreen({ navigation, route }: any) {
                     <Text style={s.createHeading}>Choose a Request</Text>
                   </View>
                   <View style={s.createHeadingMark}>
-                    <Ionicons name="sparkles-outline" size={17} color={colors.coral} />
+                    <Ionicons name="sparkles-outline" size={17} color={appearanceColor(colors.coral, 'accent')} />
                   </View>
                 </View>
 
@@ -529,7 +505,7 @@ export default function RequestsScreen({ navigation, route }: any) {
                       <View style={s.swapInboxCardMiniLeft} />
                       <View style={s.swapInboxCardMiniRight} />
                       <View style={s.swapInboxOrbit}>
-                        <Ionicons name="swap-horizontal" size={15} color={colors.purple} />
+                        <Ionicons name="swap-horizontal" size={15} color={appearanceColor(colors.purple, 'violet')} />
                       </View>
                     </View>
                     <View style={{ flex: 1 }}>
@@ -537,19 +513,19 @@ export default function RequestsScreen({ navigation, route }: any) {
                       <Text style={s.swapInboxSub}>Sent & received shift swaps</Text>
                     </View>
                     <View style={s.rowChevron}>
-                      <Ionicons name="chevron-forward" size={17} color={colors.navy} />
+                      <Ionicons name="chevron-forward" size={17} color={appearanceColor(colors.navy, 'text')} />
                     </View>
                   </TouchableOpacity>
                 )}
 
                 {management && (
                   <View style={s.searchWrap}>
-                    <Ionicons name="search-outline" size={18} color={requestExperienceColors.mutedText} />
+                    <Ionicons name="search-outline" size={18} color={appearanceColor(requestExperienceColors.mutedText, 'secondary')} />
                     <TextInput
                       value={search}
                       onChangeText={setSearch}
                       placeholder="Search employee name or ID"
-                      placeholderTextColor={requestExperienceColors.mutedText}
+                      placeholderTextColor={appearanceColor(requestExperienceColors.mutedText, 'secondary')}
                       style={s.searchInput}
                       autoCorrect={false}
                     />
@@ -580,7 +556,7 @@ export default function RequestsScreen({ navigation, route }: any) {
 
           {requestView === 'swapInbox' ? (
             swapLoading ? (
-              <ActivityIndicator color={colors.coral} style={{ marginTop: 40 }} />
+              <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginTop: 40 }} />
             ) : swapCommandRows.length === 0 ? (
               <EmptyBox title="No Swaps Found" subtitle="Try another filter, or check back when new swap activity arrives." />
             ) : (
@@ -597,7 +573,7 @@ export default function RequestsScreen({ navigation, route }: any) {
               ))
             )
           ) : loading ? (
-            <ActivityIndicator color={colors.coral} style={{ marginTop: 40 }} />
+            <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginTop: 40 }} />
           ) : filtered.length === 0 ? (
             <EmptyBox title="No Requests Found" subtitle="Requests will appear here after submission." />
           ) : (
@@ -628,6 +604,7 @@ function sortableTime(value: any) {
 }
 
 function RequestsWorkspaceHero({ management }: { management: boolean }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   return (
     <LinearGradient
       colors={[colors.navy3, colors.navy, '#173E74']}
@@ -669,6 +646,7 @@ function RequestsWorkspaceHero({ management }: { management: boolean }) {
 }
 
 function RequestsHeroVisual() {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   return (
     <View style={s.heroVisual}>
       <View style={s.heroVisualOrbitOuter} />
@@ -705,6 +683,7 @@ function RequestsHeroVisual() {
 }
 
 function HeroCategory({ icon, label, tone }: { icon: any; label: string; tone: 'sage' | 'coral' | 'blue' }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   const toneColor = tone === 'sage' ? '#B9F0D1' : tone === 'coral' ? '#FF9C8F' : '#A9D8FF';
   const toneBg = tone === 'sage' ? 'rgba(60,155,115,0.18)' : tone === 'coral' ? 'rgba(255,111,97,0.18)' : 'rgba(37,99,235,0.18)';
   return (
@@ -725,13 +704,17 @@ function requestFilterLabel(filter: string) {
 }
 
 function RequestTypeTile({ kind, title, onPress, tone = 'coral' }: any) {
+  const { resolved } = usePremiumAppearance();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   const toneMap: any = {
     coral: { bg: colors.coralSoft, fg: colors.coral },
     sage: { bg: colors.sageSoft, fg: colors.sage },
     purple: { bg: colors.purpleSoft, fg: colors.purple },
     blue: { bg: colors.blueSoft, fg: colors.blue },
   };
-  const t = toneMap[tone] || toneMap.coral;
+  const light = toneMap[tone] || toneMap.coral;
+  const statusKind = tone === 'sage' ? 'success' : tone === 'purple' ? 'violet' : tone === 'blue' ? 'info' : 'danger';
+  const t = resolvePremiumWorkflowTone(resolved, statusKind, light);
   return (
     <TouchableOpacity style={s.typeTile} onPress={onPress} activeOpacity={0.86}>
       <View style={[s.typeArt, { backgroundColor: t.bg }]}>
@@ -764,6 +747,8 @@ function RequestTypeTile({ kind, title, onPress, tone = 'coral' }: any) {
 }
 
 function SwapCommandControls({ stats, quickView, onQuickView, filters, onFilters, filtersOpen, onToggleFilters, search, onSearch }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   const activeFilterCount = ['type', 'shape', 'approval', 'result'].filter((key) => filters?.[key] && filters[key] !== 'all').length;
   const setFilter = (key: keyof SwapDetailFilters, value: string) => onFilters({ ...filters, [key]: value });
   const clearFilters = () => onFilters(DEFAULT_SWAP_FILTERS);
@@ -791,18 +776,18 @@ function SwapCommandControls({ stats, quickView, onQuickView, filters, onFilters
 
       <View style={s.swapControlRow}>
         <View style={[s.searchWrap, s.swapSearchGrow]}>
-          <Ionicons name="search-outline" size={18} color={requestExperienceColors.mutedText} />
+          <Ionicons name="search-outline" size={18} color={appearanceColor(requestExperienceColors.mutedText, 'secondary')} />
           <TextInput
             value={search}
             onChangeText={onSearch}
             placeholder="Search name, ID or request code"
-            placeholderTextColor={requestExperienceColors.mutedText}
+            placeholderTextColor={appearanceColor(requestExperienceColors.mutedText, 'secondary')}
             style={s.searchInput}
             autoCorrect={false}
           />
         </View>
         <TouchableOpacity style={[s.filterButton, filtersOpen && s.filterButtonActive]} onPress={onToggleFilters} activeOpacity={0.85} accessibilityRole="button" accessibilityState={{ expanded: filtersOpen }}>
-          <Ionicons name="options-outline" size={17} color={filtersOpen ? '#fff' : colors.navy} />
+          <Ionicons name="options-outline" size={17} color={filtersOpen ? '#fff' : appearanceColor(colors.navy, 'text')} />
           <Text style={[s.filterButtonText, filtersOpen && s.filterButtonTextActive]}>Filters</Text>
           {activeFilterCount > 0 && <View style={[s.filterCount, filtersOpen && s.filterCountActive]}><Text style={[s.filterCountText, filtersOpen && s.filterCountTextActive]}>{activeFilterCount}</Text></View>}
         </TouchableOpacity>
@@ -837,13 +822,17 @@ function SwapCommandControls({ stats, quickView, onQuickView, filters, onFilters
 }
 
 function SwapQuickViewTile({ label, value, icon, tone, active, onPress }: any) {
+  const { resolved } = usePremiumAppearance();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   const palette: any = {
     coral: { bg: colors.coralSoft, fg: requestExperienceColors.coralText },
     purple: { bg: colors.purpleSoft, fg: colors.purple },
     blue: { bg: colors.blueSoft, fg: colors.blue },
     sage: { bg: colors.sageSoft, fg: requestExperienceColors.sageText },
   };
-  const selected = palette[tone] || palette.blue;
+  const selected = resolvePremiumWorkflowTone(resolved,
+    tone === 'sage' ? 'success' : tone === 'purple' ? 'violet' : tone === 'coral' ? 'danger' : 'info',
+    palette[tone] || palette.blue);
   return (
     <TouchableOpacity style={[s.swapQuickTile, active && s.swapQuickTileActive]} onPress={onPress} activeOpacity={0.84} accessibilityRole="button" accessibilityState={{ selected: active }}>
       <View style={[s.swapQuickIcon, { backgroundColor: active ? 'rgba(255,255,255,0.13)' : selected.bg }]}><Ionicons name={icon} size={15} color={active ? '#fff' : selected.fg} /></View>
@@ -854,14 +843,17 @@ function SwapQuickViewTile({ label, value, icon, tone, active, onPress }: any) {
 }
 
 function ActiveFilterPill({ label, onClear }: { label: string; onClear: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   return (
     <TouchableOpacity style={s.activeFilterPill} onPress={onClear} activeOpacity={0.84} accessibilityRole="button" accessibilityLabel={`Remove ${label} filter`}>
-      <Text style={s.activeFilterPillText}>{label}</Text><Ionicons name="close" size={13} color={colors.purple} />
+      <Text style={s.activeFilterPillText}>{label}</Text><Ionicons name="close" size={13} color={appearanceColor(colors.purple, 'violet')} />
     </TouchableOpacity>
   );
 }
 
 function FilterChoiceRow({ title, value, choices, onChange }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   return (
     <View style={s.filterChoiceSection}>
       <Text style={s.filterChoiceTitle}>{title}</Text>
@@ -877,6 +869,9 @@ function FilterChoiceRow({ title, value, choices, onChange }: any) {
 }
 
 function SwapCommandCard({ item, expanded, busy, onToggle, onApprove, onReject }: any) {
+  const { resolved } = usePremiumAppearance();
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   const [rejectOpen, setRejectOpen] = useState(false);
   const smart = isSmartSwap(item);
   const linked = item.requestShape === 'linked';
@@ -884,16 +879,23 @@ function SwapCommandCard({ item, expanded, busy, onToggle, onApprove, onReject }
   const timeline = canonicalSwapTimeline(item.timeline || []);
   const needsAction = item.status === 'pending_supervisor';
   const status = swapStatusLabel(item);
-  const statusTone = needsAction ? requestExperienceColors.coralText : item.autoApproved ? requestExperienceColors.sageText : colors.navy;
-  const statusBg = needsAction ? colors.coralSoft : item.autoApproved ? colors.sageSoft : colors.cream2;
+  const statusVisual = resolvePremiumWorkflowTone(resolved,
+    needsAction ? 'danger' : item.autoApproved ? 'success' : 'neutral',
+    { bg: needsAction ? colors.coralSoft : item.autoApproved ? colors.sageSoft : colors.cream2,
+      fg: needsAction ? requestExperienceColors.coralText : item.autoApproved ? requestExperienceColors.sageText : colors.navy });
+  const statusTone = statusVisual.fg;
+  const statusBg = statusVisual.bg;
   const declineLabel = item.operationRejectionReasonLabel || item.rejectionReasonLabel;
 
   return (
     <PremiumCard style={StyleSheet.flatten([s.requestCard, needsAction && s.swapActionCard])}>
       <View style={needsAction ? s.cardAccentCoral : linked ? s.cardAccentPurple : s.cardAccentBlue} />
       <View style={s.cardHead}>
-        <View style={[s.typeBadgeIcon, { backgroundColor: linked ? colors.coralSoft : smart ? colors.purpleSoft : colors.blueSoft }]}>
-          <Ionicons name={linked ? 'git-branch-outline' : smart ? 'sparkles-outline' : 'swap-horizontal-outline'} size={19} color={linked ? colors.coral : smart ? colors.purple : colors.blue} />
+        <View style={[s.typeBadgeIcon, { backgroundColor: resolvePremiumWorkflowTone(resolved,
+          linked ? 'danger' : smart ? 'violet' : 'info',
+          { bg: linked ? colors.coralSoft : smart ? colors.purpleSoft : colors.blueSoft,
+            fg: linked ? colors.coral : smart ? colors.purple : colors.blue }).iconBg }]}>
+          <Ionicons name={linked ? 'git-branch-outline' : smart ? 'sparkles-outline' : 'swap-horizontal-outline'} size={19} color={linked ? appearanceColor(colors.coral, 'accent') : smart ? appearanceColor(colors.purple, 'violet') : appearanceColor(colors.blue, 'info')} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <View style={s.swapCodeTitleRow}>
@@ -932,7 +934,7 @@ function SwapCommandCard({ item, expanded, busy, onToggle, onApprove, onReject }
 
       {needsAction && review && (
         <View style={s.swapReasonPanel}>
-          <View style={s.swapReasonIcon}><Ionicons name="information-circle-outline" size={17} color={colors.coral} /></View>
+          <View style={s.swapReasonIcon}><Ionicons name="information-circle-outline" size={17} color={appearanceColor(colors.coral, 'accent')} /></View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={s.swapReasonEyebrow}>WHY FINAL REVIEW</Text>
             <Text style={s.swapReasonTitle}>{review.title}</Text>
@@ -943,9 +945,9 @@ function SwapCommandCard({ item, expanded, busy, onToggle, onApprove, onReject }
 
       {!needsAction && item.autoApproved && (
         <View style={[s.swapReasonPanel, s.swapReasonPanelSuccess]}>
-          <View style={[s.swapReasonIcon, { backgroundColor: colors.sageSoft }]}><Ionicons name="shield-checkmark-outline" size={17} color={requestExperienceColors.sageText} /></View>
+          <View style={[s.swapReasonIcon, { backgroundColor: resolvePremiumWorkflowTone(resolved, 'success', { bg: colors.sageSoft, fg: requestExperienceColors.sageText }).iconBg }]}><Ionicons name="shield-checkmark-outline" size={17} color={appearanceColor(requestExperienceColors.sageText, 'success')} /></View>
           <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={[s.swapReasonEyebrow, { color: requestExperienceColors.sageText }]}>SMART APPROVAL</Text>
+            <Text style={[s.swapReasonEyebrow, { color: appearanceColor(requestExperienceColors.sageText, 'success') }]}>SMART APPROVAL</Text>
             <Text style={s.swapReasonTitle}>Approved automatically</Text>
             <Text style={s.swapReasonDetail}>The latest eligibility, schedule, work & rest, and coverage checks passed.</Text>
           </View>
@@ -954,7 +956,7 @@ function SwapCommandCard({ item, expanded, busy, onToggle, onApprove, onReject }
 
       {!!declineLabel && (item.status === 'rejected_by_b' || item.status === 'rejected_by_supervisor') && (
         <View style={s.swapDecisionReasonPanel}>
-          <Ionicons name="information-circle-outline" size={16} color={requestExperienceColors.coralText} />
+          <Ionicons name="information-circle-outline" size={16} color={appearanceColor(requestExperienceColors.coralText, 'accent')} />
           <View style={{ flex: 1, minWidth: 0 }}>
             <Text style={s.swapDecisionReasonEyebrow}>{item.status === 'rejected_by_b' ? 'EMPLOYEE RESPONSE' : 'FINAL REVIEW'}</Text>
             <Text style={s.swapDecisionReasonText}>{declineLabel}</Text>
@@ -969,18 +971,18 @@ function SwapCommandCard({ item, expanded, busy, onToggle, onApprove, onReject }
 
       <View style={s.swapCardFooter}>
         <TouchableOpacity style={s.detailsButton} onPress={onToggle} hitSlop={REQUEST_TOUCH_HIT_SLOP} activeOpacity={0.84} accessibilityRole="button" accessibilityState={{ expanded }}>
-          <Ionicons name={expanded ? 'chevron-up' : 'git-branch-outline'} size={14} color={colors.navy} />
+          <Ionicons name={expanded ? 'chevron-up' : 'git-branch-outline'} size={14} color={appearanceColor(colors.navy, 'text')} />
           <Text style={s.detailsButtonText}>{expanded ? 'Hide Journey' : 'View Journey'}</Text>
         </TouchableOpacity>
         {needsAction && (
           <View style={s.actionsCompact}>
             <TouchableOpacity disabled={busy} style={[s.actionCompact, s.swapApproveAction, busy && s.actionDisabled]} onPress={onApprove} hitSlop={REQUEST_TOUCH_HIT_SLOP} accessibilityRole="button">
-              {busy ? <ActivityIndicator size="small" color={requestExperienceColors.sageText} /> : <Ionicons name="checkmark" size={15} color={requestExperienceColors.sageText} />}
-              <Text style={[s.actionText, { color: requestExperienceColors.sageText }]}>Approve</Text>
+              {busy ? <ActivityIndicator size="small" color={appearanceColor(requestExperienceColors.sageText, 'success')} /> : <Ionicons name="checkmark" size={15} color={appearanceColor(requestExperienceColors.sageText, 'success')} />}
+              <Text style={[s.actionText, { color: appearanceColor(requestExperienceColors.sageText, 'success') }]}>Approve</Text>
             </TouchableOpacity>
             <TouchableOpacity disabled={busy} style={[s.actionCompact, s.swapRejectAction, busy && s.actionDisabled]} onPress={() => setRejectOpen((current) => !current)} hitSlop={REQUEST_TOUCH_HIT_SLOP} accessibilityRole="button" accessibilityState={{ expanded: rejectOpen }}>
-              <Ionicons name="close" size={15} color={requestExperienceColors.redText} />
-              <Text style={[s.actionText, { color: requestExperienceColors.redText }]}>Decline</Text>
+              <Ionicons name="close" size={15} color={appearanceColor(requestExperienceColors.redText, 'danger')} />
+              <Text style={[s.actionText, { color: appearanceColor(requestExperienceColors.redText, 'danger') }]}>Decline</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -1001,6 +1003,9 @@ function SwapCommandCard({ item, expanded, busy, onToggle, onApprove, onReject }
 }
 
 function LinkedCommandCanvas({ item }: { item: SwapApprovalRow }) {
+  const { resolved } = usePremiumAppearance();
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   const summary = item.responseSummary || {
     required: 2,
     accepted: item.linkedLegs.filter((leg) => leg.responseStatus === 'accepted').length,
@@ -1023,8 +1028,12 @@ function LinkedCommandCanvas({ item }: { item: SwapApprovalRow }) {
           const state = String(leg.responseStatus || 'waiting').toLowerCase();
           const accepted = state === 'accepted';
           const rejected = state === 'rejected';
-          const tone = accepted ? requestExperienceColors.sageText : rejected ? requestExperienceColors.redText : colors.purple;
-          const bg = accepted ? colors.sageSoft : rejected ? colors.coralSoft : colors.purpleSoft;
+          const legVisual = resolvePremiumWorkflowTone(resolved,
+            accepted ? 'success' : rejected ? 'danger' : 'violet',
+            { bg: accepted ? colors.sageSoft : rejected ? colors.coralSoft : colors.purpleSoft,
+              fg: accepted ? requestExperienceColors.sageText : rejected ? requestExperienceColors.redText : colors.purple });
+          const tone = legVisual.fg;
+          const bg = legVisual.iconBg;
           return (
             <View key={`${leg.legId}_${index}`} style={s.linkedCommandLegCard}>
               <View style={s.linkedCommandLegTop}>
@@ -1036,7 +1045,7 @@ function LinkedCommandCanvas({ item }: { item: SwapApprovalRow }) {
               </View>
               <View style={s.linkedCommandShiftRail}>
                 <Text numberOfLines={1} style={s.linkedCommandShiftCode}>{leg.yourShiftCode || leg.yourShiftType || 'Shift'}</Text>
-                <Ionicons name="arrow-forward" size={12} color={requestExperienceColors.mutedText} />
+                <Ionicons name="arrow-forward" size={12} color={appearanceColor(requestExperienceColors.mutedText, 'secondary')} />
                 <Text numberOfLines={1} style={s.linkedCommandShiftCode}>{leg.colleagueShiftCode || leg.colleagueShiftType || 'Shift'}</Text>
               </View>
               <Text numberOfLines={1} style={s.linkedCommandDate}>{formatHumanDate(leg.yourShiftDate, { month: 'short', day: 'numeric' })} ↔ {formatHumanDate(leg.colleagueShiftDate, { month: 'short', day: 'numeric' })}</Text>
@@ -1051,13 +1060,17 @@ function LinkedCommandCanvas({ item }: { item: SwapApprovalRow }) {
 
 
 function SwapMicroBadge({ icon, label, tone }: any) {
+  const { resolved } = usePremiumAppearance();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   const palette: any = {
     purple: { bg: colors.purpleSoft, fg: colors.purple },
     blue: { bg: colors.blueSoft, fg: colors.blue },
     sage: { bg: colors.sageSoft, fg: requestExperienceColors.sageText },
     coral: { bg: colors.coralSoft, fg: requestExperienceColors.coralText },
   };
-  const selected = palette[tone] || palette.blue;
+  const selected = resolvePremiumWorkflowTone(resolved,
+    tone === 'sage' ? 'success' : tone === 'purple' ? 'violet' : tone === 'coral' ? 'danger' : 'info',
+    palette[tone] || palette.blue);
   return (
     <View style={[s.swapMicroBadge, { backgroundColor: selected.bg }]}>
       <Ionicons name={icon} size={12} color={selected.fg} />
@@ -1067,6 +1080,7 @@ function SwapMicroBadge({ icon, label, tone }: any) {
 }
 
 function SwapJourney({ timeline, suppressedAccepted, decisionBy, decisionByRole }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   return (
     <View style={s.swapJourney}>
       <View style={s.swapJourneyHeader}>
@@ -1102,20 +1116,28 @@ function SwapJourney({ timeline, suppressedAccepted, decisionBy, decisionByRole 
 }
 
 function RequestCard({ item, management, onDetails, onApprove, onReject }: any) {
+  const { resolved } = usePremiumAppearance();
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   const type = displayType(item.requestType);
   const periodInfo = item.startDate ? getPeriodForDate(new Date(`${item.startDate}T00:00:00`)) : null;
   const range = [formatHumanDate(item.startDate, { month: 'short', day: 'numeric' }), formatHumanDate(item.endDate, { month: 'short', day: 'numeric', year: 'numeric' })]
     .filter((v) => v && v !== 'Not available')
     .join(' – ');
-  const tone = type.includes('Swap') ? { bg: colors.purpleSoft, fg: colors.purple, icon: 'swap-horizontal-outline', accent: s.cardAccentPurple }
-    : type.includes('Off') ? { bg: colors.blueSoft, fg: colors.blue, icon: 'leaf-outline', accent: s.cardAccentBlue }
-    : { bg: colors.sageSoft, fg: colors.sage, icon: 'airplane-outline', accent: s.cardAccentSage };
+  const typeVisual = resolvePremiumWorkflowTone(resolved,
+    type.includes('Swap') ? 'violet' : type.includes('Off') ? 'info' : 'success',
+    type.includes('Swap') ? { bg: colors.purpleSoft, fg: colors.purple }
+      : type.includes('Off') ? { bg: colors.blueSoft, fg: colors.blue }
+      : { bg: colors.sageSoft, fg: colors.sage });
+  const tone = { ...typeVisual,
+    icon: type.includes('Swap') ? 'swap-horizontal-outline' : type.includes('Off') ? 'leaf-outline' : 'airplane-outline',
+    accent: type.includes('Swap') ? s.cardAccentPurple : type.includes('Off') ? s.cardAccentBlue : s.cardAccentSage };
 
   return (
     <PremiumCard style={s.requestCard}>
       <View style={tone.accent} />
       <View style={s.cardHead}>
-        <View style={[s.typeBadgeIcon, { backgroundColor: tone.bg }]}>
+        <View style={[s.typeBadgeIcon, { backgroundColor: tone.iconBg }]}>
           <Ionicons name={tone.icon as any} size={19} color={tone.fg} />
         </View>
         <View style={{ flex: 1, minWidth: 0 }}>
@@ -1142,7 +1164,7 @@ function RequestCard({ item, management, onDetails, onApprove, onReject }: any) 
 
       {type === 'Shift Swap Request' && (
         <View style={s.swapProgressPill}>
-          <Ionicons name="swap-horizontal-outline" size={13} color={colors.purple} />
+          <Ionicons name="swap-horizontal-outline" size={13} color={appearanceColor(colors.purple, 'violet')} />
           <Text numberOfLines={1} style={s.swapProgressText}>{cleanSwapStatus(item.employeeBResponse, item.operationDecision)}</Text>
         </View>
       )}
@@ -1151,15 +1173,15 @@ function RequestCard({ item, management, onDetails, onApprove, onReject }: any) 
       <View style={s.cardFooter}>
         <TouchableOpacity style={s.detailsButton} onPress={onDetails} hitSlop={REQUEST_TOUCH_HIT_SLOP} activeOpacity={0.84}>
           <Text style={s.detailsButtonText}>View Details</Text>
-          <Ionicons name="arrow-forward" size={14} color={colors.navy} />
+          <Ionicons name="arrow-forward" size={14} color={appearanceColor(colors.navy, 'text')} />
         </TouchableOpacity>
         {management && String(item.status).toLowerCase().includes('pending') && (
           <View style={s.inlineDecisionActions}>
-            <TouchableOpacity style={[s.iconDecisionButton, { backgroundColor: colors.sageSoft }]} onPress={onApprove} hitSlop={REQUEST_TOUCH_HIT_SLOP} accessibilityLabel="Approve request" accessibilityRole="button">
-              <Ionicons name="checkmark" size={17} color={colors.sage} />
+            <TouchableOpacity style={[s.iconDecisionButton, { backgroundColor: resolvePremiumWorkflowTone(resolved, 'success', { bg: colors.sageSoft, fg: colors.sage }).bg }]} onPress={onApprove} hitSlop={REQUEST_TOUCH_HIT_SLOP} accessibilityLabel="Approve request" accessibilityRole="button">
+              <Ionicons name="checkmark" size={17} color={appearanceColor(colors.sage, 'success')} />
             </TouchableOpacity>
-            <TouchableOpacity style={[s.iconDecisionButton, { backgroundColor: colors.coralSoft }]} onPress={onReject} hitSlop={REQUEST_TOUCH_HIT_SLOP} accessibilityLabel="Reject request" accessibilityRole="button">
-              <Ionicons name="close" size={17} color={colors.red} />
+            <TouchableOpacity style={[s.iconDecisionButton, { backgroundColor: resolvePremiumWorkflowTone(resolved, 'danger', { bg: colors.coralSoft, fg: colors.red }).bg }]} onPress={onReject} hitSlop={REQUEST_TOUCH_HIT_SLOP} accessibilityLabel="Reject request" accessibilityRole="button">
+              <Ionicons name="close" size={17} color={appearanceColor(colors.red, 'danger')} />
             </TouchableOpacity>
           </View>
         )}
@@ -1169,6 +1191,7 @@ function RequestCard({ item, management, onDetails, onApprove, onReject }: any) 
 }
 
 function CompactFact({ label, value }: { label: string; value: string }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/RequestsScreen.tsx']);
   return (
     <View style={s.compactFact}>
       <Text style={s.compactFactLabel}>{label}</Text>
@@ -1323,6 +1346,8 @@ function normalizeRequest(id: string, raw: any): StaffRequest {
   const notes = rawNotes && rawNotes !== employeeId ? rawNotes : '';
   return {
     id,
+    r3Revision: Number.isSafeInteger(raw?.r3Revision) ? raw.r3Revision : 0,
+    updatedAt: raw?.updatedAt ?? null,
     requestType: String(raw?.requestType || raw?.type || (raw?.fromUserId ? 'Shift Swap Request' : 'Vacation Request')),
     employeeId,
     employeeName: String(raw?.employeeName || raw?.fromUserName || raw?.fullName || raw?.name || ''),
@@ -1396,7 +1421,7 @@ function calculateDays(from: string, to: string) {
   return Math.max(0, Math.floor((b.getTime() - a.getTime()) / 86400000) + 1);
 }
 
-const s = StyleSheet.create({
+const baseScreenStyles = StyleSheet.create({
   requestsHero: {
     borderRadius: 30,
     padding: 16,
@@ -1692,3 +1717,4 @@ const s = StyleSheet.create({
 
 
 });
+const s = baseScreenStyles;

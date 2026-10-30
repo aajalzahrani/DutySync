@@ -9,6 +9,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 
 import Ionicons from '../icons/DutySyncIonicons';
 import { colors, shadow } from '../theme';
+import { usePremiumAppearance } from '../appearance/PremiumAppearanceContext';
+import { adaptPremiumCalendarStyles } from '../appearance/premiumCalendarAppearance';
 import {
   addCalendarMonths,
   buildCalendarMonth,
@@ -82,6 +84,8 @@ export default function DutySyncDateRangeCalendar({
   onApplyDate,
   onClose,
 }: Props) {
+  const { palette, resolved } = usePremiumAppearance();
+  const styles = useMemo(() => adaptPremiumCalendarStyles(baseStyles, palette, resolved), [palette, resolved]);
   const initialRange = useMemo(
     () => createDateRangeCalendarSelection(startDate, endDate, initialField),
     [startDate, endDate, initialField],
@@ -205,7 +209,7 @@ export default function DutySyncDateRangeCalendar({
             accessibilityRole="button"
             accessibilityLabel="Previous month"
           >
-            <Ionicons name="chevron-back" size={19} color={canGoPrevious ? colors.text : DISABLED_TEXT} />
+            <Ionicons name="chevron-back" size={19} color={canGoPrevious ? (resolved === 'dark' ? palette.text : colors.text) : DISABLED_TEXT} />
           </TouchableOpacity>
           <View style={styles.monthTitleWrap}>
             <Text style={styles.monthTitle}>{MONTH_NAMES[visibleMonth.getMonth()]}</Text>
@@ -218,7 +222,7 @@ export default function DutySyncDateRangeCalendar({
             accessibilityRole="button"
             accessibilityLabel="Next month"
           >
-            <Ionicons name="chevron-forward" size={19} color={canGoNext ? colors.text : DISABLED_TEXT} />
+            <Ionicons name="chevron-forward" size={19} color={canGoNext ? (resolved === 'dark' ? palette.text : colors.text) : DISABLED_TEXT} />
           </TouchableOpacity>
         </View>
 
@@ -268,7 +272,7 @@ export default function DutySyncDateRangeCalendar({
 
         <View style={styles.selectionHint}>
           <View style={styles.hintIcon}>
-            <Ionicons name={canApply ? 'checkmark' : 'sparkles-outline'} size={15} color={canApply ? colors.sage : colors.coral} />
+            <Ionicons name={canApply ? 'checkmark' : 'sparkles-outline'} size={15} color={resolved === 'dark' ? (canApply ? palette.success : palette.accent) : (canApply ? colors.sage : colors.coral)} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.hintText}>{instruction}</Text>
@@ -294,7 +298,7 @@ export default function DutySyncDateRangeCalendar({
             accessibilityRole="button"
             accessibilityState={{ disabled: !canApply }}
           >
-            <Ionicons name="checkmark-circle-outline" size={18} color="#fff" />
+            <Ionicons name="checkmark-circle-outline" size={18} color={resolved === 'dark' ? palette.background : '#fff'} />
             <Text style={styles.applyText}>{applyLabel || (mode === 'range' ? 'Apply Period' : 'Set Date')}</Text>
           </TouchableOpacity>
         </View>
@@ -304,6 +308,8 @@ export default function DutySyncDateRangeCalendar({
 }
 
 function RangeHeaderCell({ label, date, active }: { label: string; date: Date | null; active: boolean }) {
+  // This cell belongs to the unchanged dark-blue Hero in both appearances.
+  const styles = baseStyles;
   return (
     <View style={[styles.rangeHeaderCell, active && styles.rangeHeaderCellActive]}>
       <Text style={styles.headerLabel}>{label.toUpperCase()}</Text>
@@ -316,7 +322,7 @@ function formatCalendarDate(date: Date) {
   return `${MONTH_NAMES[date.getMonth()].slice(0, 3)} ${date.getDate()}, ${date.getFullYear()}`;
 }
 
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   shell: {
     borderRadius: 24,
     overflow: 'hidden',

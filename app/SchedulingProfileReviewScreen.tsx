@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from "react";
+import { TextInput } from './components/AppearanceTextInput';
 import {
   FlatList,
   Pressable,
   SafeAreaView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 

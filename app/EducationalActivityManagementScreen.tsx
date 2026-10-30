@@ -1,3 +1,5 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, RefreshControl, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -15,7 +17,7 @@ import {
   EducationalButton,
   EducationalErrorState,
   EducationalHubSkeleton,
-  educationalStyles,
+  useEducationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
 import {
   EducationalManagementActivityCard,
@@ -30,6 +32,9 @@ import {
 type LoadState = 'loading' | 'refreshing' | 'success' | 'empty' | 'error';
 
 export default function EducationalActivityManagementScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationManagementList);
+  const localStyles = appearance.styles;
+  const educationalStyles = useEducationalStyles();
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const isPortalPresentation = route?.params?.presentation === 'web';
@@ -277,7 +282,7 @@ export default function EducationalActivityManagementScreen({ navigation, route 
   );
 }
 
-const localStyles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scroll: { paddingHorizontal: 16 },
   content: { width: '100%', maxWidth: 1240, alignSelf: 'center' },
   previewBanner: { minHeight: 64, borderRadius: 20, backgroundColor: '#F0EDFF', borderWidth: 1, borderColor: '#E1DAFF', paddingHorizontal: 12, paddingVertical: 10, marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },

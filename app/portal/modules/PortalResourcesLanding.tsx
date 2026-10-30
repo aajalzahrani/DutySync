@@ -2,7 +2,7 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '../../icons/DutySyncIonicons';
 
-import { portalTheme } from '../ui/portalTheme';
+import { portalTheme, usePortalStyles, type PortalTheme } from '../ui/portalTheme';
 import { PortalCard, PortalPage } from '../ui/PortalPrimitives';
 
 const resources = [
@@ -12,6 +12,7 @@ const resources = [
 ] as const;
 
 export default function PortalResourcesLanding({ navigation }: { navigation: any }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return (
     <PortalPage>
       <View style={styles.grid}>
@@ -23,7 +24,7 @@ export default function PortalResourcesLanding({ navigation }: { navigation: any
             style={({ hovered, focused, pressed }: any) => [styles.link, hovered && styles.linkHover, focused && styles.focused, pressed && styles.pressed]}
           >
             <PortalCard style={styles.card}>
-              <View style={styles.icon}><Ionicons name={resource.icon as any} size={23} color={portalTheme.colors.navy} /></View>
+              <View style={styles.icon}><Ionicons name={resource.icon as any} size={23} color={portalTheme.colors.iconPrimary} /></View>
               <Text style={styles.title}>{resource.title}</Text>
               <Text style={styles.description}>{resource.description}</Text>
               <View style={styles.openRow}><Text style={styles.openText}>Open</Text><Ionicons name="arrow-forward" size={16} color={portalTheme.colors.coral} /></View>
@@ -35,7 +36,7 @@ export default function PortalResourcesLanding({ navigation }: { navigation: any
   );
 }
 
-const styles = StyleSheet.create({
+const createPortalStyles = (portalTheme:PortalTheme) => StyleSheet.create({
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 14 },
   link: { width: 280, maxWidth: '100%', borderRadius: portalTheme.radius.md },
   linkHover: { transform: [{ translateY: -2 }] },
@@ -48,3 +49,4 @@ const styles = StyleSheet.create({
   openRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 18 },
   openText: { fontSize: 12, fontWeight: '900', color: portalTheme.colors.coral },
 });
+const styles = createPortalStyles(portalTheme);

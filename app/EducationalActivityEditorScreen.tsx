@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   Alert,
   Platform,
   ScrollView,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -60,7 +60,7 @@ import {
   EducationalAlertModal,
   EducationalErrorState,
   EducationalLoading,
-  educationalStyles,
+  useEducationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
 import EducationalActivityPolicyEditor, {
   EducationalActivityPolicySummary,
@@ -149,6 +149,7 @@ function timeKey(date: Date) {
 }
 
 export default function EducationalActivityEditorScreen({ navigation, route }: any) {
+  const educationalStyles = useEducationalStyles();
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const activityId = String(route?.params?.activityId || '');
@@ -1431,6 +1432,7 @@ function publishedAudienceLabel(draft: EducationalActivityDraft): string {
 }
 
 function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  const educationalStyles = useEducationalStyles();
   return (
     <TouchableOpacity
       style={[educationalStyles.chip, active && educationalStyles.chipActive]}
@@ -1446,6 +1448,7 @@ function Chip({ label, active, onPress }: { label: string; active: boolean; onPr
 }
 
 function SelectedPerson({ person, onRemove }: { person: EducationalPerson; onRemove: () => void }) {
+  const educationalStyles = useEducationalStyles();
   return (
     <View style={educationalStyles.selectedRow}>
       <View style={{ flex: 1 }}>
@@ -1480,6 +1483,7 @@ function ExternalSpeakersEditor({
   onAdd: () => void;
   onRemove: (index: number) => void;
 }) {
+  const educationalStyles = useEducationalStyles();
   return (
     <>
       <TextInput style={educationalStyles.input} value={name} onChangeText={onName} placeholder="Speaker Name" placeholderTextColor={colors.mutedText} />

@@ -57,14 +57,7 @@ class HttpsError extends Error {
 }
 
 function ts(seconds) { return { _seconds: seconds, _nanoseconds: 0 }; }
-function makeDoc(id, data, store) {
-  return {
-    id,
-    exists: true,
-    data: () => store ? store[id] : data,
-    ref: null,
-  };
-}
+
 
 function buildHarness() {
   const stores = {

@@ -1,4 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -10,7 +14,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -272,6 +275,8 @@ function statusTone(status?: string) {
 }
 
 function StatusPill({ status }: { status?: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   const tone = statusTone(status);
   return (
     <View style={[s.statusPill, { backgroundColor: tone.bg, borderColor: tone.border }]}>
@@ -281,6 +286,8 @@ function StatusPill({ status }: { status?: string }) {
 }
 
 function HeroGraphic() {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   return (
     <View pointerEvents="none" style={s.heroGraphic}>
       <View style={[s.heroStrip, s.heroStripA]}>
@@ -299,6 +306,9 @@ function HeroGraphic() {
 }
 
 function SectionHeader({ title, subtitle, action, onAction }: { title: string; subtitle?: string; action?: string; onAction?: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   return (
     <View style={s.sectionHeader}>
       <View style={{ flex: 1 }}>
@@ -307,7 +317,7 @@ function SectionHeader({ title, subtitle, action, onAction }: { title: string; s
       </View>
       {!!action && !!onAction && (
         <TouchableOpacity onPress={onAction} hitSlop={HIT} style={s.headerAction} accessibilityRole="button">
-          <Text style={s.headerActionText}>{action}</Text><Ionicons name="chevron-forward" size={15} color={colors.navy} />
+          <Text style={s.headerActionText}>{action}</Text><Ionicons name="chevron-forward" size={15} color={appearanceColor(colors.navy, 'text')} />
         </TouchableOpacity>
       )}
     </View>
@@ -315,6 +325,8 @@ function SectionHeader({ title, subtitle, action, onAction }: { title: string; s
 }
 
 function BalanceMetric({ icon, label, value, tone }: { icon: any; label: string; value: string; tone: 'sage' | 'lavender' | 'coral' | 'blue' | 'purple' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   const map = {
     sage: { bg: '#E8F6EE', fg: '#2B7655' },
     lavender: { bg: '#EEEAFE', fg: '#6651C7' },
@@ -325,17 +337,20 @@ function BalanceMetric({ icon, label, value, tone }: { icon: any; label: string;
   const t = map[tone];
   return (
     <View style={s.metric}>
-      <View style={[s.metricIcon, { backgroundColor: t.bg }]}><Ionicons name={icon} size={18} color={t.fg} /></View>
+      <View style={[s.metricIcon, { backgroundColor: appearance.color(t.bg, tone === 'sage' ? 'successSoft' : tone === 'blue' ? 'infoSoft' : tone === 'coral' ? 'accentSoft' : 'violetSoft') }]}><Ionicons name={icon} size={18} color={appearance.color(t.fg, tone === 'sage' ? 'success' : tone === 'blue' ? 'info' : tone === 'coral' ? 'accent' : 'violet')} /></View>
       <Text style={s.metricLabel}>{label}</Text>
-      <Text style={[s.metricValue, { color: t.fg }]}>{value}</Text>
+      <Text style={[s.metricValue, { color: appearance.color(t.fg, tone === 'sage' ? 'success' : tone === 'blue' ? 'info' : tone === 'coral' ? 'accent' : 'violet') }]}>{value}</Text>
     </View>
   );
 }
 
 function EmptyState({ icon, title, subtitle }: { icon: any; title: string; subtitle: string }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   return (
     <View style={s.emptyCard}>
-      <View style={s.emptyIcon}><Ionicons name={icon} size={23} color={colors.navy} /></View>
+      <View style={s.emptyIcon}><Ionicons name={icon} size={23} color={appearanceColor(colors.navy, 'text')} /></View>
       <Text style={s.emptyTitle}>{title}</Text>
       <Text style={s.emptySubtitle}>{subtitle}</Text>
     </View>
@@ -343,6 +358,8 @@ function EmptyState({ icon, title, subtitle }: { icon: any; title: string; subti
 }
 
 function PrimaryButton({ label, onPress, disabled = false, loading = false, icon = 'arrow-forward' }: { label: string; onPress: () => void; disabled?: boolean; loading?: boolean; icon?: any }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   return (
     <TouchableOpacity
       activeOpacity={0.88}
@@ -359,14 +376,20 @@ function PrimaryButton({ label, onPress, disabled = false, loading = false, icon
 }
 
 function SecondaryButton({ label, onPress, disabled = false, icon = 'chevron-forward' }: { label: string; onPress: () => void; disabled?: boolean; icon?: any }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   return (
     <TouchableOpacity activeOpacity={0.86} onPress={onPress} disabled={disabled} style={[s.secondaryButton, disabled && s.buttonDisabled]} accessibilityRole="button" accessibilityState={{ disabled }}>
-      <Ionicons name={icon} size={17} color={colors.navy} /><Text style={s.secondaryButtonText}>{label}</Text>
+      <Ionicons name={icon} size={17} color={appearanceColor(colors.navy, 'text')} /><Text style={s.secondaryButtonText}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
 function InputField({ label, value, onChangeText, placeholder, keyboardType = 'default', multiline = false, returnKeyType = 'done' }: { label: string; value: string; onChangeText: (value: string) => void; placeholder?: string; keyboardType?: any; multiline?: boolean; returnKeyType?: any }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   return (
     <View style={s.inputWrap}>
       <Text style={s.inputLabel}>{label}</Text>
@@ -374,7 +397,7 @@ function InputField({ label, value, onChangeText, placeholder, keyboardType = 'd
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor="#9AA5B4"
+        placeholderTextColor={appearanceColor("#9AA5B4", 'placeholder')}
         keyboardType={keyboardType}
         multiline={multiline}
         returnKeyType={multiline ? undefined : returnKeyType}
@@ -388,6 +411,9 @@ function InputField({ label, value, onChangeText, placeholder, keyboardType = 'd
 }
 
 function NumericStepper({ label, value, onChange, step, min, max, suffix = '', hint, allowUnset = false }: { label: string; value: number | null; onChange: (value: number | null) => void; step: number; min: number; max: number; suffix?: string; hint?: string; allowUnset?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   const numeric = value == null ? null : Number(value);
   const decreaseDisabled = numeric == null || numeric <= min;
   const increaseDisabled = numeric != null && numeric >= max;
@@ -407,7 +433,7 @@ function NumericStepper({ label, value, onChange, step, min, max, suffix = '', h
           accessibilityLabel={`Decrease ${label}`}
           accessibilityState={{ disabled: decreaseDisabled }}
         >
-          <Ionicons name="remove" size={20} color={colors.navy} />
+          <Ionicons name="remove" size={20} color={appearanceColor(colors.navy, 'text')} />
         </TouchableOpacity>
         <View style={s.stepperValueWrap}>
           <Text style={s.stepperValue}>{formatted}</Text>
@@ -421,7 +447,7 @@ function NumericStepper({ label, value, onChange, step, min, max, suffix = '', h
           accessibilityLabel={`Increase ${label}`}
           accessibilityState={{ disabled: increaseDisabled }}
         >
-          <Ionicons name="add" size={20} color="#2B7655" />
+          <Ionicons name="add" size={20} color={appearanceColor("#2B7655", 'success')} />
         </TouchableOpacity>
       </View>
     </View>
@@ -429,19 +455,25 @@ function NumericStepper({ label, value, onChange, step, min, max, suffix = '', h
 }
 
 function PickerField({ label, value, placeholder, icon, onPress }: { label: string; value?: string; placeholder: string; icon: any; onPress: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   return (
     <View style={s.inputWrap}>
       <Text style={s.inputLabel}>{label}</Text>
       <TouchableOpacity onPress={onPress} activeOpacity={0.86} style={s.pickerButton} accessibilityRole="button" accessibilityLabel={`${label}: ${value || placeholder}`}>
-        <Ionicons name={icon} size={18} color={colors.coral} />
+        <Ionicons name={icon} size={18} color={appearanceColor(colors.coral, 'accent')} />
         <Text style={[s.pickerText, !value && s.pickerPlaceholder]}>{value || placeholder}</Text>
-        <Ionicons name="chevron-down" size={17} color="#6F7C8E" />
+        <Ionicons name="chevron-down" size={17} color={appearanceColor("#6F7C8E", 'secondary')} />
       </TouchableOpacity>
     </View>
   );
 }
 
 function Choice({ label, selected, onPress, icon }: { label: string; selected: boolean; onPress: () => void; icon?: any }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   return (
     <TouchableOpacity
       activeOpacity={0.86}
@@ -450,14 +482,17 @@ function Choice({ label, selected, onPress, icon }: { label: string; selected: b
       accessibilityRole="button"
       accessibilityState={{ selected }}
     >
-      {!!icon && <Ionicons name={icon} size={17} color={selected ? colors.navy : '#6C788B'} />}
+      {!!icon && <Ionicons name={icon} size={17} color={selected ? appearanceColor(colors.navy, 'text') : appearanceColor('#6C788B', 'secondary')} />}
       <Text style={[s.choiceText, selected && s.choiceTextSelected]}>{label}</Text>
-      {selected && <Ionicons name="checkmark-circle" size={17} color="#2B7655" />}
+      {selected && <Ionicons name="checkmark-circle" size={17} color={appearanceColor("#2B7655", 'success')} />}
     </TouchableOpacity>
   );
 }
 
 function Sheet({ visible, title, subtitle, onClose, children }: { visible: boolean; title: string; subtitle?: string; onClose: () => void; children: React.ReactNode }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   const insets = useSafeAreaInsets();
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
@@ -475,7 +510,7 @@ function Sheet({ visible, title, subtitle, onClose, children }: { visible: boole
               {!!subtitle && <Text style={s.sheetSubtitle}>{subtitle}</Text>}
             </View>
             <TouchableOpacity onPress={onClose} hitSlop={HIT} style={s.sheetClose} accessibilityRole="button" accessibilityLabel="Close">
-              <Ionicons name="close" size={22} color={colors.navy} />
+              <Ionicons name="close" size={22} color={appearanceColor(colors.navy, 'text')} />
             </TouchableOpacity>
           </View>
           <ScrollView
@@ -490,11 +525,21 @@ function Sheet({ visible, title, subtitle, onClose, children }: { visible: boole
   );
 }
 
-export default function TimeBalanceScreen({ navigation }: any) {
+export default function TimeBalanceScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.timeBalance);
+  const s = appearance.styles;
   const session = useAppSession();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const compact = width < 380;
+  const linkedEntityId = String(route?.params?.entityId || '').trim();
+  const linkedTimeBackRequestId = String(route?.params?.timeBackRequestId || '').trim();
+  const linkedClaimId = String(route?.params?.claimId || '').trim();
+  const linkedSubtype = String(route?.params?.timeBalanceSubtype || '').trim();
+  const linkedRequestId = linkedTimeBackRequestId || linkedClaimId || linkedEntityId;
+  const scrollRef = useRef<ScrollView>(null);
+  const linkedScrollDoneRef = useRef('');
   const [snapshot, setSnapshot] = useState<TimeBalanceSnapshot | null>(null);
   const [management, setManagement] = useState<TimeBalanceManagementSnapshot | null>(null);
   const balanceFlightRef = useRef<Promise<TimeBalanceSnapshot> | null>(null);
@@ -1054,12 +1099,36 @@ export default function TimeBalanceScreen({ navigation }: any) {
     ...(snapshot?.timeBackRequests || []).map((row) => ({ type: 'time_back' as const, row, sort: Date.parse(row.requestedAt || '') || 0 })),
     ...(snapshot?.myCoverageClaims || []).map((row) => ({ type: 'coverage' as const, row, sort: Date.parse(row.createdAt || '') || 0 })),
   ].sort((a, b) => b.sort - a.sort), [snapshot]);
+  const linkedMyRequest = myRequests.find((entry) =>
+    [linkedRequestId, linkedEntityId].filter(Boolean).includes(entry.row.id));
+  const visibleMyRequests = linkedMyRequest
+    ? [linkedMyRequest, ...myRequests.filter((entry) => entry !== linkedMyRequest)] : myRequests;
+  const ledger = snapshot?.ledger || [];
+  const linkedLedgerRow = ledger.find((row) =>
+    [linkedEntityId, linkedTimeBackRequestId].filter(Boolean).includes(row.id)
+    || (linkedTimeBackRequestId && row.sourceId === linkedTimeBackRequestId));
+  const visibleLedger = linkedLedgerRow
+    ? [linkedLedgerRow, ...ledger.filter((row) => row !== linkedLedgerRow)] : ledger;
+  const focusLedger = Boolean(linkedLedgerRow
+    && (linkedSubtype.includes('completed') || !linkedMyRequest));
+  const focusIdentity = [session.authUid || '', linkedEntityId, linkedTimeBackRequestId, linkedClaimId, linkedSubtype].join('|');
+  const linkedRecordUnavailable = Boolean(
+    (linkedEntityId || linkedTimeBackRequestId || linkedClaimId)
+    && snapshot && !loading && !linkedMyRequest && !linkedLedgerRow,
+  );
+  const focusSection = (section: 'requests' | 'ledger', y: number) => {
+    if (!focusIdentity || linkedScrollDoneRef.current === focusIdentity) return;
+    if (section !== (focusLedger ? 'ledger' : 'requests')) return;
+    if (section === 'ledger' ? !linkedLedgerRow : !linkedMyRequest) return;
+    linkedScrollDoneRef.current = focusIdentity;
+    scrollRef.current?.scrollTo({ y: Math.max(0, y - 50), animated: true });
+  };
 
   if (error && !snapshot) {
     return (
       <SafeAreaView style={s.screen}>
         <View style={s.centerState}>
-          <View style={s.errorIcon}><Ionicons name="cloud-offline-outline" size={28} color="#B65349" /></View>
+          <View style={s.errorIcon}><Ionicons name="cloud-offline-outline" size={28} color={appearanceColor("#B65349", 'danger')} /></View>
           <Text style={s.centerStateTitle}>Time Balance is unavailable</Text>
           <Text style={s.centerStateText}>{error}</Text>
           <PrimaryButton label="Retry" icon="refresh-outline" onPress={() => void loadBalance(true)} />
@@ -1071,7 +1140,7 @@ export default function TimeBalanceScreen({ navigation }: any) {
   if (snapshot?.excludedReason === 'orientee') {
     return (
       <SafeAreaView style={s.screen}>
-        <View style={s.topBar}><TouchableOpacity onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} hitSlop={HIT} style={s.backButton}><Ionicons name="arrow-back" size={22} color={colors.navy} /></TouchableOpacity><Text style={s.topBarTitle}>Time Balance</Text><View style={{ width: 44 }} /></View>
+        <View style={s.topBar}><TouchableOpacity onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} hitSlop={HIT} style={s.backButton}><Ionicons name="arrow-back" size={22} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity><Text style={s.topBarTitle}>Time Balance</Text><View style={{ width: 44 }} /></View>
         <View style={s.centerState}><EmptyState icon="shield-outline" title="Time Balance is not available" subtitle="Time Balance is not available for this profile." /></View>
       </SafeAreaView>
     );
@@ -1080,14 +1149,15 @@ export default function TimeBalanceScreen({ navigation }: any) {
   return (
     <SafeAreaView style={s.screen} edges={['top', 'bottom']}>
       <View style={s.topBar}>
-        <TouchableOpacity onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} hitSlop={HIT} style={s.backButton} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={22} color={colors.navy} /></TouchableOpacity>
+        <TouchableOpacity onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} hitSlop={HIT} style={s.backButton} accessibilityRole="button" accessibilityLabel="Back"><Ionicons name="arrow-back" size={22} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
         <Text style={s.topBarTitle}>{mode === 'management' ? 'Coverage & Time Balance' : 'Time Balance'}</Text>
-        <TouchableOpacity onPress={() => void onRefresh()} hitSlop={HIT} style={s.backButton} accessibilityRole="button" accessibilityLabel="Refresh"><Ionicons name="refresh-outline" size={21} color={colors.navy} /></TouchableOpacity>
+        <TouchableOpacity onPress={() => void onRefresh()} hitSlop={HIT} style={s.backButton} accessibilityRole="button" accessibilityLabel="Refresh"><Ionicons name="refresh-outline" size={21} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
       </View>
 
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={[s.content, { paddingBottom: Math.max(insets.bottom, 12) + 28 }]}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.coral} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={appearanceColor(colors.coral, 'accent')} />}
         showsVerticalScrollIndicator={false}
       >
         <LinearGradient colors={['#071C38', '#0B2347', '#092A4C']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[s.hero, compact && s.heroCompact]}>
@@ -1101,12 +1171,16 @@ export default function TimeBalanceScreen({ navigation }: any) {
           {readOnly && <View style={s.previewNotice}><Ionicons name="lock-closed-outline" size={14} color="#D8D2FF" /><Text style={s.previewNoticeText}>View As · actions disabled</Text></View>}
         </LinearGradient>
 
-        {loading && !snapshot ? <View style={s.inlineLoader}><ActivityIndicator color={colors.coral} /><Text style={s.inlineLoaderText}>Loading…</Text></View> : null}
+        {loading && !snapshot ? <View style={s.inlineLoader}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.inlineLoaderText}>Loading…</Text></View> : null}
+
+        {linkedRecordUnavailable ? (
+          <EmptyState icon="information-circle-outline" title="Record unavailable" subtitle="This Time Balance record is no longer available to your account." />
+        ) : null}
 
         {canManage && (
           <View style={s.segment} accessibilityRole="tablist">
-            <TouchableOpacity onPress={() => setMode('balance')} style={[s.segmentItem, mode === 'balance' && s.segmentItemActive]} accessibilityRole="tab" accessibilityState={{ selected: mode === 'balance' }}><Ionicons name="time-outline" size={17} color={mode === 'balance' ? colors.white : colors.navy} /><Text style={[s.segmentText, mode === 'balance' && s.segmentTextActive]}>My Balance</Text></TouchableOpacity>
-            <TouchableOpacity onPress={() => { setMode('management'); if (!management) void loadManagement(); }} style={[s.segmentItem, mode === 'management' && s.segmentItemActive]} accessibilityRole="tab" accessibilityState={{ selected: mode === 'management' }}><Ionicons name="layers-outline" size={17} color={mode === 'management' ? colors.white : colors.navy} /><Text style={[s.segmentText, mode === 'management' && s.segmentTextActive]}>Manage</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => setMode('balance')} style={[s.segmentItem, mode === 'balance' && s.segmentItemActive]} accessibilityRole="tab" accessibilityState={{ selected: mode === 'balance' }}><Ionicons name="time-outline" size={17} color={mode === 'balance' ? colors.white : appearanceColor(colors.navy, 'text')} /><Text style={[s.segmentText, mode === 'balance' && s.segmentTextActive]}>My Balance</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => { setMode('management'); if (!management) void loadManagement(); }} style={[s.segmentItem, mode === 'management' && s.segmentItemActive]} accessibilityRole="tab" accessibilityState={{ selected: mode === 'management' }}><Ionicons name="layers-outline" size={17} color={mode === 'management' ? colors.white : appearanceColor(colors.navy, 'text')} /><Text style={[s.segmentText, mode === 'management' && s.segmentTextActive]}>Manage</Text></TouchableOpacity>
           </View>
         )}
 
@@ -1129,13 +1203,13 @@ export default function TimeBalanceScreen({ navigation }: any) {
 
             <SectionHeader title="Open Coverage" />
             {!snapshot ? (
-              <View style={s.inlineLoader}><ActivityIndicator color={colors.coral} /><Text style={s.inlineLoaderText}>Checking coverage…</Text></View>
+              <View style={s.inlineLoader}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.inlineLoaderText}>Checking coverage…</Text></View>
             ) : (snapshot.opportunities || []).length ? (
               <View style={s.cardStack}>
                 {(snapshot.opportunities || []).map((opportunity) => (
                   <View key={opportunity.id} style={s.coverageCard}>
                     <View style={s.cardTopRow}>
-                      <View style={s.dateIcon}><Ionicons name="calendar-outline" size={20} color="#3A679B" /></View>
+                      <View style={s.dateIcon}><Ionicons name="calendar-outline" size={20} color={appearanceColor("#3A679B", 'info')} /></View>
                       <View style={{ flex: 1 }}><Text style={s.cardTitle}>{dateLabel(opportunity.date)}</Text><Text style={s.cardMeta}>{coverageOpportunityRange(opportunity)} · {hours(opportunity.durationMinutes)}</Text></View>
                       <StatusPill status={opportunity.status} />
                     </View>
@@ -1151,12 +1225,12 @@ export default function TimeBalanceScreen({ navigation }: any) {
                     {opportunity.durationMode === 'other' ? (() => {
                       const available = !!opportunity.eligibleWindows?.length;
                       const reason = opportunity.eligibilityGuidance?.unavailableByMinutes?.[String(opportunity.durationMinutes)] || opportunity.eligibilityGuidance?.reason;
-                      return <View style={s.whyRow}><Ionicons name={available ? 'checkmark-circle-outline' : 'information-circle-outline'} size={15} color={available ? '#2B7655' : '#8B6B35'} /><Text style={[s.whyText, available && s.whyTextSafe]}>{available ? `${hours(opportunity.durationMinutes)} available` : `Unavailable${reason ? ` · ${reason}` : ''}`}</Text></View>;
+                      return <View style={s.whyRow}><Ionicons name={available ? 'checkmark-circle-outline' : 'information-circle-outline'} size={15} color={available ? appearanceColor('#2B7655', 'success') : appearanceColor('#8B6B35', 'warning')} /><Text style={[s.whyText, available && s.whyTextSafe]}>{available ? `${hours(opportunity.durationMinutes)} available` : `Unavailable${reason ? ` · ${reason}` : ''}`}</Text></View>;
                     })() : [6, 12].map((durationHours) => {
                       const minutes = durationHours * 60;
                       const available = (opportunity.eligibleWindows || []).some((window) => window.minutes === minutes);
                       const reason = opportunity.eligibilityGuidance?.unavailableByMinutes?.[String(minutes)];
-                      return <View key={`${opportunity.id}-${minutes}`} style={s.whyRow}><Ionicons name={available ? 'checkmark-circle-outline' : 'information-circle-outline'} size={15} color={available ? '#2B7655' : '#8B6B35'} /><Text style={[s.whyText, available && s.whyTextSafe]}>{available ? `${durationHours}h available` : `${durationHours}h unavailable${reason ? ` · ${reason}` : ''}`}</Text></View>;
+                      return <View key={`${opportunity.id}-${minutes}`} style={s.whyRow}><Ionicons name={available ? 'checkmark-circle-outline' : 'information-circle-outline'} size={15} color={available ? appearanceColor('#2B7655', 'success') : appearanceColor('#8B6B35', 'warning')} /><Text style={[s.whyText, available && s.whyTextSafe]}>{available ? `${durationHours}h available` : `${durationHours}h unavailable${reason ? ` · ${reason}` : ''}`}</Text></View>;
                     })}
                     <SecondaryButton label="Choose Coverage" icon="add-circle-outline" onPress={() => openCoverage(opportunity)} disabled={readOnly || !opportunity.eligibleWindows?.length} />
                   </View>
@@ -1164,41 +1238,45 @@ export default function TimeBalanceScreen({ navigation }: any) {
               </View>
             ) : <EmptyState icon="checkmark-done-outline" title="No open coverage right now" subtitle="" />}
 
+            <View onLayout={(event) => focusSection('requests', event.nativeEvent.layout.y)}>
             <SectionHeader title="My Requests" />
             {myRequests.length ? (
               <View style={s.listCard}>
-                {myRequests.slice(0, 10).map((entry, index) => {
+                {visibleMyRequests.slice(0, 10).map((entry, index) => {
                   if (entry.type === 'coverage') {
                     const row = entry.row as CoverageClaim;
-                    return <View key={`c-${row.id}`} style={[s.requestRow, index < Math.min(myRequests.length, 10) - 1 && s.rowDivider]}><View style={s.requestIconBlue}><Ionicons name="add-circle-outline" size={18} color="#3C6799" /></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>Coverage · {coverageTypeLabel(row.coverageType)} · {hours(row.minutes)}</Text><Text style={s.requestMeta}>{coverageClaimRange(row.startAt, row.endAt)} · {row.settlement === 'time_balance' ? `Expected ${signedHours(row.expectedBalanceMinutes)}` : 'Overtime'}</Text></View><StatusPill status={row.status} /></View>;
+                    return <View key={`c-${row.id}`} style={[s.requestRow, index < Math.min(myRequests.length, 10) - 1 && s.rowDivider]}><View style={s.requestIconBlue}><Ionicons name="add-circle-outline" size={18} color={appearanceColor("#3C6799", 'info')} /></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>Coverage · {coverageTypeLabel(row.coverageType)} · {hours(row.minutes)}</Text><Text style={s.requestMeta}>{coverageClaimRange(row.startAt, row.endAt)} · {row.settlement === 'time_balance' ? `Expected ${signedHours(row.expectedBalanceMinutes)}` : 'Overtime'}</Text></View><StatusPill status={row.status} /></View>;
                   }
                   const row = entry.row as TimeBackRequest;
-                  return <View key={`t-${row.id}`} style={[s.requestRow, index < Math.min(myRequests.length, 10) - 1 && s.rowDivider]}><View style={s.requestIconPurple}><Ionicons name="calendar-clear-outline" size={18} color="#6651C7" /></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>Time Back · {hours(row.minutes)}</Text><Text style={s.requestMeta}>{dateLabel(row.date)} · {timeLabel(row.startAt)}–{timeLabel(row.endAt)}</Text>{row.status === 'pending' && <TouchableOpacity onPress={() => cancelMyTimeBack(row)} hitSlop={HIT} disabled={readOnly || busyKey === `cancel-${row.id}`} style={readOnly ? s.buttonDisabled : undefined}><Text style={s.cancelLink}>Cancel request</Text></TouchableOpacity>}</View><StatusPill status={row.status} /></View>;
+                  return <View key={`t-${row.id}`} style={[s.requestRow, index < Math.min(myRequests.length, 10) - 1 && s.rowDivider]}><View style={s.requestIconPurple}><Ionicons name="calendar-clear-outline" size={18} color={appearanceColor("#6651C7", 'violet')} /></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>Time Back · {hours(row.minutes)}</Text><Text style={s.requestMeta}>{dateLabel(row.date)} · {timeLabel(row.startAt)}–{timeLabel(row.endAt)}</Text>{row.status === 'pending' && <TouchableOpacity onPress={() => cancelMyTimeBack(row)} hitSlop={HIT} disabled={readOnly || busyKey === `cancel-${row.id}`} style={readOnly ? s.buttonDisabled : undefined}><Text style={s.cancelLink}>Cancel request</Text></TouchableOpacity>}</View><StatusPill status={row.status} /></View>;
                 })}
               </View>
             ) : <EmptyState icon="document-text-outline" title="No requests yet" subtitle="" />}
+            </View>
 
+            <View onLayout={(event) => focusSection('ledger', event.nativeEvent.layout.y)}>
             <SectionHeader title="Recent Activity" />
-            {(snapshot?.ledger || []).length ? (
+            {ledger.length ? (
               <View style={s.listCard}>
-                {(snapshot?.ledger || []).slice(0, 12).map((row, index) => {
+                {visibleLedger.slice(0, 12).map((row, index) => {
                   const positive = Number(row.minutes || 0) > 0;
-                  return <View key={row.id} style={[s.ledgerRow, index < Math.min(snapshot?.ledger.length || 0, 12) - 1 && s.rowDivider]}><View style={positive ? s.ledgerIconPositive : s.ledgerIconNegative}><Ionicons name={positive ? 'arrow-up' : 'arrow-down'} size={17} color={positive ? '#2B7655' : '#B44F44'} /></View><View style={{ flex: 1 }}><Text style={s.ledgerTitle}>{row.reason || cleanStatus(row.source)}</Text><Text style={s.ledgerMeta}>{timestampLabel(row.effectiveAt || row.createdAt)}{row.createdByName ? ` · ${row.createdByName}` : ''}</Text></View><Text style={[s.ledgerAmount, { color: positive ? '#2B7655' : '#B44F44' }]}>{signedHours(row.minutes)}</Text></View>;
+                  return <View key={row.id} style={[s.ledgerRow, index < Math.min(snapshot?.ledger.length || 0, 12) - 1 && s.rowDivider]}><View style={positive ? s.ledgerIconPositive : s.ledgerIconNegative}><Ionicons name={positive ? 'arrow-up' : 'arrow-down'} size={17} color={positive ? appearanceColor('#2B7655', 'success') : appearanceColor('#B44F44', 'danger')} /></View><View style={{ flex: 1 }}><Text style={s.ledgerTitle}>{row.reason || cleanStatus(row.source)}</Text><Text style={s.ledgerMeta}>{timestampLabel(row.effectiveAt || row.createdAt)}{row.createdByName ? ` · ${row.createdByName}` : ''}</Text></View><Text style={[s.ledgerAmount, { color: positive ? appearanceColor('#2B7655', 'success') : appearanceColor('#B44F44', 'danger') }]}>{signedHours(row.minutes)}</Text></View>;
                 })}
               </View>
             ) : <EmptyState icon="receipt-outline" title="No activity yet" subtitle="" />}
+            </View>
           </>
         ) : (
           <>
             {!!managementView && (
               <View style={s.managementToolbar}>
-                {managementView.canManageCoverage && <TouchableOpacity onPress={openCreateCoverage} disabled={readOnly} style={[s.toolButton, readOnly && s.buttonDisabled]} accessibilityRole="button"><View style={s.toolIconCoral}><Ionicons name="add-outline" size={19} color="#B84F43" /></View><Text style={s.toolText}>Create Coverage</Text></TouchableOpacity>}
-                {managementView.canManualAdjust && <TouchableOpacity onPress={() => setAdjustOpen(true)} disabled={readOnly} style={[s.toolButton, readOnly && s.buttonDisabled]} accessibilityRole="button"><View style={s.toolIconSage}><Ionicons name="options-outline" size={19} color="#2B7655" /></View><Text style={s.toolText}>Adjust Balance</Text></TouchableOpacity>}
-                {managementView.canEditPolicy && <TouchableOpacity onPress={() => openPolicy(managementView.policy)} disabled={readOnly} style={[s.toolButton, readOnly && s.buttonDisabled]} accessibilityRole="button"><View style={s.toolIconPurple}><Ionicons name="settings-outline" size={19} color="#6651C7" /></View><Text style={s.toolText}>Policy</Text></TouchableOpacity>}
-                {managementView.canEditPolicy && <TouchableOpacity onPress={() => void openLegacyMigration()} disabled={readOnly || busyKey === 'legacy-preview'} style={[s.toolButton, (readOnly || busyKey === 'legacy-preview') && s.buttonDisabled]} accessibilityRole="button"><View style={s.toolIconBlue}><Ionicons name="archive-outline" size={19} color="#3C6799" /></View><Text style={s.toolText}>Legacy Balance</Text></TouchableOpacity>}
+                {managementView.canManageCoverage && <TouchableOpacity onPress={openCreateCoverage} disabled={readOnly} style={[s.toolButton, readOnly && s.buttonDisabled]} accessibilityRole="button"><View style={s.toolIconCoral}><Ionicons name="add-outline" size={19} color={appearanceColor("#B84F43", 'danger')} /></View><Text style={s.toolText}>Create Coverage</Text></TouchableOpacity>}
+                {managementView.canManualAdjust && <TouchableOpacity onPress={() => setAdjustOpen(true)} disabled={readOnly} style={[s.toolButton, readOnly && s.buttonDisabled]} accessibilityRole="button"><View style={s.toolIconSage}><Ionicons name="options-outline" size={19} color={appearanceColor("#2B7655", 'success')} /></View><Text style={s.toolText}>Adjust Balance</Text></TouchableOpacity>}
+                {managementView.canEditPolicy && <TouchableOpacity onPress={() => openPolicy(managementView.policy)} disabled={readOnly} style={[s.toolButton, readOnly && s.buttonDisabled]} accessibilityRole="button"><View style={s.toolIconPurple}><Ionicons name="settings-outline" size={19} color={appearanceColor("#6651C7", 'violet')} /></View><Text style={s.toolText}>Policy</Text></TouchableOpacity>}
+                {managementView.canEditPolicy && <TouchableOpacity onPress={() => void openLegacyMigration()} disabled={readOnly || busyKey === 'legacy-preview'} style={[s.toolButton, (readOnly || busyKey === 'legacy-preview') && s.buttonDisabled]} accessibilityRole="button"><View style={s.toolIconBlue}><Ionicons name="archive-outline" size={19} color={appearanceColor("#3C6799", 'info')} /></View><Text style={s.toolText}>Legacy Balance</Text></TouchableOpacity>}
               </View>
             )}
-            {busyKey === 'management-load' && !management ? <View style={s.inlineLoader}><ActivityIndicator color={colors.coral} /><Text style={s.inlineLoaderText}>Loading…</Text></View> : null}
+            {busyKey === 'management-load' && !management ? <View style={s.inlineLoader}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.inlineLoaderText}>Loading…</Text></View> : null}
             {!!management && (
               <>
                 <SectionHeader title="Needs Action" />
@@ -1214,7 +1292,7 @@ export default function TimeBalanceScreen({ navigation }: any) {
                 <SectionHeader title="Coverage" />
                 {management.opportunities.length ? <View style={s.cardStack}>{management.opportunities.slice(0, 30).map((opportunity) => (
                   <View key={opportunity.id} style={s.coverageCard}>
-                    <View style={s.cardTopRow}><View style={s.dateIcon}><Ionicons name="calendar-outline" size={20} color="#3A679B" /></View><View style={{ flex: 1 }}><Text style={s.cardTitle}>{coverageTypeLabel(opportunity.coverageType)} · {dateLabel(opportunity.date)}</Text><Text style={s.cardMeta}>{coverageOpportunityRange(opportunity)} · {hours(opportunity.durationMinutes)} · Need {opportunity.employeesNeeded}</Text></View><StatusPill status={opportunity.status} /></View>
+                    <View style={s.cardTopRow}><View style={s.dateIcon}><Ionicons name="calendar-outline" size={20} color={appearanceColor("#3A679B", 'info')} /></View><View style={{ flex: 1 }}><Text style={s.cardTitle}>{coverageTypeLabel(opportunity.coverageType)} · {dateLabel(opportunity.date)}</Text><Text style={s.cardMeta}>{coverageOpportunityRange(opportunity)} · {hours(opportunity.durationMinutes)} · Need {opportunity.employeesNeeded}</Text></View><StatusPill status={opportunity.status} /></View>
                     <View style={s.managementActionRow}>
                       {['draft', 'open', 'filling'].includes(opportunity.status) && <SecondaryButton label="Edit" icon="create-outline" onPress={() => openEditCoverage(opportunity)} disabled={readOnly || !!busyKey} />}
                       {opportunity.status === 'draft' && <SecondaryButton label="Publish" icon="paper-plane-outline" onPress={() => void coverageAction(opportunity, 'publish')} disabled={readOnly || !!busyKey} />}
@@ -1228,14 +1306,14 @@ export default function TimeBalanceScreen({ navigation }: any) {
                   <View key={claim.id} style={[s.approvalRow, index < rows.length - 1 && s.rowDivider]}><View style={s.avatar}><Text style={s.avatarText}>{claim.employeeName?.trim()?.charAt(0)?.toUpperCase() || '?'}</Text></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>{claim.employeeName}</Text><Text style={s.requestMeta}>{coverageTypeLabel(claim.coverageType)} · {hours(claim.minutes)} · {claim.settlement === 'time_balance' ? `${signedHours(claim.expectedBalanceMinutes)} Time Balance` : 'Overtime'}</Text><Text style={s.requestMeta}>{coverageClaimRange(claim.startAt, claim.endAt)}</Text><Text style={s.requestMeta}>Requested {requestTimestampLabel(claim.createdAt)}</Text></View><TouchableOpacity style={s.compactAction} onPress={() => setClaimReview(claim)} disabled={readOnly || !!busyKey} accessibilityRole="button" accessibilityLabel="Review coverage request"><Text style={s.compactActionText}>Review</Text></TouchableOpacity></View>
                 ))}</View> : <EmptyState icon="checkmark-circle-outline" title="No pending coverage approvals" subtitle="" />}
 
-                {!!activeCoverage.length && <><SectionHeader title="Approved Coverage" /><View style={s.listCard}>{activeCoverage.map((claim, index, rows) => <View key={claim.id} style={[s.requestRow, index < rows.length - 1 && s.rowDivider]}><View style={s.requestIconBlue}><Ionicons name="checkmark-done-outline" size={18} color="#3C6799" /></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>{claim.employeeName} · {coverageTypeLabel(claim.coverageType)} · {hours(claim.minutes)}</Text><Text style={s.requestMeta}>{coverageClaimRange(claim.startAt, claim.endAt)}</Text><Text style={s.requestMeta}>{coverageScheduleLabel(claim)} · {claim.settlement === 'time_balance' ? `Expected ${signedHours(claim.expectedBalanceMinutes)}` : 'Overtime'}</Text></View>{claim.status === 'approved' ? <TouchableOpacity style={s.compactAction} onPress={() => openCoverageEvent(claim)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Open Events</Text></TouchableOpacity> : <TouchableOpacity style={s.compactAction} onPress={() => completeClaim(claim)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Complete</Text></TouchableOpacity>}</View>)}</View></>}
+                {!!activeCoverage.length && <><SectionHeader title="Approved Coverage" /><View style={s.listCard}>{activeCoverage.map((claim, index, rows) => <View key={claim.id} style={[s.requestRow, index < rows.length - 1 && s.rowDivider]}><View style={s.requestIconBlue}><Ionicons name="checkmark-done-outline" size={18} color={appearanceColor("#3C6799", 'info')} /></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>{claim.employeeName} · {coverageTypeLabel(claim.coverageType)} · {hours(claim.minutes)}</Text><Text style={s.requestMeta}>{coverageClaimRange(claim.startAt, claim.endAt)}</Text><Text style={s.requestMeta}>{coverageScheduleLabel(claim)} · {claim.settlement === 'time_balance' ? `Expected ${signedHours(claim.expectedBalanceMinutes)}` : 'Overtime'}</Text></View>{claim.status === 'approved' ? <TouchableOpacity style={s.compactAction} onPress={() => openCoverageEvent(claim)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Open Events</Text></TouchableOpacity> : <TouchableOpacity style={s.compactAction} onPress={() => completeClaim(claim)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Complete</Text></TouchableOpacity>}</View>)}</View></>}
 
                 </>}
 
                 {management.canApproveTimeBack && <>
                 <SectionHeader title="Time Back Approvals" />
                 {activeTimeBack.length ? <View style={s.listCard}>{activeTimeBack.map((request, index, rows) => (
-                  <View key={request.id} style={[s.approvalRow, index < rows.length - 1 && s.rowDivider]}><View style={s.avatarPurple}><Text style={s.avatarTextPurple}>{request.employeeName?.trim()?.charAt(0)?.toUpperCase() || '?'}</Text></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>{request.employeeName} · {hours(request.minutes)}</Text><Text style={s.requestMeta}>{dateLabel(request.date)} · {timeLabel(request.startAt)}–{timeLabel(request.endAt)}{request.status === 'approved' ? ' · Schedule update required' : request.status === 'scheduled' ? ' · Scheduled' : ''}</Text></View>{request.status === 'pending' ? <><TouchableOpacity style={s.approveButton} onPress={() => void decideTimeBack(request, 'approve')} disabled={readOnly || !!busyKey}><Ionicons name="checkmark" size={20} color="#2B7655" /></TouchableOpacity><TouchableOpacity style={s.declineButton} onPress={() => void decideTimeBack(request, 'decline')} disabled={readOnly || !!busyKey}><Ionicons name="close" size={20} color="#B44F44" /></TouchableOpacity></> : request.status === 'approved' ? <TouchableOpacity style={s.compactAction} onPress={() => markTimeBackSchedule(request)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Scheduled</Text></TouchableOpacity> : <TouchableOpacity style={s.compactAction} onPress={() => void completeTimeBack(request)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Complete</Text></TouchableOpacity>}</View>
+                  <View key={request.id} style={[s.approvalRow, index < rows.length - 1 && s.rowDivider]}><View style={s.avatarPurple}><Text style={s.avatarTextPurple}>{request.employeeName?.trim()?.charAt(0)?.toUpperCase() || '?'}</Text></View><View style={{ flex: 1 }}><Text style={s.requestTitle}>{request.employeeName} · {hours(request.minutes)}</Text><Text style={s.requestMeta}>{dateLabel(request.date)} · {timeLabel(request.startAt)}–{timeLabel(request.endAt)}{request.status === 'approved' ? ' · Schedule update required' : request.status === 'scheduled' ? ' · Scheduled' : ''}</Text></View>{request.status === 'pending' ? <><TouchableOpacity style={s.approveButton} onPress={() => void decideTimeBack(request, 'approve')} disabled={readOnly || !!busyKey}><Ionicons name="checkmark" size={20} color={appearanceColor("#2B7655", 'success')} /></TouchableOpacity><TouchableOpacity style={s.declineButton} onPress={() => void decideTimeBack(request, 'decline')} disabled={readOnly || !!busyKey}><Ionicons name="close" size={20} color={appearanceColor("#B44F44", 'danger')} /></TouchableOpacity></> : request.status === 'approved' ? <TouchableOpacity style={s.compactAction} onPress={() => markTimeBackSchedule(request)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Scheduled</Text></TouchableOpacity> : <TouchableOpacity style={s.compactAction} onPress={() => void completeTimeBack(request)} disabled={readOnly || !!busyKey}><Text style={s.compactActionText}>Complete</Text></TouchableOpacity>}</View>
                 ))}</View> : <EmptyState icon="calendar-clear-outline" title="No Time Back approvals" subtitle="" />}
                 </>}
               </>
@@ -1250,16 +1328,16 @@ export default function TimeBalanceScreen({ navigation }: any) {
             <Text style={s.formSectionLabel}>SETTLEMENT</Text>
             <View style={s.choiceStack}>{coverageSheet.allowTimeBalance && <Choice label="Time Balance" selected={coverageSettlement === 'time_balance'} onPress={() => setCoverageSettlement('time_balance')} icon="hourglass-outline" />}{coverageSheet.allowOvertime && <Choice label="Overtime Pay" selected={coverageSettlement === 'overtime'} onPress={() => setCoverageSettlement('overtime')} icon="cash-outline" />}</View>
             <Text style={s.formSectionLabel}>OPTIONS</Text>
-            <View style={s.choiceStack}>{(coverageSheet.eligibleWindows || []).map((window) => <TouchableOpacity key={`${window.startAt}-${window.endAt}`} onPress={() => void submitCoverage(window)} disabled={readOnly || !!busyKey} style={s.oneTapCoverage}><View style={{ flex: 1 }}><Text style={s.oneTapTitle}>Request {hours(window.minutes)}</Text><Text style={s.oneTapMeta}>{coverageClaimRange(window.startAt, window.endAt)} · {coverageSettlement === 'time_balance' ? `Estimated ${signedHours(Math.round(window.minutes * Number(snapshot?.policy.coverageMultiplier || 0)))}` : 'Overtime Pay'}</Text></View>{busyKey === `claim-${coverageSheet.id}` ? <ActivityIndicator color={colors.coral} /> : <Ionicons name="arrow-forward-circle-outline" size={22} color="#3A679B" />}</TouchableOpacity>)}</View>
+            <View style={s.choiceStack}>{(coverageSheet.eligibleWindows || []).map((window) => <TouchableOpacity key={`${window.startAt}-${window.endAt}`} onPress={() => void submitCoverage(window)} disabled={readOnly || !!busyKey} style={s.oneTapCoverage}><View style={{ flex: 1 }}><Text style={s.oneTapTitle}>Request {hours(window.minutes)}</Text><Text style={s.oneTapMeta}>{coverageClaimRange(window.startAt, window.endAt)} · {coverageSettlement === 'time_balance' ? `Estimated ${signedHours(Math.round(window.minutes * Number(snapshot?.policy.coverageMultiplier || 0)))}` : 'Overtime Pay'}</Text></View>{busyKey === `claim-${coverageSheet.id}` ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : <Ionicons name="arrow-forward-circle-outline" size={22} color={appearanceColor("#3A679B", 'info')} />}</TouchableOpacity>)}</View>
             {coverageSheet.durationMode === 'other' ? (() => {
               if ((coverageSheet.eligibleWindows || []).length) return null;
               const reason = coverageSheet.eligibilityGuidance?.unavailableByMinutes?.[String(coverageSheet.durationMinutes)] || coverageSheet.eligibilityGuidance?.reason || 'Not available with your schedule.';
-              return <View style={s.whyBox}><Ionicons name="information-circle-outline" size={17} color="#8B6B35" /><Text style={s.whyBoxText}>Unavailable · {reason}</Text></View>;
+              return <View style={s.whyBox}><Ionicons name="information-circle-outline" size={17} color={appearanceColor("#8B6B35", 'warning')} /><Text style={s.whyBoxText}>Unavailable · {reason}</Text></View>;
             })() : [6, 12].map((durationHours) => {
               const minutes = durationHours * 60;
               if ((coverageSheet.eligibleWindows || []).some((window) => window.minutes === minutes)) return null;
               const reason = coverageSheet.eligibilityGuidance?.unavailableByMinutes?.[String(minutes)] || 'Not available with your schedule.';
-              return <View key={`why-${minutes}`} style={s.whyBox}><Ionicons name="information-circle-outline" size={17} color="#8B6B35" /><Text style={s.whyBoxText}>{durationHours}h unavailable · {reason}</Text></View>;
+              return <View key={`why-${minutes}`} style={s.whyBox}><Ionicons name="information-circle-outline" size={17} color={appearanceColor("#8B6B35", 'warning')} /><Text style={s.whyBoxText}>{durationHours}h unavailable · {reason}</Text></View>;
             })}
           </>
         )}
@@ -1271,10 +1349,10 @@ export default function TimeBalanceScreen({ navigation }: any) {
             <View style={s.impactCard}><Text style={s.impactLabel}>Coverage fill</Text><Text style={s.impactValue}>{claimReviewInsight?.beforeFilled ?? 0}/{claimReviewInsight?.needed || '—'} → {claimReviewInsight?.afterFilled ?? 0}/{claimReviewInsight?.needed || '—'}</Text></View>
             <View style={s.impactCard}><Text style={s.impactLabel}>Daily work</Text><Text style={s.impactValue}>{hours(claimReview.requestDailyWorkBeforeMinutes || 0)} → {hours(claimReview.requestDailyWorkAfterMinutes || 0)}</Text></View>
           </View>
-          <View style={s.decisionInfo}><Ionicons name="calendar-outline" size={18} color="#3A679B" /><View style={{ flex: 1 }}><Text style={s.decisionInfoTitle}>Coverage period</Text><Text style={s.decisionInfoText}>{coverageClaimRange(claimReview.startAt, claimReview.endAt)}</Text></View></View>
-          <View style={s.decisionInfo}><Ionicons name="timer-outline" size={18} color="#3A679B" /><View style={{ flex: 1 }}><Text style={s.decisionInfoTitle}>Requested</Text><Text style={s.decisionInfoText}>{requestTimestampLabel(claimReview.createdAt)}</Text></View></View>
-          <View style={s.decisionInfo}><Ionicons name="time-outline" size={18} color="#3A679B" /><View style={{ flex: 1 }}><Text style={s.decisionInfoTitle}>Next scheduled shift</Text><Text style={s.decisionInfoText}>{claimReview.requestNextShiftStartAt ? `${timestampLabel(claimReview.requestNextShiftStartAt)} · ${timeLabel(claimReview.requestNextShiftStartAt)}` : 'None found.'}</Text></View></View>
-          <View style={s.decisionInfo}><Ionicons name="git-compare-outline" size={18} color="#6651C7" /><View style={{ flex: 1 }}><Text style={s.decisionInfoTitle}>Recent Coverage</Text><Text style={s.decisionInfoText}>{claimReviewInsight?.fairness.count30d || 0} in the last 30 days{claimReviewInsight?.fairness.lastAt ? ` · Last ${timestampLabel(claimReviewInsight.fairness.lastAt)}` : ''}</Text></View></View>
+          <View style={s.decisionInfo}><Ionicons name="calendar-outline" size={18} color={appearanceColor("#3A679B", 'info')} /><View style={{ flex: 1 }}><Text style={s.decisionInfoTitle}>Coverage period</Text><Text style={s.decisionInfoText}>{coverageClaimRange(claimReview.startAt, claimReview.endAt)}</Text></View></View>
+          <View style={s.decisionInfo}><Ionicons name="timer-outline" size={18} color={appearanceColor("#3A679B", 'info')} /><View style={{ flex: 1 }}><Text style={s.decisionInfoTitle}>Requested</Text><Text style={s.decisionInfoText}>{requestTimestampLabel(claimReview.createdAt)}</Text></View></View>
+          <View style={s.decisionInfo}><Ionicons name="time-outline" size={18} color={appearanceColor("#3A679B", 'info')} /><View style={{ flex: 1 }}><Text style={s.decisionInfoTitle}>Next scheduled shift</Text><Text style={s.decisionInfoText}>{claimReview.requestNextShiftStartAt ? `${timestampLabel(claimReview.requestNextShiftStartAt)} · ${timeLabel(claimReview.requestNextShiftStartAt)}` : 'None found.'}</Text></View></View>
+          <View style={s.decisionInfo}><Ionicons name="git-compare-outline" size={18} color={appearanceColor("#6651C7", 'violet')} /><View style={{ flex: 1 }}><Text style={s.decisionInfoTitle}>Recent Coverage</Text><Text style={s.decisionInfoText}>{claimReviewInsight?.fairness.count30d || 0} in the last 30 days{claimReviewInsight?.fairness.lastAt ? ` · Last ${timestampLabel(claimReviewInsight.fairness.lastAt)}` : ''}</Text></View></View>
           <View style={s.formRow}><View style={{ flex: 1 }}><SecondaryButton label="Decline" icon="close-circle-outline" onPress={() => void decideClaim(claimReview, 'decline')} disabled={readOnly || !!busyKey} /></View><View style={{ flex: 1 }}><PrimaryButton label="Approve & Open Events" icon="checkmark-circle-outline" onPress={() => void decideClaim(claimReview, 'approve')} loading={busyKey === `claim-decision-${claimReview.id}`} disabled={readOnly || !!busyKey} /></View></View>
         </>}
       </Sheet>
@@ -1285,7 +1363,7 @@ export default function TimeBalanceScreen({ navigation }: any) {
       </Sheet>
 
       <Sheet visible={timeBackSheet} title="Request Time Back" subtitle="Next 60 days" onClose={() => setTimeBackSheet(false)}>
-        {timeBackLoading ? <View style={s.inlineLoader}><ActivityIndicator color={colors.coral} /><Text style={s.inlineLoaderText}>Checking the next 60 days…</Text></View> : timeBackOptions.length ? <View style={s.choiceStack}>{timeBackOptions.map((option, index) => <TouchableOpacity key={`${option.startAt}-${option.endAt}`} onPress={() => void submitTimeBack(option)} disabled={!!busyKey} activeOpacity={0.86} style={s.timeBackOption}><View style={s.cardTopRow}><View style={s.requestIconPurple}><Ionicons name="calendar-clear-outline" size={18} color="#6651C7" /></View><View style={{ flex: 1 }}><View style={s.recommendationTitleRow}><Text style={s.cardTitle}>{dateLabel(option.date)} · {hours(option.minutes)}</Text>{index === 0 && <View style={s.recommendedChip}><Text style={s.recommendedChipText}>Recommended</Text></View>}</View><Text style={s.cardMeta}>{timeLabel(option.startAt)}–{timeLabel(option.endAt)}</Text></View><Ionicons name="chevron-forward" size={19} color={colors.navy} /></View></TouchableOpacity>)}</View> : <EmptyState icon="calendar-outline" title="No suitable Time Back right now" subtitle={timeBackGuidance?.unavailableReason || 'No 6h or 12h option is available in the next 60 days.'} />}
+        {timeBackLoading ? <View style={s.inlineLoader}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.inlineLoaderText}>Checking the next 60 days…</Text></View> : timeBackOptions.length ? <View style={s.choiceStack}>{timeBackOptions.map((option, index) => <TouchableOpacity key={`${option.startAt}-${option.endAt}`} onPress={() => void submitTimeBack(option)} disabled={!!busyKey} activeOpacity={0.86} style={s.timeBackOption}><View style={s.cardTopRow}><View style={s.requestIconPurple}><Ionicons name="calendar-clear-outline" size={18} color={appearanceColor("#6651C7", 'violet')} /></View><View style={{ flex: 1 }}><View style={s.recommendationTitleRow}><Text style={s.cardTitle}>{dateLabel(option.date)} · {hours(option.minutes)}</Text>{index === 0 && <View style={s.recommendedChip}><Text style={s.recommendedChipText}>Recommended</Text></View>}</View><Text style={s.cardMeta}>{timeLabel(option.startAt)}–{timeLabel(option.endAt)}</Text></View><Ionicons name="chevron-forward" size={19} color={appearanceColor(colors.navy, 'text')} /></View></TouchableOpacity>)}</View> : <EmptyState icon="calendar-outline" title="No suitable Time Back right now" subtitle={timeBackGuidance?.unavailableReason || 'No 6h or 12h option is available in the next 60 days.'} />}
       </Sheet>
 
       <Sheet visible={createCoverageOpen} title={editingCoverage ? 'Edit Coverage' : 'Create Coverage'} onClose={() => { setCreateCoverageOpen(false); resetCoverageForm(); }}>
@@ -1354,7 +1432,7 @@ export default function TimeBalanceScreen({ navigation }: any) {
           /> : null}
         </> : null}
 
-        <View style={s.derivedTimeCard}><Ionicons name="arrow-forward-circle-outline" size={18} color="#3A679B" /><View style={{ flex: 1 }}><Text style={s.derivedTimeLabel}>Coverage ends</Text><Text style={s.derivedTimeValue}>{coverageDraftMinutes > 0 ? coverageDraftWithinDailyLimit ? `${hours(coverageDraftMinutes)} · ${coverageEffectiveEndDate !== coverageDate ? `${dateLabel(coverageEffectiveEndDate)} · ` : ''}${coverageEffectiveEndTime}` : 'Max 12h per day.' : coverageDurationMode === 'other' ? 'Select end date and time' : 'Select a start time'}</Text></View></View>
+        <View style={s.derivedTimeCard}><Ionicons name="arrow-forward-circle-outline" size={18} color={appearanceColor("#3A679B", 'info')} /><View style={{ flex: 1 }}><Text style={s.derivedTimeLabel}>Coverage ends</Text><Text style={s.derivedTimeValue}>{coverageDraftMinutes > 0 ? coverageDraftWithinDailyLimit ? `${hours(coverageDraftMinutes)} · ${coverageEffectiveEndDate !== coverageDate ? `${dateLabel(coverageEffectiveEndDate)} · ` : ''}${coverageEffectiveEndTime}` : 'Max 12h per day.' : coverageDurationMode === 'other' ? 'Select end date and time' : 'Select a start time'}</Text></View></View>
         <NumericStepper label="Employees needed" value={coverageNeed} onChange={(value) => setCoverageNeed(Math.max(Number(value || 1), 1))} step={1} min={1} max={100} />
         <Text style={s.formSectionLabel}>ALLOWED SETTLEMENT</Text>
         <View style={s.choiceStack}><Choice label="Overtime Pay" selected={coverageOvertime} onPress={() => setCoverageOvertime((v) => !v)} icon="cash-outline" /><Choice label="Time Balance" selected={coverageTimeBalance} onPress={() => setCoverageTimeBalance((v) => !v)} icon="hourglass-outline" /></View>
@@ -1377,11 +1455,11 @@ export default function TimeBalanceScreen({ navigation }: any) {
 
       <Sheet visible={legacyOpen} title="Legacy Balance Import" onClose={() => setLegacyOpen(false)}>
         {!legacyPreview ? (
-          <View style={s.inlineLoader}><ActivityIndicator color={colors.coral} /><Text style={s.inlineLoaderText}>Loading preview…</Text></View>
+          <View style={s.inlineLoader}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.inlineLoaderText}>Loading preview…</Text></View>
         ) : (
           <>
             <View style={s.legacyHero}>
-              <View style={s.legacyHeroIcon}><Ionicons name={legacyPreview.migrationStatus === 'completed' ? 'checkmark-done-outline' : 'archive-outline'} size={23} color={legacyPreview.migrationStatus === 'completed' ? '#2B7655' : '#3C6799'} /></View>
+              <View style={s.legacyHeroIcon}><Ionicons name={legacyPreview.migrationStatus === 'completed' ? 'checkmark-done-outline' : 'archive-outline'} size={23} color={legacyPreview.migrationStatus === 'completed' ? appearanceColor('#2B7655', 'success') : appearanceColor('#3C6799', 'info')} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={s.legacyHeroTitle}>{legacyPreview.migrationStatus === 'completed' ? 'Legacy balance imported' : `${legacyPreview.rowCount} historical entries ready`}</Text>
                 <Text style={s.legacyHeroMeta}>{legacyPreview.employeeTotals.length} employees · Net {signedHours(legacyPreview.totalMinutes)}</Text>
@@ -1395,7 +1473,7 @@ export default function TimeBalanceScreen({ navigation }: any) {
             {!!legacyPreview.unmatched.length && <View style={s.errorBox}><Text style={s.errorBoxTitle}>Unmatched employees</Text>{legacyPreview.unmatched.slice(0, 6).map((row: any) => <Text key={`u-${row.sourceRow}`} style={s.errorBoxText}>Row {row.sourceRow}: {row.staffName} · ID {row.kfmcIdRaw}</Text>)}</View>}
             {!!legacyPreview.ambiguous.length && <View style={s.errorBox}><Text style={s.errorBoxTitle}>Ambiguous Employee IDs</Text>{legacyPreview.ambiguous.slice(0, 6).map((row: any) => <Text key={`a-${row.sourceRow}`} style={s.errorBoxText}>Row {row.sourceRow}: {row.staffName} · ID {row.kfmcIdRaw}</Text>)}</View>}
             {legacyPreview.migrationStatus === 'completed' ? (
-              <View style={s.successBox}><Ionicons name="checkmark-circle-outline" size={20} color="#2B7655" /><Text style={s.successText}>Import completed.</Text></View>
+              <View style={s.successBox}><Ionicons name="checkmark-circle-outline" size={20} color={appearanceColor("#2B7655", 'success')} /><Text style={s.successText}>Import completed.</Text></View>
             ) : (
               <PrimaryButton label={`Import ${legacyPreview.rowCount} Entries`} icon="cloud-upload-outline" onPress={() => void commitLegacyMigration()} loading={busyKey === 'legacy-commit'} disabled={readOnly || !legacyPreview.importable || busyKey === 'legacy-commit'} />
             )}
@@ -1404,7 +1482,7 @@ export default function TimeBalanceScreen({ navigation }: any) {
       </Sheet>
 
       <Sheet visible={adjustOpen} title="Manual Balance Adjustment" onClose={() => { setAdjustOpen(false); setAdjustDatePicker(false); }}>
-        {!adjustEmployee ? <><InputField label="Employee" value={adjustSearch} onChangeText={setAdjustSearch} placeholder="Name or Employee ID" returnKeyType="search" /><SecondaryButton label="Search Employee" icon="search-outline" onPress={() => void searchEmployees()} disabled={busyKey === 'employee-search'} />{adjustResults.length ? <View style={s.searchResults}>{adjustResults.map((row) => <TouchableOpacity key={row.employeeDocumentId} style={s.searchRow} onPress={() => setAdjustEmployee(row)}><View style={{ flex: 1 }}><Text style={s.requestTitle}>{row.employeeName}</Text><Text style={s.requestMeta}>ID {row.employeeId} · {row.availableMinutes >= 0 ? `${hours(row.availableMinutes)} available` : `${hours(Math.abs(row.availableMinutes))} to make up`}</Text></View><Ionicons name="chevron-forward" size={18} color={colors.navy} /></TouchableOpacity>)}</View> : null}</> : <><TouchableOpacity onPress={() => setAdjustEmployee(null)} style={s.selectedEmployee}><View style={{ flex: 1 }}><Text style={s.requestTitle}>{adjustEmployee.employeeName}</Text><Text style={s.requestMeta}>Current available balance: {signedHours(adjustEmployee.availableMinutes)}</Text></View><Ionicons name="close-circle-outline" size={20} color={colors.mutedText} /></TouchableOpacity><PickerField label="Effective date" value={adjustEffectiveDate ? dateLabel(adjustEffectiveDate) : ''} placeholder="Select effective date" icon="calendar-outline" onPress={() => { Keyboard.dismiss(); setAdjustDatePicker(true); }} />{adjustDatePicker ? <DateTimePicker value={dateForDateKey(adjustEffectiveDate)} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, selected) => { setAdjustDatePicker(false); if (selected) setAdjustEffectiveDate(formatLocalDateKey(selected)); }} /> : null}<View style={s.formRow}><View style={{ flex: 1 }}><Choice label="Add" selected={adjustDirection === 'add'} onPress={() => setAdjustDirection('add')} icon="add-circle-outline" /></View><View style={{ flex: 1 }}><Choice label="Deduct" selected={adjustDirection === 'deduct'} onPress={() => setAdjustDirection('deduct')} icon="remove-circle-outline" /></View></View><NumericStepper label="Adjustment hours" value={adjustHours} onChange={(value) => setAdjustHours(Number(value || 0.5))} step={0.5} min={0.5} max={240} suffix="h" /><Text style={s.formSectionLabel}>REASON</Text><View style={s.reasonWrap}>{[
+        {!adjustEmployee ? <><InputField label="Employee" value={adjustSearch} onChangeText={setAdjustSearch} placeholder="Name or Employee ID" returnKeyType="search" /><SecondaryButton label="Search Employee" icon="search-outline" onPress={() => void searchEmployees()} disabled={busyKey === 'employee-search'} />{adjustResults.length ? <View style={s.searchResults}>{adjustResults.map((row) => <TouchableOpacity key={row.employeeDocumentId} style={s.searchRow} onPress={() => setAdjustEmployee(row)}><View style={{ flex: 1 }}><Text style={s.requestTitle}>{row.employeeName}</Text><Text style={s.requestMeta}>ID {row.employeeId} · {row.availableMinutes >= 0 ? `${hours(row.availableMinutes)} available` : `${hours(Math.abs(row.availableMinutes))} to make up`}</Text></View><Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>)}</View> : null}</> : <><TouchableOpacity onPress={() => setAdjustEmployee(null)} style={s.selectedEmployee}><View style={{ flex: 1 }}><Text style={s.requestTitle}>{adjustEmployee.employeeName}</Text><Text style={s.requestMeta}>Current available balance: {signedHours(adjustEmployee.availableMinutes)}</Text></View><Ionicons name="close-circle-outline" size={20} color={appearanceColor(colors.mutedText, 'secondary')} /></TouchableOpacity><PickerField label="Effective date" value={adjustEffectiveDate ? dateLabel(adjustEffectiveDate) : ''} placeholder="Select effective date" icon="calendar-outline" onPress={() => { Keyboard.dismiss(); setAdjustDatePicker(true); }} />{adjustDatePicker ? <DateTimePicker value={dateForDateKey(adjustEffectiveDate)} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, selected) => { setAdjustDatePicker(false); if (selected) setAdjustEffectiveDate(formatLocalDateKey(selected)); }} /> : null}<View style={s.formRow}><View style={{ flex: 1 }}><Choice label="Add" selected={adjustDirection === 'add'} onPress={() => setAdjustDirection('add')} icon="add-circle-outline" /></View><View style={{ flex: 1 }}><Choice label="Deduct" selected={adjustDirection === 'deduct'} onPress={() => setAdjustDirection('deduct')} icon="remove-circle-outline" /></View></View><NumericStepper label="Adjustment hours" value={adjustHours} onChange={(value) => setAdjustHours(Number(value || 0.5))} step={0.5} min={0.5} max={240} suffix="h" /><Text style={s.formSectionLabel}>REASON</Text><View style={s.reasonWrap}>{[
           ['schedule_correction', 'Schedule Correction'], ['meeting_education', 'Meeting / Education'], ['administrative_credit', 'Administrative Credit'], ['administrative_deduction', 'Administrative Deduction'], ['historical_balance_correction', 'Historical Correction'], ['other', 'Other'],
         ].map(([key, label]) => <TouchableOpacity key={key} onPress={() => setAdjustReason(key)} style={[s.reasonChip, adjustReason === key && s.reasonChipSelected]}><Text style={[s.reasonChipText, adjustReason === key && s.reasonChipTextSelected]}>{label}</Text></TouchableOpacity>)}</View><InputField label="Note" value={adjustNote} onChangeText={setAdjustNote} placeholder={adjustReason === 'other' ? 'Required for Other' : 'Optional context'} multiline /><PrimaryButton label="Post Adjustment" icon="checkmark-circle-outline" onPress={() => void submitAdjustment()} loading={busyKey === 'adjust-balance'} disabled={readOnly || adjustHours <= 0 || !adjustEffectiveDate} /></>}
       </Sheet>
@@ -1412,7 +1490,7 @@ export default function TimeBalanceScreen({ navigation }: any) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   content: { paddingHorizontal: 16, paddingTop: 4 },
   topBar: { minHeight: 54, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -1455,7 +1533,7 @@ const s = StyleSheet.create({
   actionStack: { marginTop: 12 },
   actionHint: { color: '#788495', fontSize: 12.5, fontWeight: '600', lineHeight: 18, marginTop: 7, textAlign: 'center' },
   primaryButton: { minHeight: 48, borderRadius: 17, backgroundColor: colors.coral, flexDirection: 'row', gap: 8, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 15 },
-  primaryButtonText: { color: colors.white, fontSize: 14.5, fontWeight: '900' },
+  primaryButtonText: { color: colors.navy, fontSize: 14.5, fontWeight: '900' },
   secondaryButton: { minHeight: 46, borderRadius: 16, borderWidth: 1, borderColor: '#DDD5CE', backgroundColor: '#FFFDF9', flexDirection: 'row', gap: 7, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14 },
   secondaryButtonText: { color: colors.navy, fontSize: 13.5, fontWeight: '800' },
   buttonDisabled: { opacity: 0.48 },

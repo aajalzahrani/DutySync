@@ -12,6 +12,7 @@ import {
   normalizeEventStatus,
   normalizeEventType,
 } from './eventTypes';
+import { isOperationCloseReady } from './eventStatus';
 
 export class EventDecisionError extends Error {
   code: 'conflict' | 'not_allowed' | 'not_found';
@@ -45,6 +46,7 @@ export function initialEventWorkflowState(eventType: unknown): InitialEventWorkf
 }
 
 export function isActionableEvent(event: ShiftEvent, role: EventRole) {
+  if (event.administrativeClosureState) return false;
   const status = normalizeEventStatus(event.status);
   const type = normalizeEventType(event.eventType);
   if (role === 'owner' || role === 'operation') {
@@ -57,17 +59,30 @@ export function isActionableEvent(event: ShiftEvent, role: EventRole) {
   return false;
 }
 
+export function canOperationCloseEvent(event: ShiftEvent, role: EventRole, atMs = Date.now()) {
+  if (event.administrativeClosureState) return false;
+  return role === 'operation' && isOperationCloseReady(event, atMs);
+}
+
+export function canTakeEventAction(event: ShiftEvent, role: EventRole, userEmployeeId: any, managedEmployeeIds: string[] = [], atMs = Date.now()) {
+  if (role === 'line_manager' && !canViewEvent(event, role, userEmployeeId, managedEmployeeIds)) return false;
+  return isActionableEvent(event, role) || canCompleteEventFollowUp(event, role) || canOperationCloseEvent(event, role, atMs);
+}
+
 export function canCancelEvent(event: ShiftEvent, role: EventRole) {
+  if (event.administrativeClosureState) return false;
   return isOwnerOrOperation(role) && !['cancelled', 'canceled'].includes(normalizeEventStatus(event.status));
 }
 
 export function canAmendEvent(event: ShiftEvent, role: EventRole) {
+  if (event.administrativeClosureState) return false;
   const status = normalizeEventStatus(event.status);
   return isOwnerOrOperation(role)
     && !['cancelled', 'canceled', 'rejected_schedule_pending_update', 'line_manager_rejected', 'rejected_by_operation'].includes(status);
 }
 
 export function canCompleteEventFollowUp(event: ShiftEvent, role: EventRole) {
+  if (event.administrativeClosureState) return false;
   const status = normalizeEventStatus(event.status);
   const type = normalizeEventType(event.eventType);
   if (role !== 'line_manager') return false;
@@ -87,6 +102,12 @@ export function nextDecisionStatus(event: ShiftEvent, role: EventRole, decision:
   return LEAVE_EVENT_TYPES.has(normalizeEventType(event.eventType)) ? 'pending_line_manager_approval' : 'approved_schedule_pending_update';
 }
 
+// Read access for operational Events is intentionally broader than action access.
+// Do not reuse this helper to authorize approvals, follow-ups, or writes.
+export function canReadEvent(event: ShiftEvent, role: EventRole) {
+  return ['owner', 'operation', 'line_manager', 'supervisor'].includes(role);
+}
+
 export function canViewEvent(event: ShiftEvent, role: EventRole, userEmployeeId: any, managedEmployeeIds: string[] = []) {
   if (isOwnerOrOperation(role)) return true;
   const userId = normalizeEmployeeId(userEmployeeId);
@@ -100,7 +121,7 @@ export function canViewEvent(event: ShiftEvent, role: EventRole, userEmployeeId:
 export function selectActionableEvents(rows: ShiftEvent[], role: EventRole, userEmployeeId: any, managedEmployeeIds: string[] = []) {
   const seen = new Set<string>();
   return rows.filter((event) => {
-    const actionable = isActionableEvent(event, role) || canCompleteEventFollowUp(event, role);
+    const actionable = canTakeEventAction(event, role, userEmployeeId, managedEmployeeIds);
     if (!event.id || seen.has(event.id) || !actionable) return false;
     if (role === 'line_manager' && !canViewEvent(event, role, userEmployeeId, managedEmployeeIds)) return false;
     seen.add(event.id);

@@ -70,7 +70,9 @@ includes(files.ui, 'withTiming(target', 'Real values drive animation');
 includes(files.ui, 'width: 44, height: 44', 'Navigation touch target is 44pt');
 includes(files.ui, "width >= 900 || presentation === 'web'", 'Pulse preserves responsive layout');
 includes(files.ui, 'Missing source data is not treated as zero.', 'Missing source data is not shown as zero');
-includes(files.ui, 'DutySync will not present zero staffing as real coverage', 'Missing Plan is not shown as zero staffing');
+includes(files.ui, 'Staffing information is unavailable for this date.', 'Missing staffing has a concise unavailable state');
+includes(files.selectors, 'const need = available ?', 'Operational need requires complete trusted inputs');
+includes(files.selectors, ': null;', 'Missing operational metrics retain null instead of Profile or zero');
 includes(files.ui, 'Load Stats not submitted', 'Missing Load Stats differs from zero load');
 excludes(files.ui, '<PremiumCard style={[', 'PremiumCard does not receive unsafe style arrays');
 

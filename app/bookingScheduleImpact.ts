@@ -109,6 +109,7 @@ async function loadConfirmedBookingLeaveImpactMapInternal(dates: string[], stric
   await Promise.all(periodLabels.map(async (label) => {
     try {
       const snap = await getDocs(query(collection(db, 'bookings'), where('periodLabels', 'array-contains', label), limit(300)));
+      if (strict && snap.size >= 300) throw new Error('Coverage could not be fully verified.');
       snap.docs.forEach((docSnap) => {
         if (seen.has(docSnap.id)) return;
         seen.add(docSnap.id);

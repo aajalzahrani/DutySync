@@ -1,3 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { resolvePremiumCardTone } from './appearance/premiumCardTones';
+import { useScreenAppearance } from './appearance/premiumScreenAppearance';
+import { premiumScreenSlots } from './appearance/premiumScreenSlots';
 import * as Application from 'expo-application';
 import * as Updates from 'expo-updates';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -15,7 +20,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 
-import { roleKey, ui } from './DutySyncUI';
+import { roleKey, useDutySyncUI } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { canViewStaffPersonnelFiles } from './personnelFileService';
 import { canUseMobileSchedulingOperations } from './mobileSchedulingOperations';
@@ -27,6 +32,7 @@ import OperationsPulseContent from './operationsPulse/OperationsPulseContent';
 import AdaptiveGrid from './components/AdaptiveGrid';
 import { getResponsiveColumnCount, getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 import TimeBalanceEntryCard from './timeBalance/TimeBalanceEntryCard';
+import PremiumAppearanceModeSelector from './appearance/PremiumAppearanceModeSelector';
 import {
   ProfileIdentityOrbitGraphic,
   ProfileInstrumentGraphic,
@@ -76,6 +82,10 @@ const TILE_TONES: Record<TileTone, { bg: string; border: string; iconBg: string;
 };
 
 export default function ProfileScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const { resolved } = usePremiumAppearance();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/ProfileScreen.tsx']);
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const { signOutSafely, verificationStatus } = session;
   const demoMode = useDemoMode();
@@ -268,7 +278,7 @@ export default function ProfileScreen({ navigation, route }: any) {
           <Ionicons
             name="person-outline"
             size={17}
-            color={profileView === 'profile' ? (onDark ? colors.navy : colors.white) : (onDark ? '#D9E7F9' : colors.mutedText)}
+            color={profileView === 'profile' ? (onDark ? appearanceColor(colors.navy, 'text') : colors.white) : (onDark ? '#D9E7F9' : appearanceColor(colors.mutedText, 'secondary'))}
           />
           <Text
             style={[
@@ -292,7 +302,7 @@ export default function ProfileScreen({ navigation, route }: any) {
           <Ionicons
             name="pulse-outline"
             size={17}
-            color={profileView === 'pulse' ? (onDark ? colors.navy : colors.white) : (onDark ? '#B9EBCF' : colors.coral)}
+            color={profileView === 'pulse' ? (onDark ? appearanceColor(colors.navy, 'text') : colors.white) : (onDark ? '#B9EBCF' : appearanceColor(colors.coral, 'accent'))}
           />
           <Text
             style={[
@@ -353,7 +363,7 @@ export default function ProfileScreen({ navigation, route }: any) {
     return (
       <View style={s.sectionHeading}>
         <View style={s.sectionHeadingIcon}>
-          <Ionicons name={icon} size={16} color={colors.navy} />
+          <Ionicons name={icon} size={16} color={appearanceColor(colors.navy, 'text')} />
         </View>
         <View style={s.sectionHeadingCopy}>
           <Text style={s.sectionHeadingTitle}>{title}</Text>
@@ -369,7 +379,7 @@ export default function ProfileScreen({ navigation, route }: any) {
     kind: ProfileInstrumentKind,
     wide = false,
   ) {
-    const t = TILE_TONES[tone];
+    const t = resolvePremiumCardTone(resolved, tone, TILE_TONES[tone]);
     return (
       <TouchableOpacity
         activeOpacity={0.86}
@@ -408,7 +418,7 @@ export default function ProfileScreen({ navigation, route }: any) {
     kind: ProfileInstrumentKind,
     kicker: string,
   ) {
-    const t = TILE_TONES[tone];
+    const t = resolvePremiumCardTone(resolved, tone, TILE_TONES[tone]);
     return (
       <TouchableOpacity
         activeOpacity={0.87}
@@ -420,7 +430,7 @@ export default function ProfileScreen({ navigation, route }: any) {
       >
         <LinearGradient
           pointerEvents="none"
-          colors={['rgba(255,255,255,0.36)', 'rgba(255,255,255,0)']}
+          colors={resolved === 'dark' ? ['rgba(255,255,255,0.045)', 'rgba(255,255,255,0)'] : ['rgba(255,255,255,0.36)', 'rgba(255,255,255,0)']}
           start={{ x: 0, y: 0 }}
           end={{ x: 1, y: 1 }}
           style={StyleSheet.absoluteFillObject}
@@ -452,13 +462,13 @@ export default function ProfileScreen({ navigation, route }: any) {
         accessibilityLabel={`${group.title}. ${group.subtitle}`}
       >
         <View style={[s.supportIcon, destructiveReset && s.supportIconCoral]}>
-          <Ionicons name={group.icon} size={20} color={destructiveReset ? colors.coral : colors.navy} />
+          <Ionicons name={group.icon} size={20} color={destructiveReset ? appearanceColor(colors.coral, 'accent') : appearanceColor(colors.navy, 'text')} />
         </View>
         <View style={s.supportCopy}>
           <Text style={s.supportTitle}>{group.title}</Text>
           <Text style={s.supportSubtitle} numberOfLines={2}>{group.subtitle}</Text>
         </View>
-        <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />
+        <Ionicons name="chevron-forward" size={19} color={appearanceColor(colors.mutedText, 'secondary')} />
       </TouchableOpacity>
     );
   }
@@ -570,6 +580,8 @@ export default function ProfileScreen({ navigation, route }: any) {
             />
           )}
 
+          {!showcase && !session.isViewAsActive && <PremiumAppearanceModeSelector />}
+
           {mySpaceGroups.length > 0 && (
             <View style={s.sectionWrap}>
               {renderSectionHeading('person-outline', 'My Space', 'Personal identity, access and alerts')}
@@ -641,7 +653,7 @@ export default function ProfileScreen({ navigation, route }: any) {
             accessibilityRole="button"
             accessibilityLabel="Log out of DutySync"
           >
-            <Ionicons name="log-out-outline" size={20} color={colors.red} />
+            <Ionicons name="log-out-outline" size={20} color={appearanceColor(colors.red, 'danger')} />
             <Text style={s.logoutText}>Log out</Text>
           </TouchableOpacity>
         </View>
@@ -656,7 +668,7 @@ export default function ProfileScreen({ navigation, route }: any) {
           <View style={[s.releaseModalCard, { paddingBottom: Math.max(insets.bottom, 16) }]}>
             <View style={s.releaseModalHeader}>
               <View style={s.releaseModalIcon}>
-                <Ionicons name="cloud-done-outline" size={22} color={colors.navy} />
+                <Ionicons name="cloud-done-outline" size={22} color={appearanceColor(colors.navy, 'text')} />
               </View>
               <View style={s.releaseModalHeaderCopy}>
                 <Text style={s.releaseModalTitle}>App Information</Text>
@@ -668,7 +680,7 @@ export default function ProfileScreen({ navigation, route }: any) {
                 accessibilityRole="button"
                 accessibilityLabel="Close App Information"
               >
-                <Ionicons name="close" size={20} color={colors.navy} />
+                <Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} />
               </TouchableOpacity>
             </View>
 
@@ -691,7 +703,7 @@ export default function ProfileScreen({ navigation, route }: any) {
 
             {Updates.isEmergencyLaunch ? (
               <View style={s.releaseWarning}>
-                <Ionicons name="warning-outline" size={17} color={colors.coral} />
+                <Ionicons name="warning-outline" size={17} color={appearanceColor(colors.coral, 'accent')} />
                 <Text style={s.releaseWarningText}>DutySync started in recovery mode. The update shown above may be a fallback release.</Text>
               </View>
             ) : null}
@@ -707,7 +719,7 @@ export default function ProfileScreen({ navigation, route }: any) {
               accessibilityLabel="Open DutySync support and product details"
             >
               <Text style={s.releaseSupportButtonText}>Support & product details</Text>
-              <Ionicons name="arrow-forward" size={17} color={colors.navy} />
+              <Ionicons name="arrow-forward" size={17} color={appearanceColor(colors.navy, 'text')} />
             </TouchableOpacity>
           </View>
         </View>
@@ -717,7 +729,7 @@ export default function ProfileScreen({ navigation, route }: any) {
   );
 }
 
-const s = StyleSheet.create({
+const baseScreenStyles = StyleSheet.create({
   contentShell: {
     width: '100%',
     maxWidth: 980,
@@ -1069,3 +1081,4 @@ const s = StyleSheet.create({
   pulseModeSubtitle: { color: 'rgba(255,255,255,0.70)', fontSize: 11.5, lineHeight: 15, fontWeight: '800', marginTop: 2 },
   pulseModeIcon: { position: 'absolute', right: 16, top: 17, width: 42, height: 42, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(60,155,115,0.15)', borderWidth: 1, borderColor: 'rgba(158,228,190,0.14)' },
 });
+const s = baseScreenStyles;

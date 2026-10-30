@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -8,13 +10,15 @@ import { colors } from '../theme';
 import ProfileJourneyHero from '../profile/ProfileJourneyChrome';
 
 export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.showcaseControl);
+  const s = appearance.styles;
   const session = useAppSession();
 
   if (session.canonicalRole !== 'owner' || session.isShowcaseActive || session.isViewAsActive) {
     return (
       <SafeAreaView style={s.screen} edges={['top', 'bottom']}>
         <View style={s.deniedCard}>
-          <Ionicons name="lock-closed-outline" size={32} color={colors.coral} />
+          <Ionicons name="lock-closed-outline" size={32} color={appearance.color(colors.coral, 'accent')} />
           <Text style={s.deniedTitle}>Owner access required</Text>
           <Text style={s.deniedText}>Executive Showcase assignments are available from the Owner account.</Text>
         </View>
@@ -51,7 +55,7 @@ export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
         </View>
 
         <View style={s.ownerSafety}>
-          <Ionicons name="person-circle-outline" size={24} color={colors.sage} />
+          <Ionicons name="person-circle-outline" size={24} color={appearance.color(colors.sage, 'success')} />
           <View style={{ flex: 1 }}>
             <Text style={s.ownerSafetyTitle}>Primary Owner protection</Text>
             <Text style={s.ownerSafetyBody}>The Primary Owner account and the currently managing account cannot be assigned Executive Showcase from Employee Management.</Text>
@@ -59,7 +63,7 @@ export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
         </View>
 
         <TouchableOpacity style={s.primaryButton} onPress={() => navigation.navigate('EmployeeManagement')} activeOpacity={0.88}>
-          <Ionicons name="people-outline" size={19} color="#fff" />
+          <Ionicons name="people-outline" size={19} color={appearance.color(colors.navy, 'onAction')} />
           <Text style={s.primaryButtonText}>Open Employee Management</Text>
         </TouchableOpacity>
       </ScrollView>
@@ -67,7 +71,7 @@ export default function ExecutiveShowcaseControlScreen({ navigation }: any) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   content: { width: '100%', maxWidth: 920, alignSelf: 'center', paddingHorizontal: 18, paddingTop: 10, paddingBottom: 48 },
   back: { width: 48, height: 48, borderRadius: 17, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', marginBottom: 20, borderWidth: 1, borderColor: colors.lightBorder || colors.border },
@@ -92,7 +96,7 @@ const s = StyleSheet.create({
   ownerSafetyTitle: { color: colors.navy, fontSize: 14, fontWeight: '900' },
   ownerSafetyBody: { color: colors.mutedText || colors.subtle, fontSize: 12, lineHeight: 18, fontWeight: '700', marginTop: 4 },
   primaryButton: { marginTop: 18, minHeight: 58, borderRadius: 20, backgroundColor: colors.coral, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10 },
-  primaryButtonText: { color: '#fff', fontSize: 16, fontWeight: '900' },
+  primaryButtonText: { color: colors.navy, fontSize: 16, fontWeight: '900' },
   deniedCard: { margin: 24, padding: 26, borderRadius: 28, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder || colors.border },
   deniedTitle: { color: colors.navy, fontSize: 25, fontWeight: '900', marginTop: 16 },
   deniedText: { color: colors.mutedText || colors.subtle, fontSize: 15, lineHeight: 22, fontWeight: '700', marginTop: 8 },

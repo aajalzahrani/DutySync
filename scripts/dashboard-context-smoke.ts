@@ -191,7 +191,10 @@ test('dashboard clears the midnight scheduler on blur and effect cleanup', () =>
   const schedulerSource = fs.readFileSync(new URL('../app/dashboard/clinicMidnightRollover.ts', import.meta.url), 'utf8');
   assert.match(source, /addListener\?\.\('blur', scheduler\.clear\)/);
   assert.match(source, /return \(\) => \{[\s\S]*?scheduler\.clear\(\);/);
-  assert.equal(source.match(/setInterval\s*\(/g)?.length, 1);
+  assert.equal(source.match(/setInterval\s*\(/g)?.length, 2, 'One legacy refresh and one bounded visible-slot refresh only');
+  assert.match(source, /if \(!enableManpowerCoverage\) return undefined/);
+  assert.match(source, /dashboardFocusActiveRef\.current && AppState\.currentState === 'active'/);
+  assert.match(source, /60_000/);
   assert.doesNotMatch(schedulerSource, /setInterval\s*\(/);
 });
 

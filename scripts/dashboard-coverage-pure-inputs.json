@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "generatorVersion": "0.28.1",
+  "entrySha256": "947BE14792541993306DA3829E89997E3B720B8D466E08D83B11F5F3FB15281F",
+  "bundleSha256": "5D796028F87ECE07F04BB454FA3F7C522A98FED00E67EBAFBE379072EF1F16E7",
+  "inputs": [
+    {
+      "path": "app/bookingScheduleImpact.ts",
+      "sha256": "1BDBC0B36B0EC3A6408ECB3626FF263B85DF3235A7147914C3402BC01E55F862"
+    },
+    {
+      "path": "app/dashboard/coverage/coverageSelectors.ts",
+      "sha256": "C9BC05B8838B6F6187A862F57B9B60EDF42715CCD41DFB2E4450E43FA6F77439"
+    },
+    {
+      "path": "app/dashboard/educationCalendarContext.ts",
+      "sha256": "B8AFC10D721894B58E48C898889626C232E592F0BED2366438B2E73FD3B022A1"
+    },
+    {
+      "path": "app/events/eventTypes.ts",
+      "sha256": "6772B8D2AE50F9C5DEF61FDD1139B1BB43B95D0BB7EC3701CA2D19CDCFB9E57D"
+    },
+    {
+      "path": "app/events/operationalCodeCatalog.ts",
+      "sha256": "4C6FA560A27527FF1E2EC53A512BCF69B4AD0A2999E4A22C58AE169A374F3C17"
+    },
+    {
+      "path": "app/events/shiftCodeAvailability.ts",
+      "sha256": "A8A4B30366767AF7A6FCDD517A06949A146A3609DF3042A50D4B4A875C5FC57B"
+    },
+    {
+      "path": "app/leaveTypes.ts",
+      "sha256": "D0CFCF42F43E72D3894E16528A213F8B9C2CB71CC29538ECBA188043FB264E32"
+    },
+    {
+      "path": "app/loadStats/loadStatsIdentity.ts",
+      "sha256": "D7D929A0845AB579869D4F38E23D88FADD35FD62E482DFF237BF6165AD82858F"
+    },
+    {
+      "path": "app/loadStats/loadStatsNumberInput.ts",
+      "sha256": "F2476F4E4B08123E83A77B50929FE7A6200F3B63CEFE7C07E63C1260CC8A6963"
+    },
+    {
+      "path": "app/loadStats/loadStatsSelectors.ts",
+      "sha256": "F73EDEA1FCDE3F18CBBD5AE92A254246E47BA5CABCFA69B5AE1EF5477D50088E"
+    },
+    {
+      "path": "app/orienteeUtils.ts",
+      "sha256": "89461CD29012BB5763C082E84E42C9CBFC50FD5B3DAD780FA7D8525F45427611"
+    },
+    {
+      "path": "app/roles.ts",
+      "sha256": "6E38938E5ACBBF7098CB963660473D8BBB8577A55F8FCC4614D7BB19D15D1CEF"
+    },
+    {
+      "path": "app/scheduleCodeContract.ts",
+      "sha256": "CA80FDA32D281BB01F9FB745279B311910E5FE900939EEE4CDCB0FCD2B903888"
+    },
+    {
+      "path": "app/shiftTiming.ts",
+      "sha256": "C5CC51D15607F02C47A50214FB29113F4AE39E34F28EE4C812FDD491DCEC1308"
+    },
+    {
+      "path": "app/usePeriodCalculation.ts",
+      "sha256": "FE4C2B798C36F162B7E5F22AAEAB1010B87D589CA0329D65D20E785597759CBC"
+    },
+    {
+      "path": "functions/shared/domain/scheduleCodes.js",
+      "sha256": "E91458196B5233B170CE5D0B4EB594F298C30B797B478305D027714C4E645699"
+    },
+    {
+      "path": "functions/shared/roleAliases.json",
+      "sha256": "ABA5245763FB771FC0C348F6A880C2FA94D7D0D1E031D5B9CEF9A9DB7D577335"
+    }
+  ]
+}

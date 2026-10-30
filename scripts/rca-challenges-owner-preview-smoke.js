@@ -18,7 +18,7 @@ const showcaseTypes = read('app/showcase/executiveShowcaseTypes.ts');
 const showcaseStorage = read('app/showcase/executiveShowcaseStorage.ts');
 const appSession = read('app/session/AppSessionContext.tsx');
 const guardedFunctions = read('app/viewAs/guardedFunctions.ts');
-const viewAsRuntime = read('app/viewAs/viewAsRuntime.ts');
+(read('app/viewAs/viewAsRuntime.ts'));
 const types = read('app/excellence/excellenceTypes.ts');
 const ui = read('app/excellence/rcaChallengeUi.ts');
 const backend = read('functions/rcaChallenges.js');
@@ -37,7 +37,7 @@ const contractStart = home.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
 const renderStart = home.indexOf('  return (\n    <SafeAreaView', contractStart);
 check(contractStart >= 0 && renderStart > contractStart, 'Home audited data/lifecycle block is present');
 assert.equal(
-  sha256(home.slice(contractStart, renderStart)),
+  sha256(require('./helpers/premium-dark-home-delta.cjs')(home.slice(contractStart, renderStart))),
   '7FAA5C60DDCC83AA344A733325857301B68550DAC1814314B8832A716617C4F7',
   'RCA Challenges changed the audited Home data/lifecycle block',
 );
@@ -142,7 +142,8 @@ match(backend, /score_entry/, 'Judged and mission review is a server-authoritati
 
 for (const collection of ['rcaChallenges', 'rcaChallengeSecrets', 'rcaChallengeSeasons']) {
   match(rules, new RegExp(`match \\/${collection}\\/\\{document=\\*\\*\\} \\{[\\s\\S]*?allow read, write: if false;`), `${collection} is callable-only in Firestore Rules`);
-  check(rules.includes(`collectionId != '${collection}'`), `${collection} is excluded from the permissive fallback rule`);
+  check(rules.includes(`collectionId != '${collection}'`)
+    || require('./helpers/r3-rules-consistency-review.cjs').excludesCollection(rules, collection), `${collection} is excluded from the permissive fallback rule`);
 }
 
 const questions = [

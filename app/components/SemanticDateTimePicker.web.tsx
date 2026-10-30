@@ -1,5 +1,7 @@
 import React, { useMemo, useRef } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { usePremiumAppearance } from '../appearance/PremiumAppearanceContext';
+import { premiumWebPickerColors, premiumWebPickerOverrides } from '../appearance/premiumCalendarAppearance';
 
 type PickerMode = 'date' | 'time' | 'datetime';
 
@@ -58,6 +60,8 @@ export default function SemanticDateTimePicker({
   testID,
   onChange,
 }: Props) {
+  const { palette, resolved } = usePremiumAppearance();
+  const pickerColors = premiumWebPickerColors(palette, resolved);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const normalizedMode: PickerMode = mode === 'datetime' ? 'datetime' : mode === 'time' ? 'time' : 'date';
   const inputType = normalizedMode === 'datetime' ? 'datetime-local' : normalizedMode;
@@ -66,7 +70,10 @@ export default function SemanticDateTimePicker({
 
   return (
     <View style={styles.wrap}>
+      {React.createElement('style', {}, `.dutysync-semantic-date-picker[data-duty-appearance="dark"]:focus-visible{outline:2px solid ${palette.focus};outline-offset:2px;}`)}
       {React.createElement('input', {
+        className: 'dutysync-semantic-date-picker',
+        'data-duty-appearance': resolved,
         ref: inputRef,
         type: inputType,
         value: inputValue,
@@ -87,16 +94,17 @@ export default function SemanticDateTimePicker({
           width: '100%',
           minHeight: 42,
           boxSizing: 'border-box',
-          border: '1px solid #CCD3DE',
+          border: pickerColors.border,
           borderRadius: 10,
-          backgroundColor: '#FFFFFF',
-          color: '#10213D',
+          backgroundColor: pickerColors.backgroundColor,
+          color: pickerColors.color,
           fontSize: 14,
           fontWeight: 600,
           padding: '9px 12px',
           outline: 'none',
-          colorScheme: 'light',
+          colorScheme: pickerColors.colorScheme,
           ...flattened,
+          ...premiumWebPickerOverrides(palette, resolved, !!disabled),
         },
       })}
     </View>

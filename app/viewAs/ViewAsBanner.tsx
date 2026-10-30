@@ -1,6 +1,5 @@
-import * as Updates from 'expo-updates';
-import React, { useState } from 'react';
-import { Alert, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React from 'react';
+import { Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import Ionicons from '../icons/DutySyncIonicons';
@@ -10,29 +9,14 @@ import { useAppSession } from '../session/AppSessionContext';
 export default function ViewAsBanner() {
   const session = useAppSession();
   const insets = useSafeAreaInsets();
-  const [exiting, setExiting] = useState(false);
   if (!session.isViewAsActive) return null;
 
   const role = String(session.viewerCanonicalRole || 'employee').replace(/_/g, ' ');
   const roleLabel = role.split(/\s+/).map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join(' ');
   const label = session.viewAsLabel || session.viewerUser?.fullName || session.viewerUser?.employeeName || roleLabel;
 
-  async function exitPreview() {
-    if (exiting) return;
-    setExiting(true);
-    try {
-      if (Platform.OS === 'web') {
-        const reload = (globalThis as any)?.location?.reload;
-        if (typeof reload !== 'function') throw new Error('Web reload is unavailable.');
-        reload.call((globalThis as any).location);
-        return;
-      }
-      await Updates.reloadAsync();
-    } catch (error) {
-      console.log('View As exit reload failed:', error);
-      setExiting(false);
-      Alert.alert('View As is still active', 'Close and reopen DutySync to return to your account.');
-    }
+  function exitPreview() {
+    session.exitViewAs();
   }
 
   return (
@@ -43,9 +27,9 @@ export default function ViewAsBanner() {
           <Text numberOfLines={1} style={s.label}>VIEW AS · {label}</Text>
           <Text numberOfLines={1} style={s.meta}>{roleLabel} · READ ONLY</Text>
         </View>
-        <TouchableOpacity style={[s.exitButton, exiting && s.exitButtonDisabled]} onPress={() => void exitPreview()} disabled={exiting} accessibilityRole="button" accessibilityLabel="Exit View As" accessibilityState={{ disabled: exiting }}>
-          <Text style={s.exitText}>{exiting ? 'Exiting' : 'Exit'}</Text>
-          <Ionicons name={exiting ? 'hourglass-outline' : 'close'} size={16} color={colors.navy} />
+        <TouchableOpacity style={s.exitButton} onPress={exitPreview} accessibilityRole="button" accessibilityLabel="Exit View As">
+          <Text style={s.exitText}>Exit</Text>
+          <Ionicons name="close" size={16} color={colors.navy} />
         </TouchableOpacity>
       </View>
     </View>
@@ -59,6 +43,5 @@ const s = StyleSheet.create({
   label: { color: '#fff', fontSize: 12, fontWeight: '900', letterSpacing: 0.2 },
   meta: { color: 'rgba(255,255,255,0.68)', fontSize: 10, fontWeight: '800', marginTop: 2 },
   exitButton: { minHeight: 34, paddingHorizontal: 10, borderRadius: 12, backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', gap: 4 },
-  exitButtonDisabled: { opacity: 0.72 },
   exitText: { color: colors.navy, fontSize: 11, fontWeight: '900' },
 });

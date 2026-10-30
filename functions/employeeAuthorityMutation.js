@@ -1,6 +1,8 @@
 "use strict";
 
 const PRIMARY_OWNER_EMPLOYEE_ID = "7838";
+const {FieldValue} = require('firebase-admin/firestore');
+const chairpersonPolicy = require("./shared/domain/manpowerChairpersonAssignments");
 const MANAGEMENT_ROLES = new Set(["owner", "operation"]);
 const PROTECTED_ROLES = new Set(["owner", "operation"]);
 const VALID_ROLES = new Set(["employee", "orientee", "supervisor", "owner", "line_manager", "operation"]);
@@ -240,6 +242,82 @@ function createEmployeeAuthorityMutationHandler({ admin, db, canonicalEmployeeId
         executiveShowcaseUpdatedByAuthUid: actor.uid,
       }, { merge: true });
       return { ok: true, updated: 1 };
+    }
+
+    if (action === "set_manpower_chairperson") {
+      if (actor.role !== "owner") throw new HttpsError("permission-denied", "Owner access is required for department appointments.");
+      const department = clean(payload?.department, 80);
+      if (!chairpersonPolicy.DEPARTMENTS.includes(department)) {
+        throw new HttpsError("invalid-argument", "Invalid department assignment.");
+      }
+      const expectedRevision = payload?.expectedRevision;
+      if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+        throw new HttpsError("invalid-argument", "Refresh department assignments and try again.");
+      }
+      const targetDocumentId = clean(payload?.targetDocumentId, 240);
+      if (targetDocumentId && (!targetDocumentId.trim() || targetDocumentId.includes("/"))) {
+        throw new HttpsError("invalid-argument", "Invalid employee selection.");
+      }
+      const configRef = db.collection(chairpersonPolicy.COLLECTION).doc(chairpersonPolicy.DOCUMENT);
+      const result = await db.runTransaction(async (transaction) => {
+        // Pin the authorizing employee to this commit. A preflight Owner check
+        // may race a disable, demotion or protected UID/identity reassignment.
+        const actorSnap = await transaction.get(db.collection("employees").doc(actor.documentId));
+        const currentActor = actorSnap.exists ? actorSnap.data() : null;
+        if (!currentActor || clean(currentActor.authUid, 200) !== actor.uid
+            || normalizeRole(currentActor.role) !== "owner"
+            || canonicalEmployeeId(currentActor.employeeIdNormalized || currentActor.employeeId || actorSnap.id) !== actor.employeeId
+            || !evaluateEmployeeAccess(currentActor, todayIsoRiyadh()).allowed) {
+          throw new HttpsError("permission-denied", "Active Owner access is required for department appointments.");
+        }
+        // Read all transactional documents before any write, including the exact
+        // authoritative employee selected from Employee Management.
+        const configSnap = await transaction.get(configRef);
+        let candidateSnap = null;
+        if (targetDocumentId) candidateSnap = await transaction.get(db.collection("employees").doc(targetDocumentId));
+        let chairperson = null;
+        if (targetDocumentId) {
+          if (!candidateSnap?.exists) throw new HttpsError("not-found", "Employee is no longer available.");
+          const row = candidateSnap.data() || {};
+          if (row.isActive !== true || row.staffActive === false || row.effectivePersonType === "orientee"
+              || String(row.role || "").toLowerCase() === "orientee"
+              || !clean(row.authUid, 200) || row.accessApproved === false || row.manuallyDisabled === true
+              || row.effectiveAccessActive === false) {
+            throw new HttpsError("failed-precondition", "Select an active staff employee.");
+          }
+          const employeeId = canonicalEmployeeId(row.employeeIdNormalized || row.employeeId || targetDocumentId);
+          const fullName = clean(row.fullName || row.employeeName || row.staffProfile?.displayName, 500);
+          if (!employeeId || !fullName) throw new HttpsError("failed-precondition", "Employee directory details are incomplete.");
+          chairperson = {employeeId, employeeDocumentId:targetDocumentId, fullName};
+        }
+        if (configSnap.exists) {
+          const stored = configSnap.data() || {};
+          if (stored.schemaVersion !== 1 || !Number.isSafeInteger(stored.revision) || stored.revision < 0
+              || !stored.assignments || typeof stored.assignments !== "object" || Array.isArray(stored.assignments)) {
+            throw new HttpsError("failed-precondition", "Department assignments require review before editing.");
+          }
+        }
+        let next;
+        try {
+          next = chairpersonPolicy.nextConfiguration(configSnap.exists ? configSnap.data() : null, {
+            department, expectedRevision, nextChairperson:chairperson,
+          });
+        } catch (error) {
+          if (error.message === "stale_revision") throw new HttpsError("aborted", "Department assignments changed. Refresh and try again.");
+          throw new HttpsError("invalid-argument", "Invalid department assignment.");
+        }
+        if (next.changed) {
+          transaction.set(configRef, {
+            schemaVersion:1,
+            revision:next.revision,
+            assignments:next.assignments,
+            updatedAt:(admin?.firestore?.FieldValue || FieldValue).serverTimestamp(),
+            updatedBy:actor.employeeId,
+          }, {merge:false});
+        }
+        return {ok:true, changed:next.changed, revision:next.revision, assignments:next.assignments};
+      });
+      return result;
     }
 
     if (action !== "upsert_records") throw new HttpsError("invalid-argument", "Unsupported employee mutation action.");

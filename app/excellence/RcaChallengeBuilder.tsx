@@ -1,4 +1,8 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useMemo, useState } from 'react';
+import { TextInput } from '../components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -7,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -89,6 +92,9 @@ function emptyDraft(format: RcaChallengeFormat): RcaChallengeDraft {
 }
 
 export default function RcaChallengeBuilder({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaBuilder);
+  const s = appearance.styles;
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 390 || fontScale > 1.12;
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
@@ -238,9 +244,9 @@ export default function RcaChallengeBuilder({ onClose, onCreated }: { onClose: (
     <KeyboardAvoidingView style={s.flex} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView contentContainerStyle={s.page} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'} showsVerticalScrollIndicator={false}>
         <View style={s.topBar}>
-          <TouchableOpacity onPress={step === 1 ? onClose : () => setStep((value) => Math.max(1, value - 1) as any)} style={s.roundButton}><Ionicons name="arrow-back" size={20} color={colors.navy} /></TouchableOpacity>
+          <TouchableOpacity onPress={step === 1 ? onClose : () => setStep((value) => Math.max(1, value - 1) as any)} style={s.roundButton}><Ionicons name="arrow-back" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
           <View style={s.topCopy}><Text style={s.topKicker}>CHALLENGE STUDIO</Text><Text style={s.topTitle}>{step === 1 ? 'Choose a format' : draft.title || formatMeta.label}</Text></View>
-          <TouchableOpacity onPress={onClose} style={s.roundButton}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity>
+          <TouchableOpacity onPress={onClose} style={s.roundButton}><Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
         </View>
 
         {step === 1 && <FormatStep onChoose={chooseFormat} compact={compact} />}
@@ -279,15 +285,15 @@ export default function RcaChallengeBuilder({ onClose, onCreated }: { onClose: (
           <View style={s.footerActions}>
             {step < 4 ? (
               <TouchableOpacity onPress={() => setStep((value) => Math.min(4, value + 1) as any)} disabled={step === 2 && !draft.title.trim()} style={[s.primaryButton, step === 2 && !draft.title.trim() && s.disabled]}>
-                <Text style={s.primaryButtonText}>Continue</Text><Ionicons name="arrow-forward" size={18} color="#fff" />
+                <Text style={s.primaryButtonText}>Continue</Text><Ionicons name="arrow-forward" size={18} color={appearanceColor(colors.navy, 'onFilledAction')} />
               </TouchableOpacity>
             ) : (
               <>
                 <TouchableOpacity onPress={() => save(false)} disabled={!ready || busy} style={[s.secondaryButton, (!ready || busy) && s.disabled]}>
-                  {busy ? <ActivityIndicator color={colors.navy} /> : <><Ionicons name="save-outline" size={17} color={colors.navy} /><Text style={s.secondaryButtonText}>Save Draft</Text></>}
+                  {busy ? <ActivityIndicator color={appearanceColor(colors.navy, 'text')} /> : <><Ionicons name="save-outline" size={17} color={appearanceColor(colors.navy, 'text')} /><Text style={s.secondaryButtonText}>Save Draft</Text></>}
                 </TouchableOpacity>
                 <TouchableOpacity onPress={() => save(true)} disabled={!ready || busy} style={[s.primaryButton, (!ready || busy) && s.disabled]}>
-                  {busy ? <ActivityIndicator color="#fff" /> : <><Text style={s.primaryButtonText}>Publish Challenge</Text><Ionicons name="rocket-outline" size={18} color="#fff" /></>}
+                  {busy ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <><Text style={s.primaryButtonText}>Publish Challenge</Text><Ionicons name="rocket-outline" size={18} color={appearanceColor(colors.navy, 'onFilledAction')} /></>}
                 </TouchableOpacity>
               </>
             )}
@@ -299,6 +305,9 @@ export default function RcaChallengeBuilder({ onClose, onCreated }: { onClose: (
 }
 
 function FormatStep({ onChoose, compact }: { onChoose: (format: RcaChallengeFormat) => void; compact: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaBuilder);
+  const s = appearance.styles;
   return (
     <>
       <LinearGradient colors={['#071C38', '#0B2A52', '#173D68']} style={s.hero}>
@@ -308,7 +317,7 @@ function FormatStep({ onChoose, compact }: { onChoose: (format: RcaChallengeForm
       <View style={s.formatGrid}>
         {(Object.keys(FORMAT_META) as RcaChallengeFormat[]).map((format) => {
           const meta = FORMAT_META[format];
-          return <TouchableOpacity key={format} onPress={() => onChoose(format)} activeOpacity={0.84} style={[s.formatCard, compact && s.formatCardCompact]}><View style={s.formatIcon}><Ionicons name={meta.icon as any} size={23} color={colors.blue} /></View><Text style={s.formatTitle}>{meta.label}</Text><Text style={s.formatBody}>{meta.description}</Text><View style={s.formatArrow}><Ionicons name="arrow-forward" size={15} color={colors.coral} /></View></TouchableOpacity>;
+          return <TouchableOpacity key={format} onPress={() => onChoose(format)} activeOpacity={0.84} style={[s.formatCard, compact && s.formatCardCompact]}><View style={s.formatIcon}><Ionicons name={meta.icon as any} size={23} color={appearanceColor(colors.blue, 'info')} /></View><Text style={s.formatTitle}>{meta.label}</Text><Text style={s.formatBody}>{meta.description}</Text><View style={s.formatArrow}><Ionicons name="arrow-forward" size={15} color={appearanceColor(colors.coral, 'accent')} /></View></TouchableOpacity>;
         })}
       </View>
     </>
@@ -316,15 +325,18 @@ function FormatStep({ onChoose, compact }: { onChoose: (format: RcaChallengeForm
 }
 
 function BasicsStep({ draft, setDraft, chooseAudience, setWinnerRule }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaBuilder);
+  const s = appearance.styles;
   return (
     <View style={s.sheet}>
       <StepHeading number="1" title="Name the challenge" subtitle="Keep it short and memorable." />
-      <TextInput value={draft.title} onChangeText={(title) => setDraft((current: any) => ({ ...current, title }))} placeholder="Ventilator Master" placeholderTextColor="#9AA4B2" style={s.input} />
-      <TextInput value={draft.description} onChangeText={(description) => setDraft((current: any) => ({ ...current, description }))} placeholder="What makes this challenge worth joining?" placeholderTextColor="#9AA4B2" multiline textAlignVertical="top" style={[s.input, s.textArea]} />
+      <TextInput value={draft.title} onChangeText={(title) => setDraft((current: any) => ({ ...current, title }))} placeholder="Ventilator Master" placeholderTextColor={appearanceColor("#9AA4B2", 'placeholder')} style={s.input} />
+      <TextInput value={draft.description} onChangeText={(description) => setDraft((current: any) => ({ ...current, description }))} placeholder="What makes this challenge worth joining?" placeholderTextColor={appearanceColor("#9AA4B2", 'placeholder')} multiline textAlignVertical="top" style={[s.input, s.textArea]} />
 
       <StepHeading number="2" title="Who can join?" subtitle="Choose one group. You can change it before publishing." />
       <View style={s.chipWrap}>{UNIT_AUDIENCES.map((item) => <SelectChip key={item.label} label={item.label} icon={item.icon} selected={draft.audience.kind === item.audience.kind && (item.audience.kind !== 'unit' || draft.audience.unit === item.audience.unit)} onPress={() => chooseAudience(item.audience)} />)}</View>
-      {draft.audience.kind === 'specific' && <><Text style={s.fieldLabel}>Selected staff</Text><TextInput value={(draft.audience.employeeIds || []).join(', ')} onChangeText={(value) => setDraft((current: any) => ({ ...current, audience: { kind: 'specific', employeeIds: value.split(/[,\s]+/).map((item: string) => item.trim()).filter(Boolean) } }))} placeholder="Employee numbers, separated by commas" placeholderTextColor="#9AA4B2" style={s.input} autoCapitalize="characters" /></>}
+      {draft.audience.kind === 'specific' && <><Text style={s.fieldLabel}>Selected staff</Text><TextInput value={(draft.audience.employeeIds || []).join(', ')} onChangeText={(value) => setDraft((current: any) => ({ ...current, audience: { kind: 'specific', employeeIds: value.split(/[,\s]+/).map((item: string) => item.trim()).filter(Boolean) } }))} placeholder="Employee numbers, separated by commas" placeholderTextColor={appearanceColor("#9AA4B2", 'placeholder')} style={s.input} autoCapitalize="characters" /></>}
 
       <StepHeading number="3" title="How many winners?" subtitle="Pick a fixed top group or let everyone who reaches the target qualify." />
       <View style={s.segmentRow}><SelectChip label="Top finishers" selected={draft.winnerRule === 'top'} onPress={() => setWinnerRule('top')} /><SelectChip label="Everyone who qualifies" selected={draft.winnerRule === 'qualified'} onPress={() => setWinnerRule('qualified')} /></View>
@@ -334,6 +346,9 @@ function BasicsStep({ draft, setDraft, chooseAudience, setWinnerRule }: any) {
 }
 
 function ContentStep(props: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaBuilder);
+  const s = appearance.styles;
   const { draft } = props;
   if (['quiz', 'clinical_case', 'team_quiz', 'live_bowl'].includes(draft.format)) {
     return (
@@ -341,43 +356,49 @@ function ContentStep(props: any) {
         <StepHeading number="4" title={draft.format === 'live_bowl' ? 'Build the bowl' : 'Build the questions'} subtitle={draft.format === 'clinical_case' ? 'Use each question as the next decision in the case.' : 'Correct answers stay hidden until the challenge is scored.'} />
         {draft.format === 'live_bowl' && <><Text style={s.fieldLabel}>Teams · one per line</Text><TextInput value={props.teamText} onChangeText={props.setTeamText} multiline style={[s.input, s.textArea]} placeholder={'Team A\nTeam B'} /></>}
         {draft.questions.map((question: RcaQuestion, index: number) => <QuestionEditor key={question.id} question={question} index={index} {...props} />)}
-        <TouchableOpacity onPress={props.addQuestion} style={s.addButton}><Ionicons name="add-circle-outline" size={18} color={colors.blue} /><Text style={s.addButtonText}>Add Question</Text></TouchableOpacity>
+        <TouchableOpacity onPress={props.addQuestion} style={s.addButton}><Ionicons name="add-circle-outline" size={18} color={appearanceColor(colors.blue, 'info')} /><Text style={s.addButtonText}>Add Question</Text></TouchableOpacity>
       </View>
     );
   }
   return (
     <View style={s.sheet}>
       <StepHeading number="4" title={draft.format === 'judged' ? 'Set the showcase brief' : 'Set the mission'} subtitle={draft.format === 'judged' ? 'Participants submit one entry for review.' : 'Describe exactly what counts as completion.'} />
-      <TextInput value={draft.entryPrompt} onChangeText={(entryPrompt) => props.setDraft((current: any) => ({ ...current, entryPrompt }))} multiline textAlignVertical="top" placeholder={draft.format === 'judged' ? 'Describe the idea, case, teaching session or improvement to submit.' : 'Describe the mission and what the participant should submit.'} placeholderTextColor="#9AA4B2" style={[s.input, s.largeArea]} />
-      {draft.format === 'judged' && <><StepHeading number="5" title="Review rubric" subtitle="Each entry is scored against the same criteria." />{draft.rubric.map((row: RcaRubricCriterion, index: number) => <View key={row.id} style={s.rubricRow}><TextInput value={row.label} onChangeText={(label) => props.updateRubric(index, { label })} placeholder="Criterion" style={[s.input, s.rubricLabel]} /><TextInput value={String(row.weight)} onChangeText={(weight) => props.updateRubric(index, { weight: Math.max(1, Math.min(100, Number(weight || 1))) })} keyboardType="number-pad" style={[s.input, s.rubricWeight]} /><Text style={s.percentMark}>%</Text></View>)}<TouchableOpacity onPress={props.addRubric} style={s.addButton}><Ionicons name="add-circle-outline" size={18} color={colors.blue} /><Text style={s.addButtonText}>Add Criterion</Text></TouchableOpacity></>}
+      <TextInput value={draft.entryPrompt} onChangeText={(entryPrompt) => props.setDraft((current: any) => ({ ...current, entryPrompt }))} multiline textAlignVertical="top" placeholder={draft.format === 'judged' ? 'Describe the idea, case, teaching session or improvement to submit.' : 'Describe the mission and what the participant should submit.'} placeholderTextColor={appearanceColor("#9AA4B2", 'placeholder')} style={[s.input, s.largeArea]} />
+      {draft.format === 'judged' && <><StepHeading number="5" title="Review rubric" subtitle="Each entry is scored against the same criteria." />{draft.rubric.map((row: RcaRubricCriterion, index: number) => <View key={row.id} style={s.rubricRow}><TextInput value={row.label} onChangeText={(label) => props.updateRubric(index, { label })} placeholder="Criterion" style={[s.input, s.rubricLabel]} /><TextInput value={String(row.weight)} onChangeText={(weight) => props.updateRubric(index, { weight: Math.max(1, Math.min(100, Number(weight || 1))) })} keyboardType="number-pad" style={[s.input, s.rubricWeight]} /><Text style={s.percentMark}>%</Text></View>)}<TouchableOpacity onPress={props.addRubric} style={s.addButton}><Ionicons name="add-circle-outline" size={18} color={appearanceColor(colors.blue, 'info')} /><Text style={s.addButtonText}>Add Criterion</Text></TouchableOpacity></>}
     </View>
   );
 }
 
 function QuestionEditor({ question, index, updateQuestion, updateQuestionType, updateOption, toggleCorrect, removeQuestion }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaBuilder);
+  const s = appearance.styles;
   return (
     <View style={s.questionCard}>
-      <View style={s.questionHeader}><View><Text style={s.questionKicker}>QUESTION {index + 1}</Text><Text style={s.questionHeaderTitle}>{question.type === 'multiple' ? 'Multiple select' : question.type === 'boolean' ? 'True / False' : 'Single answer'}</Text></View><TouchableOpacity onPress={() => removeQuestion(index)} style={s.deleteButton}><Ionicons name="trash-outline" size={17} color={colors.coral} /></TouchableOpacity></View>
+      <View style={s.questionHeader}><View><Text style={s.questionKicker}>QUESTION {index + 1}</Text><Text style={s.questionHeaderTitle}>{question.type === 'multiple' ? 'Multiple select' : question.type === 'boolean' ? 'True / False' : 'Single answer'}</Text></View><TouchableOpacity onPress={() => removeQuestion(index)} style={s.deleteButton}><Ionicons name="trash-outline" size={17} color={appearanceColor(colors.coral, 'accent')} /></TouchableOpacity></View>
       <View style={s.chipWrap}><SelectChip label="Single" selected={question.type === 'single'} onPress={() => updateQuestionType(index, 'single')} /><SelectChip label="Multiple" selected={question.type === 'multiple'} onPress={() => updateQuestionType(index, 'multiple')} /><SelectChip label="True / False" selected={question.type === 'boolean'} onPress={() => updateQuestionType(index, 'boolean')} /></View>
-      <TextInput value={question.prompt} onChangeText={(prompt) => updateQuestion(index, { prompt })} multiline textAlignVertical="top" placeholder="Write the question or clinical decision" placeholderTextColor="#9AA4B2" style={[s.input, s.textArea]} />
+      <TextInput value={question.prompt} onChangeText={(prompt) => updateQuestion(index, { prompt })} multiline textAlignVertical="top" placeholder="Write the question or clinical decision" placeholderTextColor={appearanceColor("#9AA4B2", 'placeholder')} style={[s.input, s.textArea]} />
       {question.options.map((option: any, optionIndex: number) => {
         const correct = (question.correctOptionIds || []).includes(option.id);
-        return <View key={option.id} style={s.optionEditorRow}><TouchableOpacity onPress={() => toggleCorrect(index, option.id)} style={[s.correctButton, correct && s.correctButtonActive]}><Ionicons name={correct ? 'checkmark' : 'ellipse-outline'} size={15} color={correct ? '#fff' : colors.mutedText} /></TouchableOpacity><TextInput value={option.text} editable={question.type !== 'boolean'} onChangeText={(value) => updateOption(index, optionIndex, value)} placeholder={`Option ${optionIndex + 1}`} placeholderTextColor="#9AA4B2" style={[s.input, s.optionInput, question.type === 'boolean' && s.optionInputLocked]} /></View>;
+        return <View key={option.id} style={s.optionEditorRow}><TouchableOpacity onPress={() => toggleCorrect(index, option.id)} style={[s.correctButton, correct && s.correctButtonActive]}><Ionicons name={correct ? 'checkmark' : 'ellipse-outline'} size={15} color={correct ? '#fff' : appearanceColor(colors.mutedText, 'secondary')} /></TouchableOpacity><TextInput value={option.text} editable={question.type !== 'boolean'} onChangeText={(value) => updateOption(index, optionIndex, value)} placeholder={`Option ${optionIndex + 1}`} placeholderTextColor={appearanceColor("#9AA4B2", 'placeholder')} style={[s.input, s.optionInput, question.type === 'boolean' && s.optionInputLocked]} /></View>;
       })}
-      <TextInput value={question.explanation || ''} onChangeText={(explanation) => updateQuestion(index, { explanation })} placeholder="Why is this the best answer? (shown after submission)" placeholderTextColor="#9AA4B2" multiline style={[s.input, s.explanationInput]} />
+      <TextInput value={question.explanation || ''} onChangeText={(explanation) => updateQuestion(index, { explanation })} placeholder="Why is this the best answer? (shown after submission)" placeholderTextColor={appearanceColor("#9AA4B2", 'placeholder')} multiline style={[s.input, s.explanationInput]} />
     </View>
   );
 }
 
 function RulesStep({ draft, setDraft, rewardKey, setReward, customReward, setCustomReward, recognitionHours, setRecognitionHours, setScoring }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaBuilder);
+  const s = appearance.styles;
   return (
     <View style={s.sheet}>
       {!['judged', 'mission', 'live_bowl'].includes(draft.format) && <><StepHeading number="5" title="Scoring" subtitle="Choose what matters most in the ranking." />{(Object.keys(SCORING_META) as RcaScoringMode[]).map((mode) => <TouchableOpacity key={mode} onPress={() => setScoring(mode)} style={[s.ruleChoice, draft.scoringMode === mode && s.ruleChoiceActive]}><View style={[s.radio, draft.scoringMode === mode && s.radioActive]}>{draft.scoringMode === mode && <View style={s.radioDot} />}</View><View style={s.flex}><Text style={s.ruleChoiceTitle}>{SCORING_META[mode].label}</Text><Text style={s.ruleChoiceBody}>{SCORING_META[mode].description}</Text></View></TouchableOpacity>)}<View style={s.twoCol}><NumberField label="Attempts" value={String(draft.attemptLimit)} onChange={(value) => setDraft((current: any) => ({ ...current, attemptLimit: Math.max(1, Math.min(5, Number(value || 1))) }))} suffix="max" /><NumberField label="Time limit" value={String(draft.timeLimitSeconds ? Math.round(draft.timeLimitSeconds / 60) : 0)} onChange={(value) => setDraft((current: any) => ({ ...current, timeLimitSeconds: Math.max(0, Math.min(60, Number(value || 0))) * 60 }))} suffix="min" /></View></>}
 
       <StepHeading number="6" title="Recognition reward" subtitle="The competition is about achievement; the reward comes after the win." />
-      <View style={s.rewardList}>{REWARDS.map((reward) => <TouchableOpacity key={reward.key} onPress={() => setReward(reward.key)} style={[s.rewardRow, rewardKey === reward.key && s.rewardRowActive]}><View style={[s.rewardIcon, rewardKey === reward.key && s.rewardIconActive]}><Ionicons name={reward.icon as any} size={19} color={rewardKey === reward.key ? '#fff' : colors.coral} /></View><View style={s.flex}><Text style={s.rewardTitle}>{reward.label}</Text><Text style={s.rewardBody}>{reward.helper}</Text></View><Ionicons name={rewardKey === reward.key ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={rewardKey === reward.key ? colors.green : '#C7CFD8'} /></TouchableOpacity>)}</View>
+      <View style={s.rewardList}>{REWARDS.map((reward) => <TouchableOpacity key={reward.key} onPress={() => setReward(reward.key)} style={[s.rewardRow, rewardKey === reward.key && s.rewardRowActive]}><View style={[s.rewardIcon, rewardKey === reward.key && s.rewardIconActive]}><Ionicons name={reward.icon as any} size={19} color={rewardKey === reward.key ? appearanceColor(colors.navy, 'onFilledAction') : appearanceColor(colors.coral, 'accent')} /></View><View style={s.flex}><Text style={s.rewardTitle}>{reward.label}</Text><Text style={s.rewardBody}>{reward.helper}</Text></View><Ionicons name={rewardKey === reward.key ? 'checkmark-circle' : 'ellipse-outline'} size={20} color={rewardKey === reward.key ? appearanceColor(colors.green, 'success') : appearanceColor('#C7CFD8', 'disabledText')} /></TouchableOpacity>)}</View>
       {rewardKey === 'recognition_time' && <NumberField label="Recognition time" value={recognitionHours} onChange={setRecognitionHours} suffix="hours" />}
-      {rewardKey === 'custom' && <TextInput value={customReward} onChangeText={setCustomReward} placeholder="Reward name" placeholderTextColor="#9AA4B2" style={s.input} />}
+      {rewardKey === 'custom' && <TextInput value={customReward} onChangeText={setCustomReward} placeholder="Reward name" placeholderTextColor={appearanceColor("#9AA4B2", 'placeholder')} style={s.input} />}
 
       <StepHeading number="7" title="How long is it open?" subtitle="Choose a simple window. The challenge starts when you publish it." />
       <View style={s.chipWrap}>
@@ -394,24 +415,31 @@ function RulesStep({ draft, setDraft, rewardKey, setReward, customReward, setCus
       </View>
 
       <StepHeading number="8" title="Final touches" subtitle="Optional controls that keep the challenge fresh." />
-      <TouchableOpacity onPress={() => setDraft((current: any) => ({ ...current, isMystery: !current.isMystery }))} style={[s.mysteryToggle, draft.isMystery && s.mysteryToggleActive]}><View style={s.mysteryToggleIcon}><Ionicons name="gift-outline" size={20} color={draft.isMystery ? '#fff' : colors.purple} /></View><View style={s.flex}><Text style={[s.mysteryTitle, draft.isMystery && { color: '#fff' }]}>Mystery reveal</Text><Text style={[s.mysteryBody, draft.isMystery && { color: '#DDD5FF' }]}>Hide the challenge details until it opens.</Text></View><Ionicons name={draft.isMystery ? 'toggle' : 'toggle-outline'} size={30} color={draft.isMystery ? '#fff' : colors.mutedText} /></TouchableOpacity>
+      <TouchableOpacity onPress={() => setDraft((current: any) => ({ ...current, isMystery: !current.isMystery }))} style={[s.mysteryToggle, draft.isMystery && s.mysteryToggleActive]}><View style={s.mysteryToggleIcon}><Ionicons name="gift-outline" size={20} color={draft.isMystery ? '#fff' : appearanceColor(colors.purple, 'violet')} /></View><View style={s.flex}><Text style={[s.mysteryTitle, draft.isMystery && { color: '#fff' }]}>Mystery reveal</Text><Text style={[s.mysteryBody, draft.isMystery && { color: '#DDD5FF' }]}>Hide the challenge details until it opens.</Text></View><Ionicons name={draft.isMystery ? 'toggle' : 'toggle-outline'} size={30} color={draft.isMystery ? '#fff' : appearanceColor(colors.mutedText, 'secondary')} /></TouchableOpacity>
     </View>
   );
 }
 
 function StepHeading({ number, title, subtitle }: { number: string; title: string; subtitle: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaBuilder);
+  const s = appearance.styles;
   return <View style={s.stepHeading}><View style={s.stepNumber}><Text style={s.stepNumberText}>{number}</Text></View><View style={s.flex}><Text style={s.stepTitle}>{title}</Text><Text style={s.stepSubtitle}>{subtitle}</Text></View></View>;
 }
 
 function SelectChip({ label, selected, onPress, icon }: { label: string; selected: boolean; onPress: () => void; icon?: string }) {
-  return <TouchableOpacity onPress={onPress} style={[s.chip, selected && s.chipActive]}><>{icon ? <Ionicons name={icon as any} size={14} color={selected ? '#fff' : colors.navy} /> : null}</><Text style={[s.chipText, selected && s.chipTextActive]}>{label}</Text></TouchableOpacity>;
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaBuilder);
+  const s = appearance.styles;
+  return <TouchableOpacity onPress={onPress} style={[s.chip, selected && s.chipActive]}><>{icon ? <Ionicons name={icon as any} size={14} color={selected ? '#fff' : appearanceColor(colors.navy, 'text')} /> : null}</><Text style={[s.chipText, selected && s.chipTextActive]}>{label}</Text></TouchableOpacity>;
 }
 
 function NumberField({ label, value, onChange, suffix }: { label: string; value: string; onChange: (value: string) => void; suffix: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaBuilder);
+  const s = appearance.styles;
   return <View style={s.numberField}><Text style={s.numberLabel}>{label}</Text><View style={s.numberInputRow}><TextInput value={value} onChangeText={(text) => onChange(text.replace(/[^0-9.]/g, ''))} keyboardType="decimal-pad" style={s.numberInput} /><Text style={s.numberSuffix}>{suffix}</Text></View></View>;
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   flex: { flex: 1 },
   page: { paddingHorizontal: 16, paddingBottom: 50 },
   topBar: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -492,7 +520,7 @@ const s = StyleSheet.create({
   mysteryBody: { color: colors.mutedText, fontSize: 9.5, lineHeight: 14, fontWeight: '600', marginTop: 2 },
   footerActions: { flexDirection: 'row', gap: 8, marginTop: 14 },
   primaryButton: { flex: 1, minHeight: 56, borderRadius: 18, paddingHorizontal: 15, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: colors.coral },
-  primaryButtonText: { color: '#fff', fontSize: 12.5, fontWeight: '900' },
+  primaryButtonText: { color: colors.navy, fontSize: 12.5, fontWeight: '900' },
   secondaryButton: { minWidth: 115, minHeight: 56, borderRadius: 18, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#fff', borderWidth: 1, borderColor: '#DDE4EB' },
   secondaryButtonText: { color: colors.navy, fontSize: 11, fontWeight: '900' },
   disabled: { opacity: 0.45 },

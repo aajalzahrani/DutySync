@@ -307,10 +307,14 @@ ok(dashboardSource.includes('onOperationalEventCommitted={(eventId, event) => co
 ok(dashboardSource.includes('onOperationalEventCommitted?.(mutation.eventId, mutation.event);'), 'Quick Code Change no longer requests a full Dashboard reload after callable ACK');
 
 const listenerStart = dashboardSource.indexOf('const liveEventDatesKey = useMemo');
-const listenerEnd = dashboardSource.indexOf('function selectCoverageTile', listenerStart);
+// Scope this legacy-listener invariant to the legacy listener itself. The
+// independently exercised authorized revision/recovery controller is not the
+// raw Event listener. Keep the forced-full-reload prohibition on the latter.
+const listenerEnd = dashboardSource.indexOf('function markAuthorizedStreamChecking', listenerStart);
 ok(listenerStart >= 0 && listenerEnd > listenerStart, 'live Event listener source range is present');
 const listenerSource = dashboardSource.slice(listenerStart, listenerEnd);
 ok(!listenerSource.includes('loadDashboard(true, true)'), 'live Event listener never triggers forced full Dashboard reload');
+ok(listenerSource.includes('if (requiresAuthorizedCoverage) return undefined;'), 'Real authorized roles cannot attach the legacy global Events listener');
 ok(listenerSource.includes('scheduleLiveEventCoverageRefresh(date)'), 'live Event listener schedules only the affected service date');
 ok(listenerSource.includes('liveEventSnapshotReadyDatesRef.current.add(date)'), 'initial listener snapshots are marked authoritative for reuse');
 ok(listenerSource.includes('scheduleLiveEventCoverageRefresh(date);'), 'initial listener snapshot also reconciles cached Dashboard coverage');

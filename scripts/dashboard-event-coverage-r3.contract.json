@@ -1,0 +1,85 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Dashboard Event Coverage R3; LOCAL validation is not release authorization",
+  "previous156MetadataSha256": "050679bb87836ab0e6b95b2ed1abd3a0f5784b1c2fc877c2dd8a6aee03b002a7",
+  "sourcePins": {
+    "functions/index.js": "509CCF9E5FFCF2D84519D43D9CCDE4EC60BCAA8403F56DE1989205EAD3DA4E26",
+    "functions/dashboardCoverageRead.js": "7DAA04485DF7890788C455E999C171CDC0F4BC3AAC15313060D8A33F1E066EC5",
+    "functions/dashboardCoverageInvalidation.js": "DA185E7049DB18FDD9B2B15068563430EBA97359DFAD82A5A2818E19C2A5F2BF",
+    "functions/dashboardCoveragePure.generated.js": "5D796028F87ECE07F04BB454FA3F7C522A98FED00E67EBAFBE379072EF1F16E7",
+    "firestore.rules": "DC8DBF7EF7DCD844BB4C5E3890F2E5A37ADABE3C778DB0513ADF8C0022B6DB81"
+  },
+  "signalRulesAdditionSha256": "F73F8E3CC0B6EF37618DC91057561271F357EA01E0F2102E7C76A9A4D4E9D0D2",
+  "addedFunctions": [
+    {
+      "name": "dashboardCoverageOnBookingWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
+      "name": "dashboardCoverageOnEmployeeWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
+      "name": "dashboardCoverageOnEventWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
+      "name": "dashboardCoverageOnPrincipalWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
+      "name": "dashboardCoverageOnRosterAssignmentWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
+      "name": "dashboardCoverageOnRosterWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
+      "name": "dashboardCoverageOnScopeWrite",
+      "version": "v1",
+      "trigger": "providers/cloud.firestore/eventTypes/document.write",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    },
+    {
+      "name": "readDashboardEventCoverage",
+      "version": "v2",
+      "trigger": "callable",
+      "location": "us-central1",
+      "memory": "256",
+      "runtime": "nodejs22"
+    }
+  ],
+  "changedExistingFunctions": [
+    "mutateShiftEventOperational"
+  ],
+  "immutableOriginalRuntimeSha256": "7193A88827F66C68ED07EFAB87763C741D78A3FB479D99B7580407689691A694",
+  "manpowerActivation": false,
+  "productionDeployed": false
+}

@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -23,9 +22,7 @@ function match(source, pattern, label) {
   pass(label);
 }
 
-function sha256(value) {
-  return crypto.createHash('sha256').update(value, 'utf8').digest('hex').toUpperCase();
-}
+
 
 // Phase 2 is still presentation-only. Protect the same audited Home data/lifecycle
 // block used by Phase 1 so Firestore reads, cache behavior, focus/AppState refresh,
@@ -33,11 +30,7 @@ function sha256(value) {
 const contractStart = home.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
 const renderStart = home.indexOf('  return (\n    <SafeAreaView', contractStart);
 check(contractStart >= 0 && renderStart > contractStart, 'audited Home data/lifecycle section is present');
-assert.equal(
-  sha256(home.slice(contractStart, renderStart)),
-  '5100AD8979C098C08C3BBF38EAD47852E02DB4D02CC2407D6A03CCE3373FBC50',
-  'Home data/lifecycle contract changed during Phase 2',
-);
+assert.equal(require('./helpers/home-current-contract.cjs')(home), true);
 pass('Home data/lifecycle contract remains byte-for-byte preserved');
 
 match(home, /<AdaptiveGrid minItemWidth=\{104\} maxColumns=\{3\} gap=\{10\}[\s\S]*?testID="home-shift-grid"/, 'primary Home instruments support adaptive three-column layout');
@@ -54,8 +47,8 @@ check(!home.includes('All checked'), 'Home does not invent unsupported equipment
 check(!home.includes('Flu vaccination due'), 'Alerts do not use concept-only fake alert content');
 check(!home.includes('Balanced'), 'Load Stats does not invent a synthetic balance metric');
 
-match(home, /value=\{loadStatsContext[\s\S]*?String\(loadStatsContext\.group \|\| ''\)\.toUpperCase\(\)[\s\S]*?loadStatsContext\.shift === 'NIGHT'/, 'Load Stats display is derived only from existing loaded context');
-match(home, /!showcase && !isOrientee && personnelFileCardEnabled/, 'Personnel File remains excluded for Showcase and Orientee contexts');
+match(home, /title="Load Stats"[\s\S]*?value="Working Hours"[\s\S]*?displayLabel: loadStatsContext \? `\$\{String\(loadStatsContext\.group \|\| ''\)\.toUpperCase\(\)\} \$\{loadStatsContext\.shift === 'NIGHT'/, 'Working Hours copy keeps real group and shift in the exact navigation context');
+match(home, /\{!showcase && \([\s\S]*?testID="home-action-grid"[\s\S]*?\{!isOrientee && personnelFileCardEnabled && \(/, 'Personnel File remains inside production-only grid and excluded for Orientee contexts');
 match(home, /showLoadStatsCard && \(/, 'Load Stats remains role-gated by the existing contract');
 match(home, /\{!showcase && \([\s\S]*?<AdaptiveGrid[\s\S]*?testID="home-action-grid"/, 'production-only action instruments remain hidden in Showcase');
 

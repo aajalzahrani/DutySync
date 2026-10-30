@@ -1,5 +1,9 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useScreenAppearance } from './appearance/premiumScreenAppearance';
+import { premiumScreenSlots } from './appearance/premiumScreenSlots';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { TextInput } from './components/AppearanceTextInput';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import SemanticTextInput from './components/SemanticTextInput';
@@ -9,7 +13,7 @@ import { doc, getDoc } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { AppHeader, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import { getOperationalShiftSlots } from './shiftTiming';
 import { APP_HOME_FALLBACK } from './navigation/navigationBackPolicy';
 import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
@@ -41,6 +45,8 @@ import {
 import { readLoadStatsSelectionFromRouteParams } from './loadStats/loadStatsDashboardBinding';
 import { notifyDashboardLoadStatsSaved } from './loadStats/loadStatsDashboardFreshness';
 import { readLoadStats, saveLoadStats } from './loadStats/loadStatsFirestoreService';
+import { loadStatsSaveFeedback } from './loadStats/loadStatsSaveFeedback';
+import { normalizeLoadStatsNumberEntry } from './loadStats/loadStatsNumberInput';
 import { buildDemoLoadStatsSaveRecord, readDemoLoadStats } from './loadStats/loadStatsDemoService';
 import {
   canEditLoadStats,
@@ -67,6 +73,9 @@ type ShiftCode = 'DAY' | 'NIGHT';
 type ShiftPeriod = 'this' | 'next';
 
 export default function LoadStatsScreen({ route, navigation }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/LoadStatsScreen.tsx']);
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const demoMode = useDemoMode();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
@@ -105,6 +114,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
   const activeSelectionRef = useRef<LoadStatsSelection | null>(null);
   const saveSequenceRef = useRef(0);
   const saveInFlightRef = useRef(false);
+  const revisionsRef = useRef(new Map<string, number>());
 
   const shiftInfo = useMemo(
     () => {
@@ -234,8 +244,8 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           <PremiumCard style={s.actingAccessGate}>
             <View style={s.actingAccessGateIcon}>
               {actingRosterLoading
-                ? <ActivityIndicator color={colors.coral} />
-                : <Ionicons name="lock-closed-outline" size={25} color={colors.coral} />}
+                ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
+                : <Ionicons name="lock-closed-outline" size={25} color={appearanceColor(colors.coral, 'accent')} />}
             </View>
             <Text style={s.actingAccessGateTitle}>
               {actingRosterLoading ? 'Verifying supervisor assignment' : 'Shift access unavailable'}
@@ -294,6 +304,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
       setOperationalStates(projectLoadStatsOperationalStates(statsResult.documentData, selection, selectedAreas));
       setValidationMessage('');
       setReadStatus(statsResult.status);
+      revisionsRef.current.set(buildLoadStatsDocumentId(selection), Number(statsResult.documentData?.revision || 0));
       if (statsResult.status === 'submitted') {
         const data = statsResult.documentData;
         setLastUpdatedLabel(formatUpdatedLine(data.updatedAt, data.updatedByName || data.updatedBy));
@@ -316,7 +327,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
   }
 
   function updateHour(area: string, value: string) {
-    const clean = value.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1');
+    const clean = normalizeLoadStatsNumberEntry(value);
     setHours((prev) => ({ ...prev, [area]: clean }));
     if (group !== 'clinics' && Number(clean) > 0) {
       setOperationalStates((prev) => ({ ...prev, [area]: 'active' }));
@@ -383,6 +394,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
         });
       }
       const saveInput = {
+        expectedRevision: revisionsRef.current.get(buildLoadStatsDocumentId(selectionAtSave)) ?? 0,
         selection: selectionAtSave,
         areas: areasAtSave,
         values: valuesAtSave,
@@ -405,9 +417,13 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           setReadStatus('submitted');
           setLastUpdatedLabel(formatUpdatedLine(demoRecord.data.updatedAt, demoRecord.data.updatedByName || demoRecord.data.updatedBy));
         }
-        const remaining = groupAtSave === 'clinics' ? 0 : findIncompleteLoadStatsAreas({ areas: areasAtSave, values: valuesAtSave, operationalStates: operationalStatesAtSave }).length;
+        const remaining = groupAtSave === 'clinics'
+          ? areasAtSave.filter((area) => !String(valuesAtSave[area] ?? '').trim()).length
+          : findIncompleteLoadStatsAreas({ areas: areasAtSave, values: valuesAtSave, operationalStates: operationalStatesAtSave }).length;
         Alert.alert('Saved', groupAtSave === 'clinics'
-          ? 'Demo clinic staffing needs saved locally.'
+          ? (remaining > 0
+            ? `Clinic progress saved locally · ${areasAtSave.length - remaining}/${areasAtSave.length} services ready.`
+            : 'Demo clinic staffing needs completed locally.')
           : remaining > 0
             ? `Progress saved locally · ${areasAtSave.length - remaining}/${areasAtSave.length} areas complete.`
             : 'Demo shift load stats completed locally.');
@@ -417,29 +433,34 @@ export default function LoadStatsScreen({ route, navigation }: any) {
       await saveLoadStats(saveInput);
       notifyDashboardLoadStatsSaved(selectionAtSave);
       if (activeSelectionRef.current && isSameLoadStatsSelection(activeSelectionRef.current, selectionAtSave)) {
-        const remaining = groupAtSave === 'clinics' ? 0 : findIncompleteLoadStatsAreas({ areas: areasAtSave, values: valuesAtSave, operationalStates: operationalStatesAtSave }).length;
+        const remaining = groupAtSave === 'clinics'
+          ? areasAtSave.filter((area) => !String(valuesAtSave[area] ?? '').trim()).length
+          : findIncompleteLoadStatsAreas({ areas: areasAtSave, values: valuesAtSave, operationalStates: operationalStatesAtSave }).length;
         Alert.alert('Saved', groupAtSave === 'clinics'
-          ? 'Clinic staffing needs saved.'
+          ? (remaining > 0
+            ? `Clinic progress saved · ${areasAtSave.length - remaining}/${areasAtSave.length} services ready.`
+            : 'Clinic staffing needs completed.')
           : remaining > 0
-            ? `Progress saved · ${areasAtSave.length - remaining}/${areasAtSave.length} areas complete. Reminders stay active until all areas are complete.`
+            ? `Progress saved · ${areasAtSave.length - remaining}/${areasAtSave.length} areas complete.`
             : 'Shift load stats completed.');
         await loadForSelection(selectionAtSave, areasAtSave);
       } else {
         const savedContext = `${selectionAtSave.dateKey} ${selectionAtSave.shift} ${selectionAtSave.group.toUpperCase()}`;
         Alert.alert('Saved', groupAtSave === 'clinics'
-          ? `Clinic staffing needs saved for ${savedContext}.`
+          ? `Clinic staffing progress saved for ${savedContext}.`
           : `Load Stats progress saved for ${savedContext}.`);
       }
     } catch (error) {
-      console.log('Load stats save error:', error);
-      if (error instanceof Error && error.message === 'INVALID_LOAD_STATS_VALUE') {
-        Alert.alert('Invalid value', groupAtSave === 'clinics' ? 'Staffing needs must be valid numbers.' : 'Working hours must be valid numbers.');
+      // Never print raw server error payloads or actor fields in client logs.
+      if (error instanceof Error && (error.message === 'INVALID_LOAD_STATS_VALUE' || error.message.startsWith('INVALID_CLINIC_STAFF_COUNT:'))) {
+        Alert.alert('Invalid value', groupAtSave === 'clinics' ? 'Enter a whole number of staff for each clinic service.' : 'Working hours must be valid numbers.');
       } else if (error instanceof Error && (error.message.startsWith('INCOMPLETE_LOAD_STATS_AREA_STATE:') || error.message.startsWith('ACTIVE_LOAD_STATS_REQUIRES_POSITIVE_HOURS:'))) {
         Alert.alert('Complete area status', 'Active areas need working hours above zero. Otherwise choose No patients or Closed.');
       } else if (error instanceof Error && error.message === 'ACTING_SUPERVISOR_ACCESS_DENIED') {
         Alert.alert('Supervisor access ended', 'This shift is no longer inside your Acting Supervisor access window.');
       } else {
-        Alert.alert('Error', 'Could not save shift stats.');
+        const feedback = loadStatsSaveFeedback(error);
+        Alert.alert(feedback.title, feedback.message);
       }
     } finally {
       if (saveSequenceRef.current === saveSequence) {
@@ -539,7 +560,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
         <PremiumCard style={{ ...s.card, ...s.contextCard }}>
           {!actingSupervisorRequested && (
             <>
-              <View style={s.sectionHeadingRow}><View style={s.sectionHeadingIcon}><Ionicons name="calendar-outline" size={17} color={colors.coral} /></View><Text style={s.sectionTitle}>{group === 'clinics' ? 'Clinic Period' : 'Shift Period'}</Text></View>
+              <View style={s.sectionHeadingRow}><View style={s.sectionHeadingIcon}><Ionicons name="calendar-outline" size={17} color={appearanceColor(colors.coral, 'accent')} /></View><Text style={s.sectionTitle}>{group === 'clinics' ? 'Clinic Period' : 'Shift Period'}</Text></View>
               <View style={s.chipRow}>
                 <ChoiceChip label="This Shift" active={period === 'this' && !routeContextActive} onPress={() => selectPeriod('this')} />
                 <ChoiceChip label="Next Shift" active={period === 'next' && !routeContextActive} onPress={() => selectPeriod('next')} />
@@ -556,7 +577,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
             </>
           )}
           <View style={s.shiftSummary}>
-            <Ionicons name="calendar-outline" size={16} color={colors.coral} />
+            <Ionicons name="calendar-outline" size={16} color={appearanceColor(colors.coral, 'accent')} />
             <Text style={s.shiftSummaryText}>
               {formatShortDate(shiftInfo.date)} · {group === 'clinics' ? 'Clinic Period' : shiftInfo.shift === 'DAY' ? 'Day Shift' : 'Night Shift'}
             </Text>
@@ -567,7 +588,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
 
         {canPickGroup && (
           <PremiumCard style={{ ...s.card, ...s.contextCard }}>
-            <View style={s.sectionHeadingRow}><View style={s.sectionHeadingIcon}><Ionicons name="medical-outline" size={17} color={colors.purple} /></View><Text style={s.sectionTitle}>Area</Text></View>
+            <View style={s.sectionHeadingRow}><View style={s.sectionHeadingIcon}><Ionicons name="medical-outline" size={17} color={appearanceColor(colors.purple, 'info')} /></View><Text style={s.sectionTitle}>Area</Text></View>
             <View style={s.chipRow}>
               <ChoiceChip label="CC" active={group === 'cc'} onPress={() => setGroup('cc')} />
               <ChoiceChip label="GC" active={group === 'gc'} onPress={() => setGroup('gc')} />
@@ -580,7 +601,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
         <PremiumCard style={s.card}>
           <View style={s.entryHeader}>
             <View style={s.entryHeaderIcon}>
-              <Ionicons name={group === 'clinics' ? 'people-outline' : 'pulse-outline'} size={20} color={colors.coral} />
+              <Ionicons name={group === 'clinics' ? 'people-outline' : 'pulse-outline'} size={20} color={appearanceColor(colors.coral, 'accent')} />
             </View>
             <View style={s.entryHeaderText}>
               <Text style={s.sectionTitle}>{group === 'clinics' ? 'Clinic Staffing Needs' : 'Area Load & Status'}</Text>
@@ -601,12 +622,12 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           </View>
           {!!validationMessage && group !== 'clinics' && (
             <View style={s.validationBanner}>
-              <Ionicons name="alert-circle-outline" size={17} color={colors.coral} />
+              <Ionicons name="alert-circle-outline" size={17} color={appearanceColor(colors.coral, 'accent')} />
               <Text style={s.validationText}>{validationMessage}</Text>
             </View>
           )}
           {loading ? (
-            <ActivityIndicator color={colors.coral} style={{ marginVertical: 24 }} />
+            <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginVertical: 24 }} />
           ) : (
             <AdaptiveGrid minItemWidth={134} maxColumns={2} gap={10} style={s.areaInputGrid}>
               {areas.map((area) => {
@@ -644,7 +665,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
                       editable={canEdit && !inactive}
                       keyboardType="decimal-pad"
                       placeholder={group === 'clinics' ? 'Needed' : inactive ? '0' : 'Working hours'}
-                      placeholderTextColor={colors.mutedText}
+                      placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                       style={[s.input, inactive && s.inputInactive]}
                     />
                     <Text style={[s.requiredText, inactive && s.inactiveDetail]}>
@@ -679,6 +700,7 @@ export default function LoadStatsScreen({ route, navigation }: any) {
 }
 
 function ChoiceChip({ label, active, onPress }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/LoadStatsScreen.tsx']);
   return (
     <TouchableOpacity style={[s.chip, active && s.chipActive]} onPress={onPress} activeOpacity={0.88} accessibilityRole="button" accessibilityState={{ selected: active }}>
       <Text style={[s.chipText, active && s.chipTextActive]}>{label}</Text>
@@ -687,6 +709,7 @@ function ChoiceChip({ label, active, onPress }: any) {
 }
 
 function AreaStateChip({ label, icon, active, tone, onPress, disabled }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/LoadStatsScreen.tsx']);
   const activeStyle = tone === 'sage' ? s.stateChipActiveSage : tone === 'purple' ? s.stateChipActivePurple : s.stateChipActiveNavy;
   const iconColor = active ? '#fff' : tone === 'sage' ? colors.sage : tone === 'purple' ? colors.purple : colors.navy;
   return (
@@ -822,7 +845,7 @@ function formatUpdatedLine(updatedAt: any, by: any) {
   return name ? `Last updated by ${name}` : '';
 }
 
-const s = StyleSheet.create({
+const baseScreenStyles = StyleSheet.create({
   actingAccessGate: { marginTop: 28, alignItems: 'center', paddingVertical: 30, borderRadius: 28 },
   actingAccessGateIcon: { width: 56, height: 56, borderRadius: 19, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   actingAccessGateTitle: { color: colors.text, fontSize: 19, fontWeight: '900', textAlign: 'center' },
@@ -928,3 +951,4 @@ const s = StyleSheet.create({
   saveBtn: { minHeight: 58, borderRadius: 20, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 4, marginBottom: 24, ...shadow.soft },
   saveText: { color: '#fff', fontSize: 15, fontWeight: '900' },
 });
+const s = baseScreenStyles;

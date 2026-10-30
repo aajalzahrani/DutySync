@@ -1,4 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -7,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -20,7 +23,7 @@ import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { colors, shadow } from './theme';
-import { formatHumanDate, ui } from './DutySyncUI';
+import { formatHumanDate, useDutySyncUI } from './DutySyncUI';
 import { useEmployees } from './useEmployees';
 import EmployeeSearchPicker from './components/EmployeeSearchPicker';
 import type { Employee } from './useEmployees';
@@ -224,6 +227,10 @@ function friendlySubmitError(error: any, linked: boolean) {
 }
 
 export default function SwapRequestScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
@@ -589,13 +596,13 @@ export default function SwapRequestScreen({ navigation, route }: any) {
         <ScrollView contentContainerStyle={s.scroll} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.headerRow}>
             <TouchableOpacity style={s.backBtn} hitSlop={REQUEST_TOUCH_HIT_SLOP} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={21} color={colors.text} />
+              <Ionicons name="arrow-back" size={21} color={appearanceColor(colors.text, 'text')} />
             </TouchableOpacity>
             <View style={s.headerTextWrap}>
               <Text style={s.kicker}>DutySync</Text>
               <Text style={s.headerTitle}>Shift Swap</Text>
             </View>
-            <View style={s.headerMark}><Ionicons name="swap-horizontal" size={20} color={colors.coral} /></View>
+            <View style={s.headerMark}><Ionicons name="swap-horizontal" size={20} color={appearanceColor(colors.coral, 'accent')} /></View>
           </View>
 
           <LinearGradient colors={[colors.navy, colors.navy2]} style={s.exchangeHero}>
@@ -700,9 +707,9 @@ export default function SwapRequestScreen({ navigation, route }: any) {
                 <SmartMatchSection title="Smart Matches" candidates={primarySuggestions.candidates} loading={primarySuggestions.loading} fromCache={primarySuggestions.fromCache} stale={primarySuggestions.stale} selectedId={colleague?.employeeId} shiftType={smartShiftType} date={colDateTxt} onSelect={(candidate) => applySuggestion(candidate, 'primary')} onRefresh={primarySuggestions.refresh} />
               ) : (
                 <View style={s.compactSection}>
-                  <View style={s.sectionHead}><View style={s.sectionTitleRow}><View style={[s.sparkDot, { backgroundColor: colors.sageSoft }]}><Ionicons name="person-outline" size={14} color={colors.sage} /></View><Text style={s.sectionTitle}>Swap With</Text></View></View>
+                  <View style={s.sectionHead}><View style={s.sectionTitleRow}><View style={[s.sparkDot, { backgroundColor: appearanceColor(colors.sageSoft, "successSoft") }]}><Ionicons name="person-outline" size={14} color={appearanceColor(colors.sage, 'success')} /></View><Text style={s.sectionTitle}>Swap With</Text></View></View>
                   <EmployeeSearchPicker employees={employees} selected={colleague} onSelect={setColleague} excludeId={user?.employeeId} placeholder="Search employee" />
-                  {!!colleague && <View style={s.manualSelected}><Ionicons name="checkmark-circle" size={18} color={colors.sage} /><Text numberOfLines={1} style={s.manualSelectedName}>{colleague.fullName}</Text><Text style={s.manualSelectedId}>{colleague.employeeId}</Text></View>}
+                  {!!colleague && <View style={s.manualSelected}><Ionicons name="checkmark-circle" size={18} color={appearanceColor(colors.sage, 'success')} /><Text numberOfLines={1} style={s.manualSelectedName}>{colleague.fullName}</Text><Text style={s.manualSelectedId}>{colleague.employeeId}</Text></View>}
                 </View>
               )}
             </>
@@ -711,7 +718,7 @@ export default function SwapRequestScreen({ navigation, route }: any) {
           {!demo && mode === 'smart' && smartShape === 'single' && !loadingMyRoster && !mySchedule.smartEligible && <InlineNotice text={`Choose an eligible Smart Swap shift for ${formatHumanDate(yourDateTxt)}.`} />}
           {!!submitError && <InlineNotice text={submitError} />}
 
-          <View style={s.noteCard}><Ionicons name="create-outline" size={17} color={colors.mutedText} /><TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor={requestExperienceColors.mutedText} multiline textAlignVertical="top" style={s.notesInput} /></View>
+          <View style={s.noteCard}><Ionicons name="create-outline" size={17} color={appearanceColor(colors.mutedText, 'secondary')} /><TextInput value={note} onChangeText={setNote} placeholder="Note (optional)" placeholderTextColor={appearanceColor(requestExperienceColors.mutedText, 'secondary')} multiline textAlignVertical="top" style={s.notesInput} /></View>
 
           {loading && mode === 'smart' ? (
             <SmartCheckPanel stage={checkStage} linked={smartShape === 'linked'} />
@@ -729,13 +736,19 @@ export default function SwapRequestScreen({ navigation, route }: any) {
 }
 
 function ModeTab({ label, icon, active, onPress }: { label: string; icon: any; active: boolean; onPress: () => void }) {
-  return <TouchableOpacity style={[s.modeTab, active && s.modeTabOn]} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: active }} activeOpacity={0.86}><Ionicons name={icon} size={16} color={active ? '#fff' : colors.mutedText} /><Text style={[s.modeText, active && s.modeTextOn]}>{label}</Text></TouchableOpacity>;
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
+  return <TouchableOpacity style={[s.modeTab, active && s.modeTabOn]} onPress={onPress} accessibilityRole="button" accessibilityState={{ selected: active }} activeOpacity={0.86}><Ionicons name={icon} size={16} color={active ? '#fff' : appearanceColor(colors.mutedText, 'secondary')} /><Text style={[s.modeText, active && s.modeTextOn]}>{label}</Text></TouchableOpacity>;
 }
 
 function ShapeSelector({ value, onChange }: { value: SmartShape; onChange: (value: SmartShape) => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
   return (
     <View style={s.shapeShell}>
-      <View style={s.shapeIntro}><View><Text style={s.shapeKicker}>SMART FORMAT</Text><Text style={s.shapeTitle}>Choose your swap flow</Text></View><View style={s.shapeSpark}><Ionicons name="sparkles" size={15} color={colors.purple} /></View></View>
+      <View style={s.shapeIntro}><View><Text style={s.shapeKicker}>SMART FORMAT</Text><Text style={s.shapeTitle}>Choose your swap flow</Text></View><View style={s.shapeSpark}><Ionicons name="sparkles" size={15} color={appearanceColor(colors.purple, 'violet')} /></View></View>
       <View style={s.shapeTabs}>
         <ShapeButton icon="swap-horizontal" label="Single" detail="1 match" active={value === 'single'} onPress={() => onChange('single')} />
         <ShapeButton icon="git-branch-outline" label="Linked" detail="2 matches · 1 request" active={value === 'linked'} onPress={() => onChange('linked')} />
@@ -745,12 +758,17 @@ function ShapeSelector({ value, onChange }: { value: SmartShape; onChange: (valu
 }
 
 function ShapeButton({ icon, label, detail, active, onPress }: any) {
-  return <TouchableOpacity style={[s.shapeButton, active && s.shapeButtonOn]} onPress={onPress} activeOpacity={0.87}><View style={[s.shapeIcon, active && s.shapeIconOn]}><Ionicons name={icon} size={17} color={active ? '#fff' : colors.purple} /></View><View style={{ flex: 1 }}><Text style={[s.shapeButtonTitle, active && s.shapeButtonTitleOn]}>{label}</Text><Text style={[s.shapeButtonDetail, active && s.shapeButtonDetailOn]}>{detail}</Text></View>{active && <Ionicons name="checkmark-circle" size={19} color={colors.sage} />}</TouchableOpacity>;
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
+  return <TouchableOpacity style={[s.shapeButton, active && s.shapeButtonOn]} onPress={onPress} activeOpacity={0.87}><View style={[s.shapeIcon, active && s.shapeIconOn]}><Ionicons name={icon} size={17} color={active ? '#fff' : appearanceColor(colors.purple, 'violet')} /></View><View style={{ flex: 1 }}><Text style={[s.shapeButtonTitle, active && s.shapeButtonTitleOn]}>{label}</Text><Text style={[s.shapeButtonDetail, active && s.shapeButtonDetailOn]}>{detail}</Text></View>{active && <Ionicons name="checkmark-circle" size={19} color={appearanceColor(colors.sage, 'success')} />}</TouchableOpacity>;
 }
 
 function LinkedFlowHeader({ completed, activeLeg }: { completed: number; activeLeg: 'primary' | 'linked' | null }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
   return (
-    <LinearGradient colors={['#FFFFFF', '#F7F6FF']} style={s.linkedFlowHeader}>
+    <LinearGradient colors={[appearance.color('#FFFFFF', 'surface'), appearance.color('#F7F6FF', 'violetSoft')]} style={s.linkedFlowHeader}>
       <View style={s.linkedFlowHeaderTop}>
         <View><Text style={s.linkedMapKicker}>LINKED SWAP</Text><Text style={s.linkedFlowTitle}>Build it one swap at a time</Text></View>
         <View style={s.linkedProgressPill}><Text style={s.linkedProgressPillText}>{completed}/2 ready</Text></View>
@@ -765,10 +783,15 @@ function LinkedFlowHeader({ completed, activeLeg }: { completed: number; activeL
 }
 
 function LinkedStepChip({ number, label, done, active }: { number: string; label: string; done: boolean; active: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
   return <View style={[s.linkedStepChip, (done || active) && s.linkedStepChipOn]}><View style={[s.linkedStepNumber, done && s.linkedStepNumberDone, active && s.linkedStepNumberActive]}>{done ? <Ionicons name="checkmark" size={13} color="#fff" /> : <Text style={[s.linkedStepNumberText, active && { color: '#fff' }]}>{number}</Text>}</View><Text style={[s.linkedStepText, (done || active) && s.linkedStepTextOn]}>{label}</Text></View>;
 }
 
 function LinkedLegBuilder({ label, step, ownDates, targetDates, myDate, targetDate, myShift, onMyDate, onTargetDate, onMoreMyDate, onMoreTargetDate, disabledOwnDates, disabledTargetDates, scheduleEligible, children }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
   return (
     <View style={s.linkedBuilder}>
       <View style={s.linkedBuilderHead}>
@@ -777,7 +800,7 @@ function LinkedLegBuilder({ label, step, ownDates, targetDates, myDate, targetDa
       </View>
       <DayRail label="YOUR SHIFT" dates={ownDates} selectedDate={myDate} disabledDates={disabledOwnDates} onSelect={onMyDate} onMore={onMoreMyDate} />
       <View style={[s.linkedSelectedShift, !scheduleEligible && s.linkedSelectedShiftWarn]}>
-        <Ionicons name={scheduleEligible ? 'checkmark-circle' : 'calendar-outline'} size={17} color={scheduleEligible ? colors.sage : colors.coral} />
+        <Ionicons name={scheduleEligible ? 'checkmark-circle' : 'calendar-outline'} size={17} color={scheduleEligible ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.coral, 'accent')} />
         <Text numberOfLines={1} style={s.linkedSelectedShiftText}>{myShift}</Text>
       </View>
       <DayRail label="THEIR SHIFT" dates={targetDates} selectedDate={targetDate} disabledDates={disabledTargetDates} onSelect={onTargetDate} onMore={onMoreTargetDate} />
@@ -787,6 +810,9 @@ function LinkedLegBuilder({ label, step, ownDates, targetDates, myDate, targetDa
 }
 
 function DayRail({ label, dates, selectedDate, disabledDates, onSelect, onMore }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
   const disabled: Set<string> = disabledDates instanceof Set ? disabledDates : new Set();
   const baseDates: string[] = Array.isArray(dates) ? dates : [];
   const railDates = selectedDate && !baseDates.includes(selectedDate) ? [selectedDate, ...baseDates] : baseDates;
@@ -807,26 +833,32 @@ function DayRail({ label, dates, selectedDate, disabledDates, onSelect, onMore }
             </TouchableOpacity>
           );
         })}
-        <TouchableOpacity style={s.dayMoreChip} onPress={onMore} activeOpacity={0.86}><Ionicons name="calendar-outline" size={17} color={colors.purple} /><Text style={s.dayMoreText}>More</Text></TouchableOpacity>
+        <TouchableOpacity style={s.dayMoreChip} onPress={onMore} activeOpacity={0.86}><Ionicons name="calendar-outline" size={17} color={appearanceColor(colors.purple, 'violet')} /><Text style={s.dayMoreText}>More</Text></TouchableOpacity>
       </ScrollView>
     </View>
   );
 }
 
 function LinkedLegSummaryCard({ label, myDate, targetDate, myShift, targetShift, targetName, onEdit }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
   return (
     <View style={s.linkedSummaryCard}>
       <View style={s.linkedSummaryIcon}><Ionicons name="checkmark" size={17} color="#fff" /></View>
       <View style={s.linkedSummaryBody}>
         <View style={s.linkedSummaryTop}><Text style={s.linkedSummaryLabel}>{label}</Text><TouchableOpacity onPress={onEdit} hitSlop={REQUEST_TOUCH_HIT_SLOP} activeOpacity={0.82}><Text style={s.linkedSummaryEdit}>Edit</Text></TouchableOpacity></View>
         <Text numberOfLines={1} style={s.linkedSummaryName}>{targetName}</Text>
-        <View style={s.linkedSummaryRoute}><Text style={s.linkedSummaryRouteText}>{formatHumanDate(myDate, { month: 'short', day: 'numeric' })} · {myShift}</Text><Ionicons name="arrow-forward" size={14} color={colors.coral} /><Text style={s.linkedSummaryRouteText}>{formatHumanDate(targetDate, { month: 'short', day: 'numeric' })} · {targetShift}</Text></View>
+        <View style={s.linkedSummaryRoute}><Text style={s.linkedSummaryRouteText}>{formatHumanDate(myDate, { month: 'short', day: 'numeric' })} · {myShift}</Text><Ionicons name="arrow-forward" size={14} color={appearanceColor(colors.coral, 'accent')} /><Text style={s.linkedSummaryRouteText}>{formatHumanDate(targetDate, { month: 'short', day: 'numeric' })} · {targetShift}</Text></View>
       </View>
     </View>
   );
 }
 
 function SmartMatchSection({ title, candidates, loading, fromCache, stale, selectedId, excludeId, shiftType, date, onSelect, onRefresh, previewLimit = 8 }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
   const [showAll, setShowAll] = useState(false);
   const visible = (candidates || []).filter((candidate: SwapCandidate) => normalizeEmployeeId(candidate.employeeId) !== normalizeEmployeeId(excludeId));
   const shown = showAll ? visible : visible.slice(0, previewLimit);
@@ -838,22 +870,24 @@ function SmartMatchSection({ title, candidates, loading, fromCache, stale, selec
   return (
     <View style={s.compactSection}>
       <View style={s.sectionHead}>
-        <View style={s.sectionTitleRow}><View style={s.sparkDot}><Ionicons name="sparkles-outline" size={14} color={colors.purple} /></View><View><Text style={s.sectionTitle}>{title}</Text><Text style={s.sectionSubtitle}>{visible.length ? `${visible.length} eligible` : 'Only relevant matches appear here'}</Text></View></View>
-        <View style={s.sectionMetaRow}>{fromCache && <Text style={s.cacheLabel}>Saved</Text>}{!!shiftType && <Text style={s.shiftGuardLabel}>{shiftType}</Text>}{loading && <ActivityIndicator color={colors.coral} size="small" />}</View>
+        <View style={s.sectionTitleRow}><View style={s.sparkDot}><Ionicons name="sparkles-outline" size={14} color={appearanceColor(colors.purple, 'violet')} /></View><View><Text style={s.sectionTitle}>{title}</Text><Text style={s.sectionSubtitle}>{visible.length ? `${visible.length} eligible` : 'Only relevant matches appear here'}</Text></View></View>
+        <View style={s.sectionMetaRow}>{fromCache && <Text style={s.cacheLabel}>Saved</Text>}{!!shiftType && <Text style={s.shiftGuardLabel}>{shiftType}</Text>}{loading && <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" />}</View>
       </View>
-      {stale && !loading && <TouchableOpacity style={s.refreshHint} onPress={onRefresh} activeOpacity={0.85}><Ionicons name="refresh" size={15} color={colors.purple} /><Text style={s.refreshHintText}>Schedule changed · Refresh matches</Text></TouchableOpacity>}
+      {stale && !loading && <TouchableOpacity style={s.refreshHint} onPress={onRefresh} activeOpacity={0.85}><Ionicons name="refresh" size={15} color={appearanceColor(colors.purple, 'violet')} /><Text style={s.refreshHintText}>Schedule changed · Refresh matches</Text></TouchableOpacity>}
       {shown.length ? <View style={s.smartList}>{shown.map((candidate: SwapCandidate) => {
         const selected = normalizeEmployeeId(selectedId) === normalizeEmployeeId(candidate.employeeId);
         const area = readableArea(candidate.area || candidate.rosterType);
         const shiftLabel = candidate.shift === 'night' ? 'NIGHT' : 'DAY';
-        return <TouchableOpacity key={`${candidate.employeeId}_${candidate.date}_${candidate.shiftCode}`} style={[s.smartRow, selected && s.smartRowOn]} onPress={() => onSelect(candidate)} activeOpacity={0.86} disabled={loading}><View style={s.avatarDot}><Text style={s.avatarText}>{String(candidate.employeeName || 'E').trim().charAt(0).toUpperCase()}</Text></View><View style={s.smartIdentity}><Text numberOfLines={1} style={s.smartName}>{candidate.employeeName || 'Employee'}</Text><Text numberOfLines={1} style={s.smartMeta}>{area || `${shiftType || 'Shift'} match`}</Text></View><View style={s.smartShiftBlock}><Text style={s.smartShiftBadge}>{shiftLabel}</Text><Text style={s.smartShiftDate}>{formatHumanDate(candidate.date || date, { month: 'short', day: 'numeric' })}</Text></View><Ionicons name={selected ? 'checkmark-circle' : 'chevron-forward'} size={19} color={selected ? colors.sage : colors.mutedText} /></TouchableOpacity>;
-      })}</View> : <View style={s.emptySmart}><Ionicons name={loading ? 'hourglass-outline' : 'sparkles-outline'} size={18} color={colors.mutedText} /><Text style={s.emptySmartText}>{loading ? 'Finding current matches...' : 'No eligible matches for this day.'}</Text></View>}
-      {visible.length > previewLimit && <TouchableOpacity style={s.showMoreMatches} onPress={() => setShowAll((value) => !value)} activeOpacity={0.86}><Text style={s.showMoreMatchesText}>{showAll ? 'Show fewer' : `Show ${visible.length - previewLimit} more matches`}</Text><Ionicons name={showAll ? 'chevron-up' : 'chevron-down'} size={16} color={colors.purple} /></TouchableOpacity>}
+        return <TouchableOpacity key={`${candidate.employeeId}_${candidate.date}_${candidate.shiftCode}`} style={[s.smartRow, selected && s.smartRowOn]} onPress={() => onSelect(candidate)} activeOpacity={0.86} disabled={loading}><View style={s.avatarDot}><Text style={s.avatarText}>{String(candidate.employeeName || 'E').trim().charAt(0).toUpperCase()}</Text></View><View style={s.smartIdentity}><Text numberOfLines={1} style={s.smartName}>{candidate.employeeName || 'Employee'}</Text><Text numberOfLines={1} style={s.smartMeta}>{area || `${shiftType || 'Shift'} match`}</Text></View><View style={s.smartShiftBlock}><Text style={s.smartShiftBadge}>{shiftLabel}</Text><Text style={s.smartShiftDate}>{formatHumanDate(candidate.date || date, { month: 'short', day: 'numeric' })}</Text></View><Ionicons name={selected ? 'checkmark-circle' : 'chevron-forward'} size={19} color={selected ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.mutedText, 'secondary')} /></TouchableOpacity>;
+      })}</View> : <View style={s.emptySmart}><Ionicons name={loading ? 'hourglass-outline' : 'sparkles-outline'} size={18} color={appearanceColor(colors.mutedText, 'secondary')} /><Text style={s.emptySmartText}>{loading ? 'Finding current matches...' : 'No eligible matches for this day.'}</Text></View>}
+      {visible.length > previewLimit && <TouchableOpacity style={s.showMoreMatches} onPress={() => setShowAll((value) => !value)} activeOpacity={0.86}><Text style={s.showMoreMatchesText}>{showAll ? 'Show fewer' : `Show ${visible.length - previewLimit} more matches`}</Text><Ionicons name={showAll ? 'chevron-up' : 'chevron-down'} size={16} color={appearanceColor(colors.purple, 'violet')} /></TouchableOpacity>}
     </View>
   );
 }
 
 function SmartCheckPanel({ stage, linked }: { stage: number; linked: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
   return (
     <LinearGradient colors={['#152B4E', '#251E55']} style={s.checkPanel}>
       <View style={s.checkPanelTop}><View style={s.checkSpinner}><ActivityIndicator color="#fff" /></View><View style={{ flex: 1 }}><Text style={s.checkKicker}>SMART CHECK</Text><Text style={s.checkTitle}>{linked ? 'Checking all 3 employees' : 'Checking both employees'}</Text></View><Text style={s.checkCount}>{stage + 1}/{SMART_CHECK_STEPS.length}</Text></View>
@@ -864,31 +898,49 @@ function SmartCheckPanel({ stage, linked }: { stage: number; linked: boolean }) 
 }
 
 function InlineNotice({ text }: { text: string }) {
-  return <View style={s.inlineAlert}><Ionicons name="information-circle-outline" size={18} color={colors.coral} /><Text style={s.inlineAlertText}>{text}</Text></View>;
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
+  return <View style={s.inlineAlert}><Ionicons name="information-circle-outline" size={18} color={appearanceColor(colors.coral, 'accent')} /><Text style={s.inlineAlertText}>{text}</Text></View>;
 }
 
 function DatePickerShell({ value, onChange, onDone }: { value: Date; onChange: (date: Date) => void; onDone: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
   return <View style={s.pickerShell}><DateTimePicker value={value} mode="date" display={Platform.OS === 'ios' ? 'inline' : 'default'} onChange={(_, date) => { if (Platform.OS !== 'ios') onDone(); if (date) onChange(date); }} />{Platform.OS === 'ios' && <DoneButton onPress={onDone} />}</View>;
 }
 
 function ShiftToken({ eyebrow, name, date, shift, shiftType, onPress, loading }: any) {
-  return <TouchableOpacity style={s.shiftToken} onPress={onPress} activeOpacity={0.86}><View style={s.tokenTopRow}><Text style={s.tokenEyebrow}>{eyebrow}</Text><Ionicons name="calendar-outline" size={15} color={colors.coral} /></View><Text numberOfLines={1} style={s.tokenName}>{name}</Text><View style={s.tokenShiftRow}>{loading ? <ActivityIndicator color={colors.coral} size="small" /> : <Ionicons name={shiftType === 'Night' ? 'moon-outline' : 'sunny-outline'} size={16} color={shiftType === 'Night' ? colors.purple : colors.amber} />}<Text numberOfLines={1} style={s.tokenShift}>{shift}</Text></View><Text style={s.tokenDate}>{formatHumanDate(date, { month: 'short', day: 'numeric', year: 'numeric' })}</Text></TouchableOpacity>;
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
+  return <TouchableOpacity style={s.shiftToken} onPress={onPress} activeOpacity={0.86}><View style={s.tokenTopRow}><Text style={s.tokenEyebrow}>{eyebrow}</Text><Ionicons name="calendar-outline" size={15} color={appearanceColor(colors.coral, 'accent')} /></View><Text numberOfLines={1} style={s.tokenName}>{name}</Text><View style={s.tokenShiftRow}>{loading ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" /> : <Ionicons name={shiftType === 'Night' ? 'moon-outline' : 'sunny-outline'} size={16} color={shiftType === 'Night' ? appearanceColor(colors.purple, 'violet') : appearanceColor(colors.amber, 'warning')} />}<Text numberOfLines={1} style={s.tokenShift}>{shift}</Text></View><Text style={s.tokenDate}>{formatHumanDate(date, { month: 'short', day: 'numeric', year: 'numeric' })}</Text></TouchableOpacity>;
 }
 
 function ShiftToggle({ value, onChange }: { value: ShiftType; onChange: (v: ShiftType) => void }) {
-  return <View style={s.toggleRow}>{(['Day', 'Night'] as ShiftType[]).map((type) => <TouchableOpacity key={type} style={[s.toggleBtn, value === type && s.toggleOn]} accessibilityRole="button" accessibilityState={{ selected: value === type }} onPress={() => onChange(type)} activeOpacity={0.85}><Ionicons name={type === 'Day' ? 'sunny-outline' : 'moon-outline'} size={16} color={value === type ? '#fff' : colors.mutedText} /><Text style={[s.toggleText, value === type && s.toggleTextOn]}>{type}</Text></TouchableOpacity>)}</View>;
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
+  return <View style={s.toggleRow}>{(['Day', 'Night'] as ShiftType[]).map((type) => <TouchableOpacity key={type} style={[s.toggleBtn, value === type && s.toggleOn]} accessibilityRole="button" accessibilityState={{ selected: value === type }} onPress={() => onChange(type)} activeOpacity={0.85}><Ionicons name={type === 'Day' ? 'sunny-outline' : 'moon-outline'} size={16} color={value === type ? '#fff' : appearanceColor(colors.mutedText, 'secondary')} /><Text style={[s.toggleText, value === type && s.toggleTextOn]}>{type}</Text></TouchableOpacity>)}</View>;
 }
 
 function DoneButton({ onPress }: { onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
   return <TouchableOpacity style={s.doneBtn} onPress={onPress} hitSlop={REQUEST_TOUCH_HIT_SLOP}><Text style={s.doneText}>Done</Text></TouchableOpacity>;
 }
 
 function JourneyRow({ icon, title, subtitle, done, active }: any) {
-  return <View style={s.journeyRow}><View style={[s.journeyIcon, (done || active) && s.journeyIconOn]}><Ionicons name={done ? 'checkmark' : icon} size={18} color={done || active ? '#fff' : requestExperienceColors.mutedText} /></View><View style={{ flex: 1 }}><Text style={s.journeyTitle}>{title}</Text><Text style={s.journeySubtitle}>{subtitle}</Text></View>{active && <View style={s.livePill}><Text style={s.livePillText}>NOW</Text></View>}</View>;
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles;
+  return <View style={s.journeyRow}><View style={[s.journeyIcon, (done || active) && s.journeyIconOn]}><Ionicons name={done ? 'checkmark' : icon} size={18} color={done || active ? '#fff' : appearanceColor(requestExperienceColors.mutedText, 'secondary')} /></View><View style={{ flex: 1 }}><Text style={s.journeyTitle}>{title}</Text><Text style={s.journeySubtitle}>{subtitle}</Text></View>{active && <View style={s.livePill}><Text style={s.livePillText}>NOW</Text></View>}</View>;
 }
-function JourneyLine({ muted = false }: { muted?: boolean }) { return <View style={[s.journeyLine, muted && { opacity: 0.4 }]} />; }
+function JourneyLine({ muted = false }: { muted?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+  const s = appearance.styles; return <View style={[s.journeyLine, muted && { opacity: 0.4 }]} />; }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: Platform.OS === 'ios' ? 10 : 14, paddingBottom: 54 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 }, headerTextWrap: { flex: 1 }, kicker: { color: requestExperienceColors.coralText, fontSize: 12.5, fontWeight: '900', letterSpacing: 0.65 }, headerTitle: { color: colors.text, fontSize: 25, fontWeight: '900', letterSpacing: -0.6, marginTop: 1 }, backBtn: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft }, headerMark: { width: 38, height: 38, borderRadius: 15, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
   exchangeHero: { height: 104, borderRadius: 24, marginBottom: 10, overflow: 'hidden', position: 'relative', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', ...shadow.soft }, heroGlowOne: { position: 'absolute', width: 110, height: 110, borderRadius: 55, backgroundColor: 'rgba(255,111,97,0.22)', left: -22, top: -30 }, heroGlowTwo: { position: 'absolute', width: 130, height: 130, borderRadius: 65, backgroundColor: 'rgba(102,81,199,0.23)', right: -34, bottom: -58 }, heroShiftMini: { position: 'absolute', left: 20, top: 33, minWidth: 86, height: 38, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(255,255,255,0.18)', backgroundColor: 'rgba(255,255,255,0.10)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 10 }, heroShiftMiniRight: { left: undefined, right: 20 }, heroMiniText: { color: '#fff', fontSize: 11, fontWeight: '900', letterSpacing: 0.5 }, heroOrbit: { width: 92, height: 58, alignItems: 'center', justifyContent: 'center' }, heroOrbitLine: { position: 'absolute', width: 82, height: 36, borderRadius: 18, borderWidth: 1, borderColor: 'rgba(255,255,255,0.26)' }, heroCore: { width: 38, height: 38, borderRadius: 19, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coral, borderWidth: 4, borderColor: 'rgba(255,255,255,0.16)' },
@@ -925,9 +977,9 @@ const s = StyleSheet.create({
   dayChip: { width: 64, minHeight: 72, borderRadius: 17, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingVertical: 7 },
   dayChipOn: { backgroundColor: colors.navy, borderColor: colors.navy, transform: [{ translateY: -1 }] },
   dayChipDisabled: { opacity: 0.28 },
-  dayChipWeek: { color: requestExperienceColors.mutedText, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.6 },
+  dayChipWeek: { color: requestExperienceColors.mutedText, fontSize: 10, fontWeight: '900', letterSpacing: 0.6 },
   dayChipNumber: { color: colors.text, fontSize: 22, lineHeight: 25, fontWeight: '900', marginTop: 1 },
-  dayChipMonth: { color: requestExperienceColors.mutedText, fontSize: 8.5, fontWeight: '900', letterSpacing: 0.5, marginTop: 1 },
+  dayChipMonth: { color: requestExperienceColors.mutedText, fontSize: 10, fontWeight: '900', letterSpacing: 0.5, marginTop: 1 },
   dayChipTextOn: { color: '#fff' },
   dayMoreChip: { width: 64, minHeight: 72, borderRadius: 17, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center', gap: 4 },
   dayMoreText: { color: colors.purple, fontSize: 10.5, fontWeight: '900' },

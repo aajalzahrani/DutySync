@@ -12,6 +12,9 @@ import {
 import {
   belongsInHistory,
   presentationStatusFor,
+  isTerminalEvent,
+  eventHasStartedByOperationalContext,
+  eventEndedBeforeOperationalContext,
 } from './eventStatus';
 
 const EVENT_SEARCH_TEXT_CACHE = new WeakMap<object, string>();
@@ -105,6 +108,10 @@ function durationMatches(event: ShiftEvent, key: EventFilters['duration']) {
 function textMatches(event: ShiftEvent, rawSearch: string) {
   const search = rawSearch.trim().toLowerCase();
   if (!search) return true;
+  // Exact-ID searches are indexed by normalized identity. Keep the same
+  // match when a user enters leading zeroes (e.g. 000123 vs 123).
+  if (/^\d{1,20}$/.test(search)
+    && normalizeEmployeeId(search) === (event.employeeIdNormalized || normalizeEmployeeId(event.employeeId))) return true;
   let indexed = EVENT_SEARCH_TEXT_CACHE.get(event);
   if (!indexed) {
     indexed = [
@@ -130,7 +137,8 @@ function textMatches(event: ShiftEvent, rawSearch: string) {
 export function applyEventFilters(rows: ShiftEvent[], filters: EventFilters) {
   return rows.filter((event) => {
     const type = normalizeEventType(event.eventType);
-    const presentation = presentationStatusFor(event.status);
+    const presentation = event.administrativeClosureState === 'closed'
+      ? 'closed' : presentationStatusFor(event.status);
     const explicitlyFilteringCancelled = filters.presentationStatus === 'cancelled';
     if (!filters.includeCancelled && presentation === 'cancelled' && !explicitlyFilteringCancelled) return false;
     if (filters.eventType === 'leave' && !LEAVE_EVENT_TYPES.has(type)) return false;
@@ -175,60 +183,74 @@ export function sortOperationalEvents(rows: ShiftEvent[], _range: EventDateRange
   });
 }
 
+// An old unresolved action must never lose priority to the current shift.
+function needsActionPriority(event: ShiftEvent, context: EventsOperationalContext) {
+  if (eventEndedBeforeOperationalContext(event, context)
+    || (event.followUpDueDate && event.followUpDueDate < context.serviceDate)) return 0;
+  if (['schedule_updated_pending_line_manager_followup',
+    'schedule_updated_pending_line_manager_closure',
+    'schedule_updated_pending_operation_closure'].includes(String(event.status || '').toLowerCase())) return 1;
+  return 2;
+}
+
 export function sortPendingEvents(rows: ShiftEvent[], anchor?: OperationalAnchor) {
   const context = normalizeOperationalAnchor(anchor);
   return [...rows].sort((a, b) => {
+    const urgency = needsActionPriority(a, context) - needsActionPriority(b, context);
+    if (urgency) return urgency;
+    const created = sortableEventTime(a.createdAt) - sortableEventTime(b.createdAt);
+    if (created) return created;
     const aSlot = eventOperationalSlotForSection(a, 'events', context);
     const bSlot = eventOperationalSlotForSection(b, 'events', context);
     if (aSlot && bSlot) {
-      const aRelation = operationalSlotRelation(aSlot, context);
-      const bRelation = operationalSlotRelation(bSlot, context);
-      if (aRelation !== bRelation) return aRelation - bRelation;
-
       const aOrdinal = operationalSlotOrdinal(aSlot);
       const bOrdinal = operationalSlotOrdinal(bSlot);
-      const slotOrder = aRelation === 1 ? bOrdinal - aOrdinal : aOrdinal - bOrdinal;
-      if (slotOrder) return slotOrder;
-    } else if (aSlot || bSlot) {
-      return aSlot ? -1 : 1;
+      if (aOrdinal !== bOrdinal) return aOrdinal - bOrdinal;
     }
-
-    const created = sortableEventTime(a.createdAt) - sortableEventTime(b.createdAt);
-    if (created) return created;
-    if (a.startDate !== b.startDate) return a.startDate.localeCompare(b.startDate);
     return a.id.localeCompare(b.id);
   });
+}
+
+function eventClosureSortTime(event: ShiftEvent) {
+  return Math.max(
+    sortableEventTime(event.operationClosedAt),
+    sortableEventTime(event.lineManagerClosedAt),
+    sortableEventTime(event.followUpCompletedAt),
+    sortableEventTime(event.cancelledAt),
+    sortableEventTime(event.rejectedAt),
+    sortableEventTime(event.updatedAt),
+    sortableEventTime(event.createdAt),
+  );
 }
 
 export function sortHistoryEvents(rows: ShiftEvent[], anchor?: OperationalAnchor) {
   const context = normalizeOperationalAnchor(anchor);
   return [...rows].sort((a, b) => {
+    const byClosure = eventClosureSortTime(b) - eventClosureSortTime(a);
+    if (byClosure) return byClosure;
     const aSlot = eventOperationalSlotForSection(a, 'history', context);
     const bSlot = eventOperationalSlotForSection(b, 'history', context);
     if (aSlot && bSlot) {
       const slotOrder = operationalSlotOrdinal(bSlot) - operationalSlotOrdinal(aSlot);
       if (slotOrder) return slotOrder;
-    } else if (aSlot || bSlot) {
-      return aSlot ? -1 : 1;
     }
-
-    const resolved = sortableEventTime(b.updatedAt) - sortableEventTime(a.updatedAt);
-    if (resolved) return resolved;
-    const created = sortableEventTime(b.createdAt) - sortableEventTime(a.createdAt);
-    return created || a.id.localeCompare(b.id);
+    return a.id.localeCompare(b.id);
   });
 }
 
 export function selectEventsForSection(
   rows: ShiftEvent[],
-  section: 'events' | 'history',
+  section: 'events' | 'upcoming' | 'history',
   range: EventDateRange,
   anchor?: OperationalAnchor,
 ) {
   const context = normalizeOperationalAnchor(anchor);
   return dedupeEvents(rows).filter((event) => {
     if (!eventOverlapsRange(event, range)) return false;
-    return section === 'history' ? belongsInHistory(event, context) : !belongsInHistory(event, context);
+    if (section === 'history') return belongsInHistory(event, context);
+    if (isTerminalEvent(event)) return false;
+    const hasStarted = eventHasStartedByOperationalContext(event, context);
+    return section === 'upcoming' ? !hasStarted : hasStarted;
   });
 }
 

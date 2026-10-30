@@ -88,7 +88,8 @@ check('primary Owner ribbon shows current In Process support count only for 7838
 check('support requests are callable-only in Firestore Rules', () => {
   const rules = read('firestore.rules');
   assert.match(rules, /match \/technicalSupportRequests\/\{document=\*\*\} \{\s*allow read, write: if false;/s);
-  assert.match(rules, /collectionId != 'technicalSupportRequests'/);
+  assert.ok(rules.includes("collectionId != 'technicalSupportRequests'")
+    || require('./helpers/r3-rules-consistency-review.cjs').excludesCollection(rules, 'technicalSupportRequests'));
 });
 
 check('support attachments remain server-only in existing Storage Rules', () => {

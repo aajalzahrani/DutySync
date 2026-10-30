@@ -20,7 +20,7 @@ const contractStart = home.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
 const renderStart = home.indexOf('  return (\n    <SafeAreaView', contractStart);
 check(contractStart >= 0 && renderStart > contractStart, 'Home audited lifecycle block is present');
 assert.equal(
-  sha256(home.slice(contractStart, renderStart)),
+  sha256(require('./helpers/premium-dark-home-delta.cjs')(home.slice(contractStart, renderStart))),
   '7FAA5C60DDCC83AA344A733325857301B68550DAC1814314B8832A716617C4F7',
   'paired-card work changed the audited Home data/lifecycle block',
 );

@@ -1,3 +1,6 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -35,7 +38,7 @@ import {
 } from './swapDecisionService';
 import { colors, shadow } from './theme';
 import { requestExperienceColors, REQUEST_TOUCH_HIT_SLOP } from './requests/requestExperienceTokens';
-import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, formatHumanDate, useDutySyncUI } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { getDemoSwaps, isDemoUser } from './demoData';
 import { dispatchDemoAction } from './demo/demoStore';
@@ -144,6 +147,10 @@ function sortableTime(item: SwapRow) {
 }
 
 export default function SwapApprovalsScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapApprovals);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const { verificationStatus } = session;
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
@@ -380,7 +387,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
           <PremiumCard style={s.autoApprovalCard}>
             <View style={s.autoApprovalRow}>
               <View style={s.autoApprovalIcon}>
-                <Ionicons name="flash-outline" size={19} color={colors.coral} />
+                <Ionicons name="flash-outline" size={19} color={appearanceColor(colors.coral, 'accent')} />
               </View>
               <View style={s.autoApprovalCopy}>
                 <Text style={s.autoApprovalTitle}>Swap Auto Approval</Text>
@@ -390,7 +397,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
                 </View>
               </View>
               {autoApprovalLoading || autoApprovalSaving ? (
-                <ActivityIndicator color={colors.coral} />
+                <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
               ) : (
                 <Switch
                   value={autoApprovalSettings?.autoApprovalEnabled === true}
@@ -428,7 +435,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
         </View>
 
         {loading ? (
-          <ActivityIndicator color={colors.coral} style={{ marginTop: 46 }} />
+          <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginTop: 46 }} />
         ) : swaps.length === 0 ? (
           <EmptyBox title="No Pending Swap Approvals" subtitle={approvalMode === 'on_call' ? 'Only accepted swaps for your current coverage window appear here.' : 'Accepted swaps will appear here for Operation review.'} />
         ) : (
@@ -436,7 +443,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
             <PremiumCard key={item.id} style={focusSwapId === item.id ? { ...s.approvalCard, ...s.focusedCard } : s.approvalCard}>
               <View style={s.cardTopRow}>
                 <View style={s.cardIcon}>
-                  <Ionicons name="git-compare-outline" size={18} color={colors.coral} />
+                  <Ionicons name="git-compare-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
                 </View>
                 <View style={s.cardIdentity}>
                   <Text numberOfLines={1} style={s.cardTitle}>{item.fromUserName} ⇄ {item.toUserName}</Text>
@@ -458,7 +465,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
 
               {!!item.note && (
                 <View style={s.noteRow}>
-                  <Ionicons name="create-outline" size={15} color={colors.mutedText} />
+                  <Ionicons name="create-outline" size={15} color={appearanceColor(colors.mutedText, 'secondary')} />
                   <Text style={s.note}>{item.note}</Text>
                 </View>
               )}
@@ -524,7 +531,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
               <PremiumCard key={`history_${item.id}`} style={focusSwapId === item.id ? { ...s.historyCard, ...s.focusedCard } : s.historyCard}>
                 <View style={s.historyTopRow}>
                   <View style={[s.historyIconBox, item.status === 'approved' ? s.historyIconApproved : s.historyIconClosed]}>
-                    <Ionicons name={item.status === 'approved' ? 'checkmark-circle-outline' : item.status === 'closed_shift_started' ? 'time-outline' : 'close-circle-outline'} size={18} color={item.status === 'approved' ? colors.sage : colors.coral} />
+                    <Ionicons name={item.status === 'approved' ? 'checkmark-circle-outline' : item.status === 'closed_shift_started' ? 'time-outline' : 'close-circle-outline'} size={18} color={item.status === 'approved' ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.coral, 'accent')} />
                   </View>
                   <View style={s.cardIdentity}>
                     <Text numberOfLines={1} style={s.historyTitle}>{item.fromUserName} ⇄ {item.toUserName}</Text>
@@ -537,7 +544,7 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
 
                 <View style={s.historyExchange}>
                   <Text numberOfLines={1} style={s.historyShiftText}>{item.yourShiftType}  {formatHumanDate(item.yourShiftDate, { month: 'short', day: 'numeric' })}</Text>
-                  <View style={s.historySwapNode}><Ionicons name="swap-horizontal" size={14} color={colors.purple} /></View>
+                  <View style={s.historySwapNode}><Ionicons name="swap-horizontal" size={14} color={appearanceColor(colors.purple, 'violet')} /></View>
                   <Text numberOfLines={1} style={s.historyShiftText}>{item.colleagueShiftType}  {formatHumanDate(item.colleagueShiftDate, { month: 'short', day: 'numeric' })}</Text>
                 </View>
 
@@ -556,19 +563,19 @@ export default function SwapApprovalsScreen({ navigation, route }: any) {
                     <View style={s.historyFlagRow}>
                       {item.autoApproved && (
                         <View style={[s.historyFlag, s.historyFlagAuto]}>
-                          <Ionicons name="flash-outline" size={13} color={colors.purple} />
+                          <Ionicons name="flash-outline" size={13} color={appearanceColor(colors.purple, 'violet')} />
                           <Text style={s.historyFlagAutoText}>AUTO APPROVED</Text>
                         </View>
                       )}
                       {item.derivedScheduleSyncStatus === 'completed' && (
                         <View style={[s.historyFlag, s.historyFlagSynced]}>
-                          <Ionicons name="checkmark-circle-outline" size={13} color={colors.sage} />
+                          <Ionicons name="checkmark-circle-outline" size={13} color={appearanceColor(colors.sage, 'success')} />
                           <Text style={s.historyFlagSyncedText}>SCHEDULE SYNCED</Text>
                         </View>
                       )}
                       {Number(item.orienteeReviewCount || 0) > 0 && (
                         <View style={[s.historyFlag, s.historyFlagReview]}>
-                          <Ionicons name="alert-circle-outline" size={13} color={requestExperienceColors.coralText} />
+                          <Ionicons name="alert-circle-outline" size={13} color={appearanceColor(requestExperienceColors.coralText, 'accent')} />
                           <Text style={s.historyFlagReviewText}>ORIENTEE REVIEW · {item.orienteeReviewCount}</Text>
                         </View>
                       )}
@@ -725,6 +732,8 @@ async function isCurrentOnCallUser(user: any) {
 }
 
 function ApprovalsHero({ approvalMode, onCallLabel, pendingCount, onBack }: { approvalMode: 'operation' | 'on_call' | 'none'; onCallLabel: string; pendingCount: number; onBack: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapApprovals);
+  const s = appearance.styles;
   const modeLabel = approvalMode === 'on_call' ? `On-call • ${onCallLabel || 'Today'}` : approvalMode === 'operation' ? 'Operation Review' : 'No Approval Access Today';
   return (
     <LinearGradient
@@ -769,22 +778,27 @@ function ApprovalsHero({ approvalMode, onCallLabel, pendingCount, onBack }: { ap
 }
 
 function RuleChip({ icon, label, tone }: { icon: any; label: string; tone: 'purple' | 'coral' | 'sage' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapApprovals);
+  const s = appearance.styles;
   const bg = tone === 'purple' ? colors.purpleSoft : tone === 'coral' ? colors.coralSoft : colors.sageSoft;
   const fg = tone === 'purple' ? colors.purple : tone === 'coral' ? requestExperienceColors.coralText : requestExperienceColors.sageText;
   return (
-    <View style={[s.ruleChip, { backgroundColor: bg }]}>
-      <Ionicons name={icon} size={13} color={fg} />
-      <Text style={[s.ruleChipText, { color: fg }]}>{label}</Text>
+    <View style={[s.ruleChip, { backgroundColor: appearance.color(bg, tone === 'purple' ? 'violetSoft' : tone === 'coral' ? 'accentSoft' : 'successSoft') }]}>
+      <Ionicons name={icon} size={13} color={appearance.color(fg, tone === 'purple' ? 'violet' : tone === 'coral' ? 'accent' : 'success')} />
+      <Text style={[s.ruleChipText, { color: appearance.color(fg, tone === 'purple' ? 'violet' : tone === 'coral' ? 'accent' : 'success') }]}>{label}</Text>
     </View>
   );
 }
 
 function ApprovalExchange({ leftName, leftShift, leftDate, rightName, rightShift, rightDate }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapApprovals);
+  const s = appearance.styles;
   return (
     <View style={s.exchangeCanvas}>
       <ApprovalShiftSide eyebrow="EMPLOYEE A" name={leftName} shift={leftShift} date={leftDate} tone="purple" />
       <View style={s.exchangeNode}>
-        <View style={s.exchangeNodeCircle}><Ionicons name="swap-horizontal" size={16} color={colors.navy} /></View>
+        <View style={s.exchangeNodeCircle}><Ionicons name="swap-horizontal" size={16} color={appearanceColor(colors.navy, 'text')} /></View>
       </View>
       <ApprovalShiftSide eyebrow="EMPLOYEE B" name={rightName} shift={rightShift} date={rightDate} tone="sage" />
     </View>
@@ -792,24 +806,28 @@ function ApprovalExchange({ leftName, leftShift, leftDate, rightName, rightShift
 }
 
 function ApprovalShiftSide({ eyebrow, name, shift, date, tone }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapApprovals);
+  const s = appearance.styles;
   const accent = tone === 'purple' ? colors.purple : requestExperienceColors.sageText;
   const soft = tone === 'purple' ? colors.purpleSoft : colors.sageSoft;
   return (
     <View style={s.shiftSide}>
       <View style={s.shiftTopRow}>
         <Text style={s.shiftEyebrow}>{eyebrow}</Text>
-        <View style={[s.shiftIcon, { backgroundColor: soft }]}>
-          <Ionicons name={String(shift).toLowerCase().includes('night') ? 'moon-outline' : 'sunny-outline'} size={13} color={accent} />
+        <View style={[s.shiftIcon, { backgroundColor: appearance.color(soft, tone === 'purple' ? 'violetSoft' : 'successSoft') }]}>
+          <Ionicons name={String(shift).toLowerCase().includes('night') ? 'moon-outline' : 'sunny-outline'} size={13} color={appearance.color(accent, tone === 'purple' ? 'violet' : 'success')} />
         </View>
       </View>
       <Text numberOfLines={1} style={s.shiftName}>{name}</Text>
-      <Text numberOfLines={1} style={[s.shiftType, { color: accent }]}>{shift || 'Shift'}</Text>
+      <Text numberOfLines={1} style={[s.shiftType, { color: appearance.color(accent, tone === 'purple' ? 'violet' : 'success') }]}>{shift || 'Shift'}</Text>
       <Text numberOfLines={1} style={s.shiftDate}>{formatHumanDate(date, { month: 'short', day: 'numeric', year: 'numeric' })}</Text>
     </View>
   );
 }
 
 function OperationReviewSummary({ item }: { item: SwapRow }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapApprovals);
+  const s = appearance.styles;
   const presentation = swapReviewPresentation(item);
   if (!presentation) return null;
   const smartRequest = String(item.requestMode || '').toLowerCase() === 'smart';
@@ -817,8 +835,8 @@ function OperationReviewSummary({ item }: { item: SwapRow }) {
   return (
     <View style={s.reviewSummary}>
       <View style={s.reviewSummaryHeader}>
-        <View style={[s.reviewSummaryIcon, { backgroundColor: `${accent}14` }]}>
-          <Ionicons name={presentation.tone === 'danger' ? 'alert-circle-outline' : 'information-circle-outline'} size={17} color={accent} />
+        <View style={[s.reviewSummaryIcon, { backgroundColor: appearance.color(`${accent}14`, presentation.tone === 'danger' ? 'dangerSoft' : presentation.tone === 'info' ? 'violetSoft' : 'accentSoft') }]}>
+          <Ionicons name={presentation.tone === 'danger' ? 'alert-circle-outline' : 'information-circle-outline'} size={17} color={appearance.color(accent, presentation.tone === 'danger' ? 'danger' : presentation.tone === 'info' ? 'violet' : 'accent')} />
         </View>
         <View style={s.reviewSummaryCopy}>
           <Text style={s.reviewSummaryEyebrow}>WHY OPERATION REVIEW</Text>
@@ -837,6 +855,8 @@ function OperationReviewSummary({ item }: { item: SwapRow }) {
 }
 
 function TimelineLog({ timeline }: { timeline: any[] }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapApprovals);
+  const s = appearance.styles;
   if (!timeline.length) return null;
   return (
     <View style={s.timelineBox}>
@@ -858,7 +878,7 @@ function TimelineLog({ timeline }: { timeline: any[] }) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scrollContent: { paddingTop: 10 },
   hero: { minHeight: 222, borderRadius: 30, padding: 16, overflow: 'hidden', marginBottom: 14, ...shadow.soft },
   heroOrbLarge: { position: 'absolute', width: 190, height: 190, borderRadius: 95, backgroundColor: 'rgba(255,255,255,0.055)', right: -55, top: -75 },

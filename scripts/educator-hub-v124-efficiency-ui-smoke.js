@@ -151,7 +151,7 @@ function makeDb(reads) {
   return {
     collection(name) {
       if (name === 'employees') return {
-        where(field, op, value) {
+        where() {
           return { limit() { return { async get() { reads.push('employees/authUid'); return { empty: false, docs: [fakeDoc('owner-doc', employee)] }; } }; } };
         },
       };

@@ -1,3 +1,6 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -12,6 +15,9 @@ import type { TraineeAttendanceAction, TraineeAttendanceQrBundle } from './train
 import { useAppSession } from './session/AppSessionContext';
 
 export default function TraineeAttendanceQrDisplayScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceQrDisplay);
+  const styles = appearance.styles;
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const purpose = String(route?.params?.purpose || 'check_in') as TraineeAttendanceAction;
@@ -96,10 +102,10 @@ export default function TraineeAttendanceQrDisplayScreen({ navigation, route }: 
 
         <View style={styles.body}>
           {loading ? (
-            <View style={styles.loading}><ActivityIndicator color={colors.coral} size="large" /><Text style={styles.loadingText}>Preparing secure attendance code</Text></View>
+            <View style={styles.loading}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="large" /><Text style={styles.loadingText}>Preparing secure attendance code</Text></View>
           ) : error ? (
             <View style={styles.errorCard}>
-              <View style={styles.errorIcon}><Ionicons name="shield-outline" size={31} color={colors.coral} /></View>
+              <View style={styles.errorIcon}><Ionicons name="shield-outline" size={31} color={appearanceColor(colors.coral, 'accent')} /></View>
               <Text style={styles.errorTitle}>Code unavailable</Text>
               <Text style={styles.errorCopy}>{error}</Text>
               <TouchableOpacity style={styles.retry} onPress={() => void load()}><Text style={styles.retryText}>Try Again</Text></TouchableOpacity>
@@ -108,7 +114,7 @@ export default function TraineeAttendanceQrDisplayScreen({ navigation, route }: 
             <>
               {purpose === 'early_leave' ? (
                 <View style={styles.contextCard}>
-                  <View style={styles.contextIcon}><Ionicons name="person-outline" size={22} color={colors.coral} /></View>
+                  <View style={styles.contextIcon}><Ionicons name="person-outline" size={22} color={appearanceColor(colors.coral, 'accent')} /></View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.contextKicker}>APPROVED FOR</Text>
                     <Text style={styles.contextTitle}>{traineeName || 'Orientee'}</Text>
@@ -138,7 +144,7 @@ export default function TraineeAttendanceQrDisplayScreen({ navigation, route }: 
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   shell: { flex: 1, width: '100%', maxWidth: 760, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 8, paddingBottom: 14 },
   hero: { minHeight: 182, borderRadius: 30, padding: 17, overflow: 'hidden', ...shadow.soft },

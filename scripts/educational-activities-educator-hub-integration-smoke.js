@@ -59,7 +59,8 @@ const { resolveAccessDecision } = educatorHubBackend;
 check(resolveAccessDecision({ actorRole: 'owner', actorEmployeeId: '1', education9DIds: new Set(), weekendDutyIds: new Set(), weekend: false }).reason === 'owner', 'Canonical Hub access identifies Owner.');
 check(resolveAccessDecision({ actorRole: 'employee', actorEmployeeId: '8994', education9DIds: new Set(), weekendDutyIds: new Set(), weekend: false }).reason === 'employee_8994', 'Canonical Hub access identifies employee 8994.');
 check(resolveAccessDecision({ actorRole: 'employee', actorEmployeeId: '9001', education9DIds: new Set(['9001']), weekendDutyIds: new Set(), weekend: false }).reason === 'education_9d', 'Canonical Hub access identifies effective Education 9D.');
-check(resolveAccessDecision({ actorRole: 'employee', actorEmployeeId: '9002', education9DIds: new Set(), weekendDutyIds: new Set(['9002']), weekend: true }).reason === 'weekend_duty', 'Canonical Hub resolver still distinguishes weekend-only access.');
+check(resolveAccessDecision({ actorRole: 'employee', actorEmployeeId: '9002', education9DIds: new Set(), weekendDutyIds: new Set(['9002']), weekend: true }).allowed === false, 'Unverified weekend-only caller fields cannot confer Education management access.');
+check(resolveAccessDecision({ actorRole: 'employee', actorEmployeeId: '9002', education9DIds: new Set(['9002']), weekendDutyIds: new Set(), weekend: true }).reason === 'education_9d', 'Server-verified Education coverage remains eligible on weekends.');
 check(!backend.includes("'weekend_duty'"), 'Education Activities never promotes weekend-only access into management authority.');
 
 // View As + cache isolation.

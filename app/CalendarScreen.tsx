@@ -1,3 +1,6 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -13,7 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from './icons/DutySyncIonicons';
 
 import { colors, shadow } from './theme';
-import { EmptyBox, formatHumanDate, roleKey, ui } from './DutySyncUI';
+import { EmptyBox, formatHumanDate, roleKey, useDutySyncUI } from './DutySyncUI';
 import { RosterItem, toIsoDate } from './useRoster';
 import { getMonthGridDays, useRosterCalendar } from './useRosterCalendar';
 import { staffDisplayId } from './staffDirectoryService';
@@ -40,6 +43,10 @@ function monthLabel(date: Date) {
 }
 
 export default function CalendarScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.calendar);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const employeeId = session.viewerEmployeeId || staffDisplayId(user);
@@ -220,7 +227,7 @@ export default function CalendarScreen({ navigation, route }: any) {
               accessibilityRole="button"
               accessibilityLabel="Previous month"
             >
-              <Ionicons name="chevron-back" size={21} color={colors.text} />
+              <Ionicons name="chevron-back" size={21} color={appearanceColor(colors.text, 'text')} />
             </TouchableOpacity>
 
             <View style={s.monthHeading}>
@@ -246,7 +253,7 @@ export default function CalendarScreen({ navigation, route }: any) {
                 accessibilityRole="button"
                 accessibilityLabel="Next month"
               >
-                <Ionicons name="chevron-forward" size={21} color={colors.text} />
+                <Ionicons name="chevron-forward" size={21} color={appearanceColor(colors.text, 'text')} />
               </TouchableOpacity>
             </View>
           </View>
@@ -294,7 +301,7 @@ export default function CalendarScreen({ navigation, route }: any) {
                         <Text style={[s.dayNumber, !day.inMonth && s.mutedText, selected && s.selectedText]}>{day.date.getDate()}</Text>
                         {item?.isSwapped ? (
                           <View style={[s.swapTag, selected && s.swapTagSelected]}>
-                            <Ionicons name="swap-horizontal-outline" size={10} color={selected ? '#fff' : colors.coral} />
+                            <Ionicons name="swap-horizontal-outline" size={10} color={selected ? '#fff' : appearanceColor(colors.coral, 'accent')} />
                           </View>
                         ) : null}
                       </View>
@@ -317,7 +324,7 @@ export default function CalendarScreen({ navigation, route }: any) {
 
         {loading && !selectedMain ? (
           <View style={s.detailLoading}>
-            <ActivityIndicator color={colors.coral} />
+            <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
             <Text style={s.detailLoadingText}>Updating your schedule…</Text>
           </View>
         ) : selectedMain ? (
@@ -354,6 +361,8 @@ function CalendarHero({
   fromCache: boolean;
   monthSignals: { working: number; off: number; leave: number };
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.calendar);
+  const s = appearance.styles;
   const working = isWorkingShift(selectedMain);
   const night = selectedMain?.shiftType === 'NIGHT_SHIFT' || selectedMain?.shiftType === 'SUPERVISOR_NIGHT';
   return (
@@ -401,6 +410,8 @@ function CalendarHero({
 }
 
 function CalendarRhythmArt({ selectedMain }: { selectedMain: RosterItem | null }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.calendar);
+  const s = appearance.styles;
   const working = isWorkingShift(selectedMain);
   const night = selectedMain?.shiftType === 'NIGHT_SHIFT' || selectedMain?.shiftType === 'SUPERVISOR_NIGHT';
   return (
@@ -424,6 +435,8 @@ function CalendarRhythmArt({ selectedMain }: { selectedMain: RosterItem | null }
 }
 
 function HeroSignal({ label, value, icon, tone }: { label: string; value: number; icon: any; tone: 'work' | 'off' | 'leave' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.calendar);
+  const s = appearance.styles;
   const palette = tone === 'work'
     ? { background: '#FFF1EE', border: 'rgba(255,111,97,0.22)', icon: colors.coral, iconBackground: '#FFE0DA' }
     : tone === 'off'
@@ -459,6 +472,9 @@ function SelectedDayPanel({
   trainerLoading: boolean;
   trainerResult: OrienteeScheduleTrainerResult | null;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.calendar);
+  const s = appearance.styles;
   const time = selectedMain.startTime && selectedMain.endTime ? `${selectedMain.startTime} – ${selectedMain.endTime}` : 'No time';
   const context = buildOrienteeScheduleTrainerRequest({ employeeId, isOrientee, item: selectedMain });
   const source = context
@@ -468,7 +484,7 @@ function SelectedDayPanel({
     <View style={s.detailCard}>
       <View style={s.detailHead}>
         <View style={[s.detailIcon, selectedMain.shiftType === 'VACATION' ? s.detailIconLeave : null]}>
-          <Ionicons name={selectedMain.shiftType === 'NIGHT_SHIFT' ? 'moon-outline' : selectedMain.shiftType === 'VACATION' ? 'leaf-outline' : 'calendar-outline'} size={21} color={selectedMain.shiftType === 'VACATION' ? colors.purple : colors.coral} />
+          <Ionicons name={selectedMain.shiftType === 'NIGHT_SHIFT' ? 'moon-outline' : selectedMain.shiftType === 'VACATION' ? 'leaf-outline' : 'calendar-outline'} size={21} color={selectedMain.shiftType === 'VACATION' ? appearanceColor(colors.purple, 'violet') : appearanceColor(colors.coral, 'accent')} />
         </View>
         <View style={s.detailHeading}>
           <Text style={s.detailKicker}>SELECTED DAY</Text>
@@ -500,12 +516,12 @@ function SelectedDayPanel({
         && isOrienteeScheduleWorkItem(selectedMain) ? (
           <View style={s.trainerBox}>
             <View style={s.trainerIcon}>
-              <Ionicons name="people-outline" size={19} color={colors.purple} />
+              <Ionicons name="people-outline" size={19} color={appearanceColor(colors.purple, 'violet')} />
             </View>
             <View style={s.trainerContent}>
               <Text style={s.trainerLabel}>PRECEPTOR</Text>
               {trainerLoading ? (
-                <ActivityIndicator size="small" color={colors.coral} style={{ alignSelf: 'flex-start', marginTop: 3 }} />
+                <ActivityIndicator size="small" color={appearanceColor(colors.coral, 'accent')} style={{ alignSelf: 'flex-start', marginTop: 3 }} />
               ) : trainerResult?.status === 'matched' || trainerResult?.status === 'manual' ? (
                 <View style={s.trainerValueRow}>
                   <Text style={s.trainerName}>{trainerResult.name}</Text>
@@ -524,6 +540,8 @@ function SelectedDayPanel({
 }
 
 function DayStatusBadge({ item }: { item: RosterItem }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.calendar);
+  const s = appearance.styles;
   const label = statusLabel(item);
   const working = isWorkingShift(item);
   const leave = item.shiftType === 'VACATION';
@@ -539,9 +557,12 @@ function DayStatusBadge({ item }: { item: RosterItem }) {
 }
 
 function DetailSignal({ label, value, icon }: { label: string; value: string; icon: any }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.calendar);
+  const s = appearance.styles;
   return (
     <View style={s.detailSignal}>
-      <View style={s.detailSignalIcon}><Ionicons name={icon} size={16} color={colors.blue} /></View>
+      <View style={s.detailSignalIcon}><Ionicons name={icon} size={16} color={appearanceColor(colors.blue, 'info')} /></View>
       <Text style={s.detailSignalLabel}>{label}</Text>
       <Text style={s.detailSignalValue} numberOfLines={2}>{value}</Text>
     </View>
@@ -557,6 +578,8 @@ function ShiftRow({
   employeeId: string;
   isOrientee: boolean;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.calendar);
+  const s = appearance.styles;
   const time = item.startTime && item.endTime ? `${item.startTime} – ${item.endTime}` : 'No time';
   const context = buildOrienteeScheduleTrainerRequest({ employeeId, isOrientee, item });
   const source = context
@@ -605,13 +628,13 @@ function calendarDayTone(item?: RosterItem | null): 'none' | 'work' | 'off' | 'l
 }
 
 function daySignalStyle(tone: 'none' | 'work' | 'off' | 'leave') {
-  if (tone === 'work') return s.shiftDotWork;
-  if (tone === 'off') return s.shiftDotOff;
-  if (tone === 'leave') return s.shiftDotLeave;
-  return s.shiftDotNone;
+  if (tone === 'work') return baseReviewedStyles.shiftDotWork;
+  if (tone === 'off') return baseReviewedStyles.shiftDotOff;
+  if (tone === 'leave') return baseReviewedStyles.shiftDotLeave;
+  return baseReviewedStyles.shiftDotNone;
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scrollContent: { paddingBottom: 44, gap: 14 },
 
   heroStack: { gap: 9 },

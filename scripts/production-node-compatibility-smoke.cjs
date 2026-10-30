@@ -1,0 +1,18 @@
+'use strict';
+const assert = require('node:assert/strict');
+const {spawnSync} = require('node:child_process');
+const fs = require('node:fs');
+const config = JSON.parse(fs.readFileSync('eas.json', 'utf8'));
+const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+assert.equal(process.versions.node.split('.')[0], '22');
+assert.equal(config.build.production.node, process.versions.node);
+assert.equal(config.build.production.channel, 'production');
+assert.deepEqual(config.build.production.android, {buildType: 'app-bundle'});
+assert.deepEqual(config.build.production.ios, {simulator: false, image: 'macos-sequoia-15.6-xcode-26.2'});
+assert.equal(config.build.production.autoIncrement, undefined);
+assert.equal(pkg.dependencies.expo, '~54.0.37');
+assert.equal(pkg.dependencies['react-native'], '0.81.5');
+const child = spawnSync(process.execPath, ['-p', 'process.versions.node'], {encoding: 'utf8', windowsHide: true});
+assert.equal(child.status, 0);
+assert.equal(child.stdout.trim(), config.build.production.node);
+console.log('Production Node compatibility: 10 assertions PASS; no build or submission executed.');

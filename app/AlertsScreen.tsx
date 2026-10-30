@@ -1,4 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useScreenAppearance } from './appearance/premiumScreenAppearance';
+import { premiumScreenSlots } from './appearance/premiumScreenSlots';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   RefreshControl,
@@ -11,11 +14,13 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import { colors, shadow } from './theme';
-import { formatDateTime, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { auth } from './firebaseConfig';
+import { formatDateTime, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import { useAppSession } from './session/AppSessionContext';
 import { useNotificationCenter, type NotificationItem } from './notifications/NotificationProvider';
 import { resolveNotificationRoute } from './notifications/notificationRouting';
 import { validateNotificationTarget } from './notifications/notificationTargetValidation';
+import { resolveNotificationResponseRecord } from './notifications/notificationHistoryService';
 import {
   buildAlertPresentation,
   summarizeAlertCategories,
@@ -23,6 +28,10 @@ import {
 } from './notifications/alertPresentation';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { notificationDisplayTimestampMs, resolveNotificationDisplayDate } from './notifications/notificationDisplayTime';
+import { MANPOWER_OPERATIONAL_UI_ENABLED } from './manpower/manpowerOperationalService';
+import {useManpowerRuntimeRelease} from './manpower/manpowerRuntimeRelease';
+import { safeManpowerRequest } from './manpower/manpowerExperienceContract';
+import ManpowerReplySheet, { type ManpowerReplySelection } from './manpower/ManpowerReplySheet';
 
 type AlertItem = NotificationItem;
 
@@ -51,6 +60,7 @@ function formatAlertDateTime(item: AlertItem) {
 }
 
 function LoadingAlertCard() {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/AlertsScreen.tsx']);
   return (
     <View style={s.skeletonCard} accessibilityLabel="Loading alert">
       <View style={s.skeletonIcon} />
@@ -65,21 +75,79 @@ function LoadingAlertCard() {
 }
 
 export default function AlertsScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/AlertsScreen.tsx']);
+  const ui = useDutySyncUI();
   const isPortalPresentation = route?.params?.presentation === 'web';
   const session = useAppSession();
+  const manpowerRuntime = useManpowerRuntimeRelease();
   const user = session.viewerUser || session.currentUser || {};
   const focusAlertId = route?.params?.alertId || route?.params?.notificationId || '';
+  const pushManpowerRequestId = typeof route?.params?.manpowerRequestId === 'string'
+    ? route.params.manpowerRequestId : '';
+  const openedPushReplyRef = useRef('');
   const safeMessage = String(route?.params?.safeMessage || '');
   const { notifications: alerts, loading, error, hasMore, markRead, loadMore, refresh } = useNotificationCenter();
   const [refreshing, setRefreshing] = useState(false);
   const [tab, setTab] = useState<'unread' | 'all'>('unread');
   const [openMessage, setOpenMessage] = useState('');
+  const [manpowerReply, setManpowerReply] = useState<ManpowerReplySelection | null>(null);
+  const alertSessionKey = [session.authUid,session.employeeId,session.verificationStatus,
+    session.isViewAsActive,session.isDemo,session.isShowcaseActive,user?.id,user?.role].join('|');
+  const alertSessionRef = useRef(alertSessionKey);
+  alertSessionRef.current = alertSessionKey;
+  useEffect(() => () => {alertSessionRef.current='';}, []);
+  useEffect(() => {setManpowerReply(null);}, [alertSessionKey]);
+  function isAlertSessionCurrent(key:string) {
+    return alertSessionRef.current === key && (session.isDemo || session.isViewAsActive
+      || session.isShowcaseActive || (auth.currentUser?.uid === session.authUid
+        && ['verified','stale_offline'].includes(session.verificationStatus)));
+  }
 
   useEffect(() => {
     if (focusAlertId && alerts.some((item) => item.id === focusAlertId)) {
       setTab('all');
     }
   }, [alerts, focusAlertId]);
+
+  // Standard notification tap: the router already provides both IDs.
+  // Resolve the original alert through the authorized server lookup, then
+  // open the existing in-app staffing form. Push payloads are NEVER authority
+  // to submit a reply or access a different account's staffing request.
+  useEffect(() => {
+    if (!pushManpowerRequestId || typeof focusAlertId !== 'string' || !focusAlertId
+      || !MANPOWER_OPERATIONAL_UI_ENABLED || !manpowerRuntime.operational
+      || !session.authUid || session.verificationStatus !== 'verified'
+      || session.isViewAsActive || session.isDemo || session.isShowcaseActive) return;
+    const intentKey = [alertSessionKey,focusAlertId,pushManpowerRequestId].join('|');
+    if (openedPushReplyRef.current === intentKey) return;
+    let active = true;
+    void (async () => {
+      try {
+        const notification = await resolveNotificationResponseRecord(focusAlertId);
+        if (!active || !isAlertSessionCurrent(alertSessionKey)) return;
+        const request = safeManpowerRequest(notification);
+        if (!notification || notification.recipientAuthUid !== session.authUid
+          || !request || request.requestId !== pushManpowerRequestId) {
+          setOpenMessage('This staffing request is no longer available.');
+          return;
+        }
+        // A verified request opens the SAME existing sheet used when tapping
+        // a Manpower item in Alerts (numeric or Clinics three-field form).
+        openedPushReplyRef.current = intentKey;
+        setOpenMessage('');
+        setTab('all');
+        setManpowerReply({ ...request, notificationId:focusAlertId });
+      } catch {
+        if (active && isAlertSessionCurrent(alertSessionKey)) {
+          setOpenMessage('Could not open this staffing request. Please try again.');
+        }
+      }
+    })();
+    return () => { active = false; };
+  }, [alertSessionKey,focusAlertId,pushManpowerRequestId,
+    manpowerRuntime.operational,session.authUid,session.verificationStatus,
+    session.isViewAsActive,session.isDemo,session.isShowcaseActive]);
 
   async function refreshAlerts() {
     setRefreshing(true);
@@ -97,6 +165,13 @@ export default function AlertsScreen({ navigation, route }: any) {
   }
 
   async function openAlert(item: AlertItem) {
+    if (!isAlertSessionCurrent(alertSessionKey)) return;
+    const request = manpowerRuntime.operational && MANPOWER_OPERATIONAL_UI_ENABLED && !session.isViewAsActive
+      ? safeManpowerRequest(item) : null;
+    if (request) {
+      setManpowerReply({ ...request, notificationId:item.id });
+      return;
+    }
     const target = resolveNotificationRoute(
       item,
       roleKey(user?.role),
@@ -114,6 +189,22 @@ export default function AlertsScreen({ navigation, route }: any) {
   }
 
   async function openRelated(item: AlertItem, resolvedTarget?: ReturnType<typeof resolveNotificationRoute>) {
+    const requestedSession = alertSessionKey;
+    if (!isAlertSessionCurrent(requestedSession)) return;
+    // Cached legacy history can outlive the recovery window. Recheck on the
+    // server before opening a related entity; a cached alias is not authority.
+    if (!item.recipientAuthUid && !session.isDemo && !session.isViewAsActive && !session.isShowcaseActive) {
+      try {
+        const record = await resolveNotificationResponseRecord(item.id);
+        if (!isAlertSessionCurrent(requestedSession)) return;
+        if (!record) {setOpenMessage('This item is no longer available.');return;}
+        item = record;
+        resolvedTarget = undefined;
+      } catch {
+        if (isAlertSessionCurrent(requestedSession)) setOpenMessage('Could not open this item. Please try again.');
+        return;
+      }
+    }
     const target = resolvedTarget || resolveNotificationRoute(
       item,
       roleKey(user?.role),
@@ -134,12 +225,16 @@ export default function AlertsScreen({ navigation, route }: any) {
         roleKey(user?.role),
       );
     } catch {
+      if (!isAlertSessionCurrent(requestedSession)) return;
       setOpenMessage('Could not open this item. Please try again.');
       return;
     }
 
-    const marked = await markAlertRead(item);
-    if (!marked) return;
+    if (!isAlertSessionCurrent(requestedSession)) return;
+
+    // Read acknowledgement is best-effort; it must not block a validated tap.
+    void markAlertRead(item).catch(() => false);
+    if (!isAlertSessionCurrent(requestedSession)) return;
 
     if (!targetAvailable) {
       setOpenMessage('This item is no longer available.');
@@ -178,7 +273,7 @@ export default function AlertsScreen({ navigation, route }: any) {
     <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <ScrollView
         contentContainerStyle={ui.scroll}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshAlerts} tintColor={colors.coral} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refreshAlerts} tintColor={appearanceColor(colors.coral, 'accent')} />}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -261,14 +356,14 @@ export default function AlertsScreen({ navigation, route }: any) {
 
         {!!(openMessage || safeMessage) && (
           <View style={s.infoBanner}>
-            <View style={s.infoIcon}><Ionicons name="information-circle-outline" size={18} color={colors.blue} /></View>
+            <View style={s.infoIcon}><Ionicons name="information-circle-outline" size={18} color={appearanceColor(colors.blue, 'info')} /></View>
             <Text style={s.infoText}>{openMessage || safeMessage}</Text>
           </View>
         )}
 
         {!!error && (
           <View style={s.errorCard}>
-            <View style={s.errorIcon}><Ionicons name="cloud-offline-outline" size={20} color={colors.red} /></View>
+            <View style={s.errorIcon}><Ionicons name="cloud-offline-outline" size={20} color={appearanceColor(colors.red, 'danger')} /></View>
             <View style={{ flex: 1 }}>
               <Text style={s.errorTitle}>Alerts could not refresh</Text>
               <Text style={s.errorText}>{error}</Text>
@@ -296,7 +391,7 @@ export default function AlertsScreen({ navigation, route }: any) {
         ) : visibleAlerts.length === 0 ? (
           <View style={s.emptyCard}>
             <View style={s.emptyVisual}>
-              <Ionicons name={tab === 'unread' ? 'checkmark-circle-outline' : 'notifications-off-outline'} size={30} color={tab === 'unread' ? colors.sage : colors.blue} />
+              <Ionicons name={tab === 'unread' ? 'checkmark-circle-outline' : 'notifications-off-outline'} size={30} color={tab === 'unread' ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.blue, 'info')} />
             </View>
             <Text style={s.emptyTitle}>{tab === 'unread' ? 'You are all caught up' : 'No alerts yet'}</Text>
             <Text style={s.emptyText}>
@@ -319,7 +414,9 @@ export default function AlertsScreen({ navigation, route }: any) {
               );
               const tone = ALERT_TONES[presentation.tone];
               const focused = Boolean(focusAlertId && focusAlertId === item.id);
-              const isPressable = presentation.actionable || !item.isRead;
+              const manpowerAction = manpowerRuntime.operational && MANPOWER_OPERATIONAL_UI_ENABLED && !session.isViewAsActive
+                && !!safeManpowerRequest(item);
+              const isPressable = manpowerAction || presentation.actionable || !item.isRead;
 
               return (
                 <TouchableOpacity
@@ -360,15 +457,15 @@ export default function AlertsScreen({ navigation, route }: any) {
 
                         <View style={s.alertFooter}>
                           <View style={s.timeRow}>
-                            <Ionicons name="time-outline" size={14} color={colors.mutedText} />
+                            <Ionicons name="time-outline" size={14} color={appearanceColor(colors.mutedText, 'secondary')} />
                             <Text style={s.alertTime}>{formatAlertDateTime(item)}</Text>
                           </View>
 
-                          {presentation.actionable ? (
+                          {isPressable && (manpowerAction || presentation.actionable) ? (
                             <View style={s.actionCue}>
-                              <Ionicons name={presentation.actionIcon as keyof typeof Ionicons.glyphMap} size={15} color={colors.navy} />
-                              <Text style={s.actionCueText}>{presentation.actionLabel}</Text>
-                              <Ionicons name="arrow-forward" size={15} color={colors.navy} />
+                              <Ionicons name={(manpowerAction ? 'create-outline' : presentation.actionIcon) as keyof typeof Ionicons.glyphMap} size={15} color={appearanceColor(colors.navy, 'text')} />
+                              <Text style={s.actionCueText}>{manpowerAction ? 'Reply now' : presentation.actionLabel}</Text>
+                              <Ionicons name="arrow-forward" size={15} color={appearanceColor(colors.navy, 'text')} />
                             </View>
                           ) : (
                             <Text style={s.awarenessText}>For your awareness</Text>
@@ -392,15 +489,19 @@ export default function AlertsScreen({ navigation, route }: any) {
             accessibilityLabel="Load older alerts"
           >
             <Text style={s.loadMoreText}>Load older alerts</Text>
-            <Ionicons name="chevron-down" size={18} color={colors.navy} />
+            <Ionicons name="chevron-down" size={18} color={appearanceColor(colors.navy, 'text')} />
           </TouchableOpacity>
         )}
       </ScrollView>
+      {manpowerRuntime.operational && MANPOWER_OPERATIONAL_UI_ENABLED && !session.isViewAsActive ? (
+        <ManpowerReplySheet selection={manpowerReply} onClose={() => setManpowerReply(null)}
+          onSaved={async (id) => { await markRead(id); await refresh(); }} />
+      ) : null}
     </SafeAreaView>
   );
 }
 
-const s = StyleSheet.create({
+const baseScreenStyles = StyleSheet.create({
   hero: {
     minHeight: 282,
     borderRadius: 30,
@@ -534,7 +635,7 @@ const s = StyleSheet.create({
   segmentCount: { minWidth: 24, height: 24, borderRadius: 12, paddingHorizontal: 7, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.coralSoft },
   segmentCountActive: { backgroundColor: colors.coral },
   segmentCountText: { color: colors.coral, fontSize: 11, fontWeight: '900' },
-  segmentCountTextActive: { color: '#fff' },
+  segmentCountTextActive: { color: colors.navy },
 
   infoBanner: { minHeight: 54, borderRadius: 18, backgroundColor: colors.blueSoft, borderWidth: 1, borderColor: 'rgba(50,104,184,0.18)', flexDirection: 'row', alignItems: 'center', gap: 10, padding: 12, marginBottom: 14 },
   infoIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
@@ -587,3 +688,4 @@ const s = StyleSheet.create({
   loadMoreButton: { minHeight: 50, borderRadius: 18, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 14, ...shadow.soft },
   loadMoreText: { color: colors.navy, fontSize: 12.5, fontWeight: '900' },
 });
+const s = baseScreenStyles;

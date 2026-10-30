@@ -104,7 +104,7 @@ test('production coordinator covers cold start, pending session, dedupe, stale o
   assert(source.includes('markResponseHandled'));
   const wrongAccountBlock = source.slice(
     source.indexOf('if (!responseBelongsToUser)'),
-    source.indexOf('const target = resolveNotificationRoute'),
+    source.indexOf('// Old UID-bound Expo payloads'),
   );
   assert(wrongAccountBlock.includes('removePendingIfResponse(pending.responseId)'));
   assert(wrongAccountBlock.includes('markResponseHandled(pending.responseId)'));

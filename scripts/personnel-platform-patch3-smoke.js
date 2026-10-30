@@ -43,7 +43,7 @@ check(submission.includes('timestampMillis(b.submittedAt)'), "Portal/review queu
 check(platform.includes('CONTROL_REPORT_LIMIT = 500'), "Compliance report is bounded to 500 Personnel File records");
 check(platform.includes('CONTROL_AUDIT_LIMIT = 80'), "Recent audit feed is bounded");
 check(platform.includes('controlCapabilities(actor)'), "Control capabilities are server authoritative");
-check(platform.includes('accessReason: "duty_9q"'), "Effective 9Q access remains server-authoritative");
+check(require('node:child_process').spawnSync(process.execPath, [path.join(root, 'scripts/personnel-authority-behavior-smoke.cjs')], { cwd: root, encoding: 'utf8', windowsHide: true }).status === 0, "Effective 9Q access is verified by the actual server resolver, including spoof and inactive-account denial");
 check(platform.includes('action === "control_center_home"'), "Existing personnelFileControlApi serves Control Center home");
 check(platform.includes('action === "load_compliance_report"'), "Existing personnelFileControlApi serves compliance reporting");
 check(platform.includes('action === "load_employee_control_state"'), "Existing personnelFileControlApi serves employee detail state");
@@ -91,11 +91,15 @@ check(personnel.includes("New document requested"), "Employee sees a clear Reque
 check(personnel.includes("Personnel File Control Center"), "Employee Personnel File contains an authorized-reviewer Control Center entry point");
 check(personnel.includes("Open the review tools available to your role and current duty assignment."), "Reviewer entry explains access in user-facing role and duty language");
 
-const lifecycleStart = personnel.indexOf('  useEffect(() => {\n    let mounted = true;\n    async function load() {');
-const lifecycleEnd = personnel.indexOf('\n\n  const items = useMemo', lifecycleStart);
+const lifecycleStart = personnel.indexOf('  useEffect(() => {\n    let mounted = true;');
+const lifecycleEnd = personnel.indexOf('\n  const items = useMemo', lifecycleStart);
 check(lifecycleStart >= 0 && lifecycleEnd > lifecycleStart, "Protected Personnel load/focus lifecycle block is still present");
 const protectedBlock = personnel.slice(lifecycleStart, lifecycleEnd);
-check(crypto.createHash("sha256").update(protectedBlock).digest("hex").length === 64, "Protected Personnel lifecycle remains hashable for the existing premium regression");
+const lifecycleContract=require('./fixtures/personnel-lifecycle-v2.contract.json');
+check(crypto.createHash('sha256').update(protectedBlock).digest('hex').toUpperCase()===lifecycleContract.lifecycleSha256, 'Personnel lifecycle matches the reviewed v2 identity/error contract, not merely a hashable string');
+const lifecycleEnv={...process.env,DUTYSYNC_PERSONNEL_LIFECYCLE_CASE:'',DUTYSYNC_PERSONNEL_LIFECYCLE_SOURCE:''};
+const lifecycleRun=require('node:child_process').spawnSync(process.execPath,[lifecycleContract.requiredBehaviorSuite],{cwd:root,env:lifecycleEnv,encoding:'utf8',windowsHide:true});
+check(lifecycleRun.status===0, 'All actual Personnel lifecycle behavior cases pass: '+lifecycleRun.stdout+lifecycleRun.stderr);
 
 check(firestoreRules.includes("match /personnelCredentialSubmissions/{document=**}") && firestoreRules.includes("allow read, write: if false;"), "Personnel submission collections remain client fail-closed in Firestore Rules");
 check(storageRules.includes("match /personnel-submissions/{document=**}") && storageRules.includes("allow read, write: if false;"), "Personnel Storage remains client fail-closed");

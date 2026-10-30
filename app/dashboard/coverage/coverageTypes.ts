@@ -3,6 +3,9 @@ import type { LoadStatsGroupSummary } from '../../loadStats/loadStatsTypes';
 export type CoverageShiftKey = 'day' | 'night';
 
 export type CoverageDay = {
+  projectionTotalsAuthoritative?: boolean;
+  availableCodeKeys?: {day:string[];night:string[]};
+  detailsScope?: 'managed' | 'acting' | 'operational';
   date: string;
   activeShift: CoverageShiftKey;
   dayShift: number;
@@ -135,6 +138,7 @@ export type DashboardEventImpact = {
   code?: string;
   hours?: number;
   codeChangeSequence?: number;
+  operationalRevision?: number;
   createdAt?: unknown;
 };
 
@@ -162,8 +166,12 @@ export type SelectedCoverageTile = {
   loadStats?: LoadStatsGroupSummary | null;
   minimumCoverage?: number;
   needByHours?: number | null;
-  finalNeed?: number;
-  gap?: number;
+  finalNeed?: number | null;
+  gap?: number | null;
+  chairNeed?: number | null;
+  needSource?: 'chair_acting' | 'load_stats' | 'unavailable';
+  provisional?: boolean;
+  pendingReply?: boolean;
   idealLabel?: string;
 };
 

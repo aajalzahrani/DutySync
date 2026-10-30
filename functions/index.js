@@ -5,6 +5,7 @@ const crypto = require('crypto');
 const admin = require('firebase-admin');
 const { getFunctions } = require('firebase-admin/functions');
 const { normalizeCallableInvocation } = require('./callableInvocation');
+const { createEducationCoverageCallable } = require('./educationCoverageCallable');
 const {
   importScheduleFromBase64,
   detectRosterType,
@@ -50,6 +51,8 @@ const {
   updateOwnedDevice,
 } = require('./notificationReliability');
 const { buildCanonicalNotificationFields } = require('./notificationContract');
+const { resolveNotificationRecipientAuthority } = require('./notificationRecipientAuthority');
+const { createTrustedWorkflow } = require('./r3TrustedWorkflow');
 const {
   SwapDecisionError,
   closeStartedSwapRequests,
@@ -68,6 +71,7 @@ const {
 const { SwapDerivedScheduleError } = require('./swapDerivedScheduleSync');
 const { createSelfDeleteAccountHandler: createSelfDeleteAccountCoreHandler } = require('./selfDeleteAccount');
 const { createTechnicalSupportHandler } = require('./technicalSupport');
+const { createPublishedSchedulingCalendarHandler } = require('./publishedSchedulingCalendarRead');
 
 function createSelfDeleteAccountHandler(options) {
   const handler = createSelfDeleteAccountCoreHandler(options);
@@ -83,6 +87,7 @@ const {
   hashWorkbookSemanticContent,
   shouldPersistOneDriveContentBaselineForSkip,
 } = require('./oneDriveContentHash');
+const { needsOneDriveCertificationImport } = require('./shared/domain/manpowerOneDriveCertificationGate');
 const {
   acquireOneDriveImportLease,
   releaseOneDriveImportLease,
@@ -126,6 +131,15 @@ const {
 } = require('./accessPrincipal');
 const { createEmployeeAuthorityMutationHandler } = require('./employeeAuthorityMutation');
 const { createEmployeeDirectoryReadHandler } = require('./employeeDirectoryRead');
+const { createManpowerVacationBookingMutationHandler } = require('./manpowerVacationBookingMutation');
+const { createManpowerOfficialCalendarHandler } = require('./manpowerOfficialCalendar');
+const { createManpowerOperationalReadModelHandler } = require('./manpowerOperationalReadModel');
+const { issueRequests: issueManpowerNeededRequests } = require('./manpowerOperationalDispatcher');
+const { createManpowerResponseHandler } = require('./manpowerOperationalResponse');
+// Coordinator remains disabled until calendar, Emulator, and on-device gates PASS.
+const { isReleaseEnvironmentEnabled } = require('./shared/domain/manpowerFeatureRollout');
+const { createManpowerFeatureAvailabilityHandler } = require('./manpowerFeatureAvailability');
+const MANPOWER_OPERATIONAL_RELEASE_ENABLED = isReleaseEnvironmentEnabled();
 const { claimEmployeeAuthUidBinding } = require('./employeeAuthUidBinding');
 const {
   DeviceAccountBindingError,
@@ -136,6 +150,10 @@ const {
 admin.initializeApp();
 
 const db = admin.firestore();
+// Let the transaction runner receive ABORTED instead of retry-request replaying
+// a transactional read against a closed transaction ID. Use the installed GAX
+// status-aware streaming implementation; never retry INVALID_ARGUMENT ourselves.
+db.settings({ gaxServerStreamingRetries: true });
 const auth = admin.auth();
 const storage = admin.storage();
 const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
@@ -336,6 +354,15 @@ const validateActingSupervisorAccessHandler = createActingSupervisorAccessHandle
   normalizeRole,
 });
 
+const historicalAdministrativeClosureReadHandler = require('./historicalAdministrativeClosure')
+  .createAdministrativeClosureReadHandler({
+    db,
+    resolveAuthenticatedEmployee,
+    normalizeRole,
+    canonicalEmployeeId,
+    HttpsError: functions.https.HttpsError,
+  });
+
 const mutateShiftEventOperationalHandler = createShiftEventMutationHandler({
   functions,
   admin,
@@ -362,6 +389,9 @@ const readEmployeeDirectoryHandler = createEmployeeDirectoryReadHandler({
   canonicalEmployeeId,
   normalizeRole,
 });
+
+const publishedSchedulingCalendarHandler = createPublishedSchedulingCalendarHandler({db,functions});
+// R3 scope: readPublishedSchedulingCalendar is deferred, not an active export.
 
 const timeBalanceService = createTimeBalanceFunctions({
   functions,
@@ -425,6 +455,12 @@ Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
 });
 
 exports.educatorHubApi = functions.https.onCall(educatorHubCallable);
+// Deploy this read-only endpoint alone: educatorHubApi's historical approval
+// implementation is deliberately NOT part of the independent 9D cutover.
+exports.readEducation9DCoverage = onCall({ region: 'us-central1', memory: '256MiB', timeoutSeconds: 60 }, createEducationCoverageCallable({
+  admin, db, HttpsError: functions.https.HttpsError, normalizeCallableInvocation,
+  canonicalEmployeeId, normalizeRole, evaluateEmployeeAccess, todayIsoRiyadh, isEducation9DCode,
+}));
 exports.processDailyClinicalProgressTimeoutTask = functionsV1.tasks.taskQueue({
   retryConfig: { maxAttempts: 5, minBackoffSeconds: 30 },
   rateLimits: { maxConcurrentDispatches: 10 },
@@ -457,14 +493,125 @@ exports.getNotificationHealth = functions.https.onCall(async (requestOrData, res
   return notificationHealthHandler(payload, context);
 });
 
+const notificationHistoryHandler = require('./notificationHistory').createNotificationHistoryHandler({db,functions});
+const loadStatsMutationHandler = require('./loadStatsMutation').createLoadStatsMutationHandler({db,admin,functions});
+// Protected Load Stats save. This export never sends reminders or Manpower requests.
+// Deployment is deliberately separate from local patch installation.
+exports.mutateLoadStatsShift = onCall({ region: 'us-central1' }, async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return loadStatsMutationHandler(payload, context);
+});
+exports.getMyNotificationHistory = onCall({secrets:['DUTYSYNC_NOTIFICATION_HISTORY_CURSOR_KEY']}, async (requestOrData, responseOrContext) => {
+  const {payload,context} = normalizeCallableInvocation(requestOrData,responseOrContext);
+  return notificationHistoryHandler(payload,context);
+});
+
 exports.validateActingSupervisorAccess = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   return validateActingSupervisorAccessHandler(payload, context);
 });
 
-exports.mutateShiftEventOperational = functions.https.onCall(async (requestOrData, responseOrContext) => {
+const dashboardCoverageReadHandler = require('./dashboardCoverageRead').createDashboardCoverageReadHandler({
+  db, admin, HttpsError: functionsV1.https.HttpsError,
+});
+exports.readDashboardEventCoverage = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
-  return mutateShiftEventOperationalHandler(payload, context);
+  return dashboardCoverageReadHandler(payload, context);
+});
+Object.assign(exports, require('./dashboardCoverageInvalidation').createDashboardCoverageTriggers({ functionsV1, db, admin }));
+
+// Phase 4A READ ONLY: server validates immutable source updateTime before
+// reporting an administrative History overlay. No closure writer is exported.
+exports.readShiftEventAdministrativeClosures = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return historicalAdministrativeClosureReadHandler(payload, context);
+});
+
+exports.mutateShiftEventOperational = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const dashboardAckStartedAt = Date.now();
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const result = await mutateShiftEventOperationalHandler(payload, context);
+  // Read-only post-commit projection. Its failure never changes the successful
+  // Event mutation response or causes a duplicate write/push on client retry.
+  if (result?.ok && Array.isArray(payload.dashboardCoverageSlots) && payload.dashboardCoverageSlots.length <= 16 && Date.now() - dashboardAckStartedAt < 20000) {
+    let deadline;
+    try {
+      const projection = await Promise.race([
+        dashboardCoverageReadHandler({ slots: payload.dashboardCoverageSlots }, context),
+        new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error('coverage_read_timeout')), 4000); }),
+      ]);
+      result.dashboardCoverageProjection = projection;
+    } catch { console.warn('Dashboard coverage reconciliation pending after Event commit.'); }
+    finally { if (deadline) clearTimeout(deadline); }
+  }
+  if (result?.ok && MANPOWER_OPERATIONAL_RELEASE_ENABLED) {
+    try {
+      await require('./manpowerRecipientHandoff').reconcileRecipients({db,admin,enabled:true});
+    } catch  {
+      // The Event already committed. Do not misreport it as failed or duplicate
+      // its mutation; the existing Event trigger and reply path can reconcile.
+      console.warn('Manpower recipient reconciliation pending after Event mutation.');
+    }
+  }
+  return result;
+});
+
+const mutateManpowerVacationBookingHandler = createManpowerVacationBookingMutationHandler({ functions, admin, db });
+exports.mutateManpowerVacationBooking = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const {payload,context} = normalizeCallableInvocation(requestOrData,responseOrContext);
+  return mutateManpowerVacationBookingHandler(payload,context);
+});
+
+const bookingHandoffTrigger = require('./manpowerBookingHandoffTrigger').createBookingHandoffTrigger({
+  db, admin, enabled: () => MANPOWER_OPERATIONAL_RELEASE_ENABLED,
+});
+// Certified server-managed Bookings trigger a fresh bounded recipient handoff.
+exports.reconcileManpowerBookingOnWrite = functionsV1
+  .runWith({failurePolicy:true})
+  .firestore.document('bookings/{bookingId}')
+  .onWrite((change) => bookingHandoffTrigger(change));
+
+// Owner-authorized calendar and rollout control. No release is implicit.
+const manpowerAvailabilityHandler = createManpowerFeatureAvailabilityHandler({db,functions});
+exports.getManpowerFeatureAvailability = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const {payload,context} = normalizeCallableInvocation(requestOrData,responseOrContext);
+  return manpowerAvailabilityHandler(payload,context);
+});
+
+// Owner-authorized calendar administration only. Does NOT enable dispatch or responses.
+const manpowerOfficialCalendarHandler = createManpowerOfficialCalendarHandler({ db, admin, functions });
+exports.manpowerOfficialCalendarApi = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const {payload,context} = normalizeCallableInvocation(requestOrData,responseOrContext);
+  return manpowerOfficialCalendarHandler(payload,context);
+});
+
+// A bounded server-only coverage resolver; Dashboard remains on its legacy
+// read path until complete Emulator / calendar / release verification.
+const manpowerOperationalReadModelHandler = createManpowerOperationalReadModelHandler({ db, functions });
+// Existing callable read path is loadOperationsPulseReadModel/action=operational_slot.
+// No extra coverage callable; avoids redundant API and source divergence.
+
+// Same Firestore transaction issues the request and its notification.
+// Uses the EXISTING notifications trigger; no duplicate push sender.
+// Feature-gated OFF for the local candidate build.
+exports.issueManpowerNeededAt1300 = functionsV1.pubsub
+  .schedule('0 13 * * 0-4')
+  .timeZone('Asia/Riyadh')
+  .onRun(async () => {
+    const result = await issueManpowerNeededRequests({
+      db,admin,now:new Date(),enabled:MANPOWER_OPERATIONAL_RELEASE_ENABLED,
+    });
+    // No names, employee IDs, message text or notification tokens in logs.
+    console.log('MANPOWER_1300_RESULT',JSON.stringify({state:result.state,issued:result.issued}));
+    return null;
+  });
+
+const manpowerNeededResponseHandler = createManpowerResponseHandler({
+  db, admin, functions, enabled: MANPOWER_OPERATIONAL_RELEASE_ENABLED,
+});
+exports.submitManpowerNeededResponse = functions.https.onCall(async (requestOrData,responseOrContext) => {
+  const {payload,context} = normalizeCallableInvocation(requestOrData,responseOrContext);
+  return manpowerNeededResponseHandler(payload,context);
 });
 
 exports.mutateEmployeeDirectory = functions.https.onCall(async (requestOrData, responseOrContext) => {
@@ -783,6 +930,7 @@ async function notifyPrimaryOwnerAboutAccessRequest(requestId, message) {
 }
 
 async function assertOwner(context, payload = {}) {
+  if (context?.auth?.token?.firebase?.tenant != null) throw new functions.https.HttpsError('permission-denied', 'This account is not available in this application.');
   let uid = context?.auth?.uid || '';
   let tokenEmail = normalizeEmail(context?.auth?.token?.email);
 
@@ -793,6 +941,7 @@ async function assertOwner(context, payload = {}) {
   if (!uid && suppliedToken) {
     try {
       const decoded = await auth.verifyIdToken(suppliedToken);
+      if (decoded.firebase?.tenant != null) throw new Error('unsupported_auth_tenant');
       uid = decoded.uid || '';
       tokenEmail = normalizeEmail(decoded.email);
     } catch (error) {
@@ -821,6 +970,7 @@ async function assertOwner(context, payload = {}) {
 }
 
 async function assertRosterUploader(context, payload = {}) {
+  if (context?.auth?.token?.firebase?.tenant != null) throw new functions.https.HttpsError('permission-denied', 'This account is not available in this application.');
   let uid = context?.auth?.uid || '';
   let tokenEmail = normalizeEmail(context?.auth?.token?.email);
 
@@ -828,6 +978,7 @@ async function assertRosterUploader(context, payload = {}) {
   if (!uid && suppliedToken) {
     try {
       const decoded = await auth.verifyIdToken(suppliedToken);
+      if (decoded.firebase?.tenant != null) throw new Error('unsupported_auth_tenant');
       uid = decoded.uid || '';
       tokenEmail = normalizeEmail(decoded.email);
     } catch (error) {
@@ -858,12 +1009,14 @@ async function assertRosterUploader(context, payload = {}) {
 }
 
 async function resolveAuthenticatedEmployee(context, payload = {}) {
+  if (context?.auth?.token?.firebase?.tenant != null) throw new functions.https.HttpsError('permission-denied', 'This account is not available in this application.');
   let uid = context?.auth?.uid || '';
   let tokenEmail = normalizeEmail(context?.auth?.token?.email);
   const suppliedToken = String(payload.idToken || payload.authToken || '').trim();
   if (!uid && suppliedToken) {
     try {
       const decoded = await auth.verifyIdToken(suppliedToken);
+      if (decoded.firebase?.tenant != null) throw new Error('unsupported_auth_tenant');
       uid = decoded.uid || '';
       tokenEmail = normalizeEmail(decoded.email);
     } catch (error) {
@@ -1276,7 +1429,7 @@ exports.syncNotificationDevicesOnEmployeeAccessChange = functionsV1.firestore
   });
 
 exports.activateEmployeeAccount = functions.https.onCall(async (requestOrData, responseOrContext) => {
-  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const { payload } = normalizeCallableInvocation(requestOrData, responseOrContext);
 
 const employeeIdInput = String(payload.employeeIdRaw || payload.employeeId || payload.employeeID || payload.id || '').trim();
 let employeeId = '';
@@ -1663,79 +1816,94 @@ async function getEmployeeForPush(userId) {
   return null;
 }
 
+async function resolveEmployeeForNotificationPush(notification) {
+  // R3 boundary: never route private push by employee ID, email or first-match alias.
+  const uid = typeof notification?.recipientAuthUid === 'string'
+    ? notification.recipientAuthUid.trim() : '';
+  if (!uid || uid.includes('/')) return null;
+  const match = await db.collection('employees').where('authUid', '==', uid).limit(2).get();
+  if (match.size !== 1) return null;
+  const employee = match.docs[0];
+  return { id: employee.id, ref: employee.ref, data: employee.data() || {} };
+}
+
+function notificationPushBindingMatches(notification, employee) {
+  const data = employee?.data || {};
+  // Consistency of aliases is not sufficient proof for sending a lock-screen message.
+  // The UID itself must be present and equal to the verified employee Auth UID.
+  const notificationUid = typeof notification?.recipientAuthUid === 'string'
+    ? notification.recipientAuthUid.trim() : '';
+  const employeeUid = typeof data.authUid === 'string' ? data.authUid.trim() : '';
+  if (!notificationUid || notificationUid.includes('/') || notificationUid !== employeeUid) return false;
+  let legacyId;
+  try { legacyId = canonicalEmployeeId(data.employeeIdNormalized || data.employeeId); }
+  catch { return false; }
+  return !require('./notificationIdentityConsistency').historicalBindingConflict(notification, {
+    uid: employeeUid,
+    documentId: typeof employee?.id === 'string' ? employee.id : '',
+    exactId: String(data.employeeIdExact || data.employeeIdRaw || data.employeeId || '')
+      .trim().normalize('NFKC').replace(/\s+/g, '').toUpperCase(),
+    legacyId,
+  });
+}
+
 async function getEmployeeForNotificationPush(notification) {
-  const schemaVersion = Number(notification?.recipientIdentitySchemaVersion || 1);
-  if (schemaVersion < 2) return getEmployeeForPush(pickNotificationUserId(notification));
-
-  const authUid = String(notification?.recipientAuthUid || "").trim();
-  if (authUid) {
-    const byAuthUid = await db.collection("employees")
-      .where("authUid", "==", authUid)
-      .limit(2)
-      .get();
-    if (byAuthUid.size === 1) {
-      const match = byAuthUid.docs[0];
-      return { id: match.id, ref: match.ref, data: match.data() || {} };
-    }
-    return null;
-  }
-
-  const employeeDocumentId = String(
-    notification?.recipientEmployeeDocumentId || "",
-  ).trim();
-  if (employeeDocumentId) {
-    const direct = await db.collection("employees").doc(employeeDocumentId).get();
-    return direct.exists
-      ? { id: direct.id, ref: direct.ref, data: direct.data() || {} }
-      : null;
-  }
-
-  const employeeIdExact = String(notification?.recipientEmployeeIdExact || "")
-    .trim()
-    .normalize("NFKC");
-  if (!employeeIdExact) return null;
-  const exactQueries = await Promise.all([
-    db.collection("employees").where("employeeIdRaw", "==", employeeIdExact).limit(2).get(),
-    db.collection("employees").where("employeeId", "==", employeeIdExact).limit(2).get(),
-  ]);
-  const matches = new Map();
-  exactQueries.forEach((snapshot) => snapshot.docs.forEach((item) => {
-    matches.set(item.id, item);
-  }));
-  if (matches.size !== 1) return null;
-  const match = Array.from(matches.values())[0];
-  return { id: match.id, ref: match.ref, data: match.data() || {} };
+  const employee = await resolveEmployeeForNotificationPush(notification);
+  if (!employee || !notificationPushBindingMatches(notification, employee)) return null;
+  // Active access principal is the server-owned authority; employees.authUid
+  // alone is not sufficient to certify a current recipient.
+  const uid = notification.recipientAuthUid.trim();
+  const principalSnap = await db.collection('employeeAccessPrincipals').doc(uid).get();
+  const principal = principalSnap.exists ? principalSnap.data() : null;
+  const {principalHasCurrentAccess} = require('./employeeDirectoryRead');
+  if (!principalHasCurrentAccess(principal, uid, Date.now())) return null;
+  if (String(principal.employeeDocumentId || '').trim() !== employee.id) return null;
+  return employee;
 }
 
 async function createNotificationForUser(userId, title, message, data = {}) {
   const cleanUserId = String(userId || "").trim();
-  if (!cleanUserId) return;
+  if (!cleanUserId) return { created: false, reason: "missing_identity" };
   const syncNotification = isSystemSyncNotification({ ...data, title, message });
-  const contractFields = buildCanonicalNotificationFields({
-    type: data.type || "schedule_sync",
-    recipientEmployeeId: cleanUserId,
-    entityType: data.targetType || data.entityType,
-    entityId: data.targetId || data.entityId,
-    targetRoute: data.targetRoute,
-    data,
-  });
-  await db.collection("notifications").add({
-    userId: cleanUserId,
-    employeeId: cleanUserId,
-    recipientEmployeeId: cleanUserId,
-    title,
-    message,
-    body: message,
-    requestId: String(data.requestId || ""),
-    bookingId: String(data.bookingId || ""),
-    swapId: String(data.swapId || ""),
-    ...contractFields,
-    read: false,
-    isRead: false,
-    category: syncNotification ? "sync" : String(data.category || data.type || "general"),
-    hiddenFromAlerts: syncNotification,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
+  const notificationRef = db.collection("notifications").doc();
+  try {
+    return await db.runTransaction(async (tx) => {
+      // Authority MUST be resolved before the Firestore document is created.
+      const binding = await resolveNotificationRecipientAuthority({
+        db, tx, recipientEmployeeId: cleanUserId, data,
+      });
+      const contractFields = buildCanonicalNotificationFields({
+        type: data.type || "schedule_sync",
+        recipientEmployeeId: cleanUserId,
+        entityType: data.targetType || data.entityType,
+        entityId: data.targetId || data.entityId,
+        targetRoute: data.targetRoute,
+        data: { ...data, ...binding },
+      });
+      tx.create(notificationRef, {
+        userId: cleanUserId,
+        employeeId: cleanUserId,
+        recipientEmployeeId: cleanUserId,
+        title,
+        message,
+        body: message,
+        requestId: String(data.requestId || ""),
+        bookingId: String(data.bookingId || ""),
+        swapId: String(data.swapId || ""),
+        ...contractFields,
+        read: false,
+        isRead: false,
+        category: syncNotification ? "sync" : String(data.category || data.type || "general"),
+        hiddenFromAlerts: syncNotification,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return { created: true, reason: "created", id: notificationRef.id };
+    });
+  } catch (error) {
+    if (error?.code !== 'notification-recipient-unverified') throw error;
+    console.warn('R3_NOTIFICATION_QUARANTINED', error.reasonCode || 'unknown');
+    return { created: false, reason: 'recipient_unverified' };
+  }
 }
 
 async function createNotificationForUserIfNotRecentDuplicate(userId, title, message, data = {}, minutes = 15) {
@@ -1768,19 +1936,21 @@ async function createNotificationForUserIfNotRecentDuplicate(userId, title, mess
 exports.markNotificationRead = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const notificationId = String(payload.notificationId || payload.alertId || "").trim();
-  if (!notificationId) {
+  if (!notificationId || notificationId.length > 1500 || notificationId.includes('/') || notificationId === '.' || notificationId === '..') {
     throw new functions.https.HttpsError("invalid-argument", "notificationId is required.");
   }
 
   let uid = context?.auth?.uid || "";
-  let tokenEmail = normalizeEmail(context?.auth?.token?.email);
+  (normalizeEmail(context?.auth?.token?.email));
+  let tokenTenant = context?.auth?.token?.firebase?.tenant || "";
   const suppliedToken = String(payload.idToken || payload.authToken || "").trim();
 
   if (!uid && suppliedToken) {
     try {
       const decoded = await auth.verifyIdToken(suppliedToken);
       uid = decoded.uid || "";
-      tokenEmail = normalizeEmail(decoded.email);
+      normalizeEmail(decoded.email);
+      tokenTenant = decoded.firebase?.tenant || "";
     } catch (error) {
       console.log("markNotificationRead token verification failed:", error?.code || error?.message || error);
     }
@@ -1789,57 +1959,24 @@ exports.markNotificationRead = functions.https.onCall(async (requestOrData, resp
   if (!uid) {
     throw new functions.https.HttpsError("unauthenticated", "Authentication is required.");
   }
-
-  let employee = null;
-  const byUid = await db.collection("employees").where("authUid", "==", uid).limit(1).get();
-  if (!byUid.empty) {
-    const doc = byUid.docs[0];
-    employee = { id: doc.id, ref: doc.ref, data: doc.data() || {} };
-  } else if (tokenEmail) {
-    employee = await getEmployeeByEmail(tokenEmail);
+  if (tokenTenant) {
+    throw new functions.https.HttpsError("permission-denied", "Employee access is unavailable.");
   }
 
-  if (!employee) {
-    throw new functions.https.HttpsError("permission-denied", "Employee profile is not linked to this account.");
-  }
-
-  const employeeKeys = new Set(
-    [
-      employee.id,
-      employee.data.employeeId,
-      employee.data.employeeIdNormalized,
-      employee.data.employeeIdExact,
-      employee.data.employeeIdRaw,
-      uid,
-      tokenEmail,
-    ]
-      .map((v) => String(v || "").trim())
-      .filter(Boolean)
-  );
+  const {loadInboxReader,ownsInboxNotification} = require('./notificationInboxAccess');
 
   const notifRef = db.collection("notifications").doc(notificationId);
   const result = await db.runTransaction(async (tx) => {
     const latest = await tx.get(notifRef);
     if (!latest.exists) return { skipped: true, reason: "not_found" };
     const row = latest.data() || {};
-    const ownerCandidates = new Set(
-      [
-        row.recipientAuthUid,
-        row.recipientEmployeeDocumentId,
-        row.recipientEmployeeIdExact,
-        row.recipientEmployeeId,
-        row.userId,
-        row.employeeId,
-        row.receiverEmployeeId,
-        row.userEmail,
-        row.email,
-      ]
-        .map((v) => String(v || "").trim())
-        .filter(Boolean)
-    );
-    const canAccess = ownerCandidates.size
-      ? Array.from(ownerCandidates).some((v) => employeeKeys.has(v))
-      : false;
+    const now = Date.now();
+    // UID-less historical rows are never authorized for acknowledgment.
+    let reader;
+    try { reader = await loadInboxReader(db,uid,now,false,tx); }
+    catch  { throw new functions.https.HttpsError("permission-denied", "Employee access is unavailable."); }
+    // Shared UID + identity-conflict policy governs history, cache and acknowledgment.
+    const canAccess = ownsInboxNotification(row,reader);
     if (!canAccess) {
       throw new functions.https.HttpsError("permission-denied", "You cannot update this notification.");
     }
@@ -1849,7 +1986,10 @@ exports.markNotificationRead = functions.https.onCall(async (requestOrData, resp
       tx.update(notifRef, {
         isRead: true,
         read: true,
-        readAt: admin.firestore.FieldValue.serverTimestamp(),
+        // The Functions Emulator wraps admin.firestore as a bound function,
+        // which can drop its static FieldValue property. Modular API is stable
+        // in both real runtime and Emulator; timestamp semantics are identical.
+        readAt: require('firebase-admin/firestore').FieldValue.serverTimestamp(),
       });
     }
     return { skipped: alreadyRead, reason: alreadyRead ? "already_read" : "marked_read" };
@@ -2200,34 +2340,7 @@ exports.processScheduledBroadcastTask = functionsV1.tasks.taskQueue({
   return { ok: true, recipientCount: resolved.recipients.length };
 });
 
-async function refreshNotificationSummaryCount(summaryId) {
-  const cleanId = String(summaryId || "").trim();
-  if (!cleanId) return 0;
 
-  const [byUserId, byEmployeeId] = await Promise.all([
-    db.collection("notifications").where("userId", "==", cleanId).limit(120).get(),
-    db.collection("notifications").where("employeeId", "==", cleanId).limit(120).get(),
-  ]);
-
-  const unread = new Set();
-  [byUserId, byEmployeeId].forEach((snap) => {
-    snap.docs.forEach((docSnap) => {
-      const row = docSnap.data() || {};
-      const isRead = row.isRead === true || row.read === true;
-      if (isRead) return;
-      if (isSystemSyncNotification(row)) return;
-      unread.add(docSnap.id);
-    });
-  });
-
-  await db.collection("notificationSummaries").doc(cleanId).set({
-    unreadCount: unread.size,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    recountedAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
-
-  return unread.size;
-}
 
 exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
@@ -2504,7 +2617,7 @@ async function sendExpoPushBatch(messages) {
   });
   const text = await response.text();
   let json = null;
-  try { json = JSON.parse(text); } catch (_) {}
+  try { json = JSON.parse(text); } catch { /* Malformed push response retains the null fallback; delivery status is still returned. */ }
   const tickets = Array.isArray(json?.data) ? json.data : json?.data ? [json.data] : [];
   return { ok: response.ok, status: response.status, tickets, error: String(json?.errors?.[0]?.message || '').slice(0, 200) };
 }
@@ -2521,7 +2634,7 @@ async function fetchExpoPushReceipts(ticketIds) {
   });
   const text = await response.text();
   let json = null;
-  try { json = JSON.parse(text); } catch (_) {}
+  try { json = JSON.parse(text); } catch { /* Malformed push response retains the null fallback; delivery status is still returned. */ }
   return { ok: response.ok, status: response.status, receipts: json?.data || {}, error: String(json?.errors?.[0]?.message || '').slice(0, 200) };
 }
 
@@ -2557,12 +2670,13 @@ async function disableInvalidDeliveryTarget(target, employee, reason) {
   });
 }
 
-async function queueExpoReceipt(ticketId, notificationId, target, notification) {
+async function queueExpoReceipt(ticketId, notificationId, target, notification, r3Target = null) {
   if (!ticketId) return;
-  await db.collection('pushDeliveryReceipts').doc(ticketId).set({
+  const receiptRef = db.collection('pushDeliveryReceipts').doc(ticketId);
+  const receiptData = {
     ticketId,
     notificationId,
-    deviceId: target.deviceId,
+    deviceId: r3Target ? r3Target.deviceId : target.deviceId,
     recipientEmployeeId: String(
       notification?.recipientEmployeeId || pickNotificationUserId(notification),
     ),
@@ -2574,17 +2688,28 @@ async function queueExpoReceipt(ticketId, notificationId, target, notification) 
     recipientIdentitySchemaVersion: Number(
       notification?.recipientIdentitySchemaVersion || 1,
     ),
-    tokenHash: pushTokenHash(target.token),
-    legacy: target.legacy === true,
+    tokenHash: r3Target ? r3Target.tokenHash : pushTokenHash(target.token),
+    legacy: r3Target ? r3Target.legacy === true : target.legacy === true,
     status: 'pending',
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     nextCheckAt: admin.firestore.Timestamp.fromMillis(Date.now() + 15 * 60 * 1000),
     attemptCount: 0,
     lastErrorCode: null,
-  }, { merge: true });
+  };
+  if (!r3Target) return receiptRef.set(receiptData, {merge:true});
+  // R3 receipt replay must not reset an already completed Expo receipt.
+  try { await receiptRef.create(receiptData); }
+  catch (error) {
+    if (!['6','already-exists','ALREADY_EXISTS'].includes(String(error?.code))) throw error;
+    const prior = await receiptRef.get();
+    if (!prior.exists || prior.data()?.notificationId !== notificationId
+      || prior.data()?.recipientAuthUid !== String(notification?.recipientAuthUid || '')) {
+      throw new Error('r3_receipt_id_collision');
+    }
+  }
 }
 
-async function countUnreadNotificationOnCreate(snap, notification, userId, title, body) {
+async function countUnreadNotificationOnCreate(snap, notification, userId, title, body, employee) {
   const cleanUserId = String(userId || "").trim();
   if (!cleanUserId) return false;
   if (isSystemSyncNotification(notification)) return false;
@@ -2593,8 +2718,25 @@ async function countUnreadNotificationOnCreate(snap, notification, userId, title
   const summaryRef = db.collection("notificationSummaries").doc(cleanUserId);
   await db.runTransaction(async (tx) => {
     const latest = await tx.get(snap.ref);
-    if (!latest.exists) return;
+    if (!latest.exists) { const e = new Error('notification-identity-conflict'); e.code = 'notification-identity-conflict'; throw e; }
     const row = latest.data() || {};
+    // Revalidate within this same transaction before normalizing aliases or
+    // copying message content into a summary. A preflight match can race both
+    // a message update and a protected employee UID reassignment.
+    const recipient = employee?.ref ? await tx.get(employee.ref) : null;
+    if (!recipient?.exists || !notificationPushBindingMatches(row, {
+      id: recipient.id, ref: recipient.ref, data: recipient.data(),
+    })) { const e = new Error('notification-identity-conflict'); e.code = 'notification-identity-conflict'; throw e; }
+const uid = typeof row.recipientAuthUid === 'string' ? row.recipientAuthUid.trim() : '';
+    if (!uid || uid.includes('/') || uid !== String(recipient.data().authUid || '').trim()) {
+      const e = new Error('notification-identity-conflict'); e.code = 'notification-identity-conflict'; throw e;
+    }
+    const principalSnap = await tx.get(db.collection('employeeAccessPrincipals').doc(uid));
+    const principal = principalSnap.exists ? principalSnap.data() : null;
+    if (!require('./employeeDirectoryRead').principalHasCurrentAccess(principal,uid,Date.now())
+      || String(principal.employeeDocumentId || '').trim() !== recipient.id) {
+      const e = new Error('notification-identity-conflict'); e.code = 'notification-identity-conflict'; throw e;
+    }
     if (row.summaryCounted === true) return;
     if (row.isRead === true || row.read === true) return;
     if (isSystemSyncNotification(row)) return;
@@ -2645,10 +2787,6 @@ const EVENT_LEAVE_TYPES = new Set(["sick_leave", "emergency_leave", "annual_leav
 const EVENT_FOLLOW_UP_TYPES = new Set(["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave", "absence", "code_change", "time_owing"]);
 const EVENT_LINE_MANAGER_CLOSURE_TYPES = new Set(["early_leave", "late_coming"]);
 const EVENT_SUPPORT_TYPES = new Set(["overtime", "time_owing"]);
-const EVENT_SILENT_TYPES = new Set(["code_change", "early_leave", "late_coming", "booking_leave"]);
-const EVENT_CANCEL_PUSH_TYPES = new Set([]);
-const EVENT_NOISY_CLOSED_STATUSES = new Set(["cancelled", "canceled", "rejected", "rejected_by_operation", "voided", "deleted"]);
-const EVENT_COMPLETED_STATUSES = new Set(["completed", "closed", "operation_closed", "line_manager_closed", "line_manager_followup_completed"]);
 
 function normalizeEventType(value) {
   return String(value || "").trim().toLowerCase();
@@ -2759,9 +2897,18 @@ async function createEventNotification({ eventId, event, recipientId, title, mes
     targetRoute: "Events",
     data: { eventId, relatedId: eventId, shouldPush: push === true },
   });
-  await db.runTransaction(async (tx) => {
+  const created = await db.runTransaction(async (tx) => {
     const existing = await tx.get(notificationRef);
-    if (existing.exists) return;
+    if (existing.exists) return false;
+    let binding;
+    try {
+      binding = await resolveNotificationRecipientAuthority({ db, tx,
+        recipientEmployeeId: cleanRecipientId, data: extra });
+    } catch (error) {
+      if (error?.code !== 'notification-recipient-unverified') throw error;
+      console.warn('R3_EVENT_NOTIFICATION_QUARANTINED', error.reasonCode || 'unknown');
+      return false;
+    }
     tx.set(notificationRef, {
       userId: cleanRecipientId,
       employeeId: cleanRecipientId,
@@ -2771,6 +2918,7 @@ async function createEventNotification({ eventId, event, recipientId, title, mes
       eventId,
       ...extra,
       ...contractFields,
+      ...binding,
       requestId: "",
       bookingId: "",
       swapId: "",
@@ -2789,9 +2937,10 @@ async function createEventNotification({ eventId, event, recipientId, title, mes
       eventShift: String(event.shift || "").trim().toLowerCase(),
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
+    return true;
   });
 
-  return notificationRef.id;
+  return created ? notificationRef.id : "";
 }
 
 async function getEmployeeByEmployeeIdLoose(employeeId) {
@@ -2886,22 +3035,6 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
     return null;
   });
 
-async function getOperationRecipients() {
-  const [operations, owners] = await Promise.all([
-    db.collection("employees").where("role", "==", "operation").where("isActive", "==", true).limit(25).get(),
-    db.collection("employees").where("role", "==", "owner").where("isActive", "==", true).limit(10).get(),
-  ]);
-  const recipients = new Map();
-  [operations, owners].forEach((snap) => {
-    snap.docs.forEach((docSnap) => {
-      const data = docSnap.data() || {};
-      const id = eventRecipientId(data.employeeId || docSnap.id);
-      if (id) recipients.set(id, { id, data });
-    });
-  });
-  return Array.from(recipients.values());
-}
-
 async function getLineManagerIdForEvent(event) {
   const direct = eventRecipientId(event.lineManagerId || event.lineManagerEmployeeId);
   if (direct) return direct;
@@ -2938,10 +3071,7 @@ function eventMessageForReason(event, reason) {
   return `${label} update for ${name}${datePart}${shiftPart}.`;
 }
 
-function eventNeedsLineManager(event) {
-  const eventType = normalizeEventType(event.eventType);
-  return eventType === "absence" || eventType === "early_leave" || eventType === "late_coming";
-}
+
 
 async function resolveEventRecipients(event, reason) {
   const recipients = new Map();
@@ -2969,31 +3099,15 @@ async function resolveEventRecipients(event, reason) {
   return Array.from(recipients.values());
 }
 
-function changedEventFields(before, after) {
-  const fields = ["startDate", "endDate", "shift", "area", "hours", "eventType", "newShiftCode", "code", "originalShiftCode", "employeeId", "employeeIdNormalized"];
-  return fields.filter((field) => JSON.stringify(before?.[field] ?? null) !== JSON.stringify(after?.[field] ?? null));
-}
 
-function isCancelledStatus(status) {
-  const clean = normalizeEventStatus(status);
-  return clean === "cancelled" || clean === "canceled";
-}
 
-function isClosedForFollowUp(status) {
-  const clean = normalizeEventStatus(status);
-  return EVENT_NOISY_CLOSED_STATUSES.has(clean) || EVENT_COMPLETED_STATUSES.has(clean);
-}
 
-function eventFollowUpDueDate(event) {
-  const eventType = normalizeEventType(event.eventType);
-  if (!EVENT_FOLLOW_UP_TYPES.has(eventType)) return "";
-  const endDate = normalizeDateString(event.endDate || event.startDate || event.date);
-  return endDate ? addDaysIsoDate(endDate, 14) : "";
-}
 
-async function syncEventFollowUpFields(ref, event) {
-  return { ref, event };
-}
+
+
+
+
+
 
 async function sendEventNotifications(eventId, event, reason, options = {}) {
   const recipients = await resolveEventRecipients(event, reason);
@@ -3020,9 +3134,17 @@ async function sendEventNotifications(eventId, event, reason, options = {}) {
   return created;
 }
 
-exports.syncEventNotificationsOnWrite = functionsV1.firestore.document("shiftEvents/{eventId}")
+// Reconciliation is awaited before normal Event notifications. Retry a failed
+// delivery rather than silently losing a committed Acting source change.
+// Both recipient transfer and notification creation use deterministic IDs.
+exports.syncEventNotificationsOnWrite = functionsV1
+  .runWith({failurePolicy: true})
+  .firestore.document("shiftEvents/{eventId}")
   .onWrite(async (change, context) => {
     const eventId = context.params.eventId;
+    if (MANPOWER_OPERATIONAL_RELEASE_ENABLED) {
+      await require('./manpowerRecipientHandoff').reconcileRecipients({db,admin,enabled:true});
+    }
     if (!change.after.exists) return null;
 
     const before = change.before.exists ? (change.before.data() || {}) : null;
@@ -3151,12 +3273,22 @@ async function createOrienteeEducationNotification({ recipientId, date, unmatche
     if (existing.exists) return false;
     const legacyExisting = await tx.get(legacyNotificationRef);
     if (legacyExisting.exists) return false;
+    let binding;
+    try {
+      binding = await resolveNotificationRecipientAuthority({ db, tx,
+        recipientEmployeeId: cleanRecipientId });
+    } catch (error) {
+      if (error?.code !== 'notification-recipient-unverified') throw error;
+      console.warn('R3_EDUCATION_NOTIFICATION_QUARANTINED', error.reasonCode || 'unknown');
+      return false;
+    }
     tx.set(notificationRef, {
       userId: cleanRecipientId,
       employeeId: cleanRecipientId,
       recipientEmployeeId: cleanRecipientId,
       category: "orientee",
       ...contractFields,
+      ...binding,
       title: "Orientee matching review",
       message,
       body: message,
@@ -3464,7 +3596,31 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       return null;
     }
 
-    await countUnreadNotificationOnCreate(snap, notification, userId, title, body);
+    // Build 136/137 still creates a small set of source-linked UID-less
+    // Bookings/Requests notifications. This lane checks the business source,
+    // unique account principal and current UID-owned devices. It does NOT
+    // adopt those documents into UID-bound History or accept email aliases.
+    const legacyAuthority = notification.recipientAuthUid == null && notification.r3TrustedOutbox !== true
+      ? await require('./r3LegacyPushTransition').resolveLegacyLinkedRecipient({
+        db, notification, canonicalEmployeeId, isValidExpoPushToken,
+      }) : null;
+    const employee = legacyAuthority?.employee || await getEmployeeForNotificationPush(notification);
+    if (!employee) {
+      console.log('Push skipped: unresolved or conflicting recipient identity');
+      await snap.ref.set({pushStatus: 'skipped_identity_unverified',
+        pushCheckedAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
+      return null;
+    }
+    if (!legacyAuthority) {
+      try { await countUnreadNotificationOnCreate(snap, notification, userId, title, body, employee); }
+      catch (error) {
+        if (error.code !== 'notification-identity-conflict') throw error;
+        console.warn('Push skipped: recipient identity changed before summary commit.');
+        return null;
+      }
+    }
+    // UID-less documents are deliberately not added to trusted UID History or
+    // unread summaries. Only a generic transport alert may be sent.
 
     const notificationType = String(notification.type || "").trim().toLowerCase();
     const delivery = notification.delivery && typeof notification.delivery === "object" ? notification.delivery : {};
@@ -3486,16 +3642,6 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       }
     }
 
-    const employee = await getEmployeeForNotificationPush(notification);
-    if (!employee) {
-      console.log("Push skipped: employee identity did not resolve safely");
-      await snap.ref.set({
-        pushStatus: "skipped_employee_not_found",
-        pushCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true });
-      return null;
-    }
-
     const employeeData = employee.data || {};
     const eligibility = notificationEligibility(employeeData, new Date());
     if (!eligibility.eligible) {
@@ -3507,7 +3653,8 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       return null;
     }
 
-    const targets = await collectDeliveryTargets({ db, employee: employeeData, employeeDocId: employee.id });
+    const targets = legacyAuthority ? legacyAuthority.targets
+      : await collectDeliveryTargets({ db, employee: employeeData, employeeDocId: employee.id });
     if (!targets.length) {
       console.log("Push skipped: no active notification device", userId);
       await snap.ref.set({
@@ -3538,6 +3685,15 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       swapId: String(notification.swapId || ""),
       activityId: String(notification.activityId || ""),
       sessionId: String(notification.sessionId || ""),
+      // These are non-secret routing context fields. The legacy UID-less path
+      // below deliberately continues to send only {type:'notification'}.
+      recordId: String(notification.recordId || notification.data?.recordId || ""),
+      dateKey: String(notification.dateKey || notification.data?.dateKey || ""),
+      dailyClinicalAudience: String(notification.dailyClinicalAudience || notification.data?.dailyClinicalAudience || ""),
+      directoryId: String(notification.directoryId || notification.data?.directoryId || ""),
+      timeBalanceSubtype: String(notification.timeBalanceSubtype || notification.data?.timeBalanceSubtype || ""),
+      timeBackRequestId: String(notification.timeBackRequestId || notification.data?.timeBackRequestId || ""),
+      claimId: String(notification.claimId || notification.data?.claimId || ""),
       status: String(notification.status || ""),
       loadStatsDate: String(notification.loadStatsDate || ""),
       loadStatsShift: String(notification.loadStatsShift || ""),
@@ -3553,28 +3709,72 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       expiryDate: String(notification.expiryDate || ""),
       queueCount: String(notification.queueCount || ""),
       popupOnFirstAppEntry: notification.popupOnFirstAppEntry === true ? "true" : "false",
+      manpowerService: String(notification.manpowerService || ""),
     };
-    const pushContent = pushContentForNotification(notification, title, body);
+    // Never put a UID-less legacy title/body, employee identifier, booking
+    // details, or deep link on a lock screen. Device registration may predate
+    // the current application session; the notification is generic by design.
+    const pushContent = legacyAuthority
+      ? {title:'DutySync',body:'You have a new notification.'}
+      : pushContentForNotification(notification, title, body);
+    const safePayloadData = legacyAuthority ? {type:'notification'} : payloadData;
     const messages = targets.map((target) => ({
       to: target.token,
       sound: 'default',
       title: pushContent.title,
       body: pushContent.body,
-      data: payloadData,
+      data: safePayloadData,
+      ...(notificationType === 'manpower_needed'
+        ? {categoryId: notification.manpowerService === 'ambulatory_clinics'
+          ? 'dutysync_manpower_clinics' : 'dutysync_manpower_numeric'} : {}),
     }));
-    const result = await sendExpoPushBatch(messages);
+    let result;
+    let r3Targets = null;
+    if (notification.r3TrustedOutbox === true || legacyAuthority) {
+      const attempt = legacyAuthority
+        ? await require('./r3LegacyPushTransition').sendLegacyPushOnce({db,admin,
+          notificationId:context.params.id,notification,authority:{
+            ...legacyAuthority,canonicalEmployeeId,
+          },targets,send:() => sendExpoPushBatch(messages)})
+        : await require('./r3PushAttempt').sendR3PushOnce({db,admin,
+          notificationId:context.params.id,notification,targets,send:() => sendExpoPushBatch(messages)});
+      if (attempt.unknown) {
+        // Another invocation may still be sending. Only the sender itself
+        // marks an ambiguous transport outcome; racing retries stay silent.
+        if (!attempt.attempted) return null;
+        await snap.ref.set({pushStatus:'unknown_no_auto_retry',
+          pushCheckedAt:admin.firestore.FieldValue.serverTimestamp(),
+          pushDeliveryMode:'at_most_once'}, {merge:true});
+        return null;
+      }
+      if (!attempt.attempted && !attempt.resumed) return null;
+      result = attempt.result;
+      r3Targets = attempt.targets;
+    } else result = await sendExpoPushBatch(messages);
     let queued = 0;
     let immediateFailures = 0;
-    for (let index = 0; index < targets.length; index += 1) {
-      const target = targets[index];
+    for (let index = 0; index < (r3Targets ? r3Targets.length : targets.length); index += 1) {
+      const currentTarget = targets[index];
+      const r3Target = r3Targets ? r3Targets[index] : null;
+      const matchingCurrent = !r3Target || (currentTarget && pushTokenHash(currentTarget.token) === r3Target.tokenHash);
+      // A replay uses the original non-secret receipt metadata. A newly
+      // registered device must never inherit the old ticket or be disabled.
+      const target = matchingCurrent ? currentTarget : {
+        deviceId:r3Target.deviceId,legacy:r3Target.legacy,token:''};
       const ticket = result.tickets[index] || {};
       const errorCode = String(ticket?.details?.error || ticket?.message || '');
       if (ticket.status === 'ok' && ticket.id) {
-        await queueExpoReceipt(ticket.id, context.params.id, target, notification);
+        const receiptNotification = legacyAuthority
+          ? {...notification,recipientAuthUid:legacyAuthority.uid,
+             recipientEmployeeId:legacyAuthority.employeeId,
+             recipientEmployeeDocumentId:legacyAuthority.employeeDocumentId}
+          : notification;
+        await queueExpoReceipt(ticket.id, context.params.id, target, receiptNotification,
+          r3Targets ? r3Targets[index] : null);
         queued += 1;
       } else {
         immediateFailures += 1;
-        if (errorCode === 'DeviceNotRegistered') await disableInvalidDeliveryTarget(target, employee, 'DeviceNotRegistered');
+        if (errorCode === 'DeviceNotRegistered' && matchingCurrent) await disableInvalidDeliveryTarget(target, employee, 'DeviceNotRegistered');
         console.log('Expo push ticket failed:', maskPushToken(target.token), errorCode || `HTTP_${result.status}`);
       }
     }
@@ -3586,21 +3786,43 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       pushImmediateFailureCount: immediateFailures,
       pushLastError: result.error || null,
       pushSentAt: admin.firestore.FieldValue.serverTimestamp(),
+      ...(r3Targets ? {pushDeliveryMode:'at_most_once'} : {}),
     }, { merge: true });
 
     return null;
   });
 
+// R3 has no AuthContext-to-user bridge or me-central2 Eventarc trigger.
+// Callable ID-token validation atomically commits business data, protected
+// outbox proof, and the UID-bound notification. Existing notification-created
+// processor remains the only automatic Push event source.
+exports.r3MutateClientWorkflow = require('firebase-functions/v2/https').onCall({
+  region:'us-central1',memory:'256MiB',
+}, createTrustedWorkflow({db,admin}));
+
 async function disableReceiptDeliveryTarget(receipt, reason) {
   const deviceId = String(receipt.deviceId || '');
   if (deviceId && deviceId !== 'legacy') {
-    await db.collection('notificationDevices').doc(deviceId).set({
-      enabled: false,
-      registrationStatus: 'disabled',
-      disabledAt: admin.firestore.FieldValue.serverTimestamp(),
-      disabledReason: reason,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
+    // A receipt belongs to the device/token snapshot at ticket creation,
+    // not to whoever now owns this device ID. Prevent cross-account disable.
+    const ref = db.collection('notificationDevices').doc(deviceId);
+    await db.runTransaction(async tx => {
+      const current = await tx.get(ref);
+      if (!current.exists) return;
+      const device = current.data() || {};
+      const expectedUid = String(receipt.recipientAuthUid || '').trim();
+      if (!expectedUid || String(device.authUid || '').trim() !== expectedUid
+        || !receipt.tokenHash || pushTokenHash(device.expoPushToken || '') !== receipt.tokenHash
+        || (receipt.recipientEmployeeDocumentId
+          && String(device.employeeDocId || '') !== receipt.recipientEmployeeDocumentId)) return;
+      tx.set(ref, {
+        enabled: false,
+        registrationStatus: 'disabled',
+        disabledAt: admin.firestore.FieldValue.serverTimestamp(),
+        disabledReason: reason,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+    });
     return;
   }
   const employee = await getEmployeeForNotificationPush(receipt);
@@ -3710,7 +3932,7 @@ function decodeOneDriveFileName(value) {
   if (!raw) return "";
   try {
     return decodeURIComponent(raw);
-  } catch (_) {
+  } catch  {
     return raw;
   }
 }
@@ -4245,9 +4467,12 @@ async function processOneDriveQueueJob(jobRef, jobData) {
     const contentHash = hashOneDriveWorkbookContent(fileContentBase64);
     const effectiveSettings = lockedSettings || settings;
 
+    const matchesProcessed = matchesProcessedOneDriveFile(effectiveSettings, rosterType, fileHash, contentHash);
+    const certificationRequired = !forceSync && matchesProcessed
+      && await needsOneDriveCertificationImport({db, rosterType});
     const importDecision = decideOneDriveQueueImport({
-      forceSync,
-      matchesProcessed: matchesProcessedOneDriveFile(effectiveSettings, rosterType, fileHash, contentHash),
+      forceSync: forceSync || certificationRequired,
+      matchesProcessed,
     });
     if (!importDecision.shouldImport) {
       const message = "Workbook content matches the last processed version. Skipped before roster reads.";
@@ -4689,12 +4914,7 @@ function pickOneDrivePayloadFile(body) {
   return personnel || candidates[0];
 }
 
-function resolveOneDrivePayloadRosterType(payloadFile, fallbackRosterType) {
-  return classifyOneDriveFile({
-    fileName: payloadFile?.fileName || payloadFile?.name || "",
-    rosterTypeHint: payloadFile?.rosterType || payloadFile?.scheduleType || payloadFile?.type || fallbackRosterType || "",
-  }).rosterType;
-}
+
 
 function isOneDriveHealthCheckPayload(body, fileName, fileContentBase64) {
   const content = String(fileContentBase64 || "").trim();
@@ -4844,7 +5064,9 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
           continue;
         }
 
-        if (isDuplicateFile && !isForceForThisRoster) {
+        const certificationRequired = isDuplicateFile && !isForceForThisRoster
+          && await needsOneDriveCertificationImport({db, rosterType});
+        if (isDuplicateFile && !isForceForThisRoster && !certificationRequired) {
           if (contentHash) {
             learnedContentHashByType[rosterType] = contentHash;
           }
@@ -5050,7 +5272,9 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
       return;
     }
 
-    if (fileContentBase64 && fileHash && isDuplicateFile && !isForceForThisRoster) {
+    const certificationRequired = fileContentBase64 && fileHash && isDuplicateFile && !isForceForThisRoster
+      && await needsOneDriveCertificationImport({db, rosterType});
+    if (fileContentBase64 && fileHash && isDuplicateFile && !isForceForThisRoster && !certificationRequired) {
       await ref.set({
         lastStatus: "No changes",
         lastMessage: isForceForThisRoster

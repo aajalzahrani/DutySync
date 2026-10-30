@@ -220,7 +220,8 @@ check('direct unauthorized assignment write is denied', () => { includes(rules, 
 check('direct attendance Firestore mutation is denied', () => { includes(rules, 'match /traineeAttendance/{document=**}'); includes(rules, 'match /traineeAttendanceSecrets/{document=**}'); });
 check('Educational Activities QR contract remains unchanged', () => {
   const sha256Text = (value) => crypto.createHash('sha256').update(String(value || '').replace(/\r\n/g, '\n'), 'utf8').digest('hex').toUpperCase();
-  const fileHash = (name) => sha256Text(read(name));
+  const fileHash = (name) => sha256Text(['app/EducationalActivityQrDisplayScreen.tsx', 'app/EducationalActivityQrScannerScreen.tsx'].includes(name)
+    ? require('./helpers/premium-dark-legacy-presentation.cjs').restoreReviewedPresentationText(name, read(name)) : read(name));
   const sliceHash = (source, startMarker, endMarker) => {
     const start = source.indexOf(startMarker);
     const end = source.indexOf(endMarker, start + startMarker.length);

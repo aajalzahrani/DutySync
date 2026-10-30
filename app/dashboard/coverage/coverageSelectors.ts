@@ -1,4 +1,3 @@
-import { getCoverageMinimumTotal } from '../../coverageSettings';
 import { createLoadStatsSelection } from '../../loadStats/loadStatsIdentity';
 import { selectExactLoadStats } from '../../loadStats/loadStatsSelectors';
 import type { LoadStatsGroupSummary } from '../../loadStats/loadStatsTypes';
@@ -18,7 +17,7 @@ import type {
   StaffAdjustmentDoc,
 } from './coverageTypes';
 
-const UNAVAILABLE_EVENT_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave', 'absence']);
+const UNAVAILABLE_EVENT_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave', 'absence', 'booking_leave']);
 const SUPPORT_EVENT_TYPES = new Set(['overtime', 'time_owing']);
 export const COVERAGE_ADJUSTMENT_AREAS = ['cc', 'gc', 'er', 'pft', 'pr', 'bronchoscopy', 'ambulatory', 'education'] as const;
 export const COVERAGE_ADJUSTMENT_LABELS: Record<string, string> = {
@@ -537,7 +536,11 @@ export function selectCoverageDayWithEventImpacts(day: CoverageDay, events: read
     if (event.eventType === 'code_change') {
       if (!shift) return;
       const sourceList = shift === 'night' ? nightStaff : dayStaff;
-      const member = takeEventEmployee(sourceList, event) || takeEventEmployee(coverageStaff, event);
+      // Imported regular duty rows can also exist in coverageStaff. Remove
+      // both copies before placing the employee in the destination exactly once.
+      const dutyMember = takeEventEmployee(sourceList, event);
+      const categoryMember = takeEventEmployee(coverageStaff, event);
+      const member = dutyMember || categoryMember;
       if (!member) return;
       const nextCode = event.newShiftCode || event.code || member.shiftCode;
       const nextArea = inferAreaFromShiftCode(nextCode, event.area || member.area);
@@ -723,7 +726,7 @@ export function selectCoverageTile(input: {
   area: 'cc' | 'gc' | 'er';
   shift: CoverageShiftKey;
   value: number;
-  ideal: number;
+  ideal?: number; // ignored for operational staff targets
   icon: string;
   day: CoverageDay;
   loadStats?: LoadStatsGroupSummary | null;
@@ -731,17 +734,16 @@ export function selectCoverageTile(input: {
   const list = input.shift === 'night' ? input.day.onDutyStaffNight : input.day.onDutyStaffDay;
   const staff = list.filter((member) => String(member.area || '').toLowerCase() === input.area);
   const allShiftStaff = [...(input.day.onDutyStaffDay || []), ...(input.day.onDutyStaffNight || []), ...(input.day.coverageStaff || [])];
-  const minimumCoverage = Math.max(0, safeNumber(input.ideal));
-  const needByHours = input.loadStats ? Math.max(0, safeNumber(input.loadStats.totalRequiredStaff)) : null;
-  const finalNeed = Math.max(minimumCoverage, needByHours ?? 0);
+  // Demand is projected centrally from a complete workload or a verified reply.
+  // The selector itself only counts the effective schedule.
   const rosterCount = safeNumber(input.value);
-  const currentCounted = countCoverageDutyArea(staff, input.area);
+  const currentCounted = input.day.projectionTotalsAuthoritative ? rosterCount : countCoverageDutyArea(staff, input.area);
   return {
     title: input.title,
     area: input.area,
     shift: input.shift,
     value: currentCounted,
-    ideal: minimumCoverage,
+    ideal: 0,
     icon: input.icon,
     date: input.day.date,
     staff,
@@ -751,11 +753,11 @@ export function selectCoverageTile(input: {
     rosterCount,
     adjustmentDelta: currentCounted - rosterCount,
     loadStats: input.loadStats || null,
-    minimumCoverage,
-    needByHours,
-    finalNeed,
-    gap: currentCounted - finalNeed,
-    idealLabel: ['cc', 'gc'].includes(input.area) ? 'By area' : '17',
+    minimumCoverage: 0,
+    needByHours: null,
+    finalNeed: null,
+    gap: null,
+    idealLabel: 'Actual need',
   };
 }
 
@@ -780,9 +782,9 @@ export function selectCoverageShiftBlock(input: {
     title: shift === 'night' ? 'Night Shift Coverage' : 'Day Shift Coverage',
     total: shift === 'night' ? safeNumber(day.nightShift) : safeNumber(day.dayShift),
     items: [
-      selectCoverageTile({ title: 'CC Staff', area: 'cc', shift, value: getCoverageAreaValue(day, 'cc', shift), ideal: getCoverageMinimumTotal(input.coverageSettings, 'cc', shift), icon: 'medical-outline', day, loadStats: getCoverageLoadStats(input.loadStatsByContext, day.date, 'cc', shift) }),
-      selectCoverageTile({ title: 'GC Staff', area: 'gc', shift, value: getCoverageAreaValue(day, 'gc', shift), ideal: getCoverageMinimumTotal(input.coverageSettings, 'gc', shift), icon: 'people-outline', day, loadStats: getCoverageLoadStats(input.loadStatsByContext, day.date, 'gc', shift) }),
-      selectCoverageTile({ title: 'ER Staff', area: 'er', shift, value: getCoverageAreaValue(day, 'er', shift), ideal: getCoverageMinimumTotal(input.coverageSettings, 'er', shift), icon: 'flash-outline', day, loadStats: getCoverageLoadStats(input.loadStatsByContext, day.date, 'er', shift) }),
+      selectCoverageTile({ title: 'CC Staff', area: 'cc', shift, value: getCoverageAreaValue(day, 'cc', shift), icon: 'medical-outline', day, loadStats: getCoverageLoadStats(input.loadStatsByContext, day.date, 'cc', shift) }),
+      selectCoverageTile({ title: 'GC Staff', area: 'gc', shift, value: getCoverageAreaValue(day, 'gc', shift), icon: 'people-outline', day, loadStats: getCoverageLoadStats(input.loadStatsByContext, day.date, 'gc', shift) }),
+      selectCoverageTile({ title: 'ER Staff', area: 'er', shift, value: getCoverageAreaValue(day, 'er', shift), icon: 'flash-outline', day, loadStats: getCoverageLoadStats(input.loadStatsByContext, day.date, 'er', shift) }),
     ],
   };
 }

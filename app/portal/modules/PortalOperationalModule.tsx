@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../../appearance/reviewedSurfaceSpecs';
 import React, { Suspense } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '../../icons/DutySyncIonicons';
@@ -12,6 +14,8 @@ export default function PortalOperationalModule({ module, navigation, session }:
   navigation: any;
   session: any;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.portalOperational);
+  const styles = appearance.styles;
   const Screen = portalModuleScreens[module.key];
   const user = session?.currentUser || null;
   const role = normalizeRole(session?.canonicalRole || user?.role);
@@ -21,7 +25,7 @@ export default function PortalOperationalModule({ module, navigation, session }:
     <View style={styles.content}>
       <View style={styles.moduleBar}>
         <View style={styles.moduleIdentity}>
-          <View style={styles.icon}><Ionicons name={module.icon as any} size={21} color={colors.navy} /></View>
+          <View style={styles.icon}><Ionicons name={module.icon as any} size={21} color={appearance.color(colors.navy, 'text')} /></View>
           <Text style={styles.description}>{module.description}</Text>
         </View>
         {actions.length ? (
@@ -33,7 +37,7 @@ export default function PortalOperationalModule({ module, navigation, session }:
                 style={styles.actionButton}
                 onPress={() => navigation.navigate(action.route, { user })}
               >
-                <Ionicons name={action.icon as any} size={17} color={colors.text} />
+                <Ionicons name={action.icon as any} size={17} color={appearance.color(colors.text, 'text')} />
                 <Text style={styles.actionText}>{action.title}</Text>
               </Pressable>
             ))}
@@ -43,7 +47,7 @@ export default function PortalOperationalModule({ module, navigation, session }:
 
       {Screen ? (
         <View style={styles.screenHost}>
-          <Suspense fallback={<View style={styles.loading}><ActivityIndicator color={colors.coral} /><Text style={styles.loadingText}>Loading {module.title}</Text></View>}>
+          <Suspense fallback={<View style={styles.loading}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} /><Text style={styles.loadingText}>Loading {module.title}</Text></View>}>
             <Screen navigation={navigation} route={{ name: module.mobileRoute || module.key, params: { user, portal: true } }} />
           </Suspense>
         </View>
@@ -54,7 +58,7 @@ export default function PortalOperationalModule({ module, navigation, session }:
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   content: { flex: 1, width: '100%', minHeight: 0, gap: 12 },
   moduleBar: { minHeight: 54, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 },
   moduleIdentity: { minWidth: 220, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 11 },

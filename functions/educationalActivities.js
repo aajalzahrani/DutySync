@@ -12,7 +12,6 @@ const {
   attendanceCounterTransition,
   attendanceEvidencePatch,
   attendanceStatusIsResolved,
-  completionBlockers,
   deterministicOperationId,
   exactEmployeeId,
   legacyEmployeeId,
@@ -30,7 +29,6 @@ const {
 const { buildCanonicalNotificationFields } = require('./notificationContract');
 const viewAsConfig = require('./shared/viewAsConfig.json');
 const {
-  EDUCATIONAL_ACTIVITY_SCHEMA_VERSION,
   attendancePolicyWindowState,
   courseBookingId,
   courseCompletionResult,
@@ -2035,7 +2033,8 @@ function createEducationalActivitiesFunctions({
       };
     });
     await Promise.all(result.reminders.map((reminder) => scheduleBookingReminder(reminder)));
-    const { reminders: ignoredReminders, ...response } = result;
+    const response = { ...result };
+    delete response.reminders;
     return response;
   }
 
@@ -7077,7 +7076,6 @@ function createEducationalActivitiesFunctions({
         sessionCount: sessionsSnap.size,
       };
     });
-    const activity = { ref: activityRef, id: activityId, data: claim.activityData };
     const cancellationRecipients = await notificationRecipients({
       ...claim.activityData,
       id: activityId,

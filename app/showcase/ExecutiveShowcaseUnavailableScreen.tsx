@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -6,12 +8,14 @@ import Ionicons from '../icons/DutySyncIonicons';
 import { colors } from '../theme';
 
 export default function ExecutiveShowcaseUnavailableScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.showcaseUnavailable);
+  const s = appearance.styles;
   const title = String(route?.params?.showcaseTitle || 'Feature unavailable');
   return (
     <SafeAreaView style={s.screen} edges={['top', 'bottom']}>
       <View style={s.card}>
         <View style={s.iconWrap}>
-          <Ionicons name="shield-checkmark-outline" size={30} color={colors.coral} />
+          <Ionicons name="shield-checkmark-outline" size={30} color={appearance.color(colors.coral, 'accent')} />
         </View>
         <Text style={s.kicker}>EXECUTIVE SHOWCASE</Text>
         <Text style={s.title}>{title}</Text>
@@ -26,7 +30,7 @@ export default function ExecutiveShowcaseUnavailableScreen({ navigation, route }
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream, justifyContent: 'center', padding: 24 },
   card: { backgroundColor: '#fff', borderRadius: 30, padding: 26, borderWidth: 1, borderColor: colors.lightBorder || colors.border, shadowColor: colors.navy, shadowOpacity: 0.10, shadowRadius: 24, shadowOffset: { width: 0, height: 14 }, elevation: 8 },
   iconWrap: { width: 62, height: 62, borderRadius: 20, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', marginBottom: 22 },

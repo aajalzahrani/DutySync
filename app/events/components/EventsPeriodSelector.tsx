@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity } from 'react-native';
 
@@ -12,6 +14,8 @@ export function EventsPeriodSelector({
   selected: EventRangePreset;
   onSelect: (preset: EventRangePreset) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventPeriod);
+  const styles = appearance.styles;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row}>
       {EVENT_RANGE_PRESET_OPTIONS.map((item) => {
@@ -33,7 +37,7 @@ export function EventsPeriodSelector({
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   row: { gap: 7, paddingVertical: 4, paddingRight: 14 },
   chip: { flexShrink: 0, paddingHorizontal: 13, paddingVertical: 8, borderRadius: 999, backgroundColor: colors.cream, borderWidth: 1, borderColor: colors.lightBorder },
   chipActive: { backgroundColor: colors.navy, borderColor: colors.navy },

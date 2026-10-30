@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { httpsCallable } from '../viewAs/guardedFunctions';
 import { viewAsCacheSuffix } from '../viewAs/viewAsRuntime';
-import { cloudFunctions } from '../firebaseConfig';
+import { auth, cloudFunctions } from '../firebaseConfig';
 import type {
   EducatorDutyContext,
   EducatorHubHomeData,
@@ -33,6 +33,28 @@ import type {
 } from '../dailyClinicalProgress/dailyClinicalProgressTypes';
 
 const API_NAME = 'educatorHubApi';
+export type EducatorHubEducationCoverageSnapshot = {
+  contextDateKey: string;
+  docsByDate: Record<string, any[]>;
+  impactMap: Record<string, any[]>;
+  availabilityByDate: Record<string, boolean>;
+  settings: any;
+};
+
+export function educatorCoverageScope() {
+  const uid = String(auth.currentUser?.uid || '');
+  return uid ? `${uid}${viewAsCacheSuffix()}` : '';
+}
+
+export async function loadEducatorHubEducationCoverageSnapshot(): Promise<EducatorHubEducationCoverageSnapshot> {
+  const scope = educatorCoverageScope();
+  if (!scope) throw new Error('Education coverage unavailable');
+  const readCoverage = httpsCallable(cloudFunctions, 'readEducation9DCoverage');
+  const result: any = await readCoverage({});
+  const value = result?.data as EducatorHubEducationCoverageSnapshot;
+  if (scope !== educatorCoverageScope()) throw new Error('Education coverage unavailable');
+  return value;
+}
 const EDUCATOR_HUB_HOME_CACHE_MS = 60 * 1000;
 let educatorHomeCache: { key: string; cachedAt: number; value: EducatorHubHomeData } | null = null;
 let educatorHomeInFlight: { key: string; promise: Promise<EducatorHubHomeData> } | null = null;
@@ -62,8 +84,54 @@ async function callEducatorHubRead<T>(key: string, action: string, payload: Reco
   try { return await promise; }
   finally { if (educatorHubReadInFlight.get(key) === promise) educatorHubReadInFlight.delete(key); }
 }
+export type EducatorWeekendHomeProof = { allowed: boolean; education9DDays: number };
+
+// Riyadh calendar dates are already resolved by dashboardContext. Use UTC noon
+// only to obtain the ISO date's weekday without depending on the device timezone.
+export function isRiyadhWeekendDateKey(dateKey: string): boolean {
+  const match = String(dateKey || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return false;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 12));
+  if (date.getUTCFullYear() !== Number(match[1])
+    || date.getUTCMonth() + 1 !== Number(match[2])
+    || date.getUTCDate() !== Number(match[3])) return false;
+  return date.getUTCDay() === 5 || date.getUTCDay() === 6;
+}
+
+// A 9D weekend card must be backed by the *authenticated backend* weekly
+// decision, never by a role claim, cached schedule label, or today's empty cell.
+export function resolveVerifiedEducatorWeekendAccess(result: {
+  allowed?: boolean;
+  readOnly?: boolean;
+  reason?: string;
+  todayDateKey?: string;
+  weekendEducationEligibility?: { eligible?: boolean; education9DDays?: number } | null;
+} | null | undefined, expectedDateKey: string): EducatorWeekendHomeProof {
+  const denied = { allowed: false, education9DDays: 0 };
+  if (!isRiyadhWeekendDateKey(expectedDateKey) || !result || result.readOnly === true
+    || result.allowed !== true || result.reason !== 'education_9d'
+    || result.todayDateKey !== expectedDateKey) return denied;
+  const eligibility = result.weekendEducationEligibility;
+  const days = eligibility?.education9DDays;
+  if (eligibility?.eligible !== true || typeof days !== 'number' || !Number.isInteger(days) || days < 3 || days > 5) return denied;
+  return { allowed: true, education9DDays: days };
+}
+
 export async function verifyEducatorHubAccess() {
-  return callEducatorHub<{ allowed: true; reason: string; todayDateKey: string }>('access');
+  const uid = String(auth.currentUser?.uid || '');
+  const scope = viewAsCacheSuffix();
+  if (!uid) throw new Error('Education access unavailable');
+  const result = await callEducatorHubRead<{
+    allowed: true;
+    reason: string;
+    todayDateKey: string;
+    readOnly?: boolean;
+    weekendEducationEligibility?: { eligible: boolean; education9DDays: number };
+  }>(`access:${uid}:${scope}`, 'access');
+  if (uid !== String(auth.currentUser?.uid || '') || scope !== viewAsCacheSuffix()) {
+    throw new Error('Education access unavailable');
+  }
+  return result;
 }
 
 export function peekEducatorHubHomeCache(cacheIdentity = '') {

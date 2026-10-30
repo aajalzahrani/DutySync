@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -43,11 +45,15 @@ function statusTone(status: string) {
 }
 
 export function SummativeStatusPill({ status }: { status: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summative);
+  const s = appearance.styles;
   const tone = statusTone(status);
   return <View style={[s.statusPill, { backgroundColor: tone.bg }]}><Ionicons name={tone.icon as any} size={13} color={tone.fg} /><Text style={[s.statusText, { color: tone.fg }]}>{statusLabel(status)}</Text></View>;
 }
 
 export function EvaluationCenterHero({ pending, finalApproval, reviewRequested, rejected = 0 }: { pending: number; finalApproval: number; reviewRequested: number; rejected?: number }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summative);
+  const s = appearance.styles;
   return (
     <LinearGradient colors={['#071C38', '#0B2347', '#06172D']} style={s.centerHero}>
       <View style={s.centerOrbA} /><View style={s.centerOrbB} />
@@ -64,39 +70,51 @@ export function EvaluationCenterHero({ pending, finalApproval, reviewRequested, 
 }
 
 function HeroMetric({ value, label, alert }: { value: number; label: string; alert?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summative);
+  const s = appearance.styles;
   return <View style={[s.heroMetric, alert && s.heroMetricAlert]}><Text style={s.heroMetricValue}>{value}</Text><Text numberOfLines={1} adjustsFontSizeToFit style={s.heroMetricLabel}>{label}</Text></View>;
 }
 
 export function CenterItemCard({ item, onPress }: { item: SummativeCenterItem; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summative);
+  const s = appearance.styles;
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`${item.traineeName}. ${statusLabel(item.status)}`} style={s.itemTouch}>
       <View style={s.itemCard}>
         <View style={s.itemAvatar}><Text style={s.itemAvatarText}>{String(item.traineeName || 'T').trim().slice(0, 1).toUpperCase()}</Text></View>
         <View style={s.itemBody}><View style={s.itemHead}><Text numberOfLines={1} style={s.itemName}>{item.traineeName || 'Orientee'}</Text><SummativeStatusPill status={item.status} /></View><TraineeEventBadge event={item.activeEvent} compact /><Text style={s.itemMeta}>{formatSummativeDate(item.dateKey)}{item.evaluatorName ? ` · ${item.evaluatorName}` : ''}</Text></View>
-        <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
+        <Ionicons name="chevron-forward" size={18} color={appearance.color(colors.mutedText, 'secondary')} />
       </View>
     </TouchableOpacity>
   );
 }
 
 export function ScoreOrb({ value, label = 'Overall' }: { value: number; label?: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summative);
+  const s = appearance.styles;
   return <View style={s.scoreOrb}><View style={s.scoreOrbInner}><Text style={s.scoreValue}>{formatSummativePercentage(value)}</Text><Text style={s.scoreLabel}>{label}</Text></View></View>;
 }
 
 export function RatingReadout({ rating }: { rating?: SummativeRating | string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summative);
+  const s = appearance.styles;
   const key = String(rating || '') as SummativeRating;
   const text = SUMMATIVE_RATING_LABELS[key] || 'Not rated';
-  const tone = key === 'excellent' ? '#2B7655' : key === 'unacceptable' ? '#B4483E' : key === 'below_average' ? '#B46C25' : key === 'not_applicable' ? colors.mutedText : '#4E6190';
+  const tone = appearance.color(key === 'excellent' ? '#2B7655' : key === 'unacceptable' ? '#B4483E' : key === 'below_average' ? '#B46C25' : key === 'not_applicable' ? colors.mutedText : '#4E6190', key === 'excellent' ? 'success' : key === 'unacceptable' ? 'danger' : key === 'below_average' ? 'warning' : key === 'not_applicable' ? 'secondary' : 'info');
   return <View style={s.ratingPill}><View style={[s.ratingDot, { backgroundColor: tone }]} /><Text style={[s.ratingText, { color: tone }]}>{text}</Text></View>;
 }
 
 export function MetricTile({ icon, value, label, tone = 'purple' }: { icon: string; value: number | string; label: string; tone?: 'purple' | 'sage' | 'coral' | 'blue' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summative);
+  const s = appearance.styles;
   const tones = { purple: ['#F0EDFF', '#6651C7'], sage: ['#EAF6EF', '#2B7655'], coral: ['#FFF0EE', '#B4483E'], blue: ['#EEF5FF', '#3D6FA8'] } as const;
   const [bg, fg] = tones[tone];
-  return <View style={[s.metricTile, { backgroundColor: bg }]}><View style={s.metricIcon}><Ionicons name={icon as any} size={16} color={fg} /></View><Text style={[s.metricValue, { color: fg }]}>{value}</Text><Text style={s.metricLabel}>{label}</Text></View>;
+  return <View style={[s.metricTile, { backgroundColor: appearance.color(bg, 'elevated') }]}><View style={s.metricIcon}><Ionicons name={icon as any} size={16} color={appearance.color(fg, tone === 'sage' ? 'success' : tone === 'coral' ? 'danger' : 'info')} /></View><Text style={[s.metricValue, { color: appearance.color(fg, tone === 'sage' ? 'success' : tone === 'coral' ? 'danger' : 'info') }]}>{value}</Text><Text style={s.metricLabel}>{label}</Text></View>;
 }
 
 export function ActionPanel({ icon, title, metric, onPress, tone = 'navy' }: { icon: string; title: string; metric?: string; onPress: () => void; tone?: 'navy' | 'purple' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summative);
+  const s = appearance.styles;
   const bg = tone === 'purple' ? '#392B75' : colors.navy;
   return <TouchableOpacity style={[s.actionPanel, { backgroundColor: bg }]} onPress={onPress} activeOpacity={0.87} accessibilityRole="button"><View style={s.actionPanelIcon}><Ionicons name={icon as any} size={20} color="#FFFFFF" /></View><Text style={s.actionPanelTitle}>{title}</Text><View style={s.actionPanelFooter}>{metric ? <Text style={s.actionPanelMetric}>{metric}</Text> : <View />}<Ionicons name="arrow-forward" size={17} color="#FFFFFF" /></View></TouchableOpacity>;
 }
@@ -143,14 +161,18 @@ function timelineNodes(item: TimelineInput): TimelineNode[] {
 }
 
 export function EvaluationTimeline({ item }: { item: TimelineInput }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summative);
+  const s = appearance.styles;
   const nodes = timelineNodes(item);
   if (!nodes.length) return null;
-  return <View style={s.timelineCard}><View style={s.timelineHeader}><View style={s.timelineIcon}><Ionicons name="time-outline" size={18} color={colors.purple} /></View><Text style={s.timelineTitle}>Timeline</Text></View>{nodes.map((node, index) => { const fg = node.tone === 'sage' ? '#2B7655' : node.tone === 'coral' ? '#B4483E' : node.tone === 'purple' ? '#6651C7' : colors.navy; return <View key={node.key} style={s.timelineRow}><View style={s.timelineRail}><View style={[s.timelineDot, { backgroundColor: fg }]} />{index < nodes.length - 1 ? <View style={s.timelineLine} /> : null}</View><View style={s.timelineCopy}><Text style={s.timelineNodeTitle}>{node.title}</Text><Text style={s.timelineMeta}>{[node.actor, formatTimelineTime(Number(node.at || 0))].filter(Boolean).join(' · ')}</Text>{node.note ? <Text style={s.timelineNote}>{node.note}</Text> : null}</View></View>; })}</View>;
+  return <View style={s.timelineCard}><View style={s.timelineHeader}><View style={s.timelineIcon}><Ionicons name="time-outline" size={18} color={appearance.color(colors.purple, 'info')} /></View><Text style={s.timelineTitle}>Timeline</Text></View>{nodes.map((node, index) => { const fg = node.tone === 'sage' ? '#2B7655' : node.tone === 'coral' ? '#B4483E' : node.tone === 'purple' ? '#6651C7' : colors.navy; return <View key={node.key} style={s.timelineRow}><View style={s.timelineRail}><View style={[s.timelineDot, { backgroundColor: fg }]} />{index < nodes.length - 1 ? <View style={s.timelineLine} /> : null}</View><View style={s.timelineCopy}><Text style={s.timelineNodeTitle}>{node.title}</Text><Text style={s.timelineMeta}>{[node.actor, formatTimelineTime(Number(node.at || 0))].filter(Boolean).join(' · ')}</Text>{node.note ? <Text style={s.timelineNote}>{node.note}</Text> : null}</View></View>; })}</View>;
 }
 
 const criterionLabelById = new Map(SUMMATIVE_CRITERIA.map((criterion) => [criterion.id, criterion.label]));
 
 export function RevisionHistorySnapshots({ history }: { history?: SummativeReviewHistoryEntry[] }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.summative);
+  const s = appearance.styles;
   const revisions = (Array.isArray(history) ? history : []).filter((entry) =>
     Object.keys(entry.previousResponses || {}).length > 0
     || Object.keys(entry.previousCriterionComments || {}).length > 0
@@ -162,7 +184,7 @@ export function RevisionHistorySnapshots({ history }: { history?: SummativeRevie
   return (
     <View style={s.historyCard}>
       <View style={s.timelineHeader}>
-        <View style={s.historyIcon}><Ionicons name="layers-outline" size={18} color="#B4483E" /></View>
+        <View style={s.historyIcon}><Ionicons name="layers-outline" size={18} color={appearance.color("#B4483E", 'danger')} /></View>
         <View style={s.historyHeadingCopy}>
           <Text style={s.timelineTitle}>Previous Versions</Text>
           <Text style={s.historyCaption}>Review earlier versions of this evaluation</Text>
@@ -190,7 +212,7 @@ export function RevisionHistorySnapshots({ history }: { history?: SummativeRevie
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   statusPill: { minHeight: 28, borderRadius: 999, paddingHorizontal: 8, flexDirection: 'row', alignItems: 'center', gap: 4 }, statusText: { fontSize: 9.5, fontWeight: '900', letterSpacing: 0.15 },
   centerHero: { minHeight: 220, borderRadius: 30, padding: 17, overflow: 'hidden', marginBottom: 14 }, centerOrbA: { position: 'absolute', width: 210, height: 210, borderRadius: 105, right: -62, top: -90, backgroundColor: 'rgba(129,111,211,0.15)' }, centerOrbB: { position: 'absolute', width: 150, height: 150, borderRadius: 75, left: -64, bottom: -92, backgroundColor: 'rgba(244,116,99,0.09)' }, centerHeroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, centerHeroIcon: { width: 48, height: 48, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.11)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)', alignItems: 'center', justifyContent: 'center' }, livePill: { minHeight: 29, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.09)', flexDirection: 'row', gap: 5, alignItems: 'center', paddingHorizontal: 9 }, liveDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#AFA1F2' }, liveText: { color: '#FFFFFF', fontSize: 9, fontWeight: '900', letterSpacing: 0.6 }, heroKicker: { color: '#B9D0ED', fontSize: 10, fontWeight: '900', letterSpacing: 1.0, marginTop: 14 }, heroTitle: { color: '#FFFFFF', fontSize: 25, lineHeight: 30, fontWeight: '900', marginTop: 3 }, heroMetrics: { marginTop: 15 }, heroMetric: { minHeight: 61, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.075)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 3 }, heroMetricAlert: { backgroundColor: 'rgba(244,116,99,0.16)' }, heroMetricValue: { color: '#FFFFFF', fontSize: 20, lineHeight: 23, fontWeight: '900' }, heroMetricLabel: { color: 'rgba(255,255,255,0.62)', fontSize: 8.2, lineHeight: 11, fontWeight: '900', letterSpacing: 0.35, marginTop: 2 },
   itemTouch: { width: '100%', marginBottom: 9 }, itemCard: { minHeight: 78, borderRadius: 21, backgroundColor: '#FFFDFC', borderWidth: 1, borderColor: colors.lightBorder, padding: 10, flexDirection: 'row', alignItems: 'center', gap: 10 }, itemAvatar: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#F0EDFF', alignItems: 'center', justifyContent: 'center' }, itemAvatarText: { color: '#6651C7', fontSize: 16, fontWeight: '900' }, itemBody: { flex: 1, minWidth: 0 }, itemHead: { flexDirection: 'row', alignItems: 'center', gap: 7 }, itemName: { flex: 1, color: colors.text, fontSize: 14, lineHeight: 18, fontWeight: '900' }, itemMeta: { color: colors.mutedText, fontSize: 11.5, lineHeight: 15, fontWeight: '700', marginTop: 5 },

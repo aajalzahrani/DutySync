@@ -2,7 +2,9 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Ionicons from './icons/DutySyncIonicons';
 
-import { portalTheme } from './portal/ui/portalTheme';
+import { portalTheme, usePortalStyles, type PortalTheme } from './portal/ui/portalTheme';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { adaptPremiumAlertTone } from './appearance/premiumAlertAppearance';
 
 type AlertButton = { text?: string; onPress?: () => void; style?: 'default' | 'cancel' | 'destructive' };
 type AlertToneName = 'success' | 'danger' | 'warning' | 'info' | 'decision';
@@ -33,6 +35,8 @@ export function useAppAlert() {
 }
 
 export function AppAlertProvider({ children }: { children: React.ReactNode }) {
+  const {palette,resolved}=usePremiumAppearance();
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   const [state, setState] = useState<AlertState | null>(null);
   const triggerRef = useRef<any>(null);
   const dialogRef = useRef<any>(null);
@@ -125,7 +129,7 @@ export function AppAlertProvider({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const tone = TONES[state?.tone || 'info'];
+  const tone = adaptPremiumAlertTone(TONES[state?.tone || 'info'],palette,resolved);
   const buttons = state?.buttons || [];
   const primaryIndex = getPrimaryButtonIndex(buttons);
   const stackActions = buttons.length > 2;
@@ -269,16 +273,16 @@ function inferTone(title: string, message: string, buttons: AlertButton[]): Aler
   return 'info';
 }
 
-const styles = StyleSheet.create({
+const createPortalStyles = (portalTheme:PortalTheme) => StyleSheet.create({
   overlay: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(6,27,53,0.56)', padding: 20 },
   card: {
     width: '100%',
     maxWidth: 500,
     maxHeight: '100%',
-    backgroundColor: '#FFFDFC',
+    backgroundColor: portalTheme.colors.dialogSurface,
     borderRadius: 28,
     borderWidth: 1,
-    borderColor: 'rgba(16,33,61,0.10)',
+    borderColor: portalTheme.colors.dialogBorder,
     padding: 20,
     overflow: 'hidden',
     shadowColor: '#061B35',
@@ -294,22 +298,22 @@ const styles = StyleSheet.create({
   visualStage: { width: 76, height: 76, borderRadius: 24, borderWidth: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 },
   visualOrbLarge: { position: 'absolute', width: 70, height: 70, borderRadius: 999, borderWidth: 1, right: -31, top: -27 },
   visualOrbSmall: { position: 'absolute', width: 8, height: 8, borderRadius: 999, left: 11, top: 11, opacity: 0.82 },
-  iconWrap: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.90)', borderWidth: 1 },
-  signalChip: { position: 'absolute', right: 7, bottom: 7, width: 26, height: 16, borderRadius: 999, borderWidth: 1, backgroundColor: 'rgba(255,255,255,0.94)', flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 },
+  iconWrap: { width: 48, height: 48, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: portalTheme.colors.dialogIconSurface, borderWidth: 1 },
+  signalChip: { position: 'absolute', right: 7, bottom: 7, width: 26, height: 16, borderRadius: 999, borderWidth: 1, backgroundColor: portalTheme.colors.dialogSignalSurface, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 3 },
   signalDot: { width: 5, height: 5, borderRadius: 999 },
-  signalLine: { width: 8, height: 2, borderRadius: 999, backgroundColor: 'rgba(16,33,61,0.18)' },
+  signalLine: { width: 8, height: 2, borderRadius: 999, backgroundColor: portalTheme.colors.dialogSignalLine },
   headingCopy: { flex: 1, minWidth: 0 },
   kicker: { fontSize: 11, lineHeight: 15, fontWeight: '900', letterSpacing: 0.9, marginBottom: 4 },
   title: { color: portalTheme.colors.textStrong, fontSize: 22, lineHeight: 28, fontWeight: '900', letterSpacing: -0.35 },
-  message: { color: '#5F6B7C', fontSize: 15, lineHeight: 22, fontWeight: '600', marginTop: 16 },
+  message: { color: portalTheme.colors.dialogText, fontSize: 15, lineHeight: 22, fontWeight: '600', marginTop: 16 },
   actions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10, marginTop: 20 },
   actionsStacked: { flexDirection: 'column' },
   button: { minHeight: 48, minWidth: 112, alignItems: 'center', justifyContent: 'center', borderRadius: 15, borderWidth: 1, borderColor: portalTheme.colors.borderStrong, backgroundColor: portalTheme.colors.surface, paddingHorizontal: 16 },
   buttonFlexible: { flex: 1 },
   buttonStacked: { width: '100%' },
   primaryButton: { backgroundColor: portalTheme.colors.navy, borderColor: portalTheme.colors.navy },
-  successPrimaryButton: { backgroundColor: portalTheme.colors.success, borderColor: portalTheme.colors.success },
-  destructiveButton: { backgroundColor: portalTheme.colors.danger, borderColor: portalTheme.colors.danger },
+  successPrimaryButton: { backgroundColor: portalTheme.colors.successAction, borderColor: portalTheme.colors.successAction },
+  destructiveButton: { backgroundColor: portalTheme.colors.dangerAction, borderColor: portalTheme.colors.dangerAction },
   cancelButton: { backgroundColor: portalTheme.colors.cream, borderColor: portalTheme.colors.border },
   buttonHover: { transform: [{ translateY: -1 }], borderColor: portalTheme.colors.coral },
   buttonText: { color: portalTheme.colors.text, fontSize: 14, lineHeight: 19, fontWeight: '900' },
@@ -318,3 +322,4 @@ const styles = StyleSheet.create({
   focused: { outlineStyle: 'solid', outlineWidth: 3, outlineColor: portalTheme.colors.focus, outlineOffset: 2 } as any,
   pressed: { opacity: 0.86, transform: [{ translateY: 0 }] },
 });
+const styles = createPortalStyles(portalTheme);

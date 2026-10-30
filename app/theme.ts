@@ -8,7 +8,7 @@ export const colors = {
   cream: '#FFF9F2',
   cream2: '#FFF4E8',
   text: '#10213D',
-  mutedText: '#7D8798',
+  mutedText: '#5F6B7C',
   lightBorder: 'rgba(16,33,61,0.08)',
   coral: '#FF6F61',
   coralSoft: '#FFE8E3',

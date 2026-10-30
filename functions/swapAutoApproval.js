@@ -166,15 +166,35 @@ function rosterHasSupervisorShift(documents) {
   return documents.some((item) => Object.values(item.data?.shifts || {}).some((shift) => isSupervisorShiftCode(shiftCode(shift))));
 }
 
+const WORK_REST_DAY_TYPES = Object.freeze({
+  WORK: "WORK",
+  OFF: "OFF",
+  LEAVE: "LEAVE",
+  NEUTRAL: "NEUTRAL",
+});
+
+function workRestDayType(shift, rosterData = {}) {
+  const code = shiftCode(shift);
+  const analysis = shiftAnalysis(shift, rosterData);
+  if (analysis.isWorking && !analysis.isLeave && !analysis.isOutOfService) return WORK_REST_DAY_TYPES.WORK;
+  // DutySync roster OFF is canonically an empty schedule cell. Explicit OFF is
+  // accepted for compatibility, but leave codes must never extend an OFF run.
+  if (!code || analysis.classification === "off" || analysis.category === "off") return WORK_REST_DAY_TYPES.OFF;
+  if (analysis.isLeave) return WORK_REST_DAY_TYPES.LEAVE;
+  return WORK_REST_DAY_TYPES.NEUTRAL;
+}
+
 function buildDailyWorkMap(documents, dates) {
   const result = new Map();
   dates.forEach((date) => {
     const rosterDoc = findRosterDocument(documents, date);
     if (!rosterDoc) return;
     const shift = rosterDoc.data?.shifts?.[date] || null;
+    const workRestType = workRestDayType(shift, rosterDoc.data || {});
     result.set(date, {
       date,
-      isWorking: Boolean(shift && isWorkingShift(shift, rosterDoc.data || {})),
+      isWorking: workRestType === WORK_REST_DAY_TYPES.WORK,
+      workRestType,
       shift,
       rosterDoc,
     });
@@ -182,50 +202,101 @@ function buildDailyWorkMap(documents, dates) {
   return result;
 }
 
-function simulatedWorking(map, date, onDate, offDate) {
-  if (onDate === offDate) return Boolean(map.get(date)?.isWorking);
-  if (date === onDate) return true;
-  if (date === offDate) return false;
-  return Boolean(map.get(date)?.isWorking);
+function mapWorkRestType(row) {
+  const explicit = String(row?.workRestType || "").trim().toUpperCase();
+  if (Object.values(WORK_REST_DAY_TYPES).includes(explicit)) return explicit;
+  // Compatibility for existing synthetic tests/maps that only supplied isWorking.
+  if (row?.isWorking === true) return WORK_REST_DAY_TYPES.WORK;
+  if (row?.isWorking === false) return WORK_REST_DAY_TYPES.OFF;
+  return WORK_REST_DAY_TYPES.NEUTRAL;
 }
 
-function runLengthAt(flags, date) {
-  const index = flags.findIndex((row) => row.date === date);
-  if (index < 0) return { isWorking: false, length: 0 };
-  const target = flags[index].isWorking;
-  let start = index;
-  let end = index;
-  while (start > 0 && flags[start - 1].isWorking === target) start -= 1;
-  while (end < flags.length - 1 && flags[end + 1].isWorking === target) end += 1;
-  return { isWorking: target, length: end - start + 1 };
+
+
+function simulatedWorkRestType(map, date, onDates, offDates) {
+  const on = onDates instanceof Set ? onDates : new Set(onDates || []);
+  const off = offDates instanceof Set ? offDates : new Set(offDates || []);
+  if (on.has(date)) return WORK_REST_DAY_TYPES.WORK;
+  if (off.has(date)) return WORK_REST_DAY_TYPES.OFF;
+  return mapWorkRestType(map.get(date));
 }
 
-function validRun(run, settings) {
-  if (!run.length) return false;
-  if (run.isWorking) {
+
+
+
+
+function datesAreConsecutive(previousDate, nextDate) {
+  return Boolean(previousDate && nextDate && addDaysIso(previousDate, 1) === nextDate);
+}
+
+function buildWorkRestRuns(flags) {
+  const sorted = [...flags].sort((a, b) => a.date.localeCompare(b.date));
+  const runs = [];
+  let current = null;
+  sorted.forEach((row) => {
+    const type = String(row.type || "").trim().toUpperCase();
+    const eligible = type === WORK_REST_DAY_TYPES.WORK || type === WORK_REST_DAY_TYPES.OFF;
+    if (!eligible) {
+      if (current) runs.push(current);
+      current = null;
+      return;
+    }
+    if (!current || current.type !== type || !datesAreConsecutive(current.to, row.date)) {
+      if (current) runs.push(current);
+      current = { type, from: row.date, to: row.date, length: 1, dates: [row.date] };
+      return;
+    }
+    current.to = row.date;
+    current.length += 1;
+    current.dates.push(row.date);
+  });
+  if (current) runs.push(current);
+  return runs;
+}
+
+function validTypedRun(run, settings) {
+  if (!run || !run.length) return false;
+  if (run.type === WORK_REST_DAY_TYPES.WORK) {
     return run.length >= settings.minConsecutiveWorkDays && run.length <= settings.maxConsecutiveWorkDays;
   }
-  return run.length >= settings.minConsecutiveRestDays && run.length <= settings.maxConsecutiveRestDays;
+  if (run.type === WORK_REST_DAY_TYPES.OFF) {
+    return run.length >= settings.minConsecutiveRestDays && run.length <= settings.maxConsecutiveRestDays;
+  }
+  return true;
+}
+
+function runsOverlap(left, right) {
+  return Boolean(left && right && left.from <= right.to && right.from <= left.to);
+}
+
+function employeePassesWorkRestDeltaRules(map, dates, onDates, offDates, settings) {
+  if (!map) return false;
+  const on = new Set((onDates || []).filter(Boolean));
+  const off = new Set((offDates || []).filter(Boolean));
+  if (!on.size || !off.size) return false;
+  if (Array.from(on).some((date) => off.has(date))) return false;
+
+  const relevantDates = Array.from(new Set((dates || [])
+    .filter((date) => map.has(date) || on.has(date) || off.has(date))))
+    .sort();
+  const baselineFlags = relevantDates.map((date) => ({ date, type: mapWorkRestType(map.get(date)) }));
+  const simulatedFlags = relevantDates.map((date) => ({ date, type: simulatedWorkRestType(map, date, on, off) }));
+  const baselineInvalidRuns = buildWorkRestRuns(baselineFlags).filter((run) => !validTypedRun(run, settings));
+  const simulatedInvalidRuns = buildWorkRestRuns(simulatedFlags).filter((run) => !validTypedRun(run, settings));
+
+  // Delta contract: a swap is blocked only when it INTRODUCES a new invalid
+  // WORK/OFF run. An already-invalid baseline run does not independently block
+  // the swap. This prevents legacy/pre-existing roster patterns from creating a
+  // false negative while still stopping a compliant run from becoming invalid.
+  return simulatedInvalidRuns.every((simulatedRun) => baselineInvalidRuns.some((baselineRun) => (
+    baselineRun.type === simulatedRun.type && runsOverlap(baselineRun, simulatedRun)
+  )));
 }
 
 function employeePassesWorkRestRules(map, dates, onDate, offDate, settings) {
   if (!map || !onDate || !offDate) return false;
   if (onDate === offDate) return true;
-  const flags = dates
-    .filter((date) => map.has(date) || date === onDate || date === offDate)
-    .map((date) => ({ date, isWorking: simulatedWorking(map, date, onDate, offDate) }));
-  const touchedDates = Array.from(new Set([
-    onDate,
-    offDate,
-    addDaysIso(onDate, -1),
-    addDaysIso(onDate, 1),
-    addDaysIso(offDate, -1),
-    addDaysIso(offDate, 1),
-  ]));
-  return touchedDates.every((date) => {
-    if (!flags.some((row) => row.date === date)) return true;
-    return validRun(runLengthAt(flags, date), settings);
-  });
+  return employeePassesWorkRestDeltaRules(map, dates, [onDate], [offDate], settings);
 }
 
 function normalizeTimeKey(value) {
@@ -405,27 +476,7 @@ function normalizeLinkedLegs(swap) {
 }
 
 function employeePassesMultiWorkRestRules(map, dates, onDates, offDates, settings) {
-  if (!map) return false;
-  const on = new Set((onDates || []).filter(Boolean));
-  const off = new Set((offDates || []).filter(Boolean));
-  if (!on.size || !off.size) return false;
-  if (Array.from(on).some((date) => off.has(date))) return false;
-  const flags = dates
-    .filter((date) => map.has(date) || on.has(date) || off.has(date))
-    .map((date) => ({
-      date,
-      isWorking: on.has(date) ? true : off.has(date) ? false : Boolean(map.get(date)?.isWorking),
-    }))
-    .sort((a, b) => a.date.localeCompare(b.date));
-  const touchedDates = Array.from(new Set([...on, ...off].flatMap((date) => [
-    date,
-    addDaysIso(date, -1),
-    addDaysIso(date, 1),
-  ])));
-  return touchedDates.every((date) => {
-    if (!flags.some((row) => row.date === date)) return true;
-    return validRun(runLengthAt(flags, date), settings);
-  });
+  return employeePassesWorkRestDeltaRules(map, dates, onDates, offDates, settings);
 }
 
 function linkedSnapshotMatches(expected, current) {
@@ -617,8 +668,8 @@ async function loadLinkedSwapValidationContext({ tx, db, swap, now = new Date() 
   const smartScheduleCodeEligible = pairContexts.every((leg) => smartSwapPairScheduleEligible(
     leg.fromShift, leg.fromRosterDoc?.data || {}, leg.toShift, leg.toRosterDoc?.data || {}
   ));
-  const requesterFreeOnReceiverDates = pairContexts.every((leg) => !Boolean(leg.fromMap.get(leg.colleagueShiftDate)?.isWorking));
-  const receiversFreeOnRequesterDates = pairContexts.every((leg) => !Boolean(leg.toMap.get(leg.yourShiftDate)?.isWorking));
+  const requesterFreeOnReceiverDates = pairContexts.every((leg) => !leg.fromMap.get(leg.colleagueShiftDate)?.isWorking);
+  const receiversFreeOnRequesterDates = pairContexts.every((leg) => !leg.toMap.get(leg.yourShiftDate)?.isWorking);
   const supervisorEligibilityValid = pairContexts.every((leg) => !(
     (isSupervisorShiftCode(shiftCode(leg.fromShift)) && !rosterHasSupervisorShift(leg.receiver.rosterDocs))
     || (isSupervisorShiftCode(shiftCode(leg.toShift)) && !rosterHasSupervisorShift(leg.requester.rosterDocs))
@@ -887,8 +938,8 @@ async function loadSwapValidationContext({ tx, db, swap, now = new Date() }) {
   const sameDate = datesValid && fromDate === toDate;
   const fromWorkingOnOwnDate = Boolean(fromShift && isWorkingShift(fromShift, fromRosterDoc?.data || {}));
   const toWorkingOnOwnDate = Boolean(toShift && isWorkingShift(toShift, toRosterDoc?.data || {}));
-  const fromFreeOnOtherDate = sameDate ? true : !Boolean(fromMap.get(toDate)?.isWorking);
-  const toFreeOnOtherDate = sameDate ? true : !Boolean(toMap.get(fromDate)?.isWorking);
+  const fromFreeOnOtherDate = sameDate ? true : !fromMap.get(toDate)?.isWorking;
+  const toFreeOnOtherDate = sameDate ? true : !toMap.get(fromDate)?.isWorking;
   const fromCode = shiftCode(fromShift);
   const toCode = shiftCode(toShift);
   const supervisorValid = !(
@@ -1080,6 +1131,8 @@ module.exports = {
   addDaysIso,
   autoApprovalDecision,
   compactShiftSnapshot,
+  employeePassesMultiWorkRestRules,
+  employeePassesWorkRestDeltaRules,
   employeePassesWorkRestRules,
   earliestDate,
   hoursUntilDate,
@@ -1094,4 +1147,6 @@ module.exports = {
   shiftStartDate,
   shiftStartTime,
   validationDates,
+  WORK_REST_DAY_TYPES,
+  workRestDayType,
 };

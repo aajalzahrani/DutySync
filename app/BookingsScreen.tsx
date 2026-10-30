@@ -1,3 +1,10 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { resolvePremiumWorkflowTone } from './appearance/premiumWorkflowTones';
+import type { ResolvedAppearance } from './appearance/premiumAppearancePolicy';
+import { TextInput } from './components/AppearanceTextInput';
+import { useScreenAppearance } from './appearance/premiumScreenAppearance';
+import { premiumScreenSlots } from './appearance/premiumScreenSlots';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -10,7 +17,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -23,7 +29,10 @@ import { collection, doc, getDoc, getDocs, limit, query, Timestamp, where } from
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { PremiumCard, formatHumanDate, getInitials, roleKey, ui } from './DutySyncUI';
+import ActingChairpersonField, { MANPOWER_ACTING_FORM_ENABLED, useChairpersonAssignments, resolveChairpersonDepartment, type ActingChairpersonChoice } from './manpower/ActingChairpersonField';
+import {useManpowerRuntimeRelease} from './manpower/manpowerRuntimeRelease';
+import { createProtectedActingBooking, decideProtectedActingBooking, amendProtectedActingBooking } from './manpower/manpowerBookingService';
+import { PremiumCard, formatHumanDate, getInitials, roleKey, useDutySyncUI } from './DutySyncUI';
 import { getPeriodForDate } from './usePeriodCalculation';
 import { chunkIds, loadManagedEmployeeIds } from './managerScope';
 import { useAppSession } from './session/AppSessionContext';
@@ -31,8 +40,7 @@ import { getDemoBookings, getDemoEmployees, isDemoUser } from './demoData';
 import { dispatchDemoAction } from './demo/demoStore';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
-import { buildClientNotificationDocument } from './notifications/notificationDocument';
-import { updateDoc, writeBatch } from './viewAs/guardedFirestore';
+import { mutateTrustedWorkflow, workflowVersion } from './notifications/trustedWorkflowService';
 import { getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 import {
   bookingSegmentPickerReducer,
@@ -43,11 +51,15 @@ type BookingStatus = 'Confirmation Sent' | 'Confirmed' | 'Cancelled';
 type BookingActionKind = 'resend' | 'confirm' | 'cancel';
 type Segment = { vacationType: string; from: string; to: string };
 type SegmentForm = { id: string; vacationType: string; fromDate: Date | null; toDate: Date | null };
-type NewConfirmationPayload = { segments: Segment[]; officialSystemEntryDeadline: string };
+type NewConfirmationPayload = { segments: Segment[]; officialSystemEntryDeadline: string; actingEmployeeDocumentIds?: string[] };
 type Booking = {
   id: string;
+  r3Revision?: number;
+  updatedAt?: any;
   employeeName: string;
   employeeId: string;
+  manpowerBookingManaged?: boolean;
+  manpowerDelegationRevision?: number;
   employeeEmail?: string;
   lineManagerId?: string;
   status: BookingStatus | string;
@@ -70,6 +82,9 @@ const BOOKING_CORAL_TEXT = '#B54539';
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
 export default function BookingsScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
+  const ui = useDutySyncUI();
   const insets = useSafeAreaInsets();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
@@ -91,12 +106,52 @@ export default function BookingsScreen({ navigation, route }: any) {
   const [periodFilter, setPeriodFilter] = useState('All Periods');
   const [periodPickerVisible, setPeriodPickerVisible] = useState(false);
   const [modalVisible, setModalVisible] = useState(false);
+  const [editingBooking, setEditingBooking] = useState<Booking | null>(null);
+  const canEditActing = ['owner', 'operation'].includes(currentRole) && session.verificationStatus === 'verified'
+    && !session.isViewAsActive && !session.isShowcaseActive;
   const [detailBooking, setDetailBooking] = useState<Booking | null>(null);
   const [requestPolicy, setRequestPolicy] = useState<any>(null);
   const [actionBusy, setActionBusy] = useState<Record<string, BookingActionKind | undefined>>({});
   const pendingConfirmationAlertRef = React.useRef<{ title: string; message?: string } | null>(null);
+  const activeBookingViewerKeyRef = React.useRef(bookingViewerKey);
+  activeBookingViewerKeyRef.current = bookingViewerKey;
 
   useEffect(() => { void loadData(); }, [bookingViewerKey]);
+  useEffect(() => {
+    if (!focusBookingId || loading || loadError) return undefined;
+    let active = true;
+    const requestedViewerKey = bookingViewerKey;
+    const linked = bookings.find((item) => item.id === focusBookingId);
+    if (linked) {
+      setDetailBooking(linked);
+      navigation.setParams({ bookingId: undefined });
+      return undefined;
+    }
+    if (isDemoUser(user)) {
+      navigation.setParams({ bookingId: undefined });
+      return undefined;
+    }
+    void getDoc(doc(db, 'bookings', focusBookingId)).then((snap) => {
+      if (!active || activeBookingViewerKeyRef.current !== requestedViewerKey) return;
+      if (!snap.exists()) throw new Error('not-found');
+      const resolved = normalizeBooking(snap.id, snap.data());
+      setBookings((current) => current.some((item) => item.id === resolved.id) ? current : [resolved, ...current]);
+      setDetailBooking(resolved);
+      navigation.setParams({ bookingId: undefined });
+    }).catch(() => {
+      if (!active || activeBookingViewerKeyRef.current !== requestedViewerKey) return;
+      Alert.alert('Booking unavailable', 'This booking is no longer available to your account.');
+      navigation.setParams({ bookingId: undefined });
+    });
+    return () => { active = false; };
+  }, [focusBookingId, loading, loadError, bookings, bookingViewerKey, navigation, user]);
+  useEffect(() => {
+    const requested = String(route?.params?.editBookingId || '');
+    if (!requested || loading || !canEditActing) return;
+    const booking = bookings.find(item => item.id === requested && item.manpowerBookingManaged && item.status !== 'Cancelled');
+    if (booking) { setEditingBooking(booking); setModalVisible(true); }
+    navigation.setParams({ editBookingId: undefined });
+  }, [route?.params?.editBookingId, loading, bookings, canEditActing, navigation]);
 
   function flushPendingConfirmationAlert() {
     const pending = pendingConfirmationAlertRef.current;
@@ -233,18 +288,9 @@ export default function BookingsScreen({ navigation, route }: any) {
     }
     setBusy(item.id, 'resend');
     try {
-      const totalBookingPeriod = item.totalBookingPeriod || getTotalPeriod(item.segments);
-
-      await writeBatch(db).set(doc(collection(db, 'notifications')), buildClientNotificationDocument({
-        recipientEmployeeId: item.employeeId,
-        title: 'Vacation Confirmation Resent',
-        body: `Your vacation confirmation for ${totalBookingPeriod} has been resent.${item.officialSystemEntryDeadline ? ` Official system entry deadline: ${item.officialSystemEntryDeadline}.` : ''}`,
-        type: 'booking',
-        bookingId: item.id,
-        createdAt: Timestamp.now(),
-      })).commit();
-
-      Alert.alert('Confirmation resent', 'The confirmation notification has been resent to the employee.');
+      await mutateTrustedWorkflow(session.authUid, {action:'booking.resend',entityId:item.id,...workflowVersion(item)});
+      await loadData(true);
+      Alert.alert('Confirmation saved', 'Your update has been saved.');
     } catch (error) {
       console.log('Resend confirmation error:', error);
       Alert.alert('Error', 'Could not resend confirmation.');
@@ -267,13 +313,13 @@ export default function BookingsScreen({ navigation, route }: any) {
         onPress: async () => {
           setBusy(item.id, 'confirm');
           try {
-            await updateDoc(doc(db, 'bookings', item.id), {
-              status: 'Confirmed',
-              confirmedBy: user?.employeeId || user?.id || '',
-              confirmedAt: Timestamp.now(),
-              updatedAt: Timestamp.now(),
-            });
+            if (item.manpowerBookingManaged) {
+              await decideProtectedActingBooking(item.id, 'confirm');
+            } else {
+            await mutateTrustedWorkflow(session.authUid, {action:'booking.confirm',entityId:item.id,...workflowVersion(item)});
+            }
             setBookings((prev) => prev.map((b) => (b.id === item.id ? { ...b, status: 'Confirmed' } : b)));
+            await loadData(true);
           } catch (error) {
             console.log('Mark confirmed error:', error);
             Alert.alert('Error', 'Could not update booking status.');
@@ -311,25 +357,14 @@ export default function BookingsScreen({ navigation, route }: any) {
           setBusy(item.id, 'cancel');
           try {
             const now = Timestamp.now();
-            const batch = writeBatch(db);
-            const bookingRef = doc(db, 'bookings', item.id);
-            batch.update(bookingRef, {
-              status: 'Cancelled',
-              cancelledBy: user?.employeeId || user?.id || '',
-              cancelledAt: now,
-              updatedAt: now,
-            });
-            batch.set(doc(collection(db, 'notifications')), buildClientNotificationDocument({
-              recipientEmployeeId: item.employeeId,
-              type: 'booking',
-              bookingId: item.id,
-              title: 'Vacation Confirmation Cancelled',
-              body: `Your vacation confirmation for ${item.totalBookingPeriod || getTotalPeriod(item.segments)} has been cancelled.`,
-              createdAt: now,
-            }));
-            await batch.commit();
+            if (item.manpowerBookingManaged) {
+              await decideProtectedActingBooking(item.id, 'cancel');
+            } else {
+            await mutateTrustedWorkflow(session.authUid, {action:'booking.cancel',entityId:item.id,...workflowVersion(item)});
+            }
             setBookings((prev) => prev.map((b) => (b.id === item.id ? { ...b, status: 'Cancelled', cancelledAt: now } : b)));
-            Alert.alert('Cancelled', 'The employee has been notified.');
+            await loadData(true);
+            Alert.alert('Cancelled', 'Your update has been saved.');
           } catch (error) {
             console.log('Cancel confirmation error:', error);
             Alert.alert('Error', 'Could not cancel confirmation.');
@@ -384,42 +419,37 @@ export default function BookingsScreen({ navigation, route }: any) {
     try {
       const totalDays = calculateTotalDays(segments);
       const totalBookingPeriod = getTotalPeriod(segments);
-      const bookingRef = doc(collection(db, 'bookings'));
-      const batch = writeBatch(db);
-      const now = Timestamp.now();
-      const bookingData = {
-        employeeId: employee.employeeId,
-        employeeName: employee.fullName,
-        employeeEmail: employee.email || '',
-        lineManagerId: String(employee.lineManagerId || ''),
-        segments,
-        totalDays,
-        totalBookingPeriod,
-        periodLabels: getSegmentPeriodLabels(segments, requestPolicy),
-        officialSystemEntryDeadline,
-        status: 'Confirmation Sent',
-        createdBy: user?.employeeId || user?.id || '',
-        sentAt: now,
-        createdAt: now,
-        updatedAt: now,
-      };
-      batch.set(bookingRef, bookingData);
-
-      const employeeNotificationRef = doc(collection(db, 'notifications'));
-      batch.set(employeeNotificationRef, {
-        userId: employee.employeeId,
-        type: 'booking',
-        relatedId: bookingRef.id,
-        title: 'Vacation Confirmation',
-        message: `Your vacation confirmation for ${totalBookingPeriod} is ready.${officialSystemEntryDeadline ? ` Please enter it in the official system before ${officialSystemEntryDeadline}.` : ''}`,
-        isRead: false,
-        createdAt: now,
-      });
-
-      await batch.commit();
-      const newBooking = normalizeBooking(bookingRef.id, bookingData);
-      setBookings((prev) => [newBooking, ...prev]);
-      closeConfirmationWithAlert('Confirmation sent', 'The employee has been notified.');
+      if (editingBooking) {
+        if (!canEditActing || !payload.actingEmployeeDocumentIds?.length) throw new Error('Select Acting for every vacation period.');
+        await amendProtectedActingBooking({
+          bookingId: editingBooking.id, expectedRevision: editingBooking.manpowerDelegationRevision || 0,
+          employeeDocumentId: employee.id, segments, actingEmployeeDocumentIds: payload.actingEmployeeDocumentIds,
+          officialSystemEntryDeadline,
+        });
+        await loadData(true);
+        setEditingBooking(null);
+        closeConfirmationWithAlert('Booking updated', 'The employee has been notified.');
+        return;
+      }
+      if (payload.actingEmployeeDocumentIds?.length) {
+        const response = await createProtectedActingBooking({
+          employeeDocumentId: employee.id,
+          segments,
+          actingEmployeeDocumentIds: payload.actingEmployeeDocumentIds,
+          officialSystemEntryDeadline,
+        });
+        setBookings((prev) => [normalizeBooking(response.bookingId, {
+          employeeId: response.employeeId, employeeName: response.employeeName || employee.fullName,
+          segments, totalDays: response.totalDays, totalBookingPeriod, officialSystemEntryDeadline,
+          status: 'Confirmation Sent', manpowerBookingManaged: true, manpowerDelegationRevision: response.revision, createdAt: Timestamp.now(),
+        }), ...prev]);
+        closeConfirmationWithAlert('Confirmation sent', 'The employee has been notified.');
+        return;
+      }
+      await mutateTrustedWorkflow(session.authUid, {action:'booking.create',employeeDocumentId:employee.id,
+        segments,periodLabels:getSegmentPeriodLabels(segments,requestPolicy),officialSystemEntryDeadline});
+      await loadData(true);
+      closeConfirmationWithAlert('Confirmation created', 'Your confirmation has been saved.');
     } catch (error) {
       console.log('Create confirmation error:', error);
       Alert.alert('Error', 'Could not send confirmation.');
@@ -484,7 +514,7 @@ export default function BookingsScreen({ navigation, route }: any) {
               </View>
               <TouchableOpacity
                 style={s.newBtn}
-                onPress={() => setModalVisible(true)}
+                onPress={() => { setEditingBooking(null); setModalVisible(true); }}
                 activeOpacity={0.86}
                 accessibilityRole="button"
                 accessibilityLabel="New Vacation Confirmation"
@@ -507,7 +537,7 @@ export default function BookingsScreen({ navigation, route }: any) {
                     accessibilityState={{ selected }}
                     accessibilityLabel={`${bookingFilterLabel(item)} bookings`}
                   >
-                    <Ionicons name={bookingFilterIcon(item)} size={16} color={selected ? '#fff' : bookingFilterColor(item)} />
+                    <Ionicons name={bookingFilterIcon(item)} size={16} color={selected ? '#fff' : appearanceColor(bookingFilterColor(item), item === 'Confirmed' ? 'success' : item === 'Cancelled' ? 'danger' : item === 'Confirmation Sent' ? 'warning' : 'text')} />
                     <Text style={[s.segmentedTabText, selected && s.segmentedTabTextActive]}>{bookingFilterLabel(item)}</Text>
                   </TouchableOpacity>
                 );
@@ -547,7 +577,7 @@ export default function BookingsScreen({ navigation, route }: any) {
                 accessibilityLabel={`Period filter, ${periodFilter}`}
                 accessibilityState={{ expanded: periodPickerVisible }}
               >
-                <View style={s.periodBtnIcon}><Ionicons name="calendar-outline" size={17} color={colors.navy} /></View>
+                <View style={s.periodBtnIcon}><Ionicons name="calendar-outline" size={17} color={appearanceColor(colors.navy, 'text')} /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={s.periodBtnLabel}>Period</Text>
                   <Text numberOfLines={1} style={s.periodBtnValue}>{periodFilter}</Text>
@@ -567,7 +597,7 @@ export default function BookingsScreen({ navigation, route }: any) {
           </>
         ) : (
           <View style={s.personalHeadingRow}>
-            <View style={s.personalHeadingIcon}><Ionicons name="calendar-outline" size={21} color={colors.sage} /></View>
+            <View style={s.personalHeadingIcon}><Ionicons name="calendar-outline" size={21} color={appearanceColor(colors.sage, 'success')} /></View>
             <View style={{ flex: 1 }}>
               <Text style={s.sectionEyebrow}>MY BOOKINGS</Text>
               <Text style={s.workspaceTitle}>Your Vacation Confirmations</Text>
@@ -598,6 +628,7 @@ export default function BookingsScreen({ navigation, route }: any) {
               onResend={() => resendConfirmation(item)}
               onCancel={() => cancelConfirmation(item)}
               onDetails={() => setDetailBooking(item)}
+              onEdit={canEditActing && item.manpowerBookingManaged && item.status !== 'Cancelled' ? () => { setEditingBooking(item); setModalVisible(true); } : undefined}
             />
           )}
           ListHeaderComponent={listHeader}
@@ -632,7 +663,7 @@ export default function BookingsScreen({ navigation, route }: any) {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={() => void loadData(true)}
-              tintColor={colors.coral}
+              tintColor={appearanceColor(colors.coral, 'accent')}
               colors={[colors.coral]}
             />
           )}
@@ -644,6 +675,9 @@ export default function BookingsScreen({ navigation, route }: any) {
           onClose={() => setModalVisible(false)}
           onDismiss={flushPendingConfirmationAlert}
           onSubmit={createConfirmation}
+          actingRole={currentRole}
+          isDemo={isDemoUser(user)}
+          initialBooking={editingBooking}
         />
 
         <BookingDetailsModal
@@ -669,6 +703,7 @@ export default function BookingsScreen({ navigation, route }: any) {
 }
 
 function BookingsHero({ management, showBack, onBack }: { management: boolean; showBack: boolean; onBack: () => void }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   return (
     <LinearGradient
       colors={[colors.navy3, colors.navy, '#173E74']}
@@ -724,6 +759,7 @@ function BookingsHero({ management, showBack, onBack }: { management: boolean; s
 }
 
 function BookingsHeroVisual() {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   return (
     <View style={s.heroVisual}>
       <View style={s.heroVisualOrbitOuter} />
@@ -760,6 +796,7 @@ function BookingsHeroVisual() {
 }
 
 function HeroCategory({ icon, label, tone }: { icon: any; label: string; tone: 'sage' | 'coral' | 'blue' }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   const toneColor = tone === 'sage' ? '#B9F0D1' : tone === 'coral' ? '#FF9C8F' : '#A9D8FF';
   const toneBg = tone === 'sage' ? 'rgba(60,155,115,0.18)' : tone === 'coral' ? 'rgba(255,111,97,0.18)' : 'rgba(37,99,235,0.18)';
   return (
@@ -770,11 +807,19 @@ function HeroCategory({ icon, label, tone }: { icon: any; label: string; tone: '
   );
 }
 
-function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit }: any) {
+function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit, actingRole, isDemo, initialBooking }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
+  const ui = useDutySyncUI();
   const segmentSequenceRef = React.useRef(0);
   const nextSegmentId = () => createBookingSegmentId(++segmentSequenceRef.current);
   const [queryText, setQueryText] = useState('');
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeLite | null>(null);
+  const manpowerRuntime = useManpowerRuntimeRelease(visible);
+  const actingAllowed = manpowerRuntime.configurationAvailable && MANPOWER_ACTING_FORM_ENABLED && visible && !isDemo && ['owner','operation'].includes(actingRole);
+  const { config: chairConfig, loading: chairLoading, error: chairError } = useChairpersonAssignments(actingAllowed);
+  const chairDepartment = resolveChairpersonDepartment(chairConfig, selectedEmployee?.employeeId || '');
+  const [actingChoices, setActingChoices] = useState<Record<string, ActingChairpersonChoice | null>>({});
   const [segments, setSegments] = useState<SegmentForm[]>(() => [{ id: nextSegmentId(), vacationType: 'Annual Leave', fromDate: null, toDate: null }]);
   const [officialSystemEntryDeadline, setOfficialSystemEntryDeadline] = useState<Date | null>(null);
   const [activePicker, dispatchPicker] = React.useReducer(bookingSegmentPickerReducer, null);
@@ -785,11 +830,12 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
     dispatchPicker({ type: 'close' });
     if (!visible) return;
     setQueryText('');
-    setSelectedEmployee(null);
-    setSegments([{ id: nextSegmentId(), vacationType: 'Annual Leave', fromDate: null, toDate: null }]);
-    setOfficialSystemEntryDeadline(null);
+    setSelectedEmployee(initialBooking ? employees.find((employee: EmployeeLite) => employee.employeeId === initialBooking.employeeId) || null : null);
+    setActingChoices({});
+    setSegments(initialBooking ? initialBooking.segments.map((segment: Segment) => ({ id: nextSegmentId(), vacationType: segment.vacationType, fromDate: parseLocalDate(segment.from), toDate: parseLocalDate(segment.to) })) : [{ id: nextSegmentId(), vacationType: 'Annual Leave', fromDate: null, toDate: null }]);
+    setOfficialSystemEntryDeadline(initialBooking ? parseLocalDate(initialBooking.officialSystemEntryDeadline || '') : null);
     setSaving(false);
-  }, [visible]);
+  }, [visible, initialBooking?.id]);
 
   const filteredEmployees = useMemo(() => {
     const value = queryText.trim().toLowerCase();
@@ -846,8 +892,19 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
       Alert.alert('Missing deadline', 'Please select the official system entry deadline.');
       return;
     }
+    if (actingAllowed && (chairLoading || chairError)) {
+      Alert.alert('Department assignment unavailable', 'Close and reopen this form to try again.');
+      return;
+    }
+    const actingIds = actingAllowed && chairDepartment
+      ? segments.map((segment) => actingChoices[segment.id]?.documentId || '')
+      : [];
+    if (actingAllowed && chairDepartment && actingIds.some((id) => !id)) {
+      Alert.alert('Acting required', 'Choose an Acting Department Chairperson for every vacation period.');
+      return;
+    }
     setSaving(true);
-    await onSubmit(selectedEmployee, { segments: prepared, officialSystemEntryDeadline: isoDate(officialSystemEntryDeadline) });
+    await onSubmit(selectedEmployee, { segments: prepared, officialSystemEntryDeadline: isoDate(officialSystemEntryDeadline), ...(actingIds.length ? {actingEmployeeDocumentIds: actingIds} : {}) });
     setSaving(false);
   }
 
@@ -891,11 +948,11 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
             <View style={s.modalHeader}>
               <View style={{ flex: 1 }}>
                 <Text style={s.modalEyebrow}>VACATION CONFIRMATION</Text>
-                <Text style={s.modalTitle}>New Vacation Confirmation</Text>
+                <Text style={s.modalTitle}>{initialBooking ? 'Edit Vacation Confirmation' : 'New Vacation Confirmation'}</Text>
                 <Text style={s.modalSub}>Set the employee, vacation periods and RMS/Mawared entry deadline.</Text>
               </View>
               <TouchableOpacity style={s.closeBtn} onPress={requestClose} accessibilityRole="button" accessibilityLabel="Close booking form">
-                <Ionicons name="close" size={22} color={colors.text} />
+                <Ionicons name="close" size={22} color={appearanceColor(colors.text, 'text')} />
               </TouchableOpacity>
             </View>
 
@@ -915,6 +972,7 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
                 <Ionicons name="search-outline" size={19} color={BOOKING_MUTED} />
                 <TextInput
                   value={queryText}
+                  editable={!initialBooking}
                   onChangeText={setQueryText}
                   placeholder="Search employee by name or ID"
                   placeholderTextColor={BOOKING_MUTED}
@@ -932,7 +990,7 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
                     <Text style={s.employeeName}>{selectedEmployee.fullName}</Text>
                     <Text style={s.employeeMeta}>{selectedEmployee.employeeId}{selectedEmployee.email ? `  •  ${selectedEmployee.email}` : ''}</Text>
                   </View>
-                  <Ionicons name="checkmark-circle" size={23} color={colors.sage} />
+                  <Ionicons name="checkmark-circle" size={23} color={appearanceColor(colors.sage, 'success')} />
                 </View>
               )}
 
@@ -944,7 +1002,7 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
                       <TouchableOpacity
                         key={employee.id}
                         style={[s.employeeRow, selected && s.employeeRowOn]}
-                        onPress={() => setSelectedEmployee(employee)}
+                        onPress={() => { if (!initialBooking) setSelectedEmployee(employee); }}
                         activeOpacity={0.86}
                         accessibilityRole="button"
                         accessibilityState={{ selected }}
@@ -954,7 +1012,7 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
                           <Text style={s.employeeName}>{employee.fullName}</Text>
                           <Text style={s.employeeMeta}>Employee ID: {employee.employeeId}</Text>
                         </View>
-                        {selected && <Ionicons name="checkmark-circle" size={22} color={colors.sage} />}
+                        {selected && <Ionicons name="checkmark-circle" size={22} color={appearanceColor(colors.sage, 'success')} />}
                       </TouchableOpacity>
                     );
                   })}
@@ -982,7 +1040,7 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
                         accessibilityRole="button"
                         accessibilityLabel={`Remove vacation period ${index + 1}`}
                       >
-                        <Ionicons name="trash-outline" size={17} color={colors.red} />
+                        <Ionicons name="trash-outline" size={17} color={appearanceColor(colors.red, 'danger')} />
                       </TouchableOpacity>
                     )}
                   </View>
@@ -1044,6 +1102,14 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
                       onClose={() => dispatchPicker({ type: 'close' })}
                     />
                   )}
+                  {actingAllowed && chairDepartment ? (
+                    <ActingChairpersonField
+                      value={actingChoices[segment.id] || null}
+                      onChange={(choice) => setActingChoices((prev) => ({...prev, [segment.id]: choice}))}
+                      excludeEmployeeId={selectedEmployee?.employeeId || ''}
+                      heading={`Acting Department Chairperson · Period ${index + 1}`}
+                    />
+                  ) : null}
                   </View>
                 );
               })}
@@ -1086,7 +1152,7 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
             <PremiumCard style={s.formSectionCard}>
               <SectionHeading icon="checkmark-circle-outline" step="04" title="Confirmation Summary" subtitle="Review the vacation range before sending." />
               <View style={s.summaryHero}>
-                <View style={s.summaryHeroIcon}><Ionicons name="calendar-outline" size={22} color={colors.navy} /></View>
+                <View style={s.summaryHeroIcon}><Ionicons name="calendar-outline" size={22} color={appearanceColor(colors.navy, 'text')} /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={s.summaryLabel}>Vacation Period</Text>
                   <Text style={s.summaryPeriod}>{totalPeriod}</Text>
@@ -1115,6 +1181,7 @@ function NewConfirmationModal({ visible, employees, onClose, onDismiss, onSubmit
 }
 
 function FormProgressItem({ number, label, active }: { number: string; label: string; active: boolean }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   return (
     <View style={s.formProgressItem}>
       <View style={[s.formProgressNumber, active && s.formProgressNumberActive]}>
@@ -1126,9 +1193,11 @@ function FormProgressItem({ number, label, active }: { number: string; label: st
 }
 
 function SectionHeading({ icon, step, title, subtitle }: { icon: any; step: string; title: string; subtitle: string }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   return (
     <View style={s.sectionHeadingRow}>
-      <View style={s.sectionHeadingIcon}><Ionicons name={icon} size={20} color={colors.navy} /></View>
+      <View style={s.sectionHeadingIcon}><Ionicons name={icon} size={20} color={appearanceColor(colors.navy, 'text')} /></View>
       <View style={{ flex: 1 }}>
         <Text style={s.sectionHeadingStep}>{step}</Text>
         <Text style={s.sectionHeadingTitle}>{title}</Text>
@@ -1139,6 +1208,7 @@ function SectionHeading({ icon, step, title, subtitle }: { icon: any; step: stri
 }
 
 function SummaryMini({ label, value }: { label: string; value: string }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   return (
     <View style={s.summaryMini}>
       <Text style={s.summaryMiniLabel}>{label}</Text>
@@ -1148,6 +1218,7 @@ function SummaryMini({ label, value }: { label: string; value: string }) {
 }
 
 function DatePickerButton({ label, date, onPress, compact = false, active = false }: { label: string; date: Date | null; onPress: () => void; compact?: boolean; active?: boolean }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   return (
     <TouchableOpacity style={[s.datePickBtn, compact && s.datePickBtnCompact, active && s.datePickBtnActive]} onPress={onPress} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`${label} date`} accessibilityState={{ selected: active }}>
       <View style={{ flex: 1 }}>
@@ -1172,6 +1243,7 @@ function BookingCard({
   onResend,
   onCancel,
   onDetails,
+  onEdit,
 }: {
   item: Booking;
   wide: boolean;
@@ -1184,11 +1256,15 @@ function BookingCard({
   onResend: () => void;
   onCancel: () => void;
   onDetails: () => void;
+  onEdit?: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   const status = String(item.status || '');
   const isConfirmed = status === 'Confirmed';
   const isCancelled = status === 'Cancelled';
-  const statusMeta = getBookingStatusMeta(status);
+  const { resolved } = usePremiumAppearance();
+  const statusMeta = getBookingStatusMeta(status, resolved);
   const totalPeriod = item.totalBookingPeriod || getTotalPeriod(item.segments);
   const totalDays = item.totalDays ?? calculateTotalDays(item.segments);
   const periodLabel = getBookingPeriodLabels(item, periodPolicy).join(', ') || 'Not available';
@@ -1200,7 +1276,7 @@ function BookingCard({
     <View style={[s.bookingCard, { borderLeftColor: statusMeta.color }, focused && s.bookingCardFocused]}>
       {focused && (
         <View style={s.focusBanner}>
-          <Ionicons name="notifications-outline" size={15} color={colors.navy} />
+          <Ionicons name="notifications-outline" size={15} color={appearanceColor(colors.navy, 'text')} />
           <Text style={s.focusBannerText}>Opened from notification</Text>
         </View>
       )}
@@ -1231,7 +1307,7 @@ function BookingCard({
 
       {!personal && (
         <View style={s.periodHeroRow}>
-          <View style={s.periodHeroIcon}><Ionicons name="calendar-outline" size={21} color={colors.navy} /></View>
+          <View style={s.periodHeroIcon}><Ionicons name="calendar-outline" size={21} color={appearanceColor(colors.navy, 'text')} /></View>
           <View style={{ flex: 1 }}>
             <Text style={s.periodHeroLabel}>Vacation Period</Text>
             <Text style={s.periodHeroValue}>{totalPeriod}</Text>
@@ -1288,6 +1364,7 @@ function BookingCard({
       )}
 
       <View style={s.actions}>
+        {!!onEdit && <ActionButton title="Edit" icon="create-outline" tone="neutral" onPress={onEdit} disabled={!!busy} />}
         {canManage && !isConfirmed && !isCancelled && (
           <ActionButton
             title="Mark as Confirmed"
@@ -1325,7 +1402,9 @@ function BookingCard({
 }
 
 function BookingStatusBadge({ status }: { status: string }) {
-  const meta = getBookingStatusMeta(status);
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
+  const { resolved } = usePremiumAppearance();
+  const meta = getBookingStatusMeta(status, resolved);
   return (
     <View style={[s.statusBadge, { backgroundColor: meta.soft, borderColor: meta.border }]}>
       <Ionicons name={meta.icon} size={14} color={meta.color} />
@@ -1335,11 +1414,19 @@ function BookingStatusBadge({ status }: { status: string }) {
 }
 
 function ActionButton({ title, icon, tone, onPress, disabled, loading }: any) {
-  const config = tone === 'primary'
-    ? { bg: '#187A62', border: '#187A62', fg: '#fff' }
-    : tone === 'danger'
-      ? { bg: '#FFF8F7', border: 'rgba(228,82,74,0.3)', fg: '#B9443A' }
-      : { bg: '#fff', border: 'rgba(16,33,61,0.14)', fg: colors.text };
+  const { palette, resolved } = usePremiumAppearance();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
+  const config = resolved === 'dark'
+    ? tone === 'primary'
+      ? { bg: palette.successAction, border: palette.successAction, fg: palette.onFilledAction }
+      : tone === 'danger'
+        ? { bg: palette.dangerSoft, border: palette.danger, fg: palette.danger }
+        : { bg: palette.elevated, border: palette.border, fg: palette.text }
+    : tone === 'primary'
+      ? { bg: '#187A62', border: '#187A62', fg: '#fff' }
+      : tone === 'danger'
+        ? { bg: '#FFF8F7', border: 'rgba(228,82,74,0.3)', fg: '#B9443A' }
+        : { bg: '#fff', border: 'rgba(16,33,61,0.14)', fg: colors.text };
 
   return (
     <TouchableOpacity
@@ -1358,9 +1445,13 @@ function ActionButton({ title, icon, tone, onPress, disabled, loading }: any) {
 }
 
 function BookingDetailsModal({ visible, booking, periodPolicy, onClose }: { visible: boolean; booking: Booking | null; periodPolicy?: any; onClose: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
+  const ui = useDutySyncUI();
   if (!booking) return null;
   const status = String(booking.status || 'Confirmation Sent');
-  const meta = getBookingStatusMeta(status);
+  const { resolved } = usePremiumAppearance();
+  const meta = getBookingStatusMeta(status, resolved);
   const totalPeriod = booking.totalBookingPeriod || getTotalPeriod(booking.segments);
   const totalDays = booking.totalDays ?? calculateTotalDays(booking.segments);
   const periodLabel = getBookingPeriodLabels(booking, periodPolicy).join(', ') || 'Not available';
@@ -1371,14 +1462,14 @@ function BookingDetailsModal({ visible, booking, periodPolicy, onClose }: { visi
         <ScrollView contentContainerStyle={s.detailsScroll} showsVerticalScrollIndicator={false}>
           <View style={s.detailsHeader}>
             <TouchableOpacity style={s.detailsBackBtn} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close booking details">
-              <Ionicons name="chevron-down" size={21} color={colors.text} />
+              <Ionicons name="chevron-down" size={21} color={appearanceColor(colors.text, 'text')} />
             </TouchableOpacity>
             <Text style={s.detailsHeaderTitle}>Booking Details</Text>
             <View style={s.detailsHeaderSpacer} />
           </View>
 
           <View style={[s.detailsStatusHero, { backgroundColor: meta.soft, borderColor: meta.border }]}>
-            <View style={[s.detailsStatusIcon, { backgroundColor: meta.color }]}><Ionicons name={meta.icon} size={21} color="#fff" /></View>
+            <View style={[s.detailsStatusIcon, { backgroundColor: resolved === 'dark' ? meta.avatarBg : meta.color }]}><Ionicons name={meta.icon} size={21} color={resolved === 'dark' ? meta.color : '#fff'} /></View>
             <View style={{ flex: 1 }}>
               <Text style={[s.detailsStatusLabel, { color: meta.color }]}>{bookingFilterLabel(status).toUpperCase()}</Text>
               <Text style={s.detailsStatusHint}>{meta.hint}</Text>
@@ -1433,6 +1524,8 @@ function BookingDetailsModal({ visible, booking, periodPolicy, onClose }: { visi
 }
 
 function PeriodPickerModal({ visible, values, selected, onSelect, onClose }: { visible: boolean; values: string[]; selected: string; onSelect: (value: string) => void; onClose: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <View style={s.filterOverlay}>
@@ -1445,7 +1538,7 @@ function PeriodPickerModal({ visible, values, selected, onSelect, onClose }: { v
               <Text style={s.filterSheetTitle}>Select Period</Text>
             </View>
             <TouchableOpacity style={s.filterSheetClose} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close period filter">
-              <Ionicons name="close" size={20} color={colors.text} />
+              <Ionicons name="close" size={20} color={appearanceColor(colors.text, 'text')} />
             </TouchableOpacity>
           </View>
           <ScrollView style={s.filterOptionsScroll} showsVerticalScrollIndicator={false}>
@@ -1460,9 +1553,9 @@ function PeriodPickerModal({ visible, values, selected, onSelect, onClose }: { v
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                 >
-                  <View style={[s.filterOptionIcon, active && s.filterOptionIconActive]}><Ionicons name="calendar-outline" size={17} color={active ? '#fff' : colors.navy} /></View>
+                  <View style={[s.filterOptionIcon, active && s.filterOptionIconActive]}><Ionicons name="calendar-outline" size={17} color={active ? '#fff' : appearanceColor(colors.navy, 'text')} /></View>
                   <Text style={[s.filterOptionText, active && s.filterOptionTextActive]}>{value}</Text>
-                  {active && <Ionicons name="checkmark-circle" size={21} color={colors.sage} />}
+                  {active && <Ionicons name="checkmark-circle" size={21} color={appearanceColor(colors.sage, 'success')} />}
                 </TouchableOpacity>
               );
             })}
@@ -1474,6 +1567,7 @@ function PeriodPickerModal({ visible, values, selected, onSelect, onClose }: { v
 }
 
 function BookingLoadingState() {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   return (
     <View>
       {[0, 1, 2].map((item) => (
@@ -1489,9 +1583,11 @@ function BookingLoadingState() {
 }
 
 function BookingErrorState({ onRetry }: { onRetry: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   return (
     <View style={s.stateCard}>
-      <View style={[s.stateIcon, { backgroundColor: colors.redSoft }]}><Ionicons name="cloud-offline-outline" size={25} color={colors.red} /></View>
+      <View style={[s.stateIcon, { backgroundColor: appearanceColor(colors.redSoft, 'dangerSoft') }]}><Ionicons name="cloud-offline-outline" size={25} color={appearanceColor(colors.red, 'danger')} /></View>
       <Text style={s.stateTitle}>Could not load vacation confirmations</Text>
       <Text style={s.stateSub}>Check your connection and try again.</Text>
       <TouchableOpacity style={s.stateBtn} onPress={onRetry} activeOpacity={0.86} accessibilityRole="button">
@@ -1503,9 +1599,11 @@ function BookingErrorState({ onRetry }: { onRetry: () => void }) {
 }
 
 function BookingEmptyState({ personal, filtered, onReset }: { personal: boolean; filtered: boolean; onReset?: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/BookingsScreen.tsx']);
   return (
     <View style={s.stateCard}>
-      <View style={[s.stateIcon, { backgroundColor: colors.blueSoft }]}><Ionicons name="calendar-clear-outline" size={25} color={colors.navy} /></View>
+      <View style={[s.stateIcon, { backgroundColor: appearanceColor(colors.blueSoft, 'infoSoft') }]}><Ionicons name="calendar-clear-outline" size={25} color={appearanceColor(colors.navy, 'text')} /></View>
       <Text style={s.stateTitle}>{filtered ? 'No matching confirmations' : personal ? 'No vacation confirmations yet' : 'No vacation confirmations yet'}</Text>
       <Text style={s.stateSub}>{filtered ? 'Try a different status, period or employee search.' : personal ? 'Your vacation confirmations will appear here when they are sent.' : 'New vacation confirmations will appear here after they are created.'}</Text>
       {!!onReset && (
@@ -1536,36 +1634,41 @@ function bookingFilterColor(value: string) {
   return colors.navy;
 }
 
-function getBookingStatusMeta(status: string) {
-  if (status === 'Confirmed') return {
-    color: '#2B7655',
-    soft: '#E8F6EE',
-    border: 'rgba(43,118,85,0.18)',
-    avatarBg: '#E8F6EE',
-    avatarFg: '#2B7655',
-    icon: 'checkmark-circle-outline' as any,
-    impact: 'Affects schedule',
-    hint: 'This confirmed vacation is reflected in schedule availability.',
-  };
-  if (status === 'Cancelled') return {
-    color: '#B9443A',
-    soft: '#FFF0EE',
-    border: 'rgba(185,68,58,0.16)',
-    avatarBg: '#FFF0EE',
-    avatarFg: '#B9443A',
-    icon: 'close-circle-outline' as any,
-    impact: 'No schedule impact',
-    hint: 'This vacation confirmation has been cancelled.',
-  };
+function getBookingStatusMeta(status: string, mode: ResolvedAppearance = 'light') {
+  // Light must remain byte-for-byte equivalent to the former rendered values.
+  // This is presentation-only; Confirmation Sent is not promoted to Confirmed.
+  const light = status === 'Confirmed'
+    ? {
+      color: '#2B7655', soft: '#E8F6EE', border: 'rgba(43,118,85,0.18)',
+      avatarBg: '#E8F6EE', avatarFg: '#2B7655', icon: 'checkmark-circle-outline' as any,
+      impact: 'Affects schedule',
+      hint: 'This confirmed vacation is reflected in schedule availability.',
+    }
+    : status === 'Cancelled'
+      ? {
+        color: '#B9443A', soft: '#FFF0EE', border: 'rgba(185,68,58,0.16)',
+        avatarBg: '#FFF0EE', avatarFg: '#B9443A', icon: 'close-circle-outline' as any,
+        impact: 'No schedule impact',
+        hint: 'This vacation confirmation has been cancelled.',
+      }
+      : {
+        color: '#9A5A00', soft: '#FFF5E6', border: 'rgba(154,90,0,0.15)',
+        avatarBg: '#EEF4FF', avatarFg: colors.navy, icon: 'paper-plane-outline' as any,
+        impact: 'Awaiting confirmation',
+        hint: 'The vacation confirmation has been sent and is awaiting confirmation.',
+      };
+  if (mode === 'light') return light;
+  const visual = resolvePremiumWorkflowTone(mode,
+    status === 'Confirmed' ? 'success' : status === 'Cancelled' ? 'danger' : 'warning',
+    { bg: light.soft, fg: light.color, iconBg: light.avatarBg, border: light.border },
+  );
   return {
-    color: '#9A5A00',
-    soft: '#FFF5E6',
-    border: 'rgba(154,90,0,0.15)',
-    avatarBg: '#EEF4FF',
-    avatarFg: colors.navy,
-    icon: 'paper-plane-outline' as any,
-    impact: 'Awaiting confirmation',
-    hint: 'The vacation confirmation has been sent and is awaiting confirmation.',
+    ...light,
+    color: visual.fg,
+    soft: visual.bg,
+    border: visual.border ?? light.border,
+    avatarBg: visual.iconBg,
+    avatarFg: visual.fg,
   };
 }
 
@@ -1577,6 +1680,10 @@ function normalizeBooking(id: string, raw: any): Booking {
   const segments = Array.isArray(raw?.segments) ? raw.segments : Array.isArray(raw?.vacationDetails) ? raw.vacationDetails : [];
   return {
     id,
+    r3Revision: Number.isSafeInteger(raw?.r3Revision) ? raw.r3Revision : 0,
+    updatedAt: raw?.updatedAt ?? null,
+    manpowerBookingManaged: raw?.manpowerBookingManaged === true,
+    manpowerDelegationRevision: Number.isSafeInteger(raw?.manpowerDelegationRevision) ? raw.manpowerDelegationRevision : undefined,
     employeeName: String(raw?.employeeName || raw?.employee || ''),
     employeeId: String(raw?.employeeId || ''),
     employeeEmail: String(raw?.employeeEmail || ''),
@@ -1816,7 +1923,7 @@ function comparePeriodLabels(a: string, b: string) {
 }
 
 
-const s = StyleSheet.create({
+const baseScreenStyles = StyleSheet.create({
   listContent: {},
   portalListContent: { paddingTop: 8 },
   listStateWrap: { marginTop: 2 },
@@ -2067,3 +2174,4 @@ const s = StyleSheet.create({
   stateSecondaryBtn: { minHeight: 44, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 17, marginTop: 14 },
   stateSecondaryText: { color: BOOKING_CORAL_TEXT, fontSize: 13.5, fontWeight: '900' },
 });
+const s = baseScreenStyles;

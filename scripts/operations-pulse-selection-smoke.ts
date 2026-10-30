@@ -23,6 +23,8 @@ const point = (group: 'cc' | 'gc' | 'er', shift: 'day' | 'night', need: number, 
   loadStatus: submitted ? 'submitted' : 'not_submitted',
   rosterDocuments: 4,
   rosterStatus: 'complete',
+  operational: {version:1 as const,need,hours:submitted?need+1:null,chair:need,
+    scheduled:actual,source:'chair_acting',provisional:false},
 });
 
 const data = {
@@ -88,7 +90,7 @@ const customRangeData = {
 } as any;
 const customNight = selectPulseGroupRangePoints(customRangeData, 'cc', 'night');
 assert.deepEqual(customNight.map((item) => item.date), [date, nextDate]);
-assert.equal(customNight.reduce((sum, item) => sum + item.need, 0), 4, 'Custom Range aggregates exact daily Need across selected service dates.');
+assert.equal(customNight.reduce((sum, item) => sum + (item.need??0), 0), 4, 'Custom Range aggregates exact daily Need across selected service dates.');
 
 const drivers = selectPulseEventDrivers(data, 'all', 'day');
 assert.equal(drivers.length, 1);

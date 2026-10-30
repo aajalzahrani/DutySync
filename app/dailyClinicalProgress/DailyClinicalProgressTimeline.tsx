@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useMemo, useState } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
@@ -68,13 +70,15 @@ function actionTone(event: DailyClinicalTimelineEvent) {
 }
 
 export default function DailyClinicalProgressTimeline({ timeline = [], title = 'Progress timeline', compact = false }: Props) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalTimeline);
+  const s = appearance.styles;
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const events = useMemo(() => [...timeline].sort((a, b) => a.atMs - b.atMs || a.revision - b.revision), [timeline]);
 
   return (
     <PremiumCard style={s.card}>
       <View style={s.head}>
-        <View style={s.headIcon}><Ionicons name="git-branch-outline" size={19} color="#6651C7" /></View>
+        <View style={s.headIcon}><Ionicons name="git-branch-outline" size={19} color={appearance.color("#6651C7", 'info')} /></View>
         <View style={{ flex: 1 }}>
           <Text style={s.kicker}>PROGRESS HISTORY</Text>
           <Text style={s.title}>{title}</Text>
@@ -110,7 +114,7 @@ export default function DailyClinicalProgressTimeline({ timeline = [], title = '
               </View>
 
               {event.returnReason ? <View style={s.reasonBox}><Text style={s.reasonLabel}>WHY IT WAS RETURNED</Text><Text style={s.reasonText}>{event.returnReason}</Text></View> : null}
-              {event.systemReason ? <View style={s.systemBox}><Ionicons name="timer-outline" size={14} color="#5C4FC9" /><Text style={s.systemText}>{friendlySystemMessage(event)}</Text></View> : null}
+              {event.systemReason ? <View style={s.systemBox}><Ionicons name="timer-outline" size={14} color={appearance.color("#5C4FC9", 'info')} /><Text style={s.systemText}>{friendlySystemMessage(event)}</Text></View> : null}
 
               {hasDetails ? (
                 <TouchableOpacity
@@ -119,7 +123,7 @@ export default function DailyClinicalProgressTimeline({ timeline = [], title = '
                   activeOpacity={0.84}
                 >
                   <Text style={s.detailsText}>{open ? 'Hide updates' : 'See updates'}</Text>
-                  <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={15} color="#6651C7" />
+                  <Ionicons name={open ? 'chevron-up' : 'chevron-down'} size={15} color={appearance.color("#6651C7", 'info')} />
                 </TouchableOpacity>
               ) : null}
 
@@ -132,7 +136,7 @@ export default function DailyClinicalProgressTimeline({ timeline = [], title = '
                       <Text style={s.changeLabel}>{change.label}</Text>
                       <View style={s.diffRow}>
                         <Text style={s.before} numberOfLines={3}>{change.before || 'Not recorded'}</Text>
-                        <Ionicons name="arrow-forward" size={13} color="#9AA3AD" />
+                        <Ionicons name="arrow-forward" size={13} color={appearance.color("#9AA3AD", 'secondary')} />
                         <Text style={s.after} numberOfLines={3}>{change.after || 'Not recorded'}</Text>
                       </View>
                     </View>
@@ -147,7 +151,7 @@ export default function DailyClinicalProgressTimeline({ timeline = [], title = '
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   card: { overflow: 'hidden' },
   head: { flexDirection: 'row', gap: 11, alignItems: 'flex-start', marginBottom: 8 },
   headIcon: { width: 42, height: 42, borderRadius: 15, backgroundColor: '#F1EEFF', alignItems: 'center', justifyContent: 'center' },

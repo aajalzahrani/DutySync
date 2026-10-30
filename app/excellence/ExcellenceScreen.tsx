@@ -1,3 +1,6 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -44,6 +47,9 @@ const ACHIEVEMENTS = [
 ];
 
 export default function ExcellenceScreen({ user, onClose }: Props) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles;
   const session = useAppSession();
   const insets = useSafeAreaInsets();
   const { width, fontScale } = useWindowDimensions();
@@ -114,7 +120,7 @@ export default function ExcellenceScreen({ user, onClose }: Props) {
         ]}
         edges={Platform.OS === 'ios' ? [] : ['top', 'bottom', 'left', 'right']}
       >
-        <View style={s.managementTop}><TouchableOpacity onPress={() => setSection('home')} style={s.backButton}><Ionicons name="arrow-back" size={20} color={colors.navy} /></TouchableOpacity><View style={s.flex}><Text style={s.managementKicker}>RCA CHALLENGES</Text><Text style={s.managementTitle}>Challenge Management</Text></View><TouchableOpacity onPress={onClose} style={s.backButton}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
+        <View style={s.managementTop}><TouchableOpacity onPress={() => setSection('home')} style={s.backButton}><Ionicons name="arrow-back" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity><View style={s.flex}><Text style={s.managementKicker}>RCA CHALLENGES</Text><Text style={s.managementTitle}>Challenge Management</Text></View><TouchableOpacity onPress={onClose} style={s.backButton}><Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity></View>
         <RcaChallengeManagement onChanged={() => void load(true)} />
       </SafeAreaView>
     );
@@ -134,16 +140,16 @@ export default function ExcellenceScreen({ user, onClose }: Props) {
         edges={Platform.OS === 'ios' ? [] : ['top', 'bottom', 'left', 'right']}
       >
       <View style={[s.header, tight && s.headerTight]}>
-        <TouchableOpacity onPress={onClose} style={s.backButton} accessibilityRole="button" accessibilityLabel="Close RCA Challenges"><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity>
+        <TouchableOpacity onPress={onClose} style={s.backButton} accessibilityRole="button" accessibilityLabel="Close RCA Challenges"><Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
         <View style={s.headerCopy}><Text style={s.headerKicker}>RCA CHALLENGES</Text><Text style={s.headerTitle}>Challenges</Text></View>
         {canManage ? (
-          <TouchableOpacity onPress={() => setSection('management')} style={s.manageButton} accessibilityRole="button" accessibilityLabel="Open Challenge Management"><Ionicons name="settings-outline" size={20} color={colors.navy} /></TouchableOpacity>
+          <TouchableOpacity onPress={() => setSection('management')} style={s.manageButton} accessibilityRole="button" accessibilityLabel="Open Challenge Management"><Ionicons name="settings-outline" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
         ) : <View style={s.manageButtonPlaceholder} />}
       </View>
 
       <View style={s.navWrap}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.navRow}>
-          {NAV.map((item) => <TouchableOpacity key={item.key} onPress={() => setSection(item.key)} style={[s.navChip, section === item.key && s.navChipActive]} accessibilityRole="button" accessibilityState={{ selected: section === item.key }}><Ionicons name={item.icon as any} size={15} color={section === item.key ? '#fff' : colors.navy2} /><Text style={[s.navText, section === item.key && s.navTextActive]}>{item.label}</Text></TouchableOpacity>)}
+          {NAV.map((item) => <TouchableOpacity key={item.key} onPress={() => setSection(item.key)} style={[s.navChip, section === item.key && s.navChipActive]} accessibilityRole="button" accessibilityState={{ selected: section === item.key }}><Ionicons name={item.icon as any} size={15} color={section === item.key ? '#fff' : appearanceColor(colors.navy2, 'text')} /><Text style={[s.navText, section === item.key && s.navTextActive]}>{item.label}</Text></TouchableOpacity>)}
         </ScrollView>
       </View>
 
@@ -161,6 +167,9 @@ export default function ExcellenceScreen({ user, onClose }: Props) {
 }
 
 function HomeSection({ hub, compact, refreshing, onRefresh, onOpen, openingId, canManage, onManagement }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles;
   const active = hub.challenges.filter((item: ExcellenceChallenge) => ['active', 'live'].includes(item.state));
   const upcoming = hub.challenges.filter((item: ExcellenceChallenge) => item.state === 'upcoming');
   return <>
@@ -174,44 +183,69 @@ function HomeSection({ hub, compact, refreshing, onRefresh, onOpen, openingId, c
     <SectionHeading eyebrow="PLAY NOW" title={active.length ? 'Open challenges' : 'No open challenges yet'} action={hub.challenges.length ? 'See all' : undefined} onAction={() => {}} />
     {active.length ? active.slice(0, 4).map((challenge: ExcellenceChallenge) => <ChallengeCard key={challenge.id} challenge={challenge} onPress={() => onOpen(challenge)} loading={openingId === challenge.id} />) : <EmptyCard icon="hourglass-outline" title="Next challenge coming soon" body={upcoming.length ? `${upcoming.length} challenge${upcoming.length === 1 ? '' : 's'} already lined up.` : canManage ? 'Challenge Management is ready when you want to create the first one.' : 'New challenges will appear here when they are published.'} />}
 
-    {!!upcoming.length && <><SectionHeading eyebrow="COMING UP" title="On the horizon" /><View style={s.upcomingRail}>{upcoming.slice(0, 3).map((challenge: ExcellenceChallenge) => <View key={challenge.id} style={s.upcomingCard}><View style={s.upcomingIcon}><Ionicons name={FORMAT_META[challenge.format].icon as any} size={19} color={colors.blue} /></View><Text style={s.upcomingTitle} numberOfLines={2}>{challenge.isMystery ? 'Mystery Challenge' : challenge.title}</Text><Text style={s.upcomingMeta}>{FORMAT_META[challenge.format].label}</Text></View>)}</View></>}
+    {!!upcoming.length && <><SectionHeading eyebrow="COMING UP" title="On the horizon" /><View style={s.upcomingRail}>{upcoming.slice(0, 3).map((challenge: ExcellenceChallenge) => <View key={challenge.id} style={s.upcomingCard}><View style={s.upcomingIcon}><Ionicons name={FORMAT_META[challenge.format].icon as any} size={19} color={appearanceColor(colors.blue, 'info')} /></View><Text style={s.upcomingTitle} numberOfLines={2}>{challenge.isMystery ? 'Mystery Challenge' : challenge.title}</Text><Text style={s.upcomingMeta}>{FORMAT_META[challenge.format].label}</Text></View>)}</View></>}
 
     {canManage && <TouchableOpacity onPress={onManagement} activeOpacity={0.88} style={s.managementEntry}><View style={s.managementEntryIcon}><Ionicons name="settings-outline" size={22} color="#FFD88A" /></View><View style={s.flex}><Text style={s.managementEntryKicker}>OWNER CONTROL</Text><Text style={s.managementEntryTitle}>Challenge Management</Text><Text style={s.managementEntryBody}>Create competitions, review results and confirm winners.</Text></View><Ionicons name="chevron-forward" size={20} color="#fff" /></TouchableOpacity>}
   </>;
 }
 
 function ChallengesSection({ hub, onOpen, openingId }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles;
   const [filter, setFilter] = useState<'all' | 'open' | 'upcoming' | 'completed'>('all');
   const filtered = hub.challenges.filter((challenge: ExcellenceChallenge) => filter === 'all' ? challenge.status !== 'archived' : filter === 'open' ? ['active', 'live'].includes(challenge.state) : filter === 'upcoming' ? challenge.state === 'upcoming' : challenge.state === 'completed');
   return <><LinearGradient colors={['#0B274A', '#153B66']} style={s.sectionHero}><View style={s.sectionHeroIcon}><Ionicons name="flag" size={24} color="#FFD88A" /></View><Text style={s.sectionHeroKicker}>EXPLORE</Text><Text style={s.sectionHeroTitle}>Find your next challenge.</Text><Text style={s.sectionHeroBody}>Different formats. Different strengths. One season.</Text></LinearGradient><View style={s.filterRow}>{(['all','open','upcoming','completed'] as const).map((key) => <TouchableOpacity key={key} onPress={() => setFilter(key)} style={[s.filterChip, filter === key && s.filterChipActive]}><Text style={[s.filterText, filter === key && s.filterTextActive]}>{key === 'all' ? 'All' : key === 'open' ? 'Open' : key === 'upcoming' ? 'Upcoming' : 'Completed'}</Text></TouchableOpacity>)}</View>{filtered.length ? filtered.map((challenge: ExcellenceChallenge) => <ChallengeCard key={challenge.id} challenge={challenge} onPress={() => onOpen(challenge)} loading={openingId === challenge.id} />) : <EmptyCard icon="search-outline" title="Nothing here yet" body="Try another filter." />}</>;
 }
 
 function LeagueSection({ hub }: { hub: RcaHub }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles;
   return <><LinearGradient colors={['#071C38', '#0B2A52', '#173D68']} style={s.sectionHero}><View style={s.sectionHeroIcon}><Ionicons name="trophy" size={25} color="#FFD88A" /></View><Text style={s.sectionHeroKicker}>CHALLENGE LEAGUE</Text><Text style={s.sectionHeroTitle}>The season is moving.</Text><Text style={s.sectionHeroBody}>Points build through confirmed wins and achievements.</Text></LinearGradient><View style={s.leagueCard}>{hub.leaderboard.length ? hub.leaderboard.map((row, index) => <View key={row.employeeId || index} style={s.leagueRow}><View style={[s.leagueRank, index === 0 && s.leagueRankTop]}><Text style={[s.leagueRankText, index === 0 && s.leagueRankTextTop]}>#{row.rank}</Text></View><View style={s.flex}><Text style={s.leagueName}>{row.name || 'Employee'}</Text><Text style={s.leagueMeta}>{row.wins || 0} win{row.wins === 1 ? '' : 's'}</Text></View><Text style={s.leaguePoints}>{row.points || 0}</Text><Text style={s.leaguePtsLabel}>pts</Text></View>) : <EmptyCard icon="podium-outline" title="The league starts with the first winner" body="Confirmed challenge results will shape the season leaderboard." />}</View></>;
 }
 
 function RewardsSection({ hub }: { hub: RcaHub }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles;
   const last = hub.season.lastReward;
-  return <><LinearGradient colors={['#FFF5EA', '#FFFDFC']} style={s.rewardHero}><View style={s.rewardHeroIcon}><Ionicons name="gift" size={27} color={colors.coral} /></View><Text style={s.rewardKicker}>RECOGNITION</Text><Text style={s.rewardHeroTitle}>{hub.season.totalRewards ? `${hub.season.totalRewards} reward${hub.season.totalRewards === 1 ? '' : 's'} earned` : 'Recognition follows achievement.'}</Text><Text style={s.rewardHeroBody}>Rewards are unlocked through confirmed challenge results.</Text></LinearGradient>{last ? <View style={s.lastRewardCard}><View style={s.lastRewardIcon}><Ionicons name="sparkles" size={24} color="#9A6A1D" /></View><Text style={s.lastRewardKicker}>LATEST REWARD</Text><Text style={s.lastRewardTitle}>{last.reward?.label || 'Recognition Reward'}</Text><Text style={s.lastRewardBody}>{last.challengeTitle || 'RCA Challenge'}</Text></View> : <EmptyCard icon="gift-outline" title="Your first reward is waiting" body="Win a challenge to unlock recognition here." />}</>;
+  return <><LinearGradient colors={[appearance.color('#FFF5EA', 'surface'), appearance.color('#FFFDFC', 'elevated')]} style={s.rewardHero}><View style={s.rewardHeroIcon}><Ionicons name="gift" size={27} color={appearance.color(colors.coral, 'accent')} /></View><Text style={s.rewardKicker}>RECOGNITION</Text><Text style={s.rewardHeroTitle}>{hub.season.totalRewards ? `${hub.season.totalRewards} reward${hub.season.totalRewards === 1 ? '' : 's'} earned` : 'Recognition follows achievement.'}</Text><Text style={s.rewardHeroBody}>Rewards are unlocked through confirmed challenge results.</Text></LinearGradient>{last ? <View style={s.lastRewardCard}><View style={s.lastRewardIcon}><Ionicons name="sparkles" size={24} color={appearance.color('#9A6A1D', 'warning')} /></View><Text style={s.lastRewardKicker}>LATEST REWARD</Text><Text style={s.lastRewardTitle}>{last.reward?.label || 'Recognition Reward'}</Text><Text style={s.lastRewardBody}>{last.challengeTitle || 'RCA Challenge'}</Text></View> : <EmptyCard icon="gift-outline" title="Your first reward is waiting" body="Win a challenge to unlock recognition here." />}</>;
 }
 
 function AchievementsSection({ hub, compact }: { hub: RcaHub; compact: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles;
   const unlocked = new Set(hub.season.achievementIds || []);
-  return <><LinearGradient colors={['#F6F1FF', '#FFFDFC']} style={s.achievementHero}><View><Text style={s.achievementKicker}>ACHIEVEMENTS</Text><Text style={s.achievementTitle}>Build a record that lasts.</Text><Text style={s.achievementBody}>Season points reset. Achievements mark the wins you keep.</Text></View><View style={s.achievementHeroIcon}><Ionicons name="ribbon" size={27} color={colors.purple} /></View></LinearGradient><View style={s.achievementGrid}>{ACHIEVEMENTS.map((item) => { const active = unlocked.has(item.id); return <View key={item.id} style={[s.achievementCard, compact && s.achievementCardCompact, !active && s.achievementLocked]}><View style={[s.achievementIcon, { backgroundColor: item.tone }, active && s.achievementIconActive]}><Ionicons name={active ? item.icon as any : 'lock-closed-outline'} size={22} color={active ? '#fff' : colors.mutedText} /></View><Text style={s.achievementCardTitle}>{item.title}</Text><Text style={s.achievementCardBody}>{item.body}</Text><View style={s.achievementState}><Ionicons name={active ? 'checkmark-circle' : 'ellipse-outline'} size={14} color={active ? colors.green : colors.mutedText} /><Text style={[s.achievementStateText, active && { color: colors.green }]}>{active ? 'Unlocked' : 'Locked'}</Text></View></View>; })}</View></>;
+  return <><LinearGradient colors={[appearance.color('#F6F1FF', 'violetSoft'), appearance.color('#FFFDFC', 'elevated')]} style={s.achievementHero}><View><Text style={s.achievementKicker}>ACHIEVEMENTS</Text><Text style={s.achievementTitle}>Build a record that lasts.</Text><Text style={s.achievementBody}>Season points reset. Achievements mark the wins you keep.</Text></View><View style={s.achievementHeroIcon}><Ionicons name="ribbon" size={27} color={appearance.color(colors.purple, 'violet')} /></View></LinearGradient><View style={s.achievementGrid}>{ACHIEVEMENTS.map((item) => { const active = unlocked.has(item.id); return <View key={item.id} style={[s.achievementCard, compact && s.achievementCardCompact, !active && s.achievementLocked]}><View style={[s.achievementIcon, { backgroundColor: appearance.color(item.tone, 'elevated') }, active && s.achievementIconActive]}><Ionicons name={active ? item.icon as any : 'lock-closed-outline'} size={22} color={active ? '#fff' : appearanceColor(colors.mutedText, 'secondary')} /></View><Text style={s.achievementCardTitle}>{item.title}</Text><Text style={s.achievementCardBody}>{item.body}</Text><View style={s.achievementState}><Ionicons name={active ? 'checkmark-circle' : 'ellipse-outline'} size={14} color={active ? appearanceColor(colors.green, 'success') : appearanceColor(colors.mutedText, 'secondary')} /><Text style={[s.achievementStateText, active && { color: appearanceColor(colors.green, 'success') }]}>{active ? 'Unlocked' : 'Locked'}</Text></View></View>; })}</View></>;
 }
 
 function ChallengeCard({ challenge, onPress, loading }: { challenge: ExcellenceChallenge; onPress: () => void; loading?: boolean }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles;
   const meta = FORMAT_META[challenge.format];
-  return <TouchableOpacity onPress={onPress} activeOpacity={0.88} style={s.challengeCard}><View style={[s.challengeIcon, challenge.state === 'active' && s.challengeIconActive]}>{loading ? <ActivityIndicator size="small" color={colors.blue} /> : <Ionicons name={meta.icon as any} size={22} color={challenge.state === 'active' ? '#fff' : colors.blue} />}</View><View style={s.flex}><View style={s.challengeTop}><Text style={s.challengeFormat}>{meta.short.toUpperCase()}</Text><Text style={[s.challengeState, ['active','live'].includes(challenge.state) && s.challengeStateOpen]}>{challengeStateCopy(challenge.state)}</Text></View><Text style={s.challengeTitle} numberOfLines={2}>{challenge.isMystery && challenge.state === 'upcoming' ? 'Mystery Challenge' : challenge.title}</Text><View style={s.challengeMeta}><Text style={s.challengeMetaText}>{challenge.winnerRule === 'qualified' ? `${challenge.qualifyingScore}% qualifies` : `Top ${challenge.winnerCount}`}</Text><Text style={s.challengeDot}>•</Text><Text style={s.challengeMetaText}>{challenge.reward?.label || 'Recognition'}</Text></View></View><Ionicons name="chevron-forward" size={19} color={colors.mutedText} /></TouchableOpacity>;
+  return <TouchableOpacity onPress={onPress} activeOpacity={0.88} style={s.challengeCard}><View style={[s.challengeIcon, challenge.state === 'active' && s.challengeIconActive]}>{loading ? <ActivityIndicator size="small" color={appearanceColor(colors.blue, 'info')} /> : <Ionicons name={meta.icon as any} size={22} color={challenge.state === 'active' ? '#fff' : appearanceColor(colors.blue, 'info')} />}</View><View style={s.flex}><View style={s.challengeTop}><Text style={s.challengeFormat}>{meta.short.toUpperCase()}</Text><Text style={[s.challengeState, ['active','live'].includes(challenge.state) && s.challengeStateOpen]}>{challengeStateCopy(challenge.state)}</Text></View><Text style={s.challengeTitle} numberOfLines={2}>{challenge.isMystery && challenge.state === 'upcoming' ? 'Mystery Challenge' : challenge.title}</Text><View style={s.challengeMeta}><Text style={s.challengeMetaText}>{challenge.winnerRule === 'qualified' ? `${challenge.qualifyingScore}% qualifies` : `Top ${challenge.winnerCount}`}</Text><Text style={s.challengeDot}>•</Text><Text style={s.challengeMetaText}>{challenge.reward?.label || 'Recognition'}</Text></View></View><Ionicons name="chevron-forward" size={19} color={appearanceColor(colors.mutedText, 'secondary')} /></TouchableOpacity>;
 }
 
-function HeroMetric({ value, label }: { value: string; label: string }) { return <View style={s.heroMetric}><Text style={s.heroMetricValue}>{value}</Text><Text style={s.heroMetricLabel}>{label}</Text></View>; }
-function SectionHeading({ eyebrow, title, action, onAction }: { eyebrow: string; title: string; action?: string; onAction?: () => void }) { return <View style={s.sectionHeading}><View style={s.flex}><Text style={s.sectionEyebrow}>{eyebrow}</Text><Text style={s.sectionTitle}>{title}</Text></View>{action && onAction ? <TouchableOpacity onPress={onAction} style={s.sectionAction}><Text style={s.sectionActionText}>{action}</Text><Ionicons name="chevron-forward" size={15} color={colors.blue} /></TouchableOpacity> : null}</View>; }
-function EmptyCard({ icon, title, body }: { icon: string; title: string; body: string }) { return <View style={s.emptyCard}><View style={s.emptyIcon}><Ionicons name={icon as any} size={23} color={colors.blue} /></View><Text style={s.emptyTitle}>{title}</Text><Text style={s.emptyBody}>{body}</Text></View>; }
-function Empty({ title, body, icon, action, onAction }: any) { return <View style={s.fullEmpty}><View style={s.emptyIcon}><Ionicons name={icon} size={25} color={colors.blue} /></View><Text style={s.emptyTitle}>{title}</Text><Text style={s.emptyBody}>{body}</Text>{action && <TouchableOpacity onPress={onAction} style={s.retryButton}><Text style={s.retryText}>{action}</Text></TouchableOpacity>}</View>; }
-function Loading() { return <View style={s.loading}><ActivityIndicator color={colors.coral} size="large" /><Text style={s.loadingText}>Opening RCA Challenges…</Text></View>; }
+function HeroMetric({ value, label }: { value: string; label: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles; return <View style={s.heroMetric}><Text style={s.heroMetricValue}>{value}</Text><Text style={s.heroMetricLabel}>{label}</Text></View>; }
+function SectionHeading({ eyebrow, title, action, onAction }: { eyebrow: string; title: string; action?: string; onAction?: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles; return <View style={s.sectionHeading}><View style={s.flex}><Text style={s.sectionEyebrow}>{eyebrow}</Text><Text style={s.sectionTitle}>{title}</Text></View>{action && onAction ? <TouchableOpacity onPress={onAction} style={s.sectionAction}><Text style={s.sectionActionText}>{action}</Text><Ionicons name="chevron-forward" size={15} color={appearanceColor(colors.blue, 'info')} /></TouchableOpacity> : null}</View>; }
+function EmptyCard({ icon, title, body }: { icon: string; title: string; body: string }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles; return <View style={s.emptyCard}><View style={s.emptyIcon}><Ionicons name={icon as any} size={23} color={appearanceColor(colors.blue, 'info')} /></View><Text style={s.emptyTitle}>{title}</Text><Text style={s.emptyBody}>{body}</Text></View>; }
+function Empty({ title, body, icon, action, onAction }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles; return <View style={s.fullEmpty}><View style={s.emptyIcon}><Ionicons name={icon} size={25} color={appearanceColor(colors.blue, 'info')} /></View><Text style={s.emptyTitle}>{title}</Text><Text style={s.emptyBody}>{body}</Text>{action && <TouchableOpacity onPress={onAction} style={s.retryButton}><Text style={s.retryText}>{action}</Text></TouchableOpacity>}</View>; }
+function Loading() {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.excellence);
+  const s = appearance.styles; return <View style={s.loading}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} size="large" /><Text style={s.loadingText}>Opening RCA Challenges…</Text></View>; }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.cream },
   flex: { flex: 1 },
   header: { minHeight: 68, paddingHorizontal: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },

@@ -1,4 +1,8 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useState } from 'react';
+import { TextInput } from './AppearanceTextInput';
 import {
   View,
   Text,
@@ -10,7 +14,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  TextInput,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
@@ -281,6 +284,8 @@ const MONTHS: Record<string, number> = {
 };
 
 export default function RosterImport({ visible, onClose, user }: Props) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
+  const s = appearance.styles;
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState(false);
   const [lastMessage, setLastMessage] = useState('');
@@ -832,6 +837,8 @@ function getSyncEventFileName(data: any) {
 }
 
 function TabButton({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
+  const s = appearance.styles;
   return (
     <TouchableOpacity style={[s.tabBtn, active && s.tabBtnOn]} onPress={onPress} activeOpacity={0.85}>
       <Text style={[s.tabText, active && s.tabTextOn]}>{label}</Text>
@@ -862,6 +869,9 @@ function OneDriveSyncPanel({
   onSyncNow: () => void;
   onSyncRoster: (rosterType: UploadStatusKind) => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
+  const s = appearance.styles;
   const webhookUrl = 'https://us-central1-staff-request-app.cloudfunctions.net/oneDriveScheduleWebhook';
   const [showAdvanced, setShowAdvanced] = React.useState(false);
   const [showSelectedSync, setShowSelectedSync] = React.useState(false);
@@ -921,7 +931,7 @@ function OneDriveSyncPanel({
                 disabled={busy || syncingNow}
                 activeOpacity={0.85}
               >
-                {busy ? <ActivityIndicator color={colors.navy} /> : <Text style={s.rosterSyncBtnText}>{getShortRosterTypeLabel(type)}</Text>}
+                {busy ? <ActivityIndicator color={appearanceColor(colors.navy, 'text')} /> : <Text style={s.rosterSyncBtnText}>{getShortRosterTypeLabel(type)}</Text>}
               </TouchableOpacity>
             );
           })}
@@ -977,7 +987,7 @@ function OneDriveSyncPanel({
               <View key={event.id} style={s.timelineItem}>
                 <View style={s.timelineItemTop}>
                   <Text style={s.timelineFileName}>{event.fileName}</Text>
-                  <Text style={[s.timelineBadge, getTimelineBadgeStyle(event.status)]}>{formatSyncEventStatus(event.status)}</Text>
+                  <Text style={[s.timelineBadge, getTimelineBadgeStyle(event.status, s)]}>{formatSyncEventStatus(event.status)}</Text>
                 </View>
                 <Text style={s.timelineItemMeta}>{event.rosterType ? `${event.rosterType} • ` : ''}{event.createdAtText}</Text>
                 {!!event.message && <Text style={s.timelineMessage} numberOfLines={3} ellipsizeMode="tail">{sanitizeSyncMessage(event.message)}</Text>}
@@ -1015,7 +1025,7 @@ function OneDriveSyncPanel({
           </View>
 
           <TouchableOpacity style={[s.saveBtn, (saving || syncingNow) && { opacity: 0.6 }]} onPress={onSave} disabled={saving || syncingNow}>
-            {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>Save connection</Text>}
+            {saving ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Text style={s.saveText}>Save connection</Text>}
           </TouchableOpacity>
         </View>
       )}
@@ -1101,6 +1111,9 @@ function getFriendlyImportSummary(result: any) {
 }
 
 function SyncInput({ label, value, onChangeText, placeholder, multiline = false }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
+  const s = appearance.styles;
   return (
     <View style={s.syncField}>
       <Text style={s.syncLabel}>{label}</Text>
@@ -1108,7 +1121,7 @@ function SyncInput({ label, value, onChangeText, placeholder, multiline = false 
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder || label}
-        placeholderTextColor={colors.mutedText}
+        placeholderTextColor={appearanceColor(colors.mutedText, 'placeholder')}
         multiline={multiline}
         autoCapitalize="none"
         style={[s.syncInput, multiline && s.syncInputMulti]}
@@ -1118,6 +1131,8 @@ function SyncInput({ label, value, onChangeText, placeholder, multiline = false 
 }
 
 function SyncStatus({ label, value }: { label: string; value: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
+  const s = appearance.styles;
   return (
     <View style={s.syncStatusItem}>
       <Text style={s.syncStatusLabel}>{label}</Text>
@@ -1127,6 +1142,8 @@ function SyncStatus({ label, value }: { label: string; value: string }) {
 }
 
 function SyncLiveBanner({ settings }: { settings: OneDriveSyncSettings }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
+  const s = appearance.styles;
   const state = getSyncHealthState(settings);
 
   return (
@@ -1284,7 +1301,7 @@ function formatSyncEventStatus(status: string) {
   return value ? value.replace(/_/g, ' ') : 'Unknown';
 }
 
-function getTimelineBadgeStyle(status: string) {
+function getTimelineBadgeStyle(status: string, s: typeof baseReviewedStyles) {
   const value = normalizeSyncStatus(status);
   if (value === 'done') return s.timelineBadgeDone;
   if (value.includes('imported')) return s.timelineBadgeDone;
@@ -2544,7 +2561,7 @@ function extractPeriodStartDate(matrix: any[][]): Date | null {
   return new Date(year, month, day);
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   journeyCloseButton: { width: 46, height: 46, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
   overlay: {
     flex: 1,
@@ -3348,7 +3365,7 @@ const s = StyleSheet.create({
   smallBtn: { flex: 1, minHeight: 48, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
   smallBtnText: { ...typography.caption, color: colors.coral, fontWeight: '900' },
   saveBtn: { flex: 1, minHeight: 48, borderRadius: 18, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center' },
-  saveText: { ...typography.caption, color: '#FFFFFF', fontWeight: '900' },
+  saveText: { ...typography.caption, color: colors.navy, fontWeight: '900' },
 });
 function ensureSixWeekDateColumns(matrix: any[][], columns: number[]) {
   const clean = [...new Set(columns)].filter((n) => Number.isFinite(n)).sort((a, b) => a - b);

@@ -1,8 +1,10 @@
 import type { ShiftEvent } from './eventTypes';
-import { cloudFunctions } from '../firebaseConfig';
+import { auth, cloudFunctions } from '../firebaseConfig';
 import { httpsCallable } from '../viewAs/guardedFunctions';
+import { publishCommittedShiftEvent } from './committedShiftEventSignal';
+import { currentDashboardProjectionSlots } from '../dashboard/dashboardCoverageService';
 
-export type ShiftEventMutationAction = 'create' | 'amend' | 'decision' | 'follow_up_complete' | 'trainer_coverage_preview';
+export type ShiftEventMutationAction = 'create' | 'amend' | 'decision' | 'follow_up_complete' | 'operation_close' | 'trainer_coverage_preview';
 export type ShiftEventMutationDecision = 'approve' | 'reject' | 'cancel';
 
 export type TraineeCoverageCandidate = Readonly<{
@@ -81,7 +83,9 @@ function mutationMessage(code: string, fallback: string) {
   if (code === 'employee_slot_conflict') return 'More than one active Event already affects this employee and operational shift. Resolve the existing conflict first.';
   if (code === 'code_slot_conflict') return 'That shift code is already occupied on the selected operational shift.';
   if (code === 'coverage_link_conflict') return 'Coverage changed after approval. Reopen it from Time Balance and try again.';
-  if (code === 'stale_revision') return 'This Event changed after you opened it. Reopen it before applying another change.';
+  if (code === 'stale_revision') return 'This event has changed. Please refresh.';
+  if (code === 'historical_admin_closed') return 'This Event is closed.';
+  if (code === 'not_ready') return 'This event is not ready to close.';
   if (code === 'scope_denied') return 'This employee or operational shift is outside your current access scope.';
   if (code === 'no_changes') return 'No Event changes were detected.';
   if (code === 'target_shift_mismatch') return 'The selected shift code belongs to a different Day/Night period.';
@@ -96,15 +100,20 @@ function mutationMessage(code: string, fallback: string) {
 function mapCallableError(error: any): ShiftEventOperationalMutationError {
   const details = (error?.details && typeof error.details === 'object' ? error.details : {}) as ShiftEventMutationConflict;
   const mutationCode = String(details?.mutationCode || error?.code || 'mutation_failed');
-  const fallback = String(error?.message || 'The operational Event could not be saved.').replace(/^Firebase:\s*/i, '').trim();
-  const message = mutationMessage(mutationCode, fallback);
+  // Unknown SDK/backend messages may contain implementation details. Only the
+  // explicit mutation-code allowlist above is suitable for end-user copy.
+  const message = mutationMessage(mutationCode, 'The Event could not be saved. Please try again.');
   return new ShiftEventOperationalMutationError(message, { ...details, mutationCode, message });
 }
 
 async function callMutation(payload: Record<string, any>): Promise<ShiftEventMutationResponse> {
   try {
+    const initiatingUser = auth.currentUser;
+    const elapsedClock=()=>typeof performance!=='undefined'&&typeof performance.now==='function'?performance.now():Date.now();
+    const requestStartedAt=elapsedClock();
     const callable = httpsCallable(cloudFunctions, 'mutateShiftEventOperational');
-    const response = await callable(payload);
+    const coverageSlots = currentDashboardProjectionSlots();
+    const response = await callable(coverageSlots.length ? { ...payload, dashboardCoverageSlots: coverageSlots } : payload);
     const data = response.data as any;
     if (!data?.ok || !data?.eventId || !data?.event) {
       throw new ShiftEventOperationalMutationError('The Event service returned an incomplete response.', {
@@ -112,13 +121,25 @@ async function callMutation(payload: Record<string, any>): Promise<ShiftEventMut
         message: 'The Event service returned an incomplete response.',
       });
     }
-    return {
+    const result: ShiftEventMutationResponse = {
       ok: true,
       eventId: String(data.eventId),
       revision: Math.max(1, Number(data.revision) || 1),
       mutationType: String(data.mutationType || payload.action || ''),
       event: data.event as ShiftEvent,
     };
+    // Server committed the Event: deliver the authoritative result to any
+    // mounted Dashboard before resolving the user-visible save success.
+    // A successful write belongs to its initiating session. Never deliver an
+    // old account's response into a Dashboard mounted after an account switch.
+    if (initiatingUser && auth.currentUser === initiatingUser) publishCommittedShiftEvent({
+      eventId: result.eventId,
+      revision: result.revision,
+      event: data.event as Record<string, unknown>,
+      coverageProjection: data.dashboardCoverageProjection,
+      coverageProjectionRequestElapsedMs:Math.max(0,elapsedClock()-requestStartedAt),
+    });
+    return result;
   } catch (error) {
     if (error instanceof ShiftEventOperationalMutationError) throw error;
     throw mapCallableError(error);
@@ -175,16 +196,18 @@ export async function previewOperationalTraineeCoverage(input: {
   }
 }
 
-export function createOperationalShiftEvent(event: Record<string, any>, actingSupervisor = false) {
-  return callMutation({ action: 'create', event, actingSupervisor });
+export function createOperationalShiftEvent(event: Record<string, any>, actingSupervisor = false, actingEmployeeDocumentId = '') {
+  return callMutation({ action: 'create', event, actingSupervisor, ...(actingEmployeeDocumentId ? { manpowerActingEmployeeDocumentId: actingEmployeeDocumentId } : {}) });
 }
 
 export function amendOperationalShiftEvent(input: {
   eventId: string;
   expectedRevision: number;
   event: Record<string, any>;
+  actingEmployeeDocumentId?: string;
 }) {
   return callMutation({
+    ...(input.actingEmployeeDocumentId ? { manpowerActingEmployeeDocumentId: input.actingEmployeeDocumentId } : {}),
     action: 'amend',
     eventId: String(input.eventId || '').trim(),
     expectedRevision: Math.max(1, Number(input.expectedRevision) || 1),
@@ -208,6 +231,19 @@ export function decideOperationalShiftEvent(input: {
 }
 
 
+export function closeOperationalShiftEvent(input: {
+  eventId: string;
+  expectedStatus: string;
+  expectedRevision: number;
+}) {
+  return callMutation({
+    action: 'operation_close',
+    eventId: String(input.eventId || '').trim(),
+    expectedStatus: String(input.expectedStatus || '').trim(),
+    expectedRevision: Math.max(1, Number(input.expectedRevision) || 1),
+  });
+}
+
 export function completeOperationalEventFollowUp(input: {
   eventId: string;
   expectedRevision: number;
@@ -217,4 +253,85 @@ export function completeOperationalEventFollowUp(input: {
     eventId: String(input.eventId || '').trim(),
     expectedRevision: Math.max(1, Number(input.expectedRevision) || 1),
   });
+}
+
+// Single callable request, independently-authorized server transactions.
+// Reuse the SAME batchId for a transport retry, never generate a new one.
+export type BulkEventMutationAction = 'approve' | 'reject' | 'complete_follow_up' | 'close_early_late' | 'operation_close';
+export type BulkEventMutationItem = Readonly<{
+  eventId: string;
+  expectedStatus: string;
+  expectedRevision: number;
+}>;
+export type BulkEventMutationResult = Readonly<{
+  eventId: string;
+  ok: boolean;
+  revision?: number;
+  replayed?: boolean;
+  event?: ShiftEvent;
+  reason?: string;
+}>;
+export type BulkEventMutationResponse = Readonly<{
+  ok: true;
+  completed: number;
+  needsAttention: number;
+  results: BulkEventMutationResult[];
+}>;
+
+export async function bulkMutateOperationalShiftEvents(input: {
+  batchId: string;
+  bulkAction: BulkEventMutationAction;
+  items: BulkEventMutationItem[];
+}): Promise<BulkEventMutationResponse> {
+  if (input.items.length < 1 || input.items.length > 25
+    || !/^[a-zA-Z0-9_-]{16,96}$/.test(input.batchId)) {
+    throw new ShiftEventOperationalMutationError('Choose up to 25 Events.', {
+      mutationCode: 'invalid_bulk_request', message: 'Choose up to 25 Events.',
+    });
+  }
+  const initiatingUser = auth.currentUser;
+  try {
+    const callable = httpsCallable(cloudFunctions, 'mutateShiftEventOperational');
+    const response = await callable({action: 'bulk', ...input});
+    const data = response.data as any;
+    if (!data?.ok || !Array.isArray(data?.results) || data.results.length !== input.items.length) {
+      throw new ShiftEventOperationalMutationError('Could not complete this selection. Please retry.', {
+        mutationCode: 'invalid_response', message: 'Could not complete this selection. Please retry.',
+      });
+    }
+    const results: BulkEventMutationResult[] = data.results.map((raw: any, index: number) => {
+      const eventId = String(raw?.eventId || '');
+      if (eventId !== input.items[index].eventId || typeof raw?.ok !== 'boolean'
+        || (raw.ok && (!raw.event || !Number.isSafeInteger(raw.revision)))) {
+        throw new ShiftEventOperationalMutationError('Could not complete this selection. Please retry.', {
+          mutationCode: 'invalid_response', message: 'Could not complete this selection. Please retry.',
+        });
+      }
+      return {
+        eventId,
+        ok: raw.ok,
+        ...(raw.ok ? {
+          revision: raw.revision as number,
+          event: raw.event as ShiftEvent,
+          replayed: raw.replayed === true,
+        } : {reason: String(raw.reason || 'needs_attention')}),
+      };
+    });
+    const completed = results.filter((item) => item.ok).length;
+    const needsAttention = results.length - completed;
+    if (initiatingUser && auth.currentUser === initiatingUser) {
+      for (const item of results) {
+        if (!item.ok || !item.event) continue;
+        publishCommittedShiftEvent({
+          eventId: item.eventId,
+          revision: item.revision || 1,
+          event: item.event as Record<string, unknown>,
+        });
+      }
+    }
+    return {ok: true, completed, needsAttention, results};
+  } catch (error) {
+    if (error instanceof ShiftEventOperationalMutationError) throw error;
+    throw mapCallableError(error);
+  }
 }

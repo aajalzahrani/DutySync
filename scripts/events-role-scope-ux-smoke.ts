@@ -3,11 +3,20 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { resolveManagedEmployeeIds, type EmployeeScopeDocument } from '../app/managerScopeCore';
-import { canViewEvent } from '../app/events/eventWorkflow';
+import { canReadEvent, canTakeEventAction, canViewEvent } from '../app/events/eventWorkflow';
 import type { ShiftEvent } from '../app/events/eventTypes';
 
+// Global Event visibility and scoped decision authority are independent contracts.
+// This test must not require a managed team for global reading or a deep link.
 const root = path.resolve(__dirname, '..');
 const eventsSource = fs.readFileSync(path.join(root, 'app', 'EventsScreen.tsx'), 'utf8');
+
+function expectSource(pattern: RegExp, description: string) {
+  assert.ok(pattern.test(eventsSource), description);
+}
+function rejectSource(pattern: RegExp, description: string) {
+  assert.ok(!pattern.test(eventsSource), description);
+}
 
 const documents: EmployeeScopeDocument[] = [
   { id: 'LM2', data: { employeeId: 'LM2', lineManagerId: 'LM1', role: 'line_manager', isActive: true } },
@@ -18,7 +27,11 @@ const documents: EmployeeScopeDocument[] = [
   { id: 'E-INACTIVE', data: { employeeId: 'E-INACTIVE', lineManagerId: 'LM1', isActive: false } },
 ];
 
-const queryBoundary = async (field: 'lineManagerId' | 'lineManagerEmployeeId' | 'lineManager', operator: '==' | 'in', value: string | string[]) => {
+const queryBoundary = async (
+  field: 'lineManagerId' | 'lineManagerEmployeeId' | 'lineManager',
+  operator: '==' | 'in',
+  value: string | string[],
+) => {
   const accepted = new Set(Array.isArray(value) ? value : [value]);
   return documents.filter((document) => {
     const raw = document.data;
@@ -32,7 +45,7 @@ const queryBoundary = async (field: 'lineManagerId' | 'lineManagerEmployeeId' | 
   });
 };
 
-function event(employeeId: string, createdBy = 'CREATOR'): ShiftEvent {
+function event(employeeId: string, createdBy = 'CREATOR', status = 'pending_operation_review'): ShiftEvent {
   return {
     id: `event-${employeeId}`,
     employeeId,
@@ -40,7 +53,7 @@ function event(employeeId: string, createdBy = 'CREATOR'): ShiftEvent {
     employeeName: employeeId,
     eventType: 'sick_leave',
     eventTypeLabel: 'Sick Leave',
-    status: 'pending_operation_review',
+    status,
     startDate: '2026-08-07',
     endDate: '2026-08-07',
     durationDays: 1,
@@ -53,13 +66,14 @@ async function main() {
   const scope = new Set(managed);
 
   assert.equal(scope.has('LM1'), true, 'Line Manager scope keeps self when includeSelf=true');
-  assert.equal(scope.has('LM2'), true, 'Line Manager sees a directly managed Line Manager');
-  assert.equal(scope.has('E-DIRECT'), true, 'Line Manager sees direct employees');
-  assert.equal(scope.has('E-NESTED-1'), true, 'Line Manager sees employees managed by a directly managed Line Manager');
-  assert.equal(scope.has('E-NESTED-2'), true, 'manager-reference aliases preserve nested scope');
-  assert.equal(scope.has('E-UNRELATED'), false, 'unrelated employees stay outside the Line Manager scope');
-  assert.equal(scope.has('E-INACTIVE'), false, 'inactive employees stay outside the managed scope');
+  assert.equal(scope.has('LM2'), true, 'Line Manager scope includes a directly managed Line Manager');
+  assert.equal(scope.has('E-DIRECT'), true, 'Line Manager scope includes direct employees');
+  assert.equal(scope.has('E-NESTED-1'), true, 'Line Manager scope includes nested direct employees');
+  assert.equal(scope.has('E-NESTED-2'), true, 'Manager-reference aliases preserve nested scope');
+  assert.equal(scope.has('E-UNRELATED'), false, 'Unrelated employees are outside decision scope');
+  assert.equal(scope.has('E-INACTIVE'), false, 'Inactive employees are outside decision scope');
 
+  // Retain the legacy scoped helper for decision guards: do NOT widen its contract.
   assert.equal(canViewEvent(event('E-DIRECT'), 'line_manager', 'LM1', managed), true);
   assert.equal(canViewEvent(event('E-NESTED-1'), 'line_manager', 'LM1', managed), true);
   assert.equal(canViewEvent(event('E-UNRELATED'), 'line_manager', 'LM1', managed), false);
@@ -68,18 +82,63 @@ async function main() {
   assert.equal(canViewEvent(event('ANY', 'SUP1'), 'supervisor', 'SUP1', []), true);
   assert.equal(canViewEvent(event('ANY', 'SUP2'), 'supervisor', 'SUP1', []), false);
 
-  assert.match(eventsSource, /function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*role === 'owner'[\s\S]*role === 'operation'[\s\S]*role === 'line_manager'[\s\S]*\? 'pending' : 'events'/);
-  assert.match(eventsSource, /const \[section, setSection\] = useState<EventSection>\(initialSection\)/);
-  assert.match(eventsSource, /\{ key: 'events', label: 'Ongoing' \}/);
-  assert.match(eventsSource, /currentRole === 'supervisor' \? \[\] : \[\{/);
-  assert.match(eventsSource, /section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady/);
-  assert.match(eventsSource, /const eventCreationAllowedEmployeeIds = actingSupervisorRequested && Array\.isArray\(route\?\.params\?\.actingAllowedEmployeeIds\)[\s\S]*\? route\.params\.actingAllowedEmployeeIds[\s\S]*: undefined;/);
-  assert.doesNotMatch(eventsSource, /const eventCreationAllowedEmployeeIds = currentRole === 'line_manager'/);
-  assert.match(eventsSource, /allowedEmployeeIds=\{eventCreationAllowedEmployeeIds\}/);
-  assert.match(eventsSource, /resolveEventPrefillAccess\(\{[\s\S]*employeeId: eventPrefill\?\.employeeId,[\s\S]*allowedEmployeeIds: eventCreationAllowedEmployeeIds,[\s\S]*scopeReady: true,[\s\S]*\}\)/);
-  assert.match(eventsSource, /if \(!requestedEventId \|\| requestedEventId\.includes\('\/'\) \|\| deepLinkGuardRef\.current\.has\(requestedEventId\)\) return;[\s\S]*if \(currentRole === 'line_manager' && !scopeReady\) return;/);
+  // Global operational read: unrelated employees' Events remain viewable by all 4 roles.
+  const unrelated = event('E-UNRELATED', 'SUP2');
+  for (const role of ['owner', 'operation', 'line_manager', 'supervisor'] as const) {
+    assert.equal(canReadEvent(unrelated, role), true, `${role} can read unrelated Events`);
+  }
+  for (const role of ['employee', 'acting_supervisor', 'trainee', 'anonymous']) {
+    assert.equal(canReadEvent(unrelated, role), false, `${role} cannot inherit global read`);
+  }
 
-  console.log('Events role scope + default My Actions smoke: PASS');
+  // Global read must never grant approvals or follow-up authority outside scope.
+  const leaveManaged = event('E-DIRECT', 'SUP2', 'pending_line_manager_approval');
+  const leaveUnmanaged = event('E-UNRELATED', 'SUP2', 'pending_line_manager_approval');
+  assert.equal(canTakeEventAction(leaveManaged, 'line_manager', 'LM1', managed), true,
+    'Line Manager may act on a managed leave Event');
+  assert.equal(canTakeEventAction(leaveUnmanaged, 'line_manager', 'LM1', managed), false,
+    'Line Manager cannot approve unrelated leave despite global read');
+  assert.equal(canTakeEventAction(unrelated, 'supervisor', 'SUP1', []), false,
+    'Supervisor global read does not grant approval');
+  assert.equal(canTakeEventAction(unrelated, 'operation', 'OP', []), true,
+    'Operation existing review authority is unchanged');
+
+  // Current Premium Events tabs and role-aware defaults. No legacy Ongoing requirement.
+  expectSource(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*role === 'owner'[\s\S]*role === 'operation'[\s\S]*role === 'line_manager'[\s\S]*\? 'pending' : 'events'/,
+    'Owner, Operation, Line Manager default to Needs Action; Supervisor defaults to Live');
+  expectSource(/const \[section, setSection\] = useState<EventSection>\(initialSection\)/,
+    'Role default initializes the visible Events section');
+  expectSource(/\{ key: 'pending', label: pendingLoaded[\s\S]*?Needs Action/,
+    'Needs Action tab remains available');
+  expectSource(/\{ key: 'events', label: 'Live' \}/, 'Live tab remains available');
+  expectSource(/\{ key: 'upcoming', label: 'Upcoming' \}/, 'Upcoming tab remains available');
+  expectSource(/\{ key: 'history', label: 'History' \}/, 'History tab remains available');
+
+  // Global reading uses a separate loader; actions remain scoped.
+  expectSource(/\/\/ Global read does not depend on the separate manager decision scope\.[\s\S]*?void loadRangeDataset\(false, 'reset'\)/,
+    'Global range loader must not wait for manager decision scope');
+  expectSource(/if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return;/,
+    'Pending action stream remains scoped and disabled for Supervisor');
+  expectSource(/if \(!canOpenEvents \|\| currentRole === 'supervisor'\) \{/,
+    'Supervisor cannot request the actionable queue');
+  expectSource(/canAccess: \(event\) => canReadEvent\(event, currentRole\)/,
+    'Deep-link reads rely on global read authority');
+  rejectSource(/if \(currentRole === 'line_manager' && !scopeReady\) return;/,
+    'Deep links must not be blocked by managerial decision-scope loading');
+
+  // Create Authority and Acting Supervisor restrictions are unchanged.
+  expectSource(/const eventCreationAllowedEmployeeIds = actingSupervisorRequested && Array\.isArray\(route\?\.params\?\.actingAllowedEmployeeIds\)[\s\S]*\? route\.params\.actingAllowedEmployeeIds[\s\S]*: undefined;/,
+    'Acting Supervisor creation allowance remains route-bound');
+  rejectSource(/const eventCreationAllowedEmployeeIds = currentRole === 'line_manager'/,
+    'Line Manager creation must not be constrained by managed decision-scope');
+  expectSource(/allowedEmployeeIds=\{eventCreationAllowedEmployeeIds\}/,
+    'Creation allowance propagates to the new Event form');
+  expectSource(/resolveEventPrefillAccess\(\{[\s\S]*employeeId: eventPrefill\?\.employeeId,[\s\S]*allowedEmployeeIds: eventCreationAllowedEmployeeIds,[\s\S]*scopeReady: true,[\s\S]*\}\)/,
+    'Creation prefill uses specific allowed ids, not the decision scope');
+  expectSource(/if \(session\.isViewAsActive \|\| \(decision !== 'cancel' && !canTakeEventAction\(/,
+    'View As never inherits decision authority');
+
+  console.log('Events GlobalRead + scoped decision authority + Premium role/scope UX smoke: PASS');
 }
 
 main().catch((error) => {

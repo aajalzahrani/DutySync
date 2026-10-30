@@ -1,19 +1,25 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { premiumDarkCardTones, resolvePremiumStatusTone } from './appearance/premiumCardTones';
+import type { ResolvedAppearance } from './appearance/premiumAppearancePolicy';
+import { useScreenAppearance } from './appearance/premiumScreenAppearance';
+import { premiumScreenSlots } from './appearance/premiumScreenSlots';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { ActivityIndicator, Alert, FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { TextInput } from './components/AppearanceTextInput';
+import { ActivityIndicator, Alert, AppState, FlatList, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from './icons/DutySyncIonicons';
 import { collection, doc, getDoc, getDocs, limit, onSnapshot, query, serverTimestamp, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { FieldRow, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import OfficialScheduleExportModal from './OfficialScheduleExportModal';
 import {
   defaultCoverageSettings,
-  getClinicIdealCount,
   normalizeCoverageSettings,
 } from './coverageSettings';
 import {
@@ -67,6 +73,11 @@ import {
   selectCoverageDayForSelectedTile,
 } from './dashboard/liveEventCoverageRefresh';
 import type { DashboardContext, DashboardLoadToken } from './dashboard/dashboardTypes';
+import { MANPOWER_DASHBOARD_ENABLED } from './dashboard/coverage/manpowerNeedProjection';
+import { selectRealCoverageNeed, completeHoursNeed, selectClinicStaffNeed } from './dashboard/coverage/realCoverageNeed';
+import { synchronizeCoverageDetail, formatWorkloadHours } from './dashboard/coverage/coverageLiveContract';
+import { MANPOWER_OPERATIONAL_UI_ENABLED, loadValidatedManpowerCoverage, type ManpowerDailyCoverage } from './manpower/manpowerOperationalService';
+import { slotKey } from './manpower/manpowerExperienceContract';
 import { createClinicMidnightScheduler, type ClinicMidnightScheduler } from './dashboard/clinicMidnightRollover';
 import OnDutySupervisorsCard from './dashboard/supervisors/OnDutySupervisorsCard';
 import { DashboardChapter, DashboardLoadingState, OperationsDashboardHero } from './dashboard/OperationsDashboardExperience';
@@ -95,6 +106,10 @@ import { initialEventWorkflowState } from './events/eventWorkflow';
 import { selectAvailableShiftCodeTargets, selectCodeChangeEligibilityAssignments } from './events/shiftCodeAvailability';
 import { loadEventScheduleContext } from './events/eventScheduleContext';
 import { createOperationalShiftEvent, ShiftEventOperationalMutationError } from './events/shiftEventMutation';
+import { currentShiftEventCommitSequence, subscribeToCommittedShiftEvents } from './events/committedShiftEventSignal';
+import { reconcileServerEventImpacts, upsertCommittedImpact, type DashboardPendingEventAck } from './dashboard/liveEventAckReconciliation';
+import { loadDashboardCoverageProjection, invalidateDashboardProjection, resetDashboardProjectionSession, setDashboardProjectionInterest, acceptEmbeddedDashboardProjection, dashboardProjectionLeaseRemaining, subscribeToDashboardCoverageRevisions, DashboardProjectionStaleError, type DashboardCoverageProjection, type DashboardProjectionSlot } from './dashboard/dashboardCoverageService';
+import { planAuthorizedCoverageReads, completeAuthorizedCoverageWeek, selectAuthorizedCoverageDetail } from './dashboard/authorizedCoverageLoadPlan';
 import type {
   CoverageDay,
   CoverageShiftKey,
@@ -194,12 +209,23 @@ type DashboardLoadStatsRefreshOptions = Readonly<{
 }>;
 
 export default function OperationsDashboardScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
+  const ui = useDutySyncUI();
   const insets = useSafeAreaInsets();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const portalPresentation = usePortalPresentation();
   const isPortalPresentation = route?.params?.presentation === 'web' || portalPresentation?.isPortalWeb === true;
   const currentRole = roleKey(user?.role);
+  const dashboardIdentity = `${session.authUid}|${session.viewerEmployeeId}|${currentRole}|${session.verificationStatus}|${session.isViewAsActive}|${session.isShowcaseActive}`;
+  const dashboardIdentityRef = useRef(dashboardIdentity);
+  dashboardIdentityRef.current = dashboardIdentity;
+  const scopeKey = encodeURIComponent(dashboardIdentity);
+  const DASHBOARD_SUMMARY_CACHE_KEY = `dutysync:dashboard:summary:v7:${scopeKey}`;
+  const DASHBOARD_COVERAGE_CACHE_KEY = `dutysync:dashboard:coverage:v5:${scopeKey}`;
+  const DASHBOARD_ONCALL_CACHE_KEY = `dutysync:dashboard:oncall:v5:${scopeKey}`;
+  const DASHBOARD_BASE_COVERAGE_CACHE_KEY = `dutysync:dashboard:base-coverage:v2:${scopeKey}`;
   const demo = isDemoUser(user);
   const actingSupervisorRequested = !demo && currentRole === 'employee' && route?.params?.actingSupervisor === true;
   const actingEmployeeId = session.viewerEmployeeId || user?.employeeIdNormalized || user?.employeeId || user?.id || '';
@@ -208,14 +234,17 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     items: actingRosterItems,
   } = useRoster(actingSupervisorRequested ? actingEmployeeId : '', { includePreviousOperationalDay: true });
   const actingSupervisorAccess = useActingSupervisorAccess(actingRosterItems, actingSupervisorRequested);
+  const requiresAuthorizedCoverage = !demo;
   const isOwnerUser = currentRole === 'owner';
   const refreshCooldownMs = isOwnerUser ? OWNER_REFRESH_TTL : TWO_HOURS;
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [summary, setSummary] = useState<any>(null);
+  const [summaryIdentity, setSummaryIdentity] = useState('');
   const [coverage, setCoverage] = useState<any>(null);
-  const [onCallWeek, setOnCallWeek] = useState<any[]>([]);
+  const [storedOnCallWeek, setOnCallWeek] = useState<any[]>([]);
+  const onCallWeek = summaryIdentity === dashboardIdentity || demo ? storedOnCallWeek : [];
   const [selectedCoverageTile, setSelectedCoverageTile] = useState<SelectedCoverageTile | null>(null);
   const selectedCoverageTileRef = useRef<SelectedCoverageTile | null>(null);
   const [dashboardContext, setDashboardContext] = useState<DashboardContext>(() => buildDashboardContext({
@@ -234,14 +263,70 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const baseCoverageCacheHydratedRosterIdRef = useRef('');
   const baseCoverageCacheHydrationRef = useRef<Promise<void> | null>(null);
   const liveEventImpactsByDateRef = useRef<Record<string, DashboardEventImpact[]>>({});
+  const liveBookingImpactsByDateRef = useRef<Record<string, DashboardEventImpact[]>>({});
+  const liveEventPendingAcksByDateRef = useRef<Record<string, Record<string, DashboardPendingEventAck>>>({});
   const liveEventSnapshotReadyDatesRef = useRef<Set<string>>(new Set());
+  const liveEventFailedDatesRef = useRef<Set<string>>(new Set());
+  const [liveEventSyncProblem, setLiveEventSyncProblem] = useState(false);
+  const [liveEventListenerRetry, setLiveEventListenerRetry] = useState(0);
+  const lastDashboardFocusCommitSequenceRef = useRef(0);
+  const authorizedProjectionRef = useRef<DashboardCoverageProjection | null>(null);
+  const authorizedAuxiliaryRef = useRef<{contextKey:string;settings:any;scheduleStatus:any;onCall:any[]}|null>(null);
+  const authorizedReloadScheduledRef = useRef(false);
+  const authorizedReloadPendingRef = useRef(false);
+  const authorizedPermissionRecoveryRef = useRef(false);
+  const authorizedReloadGenerationRef = useRef(0);
+  const authorizedStreamVerifiedRef = useRef(false);
+  const authorizedSourceCurrentRef = useRef(false);
+  const authorizedExpiryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const authorizedGraceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const authorizedReconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const authorizedReconnectAttemptsRef = useRef(0);
+  const authorizedAuthorityBlockedRef = useRef(false);
+  const [, setAuthorizedStreamHealthRevision] = useState(0);
   const liveEventRefreshRevisionRef = useRef<Record<string, number>>({});
   const liveEventRefreshInFlightRef = useRef<Record<string, Promise<void>>>({});
   const loadStatsFreshnessRef = useRef<DashboardLoadStatsFreshnessTracker | null>(null);
   const [loadStatsRefreshingKeys, setLoadStatsRefreshingKeys] = useState<readonly string[]>([]);
+  const [clinicReloadSerial, setClinicReloadSerial] = useState(0);
   if (!loadStatsFreshnessRef.current) {
     loadStatsFreshnessRef.current = createDashboardLoadStatsFreshnessTracker(readLoadStats);
   }
+  useEffect(() => {
+    resetDashboardProjectionSession();
+    authorizedProjectionRef.current = null;
+    authorizedAuxiliaryRef.current = null;
+    authorizedPermissionRecoveryRef.current = false;
+    authorizedReloadGenerationRef.current++;
+    authorizedReloadScheduledRef.current = false;
+    authorizedReloadPendingRef.current = false;
+    authorizedStreamVerifiedRef.current = false;
+    authorizedSourceCurrentRef.current = false;
+    if (authorizedExpiryRef.current) clearTimeout(authorizedExpiryRef.current);
+    if (authorizedGraceTimerRef.current) clearTimeout(authorizedGraceTimerRef.current);
+    if (authorizedReconnectTimerRef.current) clearTimeout(authorizedReconnectTimerRef.current);
+    authorizedGraceTimerRef.current = null;
+    authorizedReconnectTimerRef.current = null;
+    authorizedReconnectAttemptsRef.current = 0;
+    authorizedAuthorityBlockedRef.current = false;
+    latestDashboardLoadRef.current = {...latestDashboardLoadRef.current,id:latestDashboardLoadRef.current.id+1};
+    lastValidSummaryRef.current = null;
+    baseCoverageDocsByDateRef.current = {};
+    liveEventImpactsByDateRef.current = {};
+    liveBookingImpactsByDateRef.current = {};
+    liveEventPendingAcksByDateRef.current = {};
+    liveEventSnapshotReadyDatesRef.current.clear();
+    liveEventFailedDatesRef.current.clear();
+    setLiveEventSyncProblem(false);
+    // Revalidate on the next focus even if the screen mounted after the ACK.
+    lastDashboardFocusCommitSequenceRef.current = 0;
+    baseCoverageRosterUploadIdRef.current = '';
+    loadStatsFreshnessRef.current = createDashboardLoadStatsFreshnessTracker(readLoadStats);
+    selectedCoverageTileRef.current = null;
+    setSelectedCoverageTile(null);
+    setSummary(null);
+    setOnCallWeek([]);
+  }, [dashboardIdentity]);
   const canExportOfficialSchedule = ['owner', 'operation'].includes(roleKey(user?.role));
 
   const mobileSchedulingDisabledNotice = route?.params?.mobileSchedulingDisabledNotice as MobileSchedulingDisabledNotice | undefined;
@@ -463,6 +548,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   }
 
   async function loadDashboardImpactMap(dates: string[]) {
+    if (requiresAuthorizedCoverage) throw new Error('Dashboard data is temporarily unavailable.');
     const uniqueDates = uniqueStrings(dates).filter(isIsoDate);
     const result: Record<string, DashboardEventImpact[]> = {};
     uniqueDates.forEach((date) => { result[date] = []; });
@@ -470,14 +556,26 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
     const unresolvedDates = uniqueDates.filter((date) => !liveEventSnapshotReadyDatesRef.current.has(date));
     const [bookingImpactsByDate, queriedShiftEventsByDate] = await Promise.all([
-      loadConfirmedBookingLeaveImpactMap(uniqueDates),
+      loadConfirmedBookingLeaveImpactMapStrict(uniqueDates),
       loadShiftEventImpactMapByQuery(unresolvedDates),
     ]);
 
     uniqueDates.forEach((date) => {
-      const shiftEvents = liveEventSnapshotReadyDatesRef.current.has(date)
-        ? liveEventImpactsByDateRef.current[date] || []
-        : queriedShiftEventsByDate[date] || [];
+      liveBookingImpactsByDateRef.current[date] = (bookingImpactsByDate[date] || []) as DashboardEventImpact[];
+      if (!liveEventSnapshotReadyDatesRef.current.has(date)) {
+        // The one-shot read is complete, but is not a replacement for an active
+        // listener. Keep its complete Event set for a same-device save ACK.
+        const reconciled = reconcileServerEventImpacts({
+          date,
+          serverEvents: queriedShiftEventsByDate[date] || [],
+          pending: liveEventPendingAcksByDateRef.current[date] || {},
+          // A one-shot cache-fallback read must never supersede a callable ACK.
+          fromCache: true,
+          applies: coverageEventAppliesOnDate,
+        });
+        liveEventImpactsByDateRef.current[date] = reconciled.impacts;
+      }
+      const shiftEvents = liveEventImpactsByDateRef.current[date] || [];
       result[date] = [
         ...shiftEvents,
         ...((bookingImpactsByDate[date] || []) as DashboardEventImpact[]),
@@ -486,7 +584,30 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     return result;
   }
 
+  function applyAcknowledgedEventsToSummary(nextSummary: any, context: DashboardContext) {
+    const rosterUploadId = String(nextSummary?.scheduleStatus?.rosterUploadId || '').trim();
+    if (!rosterUploadId || rosterUploadId !== baseCoverageRosterUploadIdRef.current) return nextSummary;
+    let projected = nextSummary;
+    for (const [date, acks] of Object.entries(liveEventPendingAcksByDateRef.current)) {
+      if (!Object.keys(acks).length || !summaryContainsCoverageDate(projected, date)) continue;
+      const docs = baseCoverageDocsByDateRef.current[date];
+      const bookings = liveBookingImpactsByDateRef.current[date];
+      // Never recalculate a partial or unverified set of Event/Booking impacts.
+      if (!liveEventSnapshotReadyDatesRef.current.has(date) || !Array.isArray(docs) || !Array.isArray(bookings)) continue;
+      projected = patchDashboardCoverageDate({
+        summary: projected,
+        context,
+        date,
+        docs,
+        impacts: [...(liveEventImpactsByDateRef.current[date] || []), ...bookings],
+      });
+    }
+    return projected;
+  }
+
   function scheduleLiveEventCoverageRefresh(date: string) {
+    if (requiresAuthorizedCoverage) { scheduleAuthorizedCoverageReload(); return; }
+    const eventIdentity = dashboardIdentity;
     if (!isIsoDate(date)) return;
     const revision = (liveEventRefreshRevisionRef.current[date] || 0) + 1;
     liveEventRefreshRevisionRef.current[date] = revision;
@@ -494,6 +615,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     const task = previous
       .catch(() => undefined)
       .then(async () => {
+        if (dashboardIdentityRef.current !== eventIdentity) return;
         const activeDashboardLoad = inFlightDashboardLoadRef.current?.promise;
         if (activeDashboardLoad) {
           await activeDashboardLoad.catch(() => undefined);
@@ -506,10 +628,14 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         if (!summaryContainsCoverageDate(validBeforeRead.summary, date)) return;
 
         try {
-          const [baseDocs, bookingImpactsByDate] = await Promise.all([
+          const [baseDocs, bookingImpactsByDate, fallbackShiftEventsByDate] = await Promise.all([
             loadBaseCoverageDocsForLiveEventDate(date),
             loadConfirmedBookingLeaveImpactMapStrict([date]),
+            liveEventSnapshotReadyDatesRef.current.has(date)
+              ? Promise.resolve(null)
+              : loadShiftEventImpactMapByQuery([date]),
           ]);
+          if (dashboardIdentityRef.current !== eventIdentity) return;
           if (liveEventRefreshRevisionRef.current[date] !== revision) return;
 
           if (
@@ -524,7 +650,16 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           if (!validAtCommit || validAtCommit.contextKey !== loadTokenBeforeRead.contextKey) return;
           if (!summaryContainsCoverageDate(validAtCommit.summary, date)) return;
 
-          const shiftEventImpacts = liveEventImpactsByDateRef.current[date] || [];
+          liveBookingImpactsByDateRef.current[date] = (bookingImpactsByDate[date] || []) as DashboardEventImpact[];
+          const shiftEventImpacts = liveEventSnapshotReadyDatesRef.current.has(date)
+            ? liveEventImpactsByDateRef.current[date] || []
+            : reconcileServerEventImpacts({
+              date,
+              serverEvents: fallbackShiftEventsByDate?.[date] || [],
+              pending: liveEventPendingAcksByDateRef.current[date] || {},
+              fromCache: true,
+              applies: coverageEventAppliesOnDate,
+            }).impacts;
           const impacts = [
             ...shiftEventImpacts,
             ...((bookingImpactsByDate[date] || []) as DashboardEventImpact[]),
@@ -552,7 +687,9 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
 
           await writeCachedJson(DASHBOARD_SUMMARY_CACHE_KEY, nextSummary);
         } catch (error) {
-          console.log('Dashboard targeted Event refresh error:', error);
+          console.warn('Dashboard Event coverage could not be refreshed:', String((error as any)?.code || 'unknown'));
+          liveEventFailedDatesRef.current.add(date);
+          setLiveEventSyncProblem(true);
         }
       });
 
@@ -568,33 +705,104 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   }
 
   function commitOperationalEventToDashboard(eventId: string, rawEvent: any) {
+    if (!eventId || demo || session.isViewAsActive || session.isShowcaseActive) return;
+    if (requiresAuthorizedCoverage) { scheduleAuthorizedCoverageReload(); return; }
     const impact = normalizeDashboardEventImpact(eventId, rawEvent);
-    const previousDates = Object.entries(liveEventImpactsByDateRef.current)
-      .filter(([, items]) => (items || []).some((item) => item.id === eventId))
-      .map(([date]) => date);
+    const revision = Math.max(1, Number(impact.operationalRevision) || 1);
+    const previousDates = uniqueStrings([
+      ...Object.entries(liveEventImpactsByDateRef.current)
+        .filter(([, items]) => (items || []).some((item) => item.id === eventId))
+        .map(([date]) => date),
+      ...Object.entries(liveEventPendingAcksByDateRef.current)
+        .filter(([, pending]) => Boolean(pending[eventId]))
+        .map(([date]) => date),
+    ]);
     const dates = uniqueStrings([
       ...previousDates,
       ...(Array.isArray(impact.affectedDates) ? impact.affectedDates : []),
       impact.startDate,
       impact.endDate,
     ]).filter(isIsoDate);
-    const active = ACTIVE_EVENT_IMPACT_STATUSES.includes(impact.status);
     dates.forEach((date) => {
-      const current = (liveEventImpactsByDateRef.current[date] || []).filter((item) => item.id !== eventId);
-      liveEventImpactsByDateRef.current[date] = active && coverageEventAppliesOnDate(impact, date)
-        ? [...current, impact]
-        : current;
-      if (summaryContainsCoverageDate(lastValidSummaryRef.current?.summary, date)) {
-        scheduleLiveEventCoverageRefresh(date);
+      const pending = liveEventPendingAcksByDateRef.current[date] || {};
+      if ((pending[eventId]?.revision || 0) > revision) return;
+      const current = liveEventImpactsByDateRef.current[date] || [];
+      if (current.some((event) => event.id === eventId && (event.operationalRevision || 0) > revision)) return;
+      pending[eventId] = { impact, revision };
+      liveEventPendingAcksByDateRef.current[date] = pending;
+      liveEventImpactsByDateRef.current[date] = upsertCommittedImpact(
+        current,
+        impact,
+        coverageEventAppliesOnDate(impact, date),
+      );
+    });
+
+    // Fast path: use the server-ACK Event + already-verified raw roster/Bookings.
+    // Do not wait for a second network round-trip to update visible numbers.
+    const current = lastValidSummaryRef.current;
+    if (current) {
+      const next = applyAcknowledgedEventsToSummary(current.summary, latestDashboardLoadRef.current.context);
+      if (next !== current.summary) {
+        lastValidSummaryRef.current = { ...current, summary: next };
+        setSummary(next);
+        const selected = selectedCoverageTileRef.current;
+        if (selected && dates.includes(selected.date)) {
+          const nextDay = selectCoverageDayForSelectedTile(next, selected);
+          const updated = refreshSelectedCoverageTileFromDay(selected, nextDay);
+          if (updated) {
+            selectedCoverageTileRef.current = updated;
+            setSelectedCoverageTile(updated);
+          }
+        }
       }
+    }
+    // Secondary authoritative reconciliation catches roster/Booking changes.
+    dates.forEach((date) => {
+      if (summaryContainsCoverageDate(lastValidSummaryRef.current?.summary, date)) scheduleLiveEventCoverageRefresh(date);
     });
   }
 
   useEffect(() => {
+    if (demo || session.isViewAsActive || session.isShowcaseActive) return undefined;
+    return subscribeToCommittedShiftEvents(({ eventId, event, coverageProjection, coverageProjectionRequestElapsedMs }) => {
+      if (dashboardIdentityRef.current !== dashboardIdentity) return;
+      if (requiresAuthorizedCoverage && coverageProjection && lastValidSummaryRef.current) {
+        try {
+          const projection = acceptEmbeddedDashboardProjection(coverageProjection,coverageProjectionRequestElapsedMs);
+          const context = latestDashboardLoadRef.current.context;
+          const slots = operationalSlotsFromDashboardContext(context);
+          const choose = (date: string, shift: string) => projection.coverage.find(item => item.slot.date === date && item.slot.shift === shift)?.day;
+          const today = choose(slots.current.date, slots.current.shift), next = choose(slots.next.date, slots.next.shift);
+          if (!today || !next) throw new DashboardProjectionStaleError();
+          latestDashboardLoadRef.current = { ...latestDashboardLoadRef.current, id: latestDashboardLoadRef.current.id + 1 };
+          const current = lastValidSummaryRef.current;
+          const updated = { ...current.summary,todayCoverage:today,nextCoverage:next,
+            // The embedded ACK is a current/next-slot proof, not a weekly proof.
+            weeklyCoverage: [],lastRefreshAt:projection.generatedAt };
+          lastValidSummaryRef.current = {...current,summary:updated};authorizedProjectionRef.current=projection;authorizedSourceCurrentRef.current=true;authorizedAuthorityBlockedRef.current=false;setSummary(updated);setSummaryIdentity(dashboardIdentity);acknowledgeAuthorizedStreamHealth();
+          armAuthorizedExpiry(projection);
+          const selected=selectedCoverageTileRef.current;if(selected){
+            const day=findAuthorizedSelectedDay(projection,updated,selected);
+            const tile=day?refreshSelectedCoverageTileFromDay(selected,day):null;
+            selectedCoverageTileRef.current=tile;setSelectedCoverageTile(tile);
+          }
+          // Rebuild the week asynchronously; the current shift is already painted.
+          scheduleAuthorizedCoverageReload();
+          return;
+        } catch { /* The committed write still succeeds; fetch a fresh authorized projection. */ }
+      }
+      commitOperationalEventToDashboard(eventId, event);
+    });
+  }, [demo, dashboardIdentity, session.isViewAsActive, session.isShowcaseActive]);
+
+  useEffect(() => {
     if (demo) return undefined;
+    if (requiresAuthorizedCoverage) return undefined;
     const dates = liveEventDatesKey.split('|').filter(isIsoDate);
     if (!dates.length) return undefined;
 
+    let active = true;
+    const listenerIdentity = dashboardIdentity;
     const unsubscribers = dates.map((date) => onSnapshot(
       query(
         collection(db, 'shiftEvents'),
@@ -602,24 +810,228 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         where('status', 'in', ACTIVE_EVENT_IMPACT_STATUSES),
         limit(120),
       ),
+      { includeMetadataChanges: true },
       (snapshot) => {
-        liveEventImpactsByDateRef.current[date] = snapshot.docs
+        if (!active || listenerIdentity !== dashboardIdentityRef.current) return;
+        if (snapshot.size >= 120) {
+          // Never promote a potentially truncated result into a complete roster.
+          liveEventSnapshotReadyDatesRef.current.delete(date);
+          liveEventFailedDatesRef.current.add(date);
+          setLiveEventSyncProblem(true);
+          return;
+        }
+        const serverEvents = snapshot.docs
           .map((docSnap) => normalizeDashboardEventImpact(docSnap.id, docSnap.data()))
           .filter((event) => coverageEventAppliesOnDate(event, date));
-        liveEventSnapshotReadyDatesRef.current.add(date);
-        scheduleLiveEventCoverageRefresh(date);
+        const reconciled = reconcileServerEventImpacts({
+          date,
+          serverEvents,
+          pending: liveEventPendingAcksByDateRef.current[date] || {},
+          fromCache: snapshot.metadata.fromCache,
+          applies: coverageEventAppliesOnDate,
+        });
+        liveEventImpactsByDateRef.current[date] = reconciled.impacts;
+        liveEventPendingAcksByDateRef.current[date] = reconciled.pending;
+        if (snapshot.metadata.fromCache) {
+          // The cached snapshot is useful for display, not proof of freshness.
+          liveEventSnapshotReadyDatesRef.current.delete(date);
+          liveEventFailedDatesRef.current.add(date);
+        } else {
+          liveEventSnapshotReadyDatesRef.current.add(date);
+          liveEventFailedDatesRef.current.delete(date);
+        }
+        setLiveEventSyncProblem(liveEventFailedDatesRef.current.size > 0);
+        if (!snapshot.metadata.fromCache) scheduleLiveEventCoverageRefresh(date);
       },
-      (error) => console.log('Dashboard live event listener error:', error),
+      (error) => {
+        if (!active || listenerIdentity !== dashboardIdentityRef.current) return;
+        console.warn('Dashboard Event updates unavailable:', String((error as any)?.code || 'unknown'));
+        liveEventSnapshotReadyDatesRef.current.delete(date);
+        liveEventFailedDatesRef.current.add(date);
+        setLiveEventSyncProblem(true);
+      },
     ));
 
     return () => {
+      active = false;
       dates.forEach((date) => {
         liveEventSnapshotReadyDatesRef.current.delete(date);
+        liveEventFailedDatesRef.current.delete(date);
         delete liveEventImpactsByDateRef.current[date];
       });
+      setLiveEventSyncProblem(liveEventFailedDatesRef.current.size > 0);
       unsubscribers.forEach((unsubscribe) => unsubscribe?.());
     };
-  }, [demo, liveEventDatesKey]);
+  }, [demo, liveEventDatesKey, liveEventListenerRetry, dashboardIdentity, requiresAuthorizedCoverage]);
+
+  // A transient Firestore cache snapshot is not a confirmed refresh failure.
+  // After a bounded grace period we warn honestly and retry the subscription.
+  function markAuthorizedStreamChecking() {
+    if (authorizedAuthorityBlockedRef.current || authorizedReconnectAttemptsRef.current >= 4) {
+      setLiveEventSyncProblem(true);
+      return;
+    }
+    if (authorizedGraceTimerRef.current) return;
+    const identity = dashboardIdentity;
+    const generation = authorizedReloadGenerationRef.current;
+    authorizedGraceTimerRef.current = setTimeout(() => {
+      authorizedGraceTimerRef.current = null;
+      if (dashboardIdentityRef.current === identity && authorizedReloadGenerationRef.current === generation
+        && (!authorizedStreamVerifiedRef.current || !authorizedSourceCurrentRef.current)) {
+        setLiveEventSyncProblem(true);
+        scheduleAuthorizedStreamRecovery();
+      }
+    }, 8000);
+  }
+
+  function acknowledgeAuthorizedStreamHealth() {
+    if (authorizedAuthorityBlockedRef.current) return;
+    if (!authorizedStreamVerifiedRef.current || !authorizedSourceCurrentRef.current) {
+      markAuthorizedStreamChecking();
+      return;
+    }
+    if (authorizedGraceTimerRef.current) clearTimeout(authorizedGraceTimerRef.current);
+    if (authorizedReconnectTimerRef.current) clearTimeout(authorizedReconnectTimerRef.current);
+    authorizedGraceTimerRef.current = null;
+    authorizedReconnectTimerRef.current = null;
+    // The retry budget belongs to this foreground/manual cycle. A brief
+    // verified snapshot must not create an unbounded reconnect loop.
+    setLiveEventSyncProblem(false);
+  }
+
+  function scheduleAuthorizedStreamRecovery() {
+    if (authorizedAuthorityBlockedRef.current || authorizedReconnectTimerRef.current || authorizedReconnectAttemptsRef.current >= 4) return;
+    const attempt = ++authorizedReconnectAttemptsRef.current;
+    const identity = dashboardIdentity;
+    const generation = authorizedReloadGenerationRef.current;
+    const delay = Math.min(20000, 1500 * (2 ** (attempt - 1)));
+    authorizedReconnectTimerRef.current = setTimeout(() => {
+      authorizedReconnectTimerRef.current = null;
+      if (dashboardIdentityRef.current !== identity || authorizedReloadGenerationRef.current !== generation
+        || (authorizedStreamVerifiedRef.current && authorizedSourceCurrentRef.current)) return;
+      setLiveEventListenerRetry(value => value + 1);
+      void loadDashboard(true, true);
+    }, delay);
+  }
+
+  function clearAuthorizedCoverage() {
+    invalidateDashboardProjection();
+    authorizedAuthorityBlockedRef.current = true;
+    authorizedReloadPendingRef.current = false;
+    latestDashboardLoadRef.current = { ...latestDashboardLoadRef.current, id: latestDashboardLoadRef.current.id + 1 };
+    if (authorizedGraceTimerRef.current) clearTimeout(authorizedGraceTimerRef.current);
+    if (authorizedReconnectTimerRef.current) clearTimeout(authorizedReconnectTimerRef.current);
+    authorizedGraceTimerRef.current = null;
+    authorizedReconnectTimerRef.current = null;
+    if (authorizedExpiryRef.current) clearTimeout(authorizedExpiryRef.current);
+    authorizedExpiryRef.current = null;
+    authorizedSourceCurrentRef.current = false;
+    authorizedStreamVerifiedRef.current = false;
+    authorizedProjectionRef.current = null;
+    lastValidSummaryRef.current = null;
+    selectedCoverageTileRef.current = null;
+    setSelectedCoverageTile(null);
+    setSummary(null);
+    setSummaryIdentity('');
+    setLoading(false);
+    setRefreshing(false);
+    setLiveEventSyncProblem(true);
+    setLoadError('Dashboard data is temporarily unavailable.');
+  }
+
+  function findAuthorizedSelectedDay(projection: DashboardCoverageProjection, currentSummary: any, tile: SelectedCoverageTile) {
+    const shift = normalizeCoverageShift(tile.shift || tile.coverageDay?.activeShift);
+    if (!shift) return undefined;
+    return selectAuthorizedCoverageDetail(projection, { date: tile.date, shift: shift === 'night' ? 'NIGHT' : 'DAY' })
+      || selectCoverageDayForSelectedTile(currentSummary, tile);
+  }
+
+  function armAuthorizedExpiry(projection:DashboardCoverageProjection) {
+    if(authorizedExpiryRef.current)clearTimeout(authorizedExpiryRef.current);
+    const generation=authorizedReloadGenerationRef.current;
+    if(projection.validUntil)authorizedExpiryRef.current=setTimeout(()=>{if(dashboardIdentityRef.current===dashboardIdentity&&authorizedReloadGenerationRef.current===generation)clearAuthorizedCoverage();},Math.min(2147483647,dashboardProjectionLeaseRemaining(projection)));
+  }
+
+  function scheduleAuthorizedCoverageReload() {
+    invalidateDashboardProjection();
+    if (authorizedSourceCurrentRef.current) setAuthorizedStreamHealthRevision(value => value + 1);
+    authorizedSourceCurrentRef.current = false;
+    latestDashboardLoadRef.current = { ...latestDashboardLoadRef.current, id: latestDashboardLoadRef.current.id + 1 };
+    markAuthorizedStreamChecking();
+    authorizedReloadPendingRef.current = true;
+    if (authorizedReloadScheduledRef.current) return;
+    authorizedReloadScheduledRef.current = true;
+    const identity = dashboardIdentity;
+    const generation = authorizedReloadGenerationRef.current;
+    Promise.resolve().then(async () => {
+      try {
+        while (authorizedReloadPendingRef.current && dashboardIdentityRef.current === identity && authorizedReloadGenerationRef.current === generation) {
+          authorizedReloadPendingRef.current = false;
+          // A newer server revision must never deduplicate to an invalidated load.
+          inFlightDashboardLoadRef.current = null;
+          await loadDashboard(true, true);
+        }
+      } finally { if(authorizedReloadGenerationRef.current===generation)authorizedReloadScheduledRef.current = false; }
+    });
+  }
+
+  useEffect(() => {
+    if (demo || !liveEventDatesKey) return undefined;
+    const identity = dashboardIdentity;
+    return subscribeToDashboardCoverageRevisions({
+      dates: liveEventDatesKey.split('|').filter(isIsoDate),
+      baseline: authorizedProjectionRef.current?.eventRevision || {},
+      onChange: () => { if (dashboardIdentityRef.current === identity) scheduleAuthorizedCoverageReload(); },
+      onVerified: () => {
+        if (dashboardIdentityRef.current !== identity) return;
+        if (!authorizedStreamVerifiedRef.current) setAuthorizedStreamHealthRevision(value => value + 1);
+        authorizedStreamVerifiedRef.current = true;
+        authorizedPermissionRecoveryRef.current = false;
+        acknowledgeAuthorizedStreamHealth();
+      },
+      onUnverified: (error) => {
+        if (dashboardIdentityRef.current !== identity) return;
+        if (authorizedStreamVerifiedRef.current) setAuthorizedStreamHealthRevision(value => value + 1);
+        authorizedStreamVerifiedRef.current = false;
+        const code = String(error?.code || '');
+        if (/permission-denied|unauthenticated|scope-changed/.test(code)) {
+          clearAuthorizedCoverage();
+          // A revoked metadata lease may arrive before its own grant listener.
+          // Revalidate once against the server, never trust or extend the lease.
+          // Missing/unpublished Rules must not create an automatic retry loop.
+          if (code !== 'unauthenticated' && !authorizedPermissionRecoveryRef.current) {
+            authorizedPermissionRecoveryRef.current = true;
+            scheduleAuthorizedCoverageReload();
+          }
+        } else {
+          markAuthorizedStreamChecking();
+          // Cached metadata is common during startup; avoid premature churn.
+          if (code) scheduleAuthorizedStreamRecovery();
+        }
+      },
+    });
+  }, [demo, dashboardIdentity, liveEventDatesKey, liveEventListenerRetry]);
+
+  useEffect(() => {
+    if (demo) return undefined;
+    const subscription = AppState.addEventListener('change', state => {
+      if (state !== 'active' || !dashboardFocusActiveRef.current) return;
+      authorizedReconnectAttemptsRef.current = 0;
+      if (authorizedReconnectTimerRef.current) clearTimeout(authorizedReconnectTimerRef.current);
+      authorizedReconnectTimerRef.current = null;
+      authorizedStreamVerifiedRef.current = false;
+      markAuthorizedStreamChecking();
+      setLiveEventListenerRetry(value => value + 1);
+      void loadDashboard(true, true);
+    });
+    return () => subscription.remove();
+  }, [demo, dashboardIdentity]);
+
+  useEffect(() => () => {
+    if (authorizedExpiryRef.current) clearTimeout(authorizedExpiryRef.current);
+    if (authorizedGraceTimerRef.current) clearTimeout(authorizedGraceTimerRef.current);
+    if (authorizedReconnectTimerRef.current) clearTimeout(authorizedReconnectTimerRef.current);
+  }, []);
 
   function selectCoverageTile(tile: SelectedCoverageTile | null) {
     selectedCoverageTileRef.current = tile;
@@ -648,8 +1060,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       selectedShift: selectedShift || undefined,
       userRole: currentRole,
     });
-    if (!actingSupervisorAccess) return baseContext;
-    return scopeDashboardContextForActingSupervisor(baseContext, actingSupervisorAccess, selectedTile);
+    // Dashboard read context is universal; mutations validate their own Acting slot.
+    return baseContext;
   }
 
   async function handleDashboardFocus() {
@@ -660,11 +1072,22 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       return;
     }
     dashboardFocusActiveRef.current = true;
+    // A response can be accepted while Dashboard is not focused. Refresh the
+    // protected read immediately on return; the 60-second poll remains intact.
+    setManpowerPollTick(value => value + 1);
     const capturedNow = new Date();
+    const commitSequence = currentShiftEventCommitSequence();
+    const needsEventRecheck = commitSequence > lastDashboardFocusCommitSequenceRef.current
+      || liveEventFailedDatesRef.current.size > 0;
+    lastDashboardFocusCommitSequenceRef.current = commitSequence;
+    if (liveEventFailedDatesRef.current.size > 0) setLiveEventListenerRetry((value) => value + 1);
     const loadContext = buildLoadContext(capturedNow);
     const slots = operationalSlotsFromDashboardContext(loadContext);
     const dashboardSelections = createDashboardLoadStatsSelections([slots.current, slots.next]);
     const savedSelections = consumeDashboardLoadStatsSavedSelections();
+    // Clinics have distinct Load Stats documents; refresh only when viewing
+    // this screen, not via a duplicate always-on subscription.
+    setClinicReloadSerial(n => n + 1);
     const tracker = loadStatsFreshnessRef.current!;
     const cycleId = tracker.beginCycle();
     const refreshKeys = uniqueStrings(
@@ -672,7 +1095,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     );
     setLoadStatsRefreshingKeys(refreshKeys);
 
-    const promise = loadDashboard(false, false, capturedNow, {
+    const promise = loadDashboard(needsEventRecheck, needsEventRecheck, capturedNow, {
       cycleId,
       authoritative: true,
       additionalSelections: savedSelections,
@@ -770,14 +1193,184 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     loadStatsRefreshOptions?: DashboardLoadStatsRefreshOptions,
   ) {
     const { context: loadContext, contextKey } = token;
-    const isCurrentRequest = () => isCurrentDashboardLoadToken(latestDashboardLoadRef.current, token);
+    const isCurrentRequest = () => dashboardIdentityRef.current === dashboardIdentity
+      && isCurrentDashboardLoadToken(latestDashboardLoadRef.current, token);
+    if (requiresAuthorizedCoverage && !demo) {
+      authorizedSourceCurrentRef.current = false;
+      markAuthorizedStreamChecking();
+      try {
+        const slots = operationalSlotsFromDashboardContext(loadContext);
+        const requested: DashboardProjectionSlot[] = [];
+        const add = (date: string, shift: 'DAY' | 'NIGHT') => {
+          if (!requested.some(item => item.date === date && item.shift === shift)) {
+            requested.push({ date, shift, area: 'all' });
+          }
+        };
+        add(slots.current.date, slots.current.shift);
+        add(slots.next.date, slots.next.shift);
+        dashboardRosterCoverageDates(loadContext).forEach(date => add(date, 'DAY'));
+        const detail = selectedCoverageTileRef.current;
+        const detailShift = normalizeCoverageShift(detail?.shift || detail?.coverageDay?.activeShift);
+        const selectedDetail = detail && isIsoDate(detail.date) && detailShift
+          ? { date: detail.date, shift: detailShift === 'night' ? 'NIGHT' as const : 'DAY' as const }
+          : null;
+        if (selectedDetail && requested.some(slot => slot.date === selectedDetail.date)) {
+          add(selectedDetail.date, selectedDetail.shift);
+        }
+        const plan = planAuthorizedCoverageReads(requested, slots.current, slots.next, selectedDetail);
+        // Local Event ACK requests only affected current/next shift slots.
+        setDashboardProjectionInterest(plan.priority, 'operational');
+        const priorProjection = authorizedProjectionRef.current;
+        const cachedAuxiliary = authorizedAuxiliaryRef.current?.contextKey === contextKey
+          && !loadStatsRefreshOptions?.authoritative
+          ? authorizedAuxiliaryRef.current : null;
+        // The authoritative current and next shift never wait for seven-day,
+        // Load Stats, schedule settings or on-call requests.
+        const projection = await loadDashboardCoverageProjection(plan.priority, force || bypassCooldown);
+        if (!isCurrentRequest()) return;
+        if (projection.validUntil && dashboardProjectionLeaseRemaining(projection) <= 0) {
+          throw Object.assign(new Error('Dashboard data is temporarily unavailable.'), { code: 'permission-denied' });
+        }
+        const choose = (date: string, shift: string) => projection.coverage.find(item => item.slot.date === date && item.slot.shift === shift)?.day;
+        const todayCoverage = choose(slots.current.date, slots.current.shift);
+        const nextCoverage = choose(slots.next.date, slots.next.shift);
+        if (!todayCoverage || !nextCoverage) throw new Error('Dashboard data is temporarily unavailable.');
+        const previous = lastValidSummaryRef.current?.contextKey === contextKey
+          ? lastValidSummaryRef.current.summary : null;
+        const next = {
+          ...fallbackSummary(loadContext),
+          todayCoverage, nextCoverage,
+          // Never treat a partial seven-day projection as verified.
+          weeklyCoverage: [],
+          ...(previous?.scheduleStatus ? { scheduleStatus: previous.scheduleStatus } : {}),
+          ...(previous?.loadStatsSnapshot ? {
+            loadStatsSnapshot: previous.loadStatsSnapshot,
+            loadStatsByContext: previous.loadStatsByContext,
+          } : {}),
+          coverageSource: 'rosterDailyCoverage',
+          lastRefreshAt: projection.generatedAt,
+          authorizedProjection: {
+            scopeKey: projection.scopeKey,
+            rosterVersion: projection.rosterVersion,
+            sourceReadTime: projection.sourceReadTime,
+          },
+        };
+        authorizedProjectionRef.current = projection;
+        lastValidSummaryRef.current = { contextKey, summary: next };
+        setSummary(next);
+        setSummaryIdentity(dashboardIdentity);
+        authorizedSourceCurrentRef.current = true;
+        authorizedAuthorityBlockedRef.current = false;
+        setLoadError('');
+        acknowledgeAuthorizedStreamHealth();
+        armAuthorizedExpiry(projection);
+        const selected = selectedCoverageTileRef.current;
+        if (selected) {
+          const selectedDay = findAuthorizedSelectedDay(projection, next, selected);
+          const updated = selectedDay ? refreshSelectedCoverageTileFromDay(selected, selectedDay) : null;
+          // Never keep an outdated detail sheet masquerading as current.
+          selectedCoverageTileRef.current = updated;
+          setSelectedCoverageTile(updated);
+        }
+        // Every enrichment below is independent and guarded by the same
+        // identity/load token; failure cannot roll back verified core totals.
+        const applyEnrichment = (update: (summary: any) => any) => {
+          if (!isCurrentRequest() || lastValidSummaryRef.current?.contextKey !== contextKey) return;
+          const current = lastValidSummaryRef.current.summary;
+          const updated = update(current);
+          lastValidSummaryRef.current = { contextKey, summary: updated };
+          setSummary(updated);
+          const tile = selectedCoverageTileRef.current;
+          if (tile) {
+            const day = findAuthorizedSelectedDay(projection, updated, tile);
+            const refreshed = day ? refreshSelectedCoverageTileFromDay(tile, day) : null;
+            selectedCoverageTileRef.current = refreshed;
+            setSelectedCoverageTile(refreshed);
+          }
+        };
+        {
+          const dates = dashboardRosterCoverageDates(loadContext);
+          const loadSupplement = plan.supplementary.length
+            ? loadDashboardCoverageProjection(plan.supplementary, false) : Promise.resolve(null);
+          void loadSupplement.then(supplement => {
+            if (!isCurrentRequest()) return;
+            if ((projection.validUntil && dashboardProjectionLeaseRemaining(projection) <= 0)
+              || (supplement?.validUntil && dashboardProjectionLeaseRemaining(supplement) <= 0)) {
+              clearAuthorizedCoverage();
+              return;
+            }
+            const week = completeAuthorizedCoverageWeek(dates, projection, supplement);
+            if (week.length !== dates.length) return;
+            applyEnrichment(summary => ({ ...summary, weeklyCoverage: week }));
+          }).catch(error => {
+            if (!isCurrentRequest() || error instanceof DashboardProjectionStaleError) return;
+            if (/permission-denied|unauthenticated|scope-changed/.test(String(error?.code || ''))) {
+              clearAuthorizedCoverage();
+            } else {
+              console.warn('Dashboard week coverage unavailable:', String(error?.code || 'unknown'));
+            }
+          });
+        }
+        const useCachedAuxiliary = cachedAuxiliary && priorProjection?.rosterVersion === projection.rosterVersion;
+        if (useCachedAuxiliary) {
+          const { settings, scheduleStatus, onCall } = cachedAuxiliary;
+          setCoverage(normalizeCoverageSettings(settings.exists() ? settings.data() : null));
+          setOnCallWeek(onCall);
+          applyEnrichment(summary => ({ ...summary, scheduleStatus }));
+        } else {
+          void Promise.allSettled([
+            getDoc(doc(db, 'settings', 'coverage')),
+            loadScheduleStatus(),
+            loadOnCallForwardWeek(loadContext),
+          ]).then(results => {
+            if (!isCurrentRequest()) return;
+            const [settingsResult, scheduleResult, onCallResult] = results;
+            if (settingsResult.status === 'fulfilled') {
+              setCoverage(normalizeCoverageSettings(settingsResult.value.exists() ? settingsResult.value.data() : null));
+            }
+            if (scheduleResult.status === 'fulfilled') {
+              applyEnrichment(summary => ({ ...summary, scheduleStatus: scheduleResult.value }));
+            }
+            if (onCallResult.status === 'fulfilled') setOnCallWeek(onCallResult.value);
+            if (settingsResult.status === 'fulfilled' && scheduleResult.status === 'fulfilled' && onCallResult.status === 'fulfilled') {
+              authorizedAuxiliaryRef.current = {
+                contextKey, settings: settingsResult.value,
+                scheduleStatus: scheduleResult.value, onCall: onCallResult.value,
+              };
+            }
+            // A failed auxiliary source is not a failed coverage projection.
+          });
+        }
+        void loadDashboardLoadStats([slots.current, slots.next], loadStatsRefreshOptions).then(stats => {
+          applyEnrichment(summary => ({ ...summary,
+            loadStatsSnapshot: stats, loadStatsByContext: stats.valuesBySelection,
+          }));
+        }).catch(error => {
+          if (isCurrentRequest()) console.warn('Dashboard Load Stats unavailable:', String(error?.code || 'unknown'));
+        });
+      } catch (error) {
+        if (error instanceof DashboardProjectionStaleError || !isCurrentRequest()) return;
+        if (/permission-denied|unauthenticated/.test(String((error as any)?.code || ''))) {
+          clearAuthorizedCoverage();
+        } else {
+          setLiveEventSyncProblem(true);
+          scheduleAuthorizedStreamRecovery();
+        }
+        setLoadError(dataLoadErrorMessage(error, 'Dashboard data is temporarily unavailable.'));
+      } finally {
+        if (isCurrentRequest()) { setLoading(false); setRefreshing(false); }
+      }
+      return;
+    }
     const authoritativeLoadStatsPromise = loadStatsRefreshOptions?.authoritative
       ? loadDashboardLoadStats([slotsForLoad.current, slotsForLoad.next], loadStatsRefreshOptions)
       : null;
     const commitValidSummary = (nextSummary: any) => {
       if (!isCurrentRequest()) return false;
-      lastValidSummaryRef.current = { contextKey, summary: nextSummary };
-      setSummary(nextSummary);
+      const currentSummary = applyAcknowledgedEventsToSummary(nextSummary, loadContext);
+      lastValidSummaryRef.current = { contextKey, summary: currentSummary };
+      setSummary(currentSummary);
+      setSummaryIdentity(dashboardIdentity);
       setLoadError('');
       return true;
     };
@@ -1038,11 +1631,60 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     }
   }
 
-  const data = summary || fallbackSummary(dashboardContext);
+  const data = (summaryIdentity === dashboardIdentity || demo ? summary : null) || fallbackSummary(dashboardContext);
   const c = coverage || fallbackCoverageSettings();
   const { current: currentSlot, next: nextSlot } = operationalSlotsFromDashboardContext(dashboardContext);
   const currentCoverageShift = selectCoverageShiftFromOperationalSlot(currentSlot.shift);
   const nextCoverageShift = selectCoverageShiftFromOperationalSlot(nextSlot.shift);
+  // Read-only report projection, not permission to dispatch or submit Manpower.
+  // Each visible shift shares one bounded call across CC/GC/ER; server rechecks
+  // current Owner/Operation authority and calendar/response evidence.
+  const verifiedDashboardViewer = ['owner','operation','supervisor','line_manager'].includes(currentRole)
+    || (actingSupervisorRequested && !!actingSupervisorAccess);
+  const enableManpowerCoverage = MANPOWER_DASHBOARD_ENABLED && MANPOWER_OPERATIONAL_UI_ENABLED
+    && session.verificationStatus === 'verified' && !session.isShowcaseActive
+    && !demo && !session.isViewAsActive && verifiedDashboardViewer;
+  const [manpowerState, setManpowerState] = useState<{
+    uid: string;
+    slots: Record<string, ManpowerDailyCoverage | null>;
+  }>({uid:'',slots:{}});
+  // Responses from a previous signed-in account must never appear in another.
+  const manpowerUid = enableManpowerCoverage ? String(session.authUid || '') : '';
+  const manpowerBySlot = manpowerUid && manpowerState.uid === manpowerUid ? manpowerState.slots : {};
+  const [manpowerPollTick, setManpowerPollTick] = useState(0);
+  useEffect(() => {
+    if (!enableManpowerCoverage) return undefined;
+    const timer = setInterval(() => {
+      if (dashboardFocusActiveRef.current && AppState.currentState === 'active') setManpowerPollTick((value) => value + 1);
+    }, 60_000);
+    return () => clearInterval(timer);
+  }, [enableManpowerCoverage]);
+  const manpowerRefreshToken = typeof data?.lastRefreshAt === 'string' ? data.lastRefreshAt : String(data?.lastRefreshAt?.seconds ?? '');
+  useEffect(() => {
+    if (!enableManpowerCoverage || !manpowerUid) {
+      setManpowerState({uid:'',slots:{}});
+      return undefined;
+    }
+    let active = true;
+    const keys = new Map<string, {dateKey:string;shift:'DAY'|'NIGHT'}>();
+    for (const slot of [currentSlot,nextSlot]) {
+      const shift = slot.shift === 'NIGHT' ? 'NIGHT' : 'DAY';
+      keys.set(slotKey(slot.date,shift), {dateKey:slot.date,shift});
+    }
+    // Clinics targets are always CLINIC, even though their bounded read
+    // travels through the existing authenticated DAY slot callable.
+    for (const dateKey of [dashboardContext.clinicCalendarDateKey,dashboardContext.nextClinicCalendarDateKey]) {
+      keys.set(slotKey(dateKey,'DAY'), {dateKey,shift:'DAY'});
+    }
+    // Slot-key validation in the selector prevents cross-shift reuse.
+    void Promise.all([...keys].map(async ([key,input]) => {
+      try { return [key, await loadValidatedManpowerCoverage(input)] as const; }
+      catch { return [key,null] as const; }
+    })).then((rows) => {
+      if (active) setManpowerState({uid:manpowerUid,slots:Object.fromEntries(rows)});
+    });
+    return () => {active=false;};
+  }, [enableManpowerCoverage,manpowerUid,currentSlot.date,currentSlot.shift,nextSlot.date,nextSlot.shift,dashboardContext.clinicCalendarDateKey,dashboardContext.nextClinicCalendarDateKey,manpowerRefreshToken,manpowerPollTick]);
   const today = normalizeCoverageDay(data.todayCoverage, currentSlot.date, currentSlot.shift);
   const nextCoverage = normalizeCoverageDay(data.nextCoverage, nextSlot.date, nextSlot.shift);
   const weeklyCoverage: CoverageDay[] = (Array.isArray(data.weeklyCoverage) ? data.weeklyCoverage : [today])
@@ -1050,10 +1692,36 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const clinicCoverageDays = useMemo(() => {
     const daysByDate = new Map(weeklyCoverage.map((item) => [item.date, item]));
     return [dashboardContext.clinicCalendarDateKey, dashboardContext.nextClinicCalendarDateKey].map(
-      (date) => daysByDate.get(date) || fallbackCoverageDay(date, 'DAY'),
+      (date) => daysByDate.get(date)
+        || authorizedProjectionRef.current?.coverage.find(entry => entry.slot.date === date && entry.slot.shift === 'DAY')?.day
+        || (requiresAuthorizedCoverage && !demo ? null : fallbackCoverageDay(date, 'DAY')),
     );
-  }, [weeklyCoverage, dashboardContext.clinicCalendarDateKey, dashboardContext.nextClinicCalendarDateKey]);
+  }, [weeklyCoverage, dashboardContext.clinicCalendarDateKey, dashboardContext.nextClinicCalendarDateKey, requiresAuthorizedCoverage, demo]);
 
+  const clinicDatesKey = `${dashboardContext.clinicCalendarDateKey}|${dashboardContext.nextClinicCalendarDateKey}`;
+  const clinicAuthUid = !demo && !session.isViewAsActive && !session.isShowcaseActive
+    && session.verificationStatus === 'verified' && verifiedDashboardViewer
+      ? String(session.authUid || '') : '';
+  const [clinicLoadStatsState, setClinicLoadStatsState] = useState<{
+    uid:string; rows:Record<string,LoadStatsGroupSummary|null>;
+  }>({uid:'',rows:{}});
+  const clinicLoadStats = clinicAuthUid && clinicLoadStatsState.uid === clinicAuthUid
+    ? clinicLoadStatsState.rows : {};
+  useEffect(() => {
+    if (!clinicAuthUid) {
+      setClinicLoadStatsState({uid:'',rows:{}});
+      return undefined;
+    }
+    let active = true;
+    const dates = [...new Set([dashboardContext.clinicCalendarDateKey, dashboardContext.nextClinicCalendarDateKey])];
+    void Promise.all(dates.map(async date => {
+      try {
+        const result = await readLoadStats({dateKey: date, shift: 'CLINIC', group: 'clinics'});
+        return [date, result.status === 'submitted' ? result.summary : null] as const;
+      } catch { return [date, null] as const; }
+    })).then(rows => { if (active) setClinicLoadStatsState({uid:clinicAuthUid,rows:Object.fromEntries(rows)}); });
+    return () => { active = false; };
+  }, [clinicAuthUid, clinicDatesKey, manpowerRefreshToken, clinicReloadSerial]);
   const weeklySharedMax = useMemo(
     () => weeklyCoverage.reduce((maxValue, item) => Math.max(maxValue, safeNumber(item.dayShift), safeNumber(item.nightShift)), 1),
     [weeklyCoverage],
@@ -1075,15 +1743,21 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         const loadStatsStatus = selectionKey && loadStatsRefreshingKeySet.has(selectionKey)
           ? 'loading'
           : binding?.status || 'error';
-        return { ...item, loadStatsStatus };
+        const shift = block.shift === 'night' ? 'NIGHT' : 'DAY';
+        const need = selectRealCoverageNeed({
+          dateKey: block.date, shift, group: item.area as 'cc'|'gc'|'er',
+          scheduled: item.value,
+          loadStats: binding?.status === 'submitted' ? binding.summary : null,
+          operationalModel: enableManpowerCoverage ? manpowerBySlot[slotKey(block.date,shift)] : null,
+        });
+        return {...item, loadStatsStatus, ...need,
+          loadStats: binding?.status === 'submitted' ? binding.summary : null};
       });
-      const items = actingSupervisorAccess
-        ? hydratedItems.filter((item) => String(item.area || '').trim().toLowerCase() === actingSupervisorAccess.area)
-        : hydratedItems;
+      const items = hydratedItems;
       return {
         ...block,
         items,
-        total: actingSupervisorAccess ? items.reduce((sum, item) => sum + safeNumber(item.value), 0) : block.total,
+        total: block.total,
       };
     });
   }, [
@@ -1096,7 +1770,23 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     data.loadStatsSnapshot,
     loadStatsRefreshingKeySet,
     actingSupervisorAccess?.area,
+    enableManpowerCoverage,
+    manpowerBySlot,
   ]);
+
+  // An accepted Chair/Acting reply or fresh Load Stats may arrive while the
+  // detail sheet is open. Keep its same-slot counters in sync with the tile.
+  useEffect(() => {
+    const selected = selectedCoverageTileRef.current;
+    if (!selected || !['cc', 'gc', 'er'].includes(String(selected.area || ''))) return;
+    const updated = shiftCoverageBlocks.flatMap(block => block.items).find(item =>
+      item.area === selected.area && item.date === selected.date && item.shift === selected.shift);
+    if (!updated) return;
+    const next = synchronizeCoverageDetail(selected, updated);
+    if (next === selected) return;
+    selectedCoverageTileRef.current = next;
+    setSelectedCoverageTile(next);
+  }, [shiftCoverageBlocks]);
 
   const activeShift = currentCoverageShift === 'night' ? 'Night' : 'Day';
   const totalActive = selectCoverageTotalForShift(today, currentCoverageShift);
@@ -1191,7 +1881,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
               accessibilityRole="button"
               accessibilityLabel="Go back"
             >
-              <Ionicons name="arrow-back" size={20} color={colors.navy} />
+              <Ionicons name="arrow-back" size={20} color={appearanceColor(colors.navy, 'text')} />
             </TouchableOpacity>
           )}
         {actingSupervisorRequested && (actingRosterLoading || !actingSupervisorAccess) ? (
@@ -1201,7 +1891,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         ) : !summary && loadError ? (
           <PremiumCard style={s.dashboardErrorCard}>
             <View style={s.dashboardErrorIcon}>
-              <Ionicons name="cloud-offline-outline" size={28} color={colors.coral} />
+              <Ionicons name="cloud-offline-outline" size={28} color={appearanceColor(colors.coral, 'accent')} />
             </View>
             <Text style={s.dashboardErrorEyebrow}>LIVE OPERATIONS</Text>
             <Text style={s.dashboardErrorTitle}>Dashboard unavailable</Text>
@@ -1243,17 +1933,40 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                   refreshing={refreshing}
                 canRefresh={canRefresh}
                 lastRefreshLabel={lastRefreshDate ? formatTime(lastRefreshDate) : 'Not yet'}
-                nextRefreshLabel={canRefresh ? 'Ready' : undefined}
+                nextRefreshLabel={authorizedStreamVerifiedRef.current && authorizedSourceCurrentRef.current && !liveEventSyncProblem ? 'Live' : undefined}
                 onRefresh={refreshData}
                 showBack={!isPortalPresentation && route?.name === 'Dashboard'}
                 onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
               />
             )}
 
+            {liveEventSyncProblem && (
+              <PremiumCard style={s.dashboardErrorCard}>
+                <Text style={s.dashboardErrorText}>Recent staffing changes may not be up to date.</Text>
+                <TouchableOpacity
+                  style={s.dashboardRetryButton}
+                  onPress={() => {
+                    authorizedReconnectAttemptsRef.current = 0;
+                    if (authorizedReconnectTimerRef.current) clearTimeout(authorizedReconnectTimerRef.current);
+                    authorizedReconnectTimerRef.current = null;
+                    authorizedStreamVerifiedRef.current = false;
+                    markAuthorizedStreamChecking();
+                    setLiveEventListenerRetry((value) => value + 1);
+                    void loadDashboard(true, true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Check for staffing updates"
+                  activeOpacity={0.86}
+                >
+                  <Text style={s.dashboardRetryText}>Try Again</Text>
+                </TouchableOpacity>
+              </PremiumCard>
+            )}
+
             <DashboardChapter
               eyebrow="RIGHT NOW"
               title="Live Operations"
-              subtitle={actingSupervisorAccess ? 'Your assigned area across the current and immediate next shift' : 'Current and next shift readiness at a glance'}
+              subtitle="Current and next shift readiness at a glance"
               icon="pulse-outline"
               tone="coral"
             />
@@ -1286,7 +1999,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
               <View style={s.dashboardModule}>
                 <SectionHeader icon="people-outline" title="On-Duty Supervisors" subtitle="Current and next operational shifts" tone="sage" />
                 <OnDutySupervisorsCard
-                  allowedArea={actingSupervisorAccess?.area}
+                  allowedArea={undefined}
                   current={{
                     date: currentSlot.date,
                     dateLabel: formatShortDate(currentSlot.date),
@@ -1303,7 +2016,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
               </View>
             </AdaptiveGrid>
 
-            {!actingSupervisorAccess && (
+            {(
               <>
                 <DashboardChapter
                   eyebrow="FORWARD LOOK"
@@ -1344,14 +2057,18 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                     title="Clinics Today"
                     date={dashboardContext.clinicCalendarDateKey}
                     item={clinicCoverageDays[0]}
-                    settings={c}
+                    unavailable={requiresAuthorizedCoverage && !demo && !clinicCoverageDays[0]}
+                    stats={clinicLoadStats[dashboardContext.clinicCalendarDateKey]}
+                    manpower={enableManpowerCoverage ? manpowerBySlot[slotKey(dashboardContext.clinicCalendarDateKey,'DAY')] : null}
                     onTilePress={selectCoverageTile}
                   />
                   <ClinicsDayCard
                     title="Next Clinic Day"
                     date={dashboardContext.nextClinicCalendarDateKey}
                     item={clinicCoverageDays[1]}
-                    settings={c}
+                    unavailable={requiresAuthorizedCoverage && !demo && !clinicCoverageDays[1]}
+                    stats={clinicLoadStats[dashboardContext.nextClinicCalendarDateKey]}
+                    manpower={enableManpowerCoverage ? manpowerBySlot[slotKey(dashboardContext.nextClinicCalendarDateKey,'DAY')] : null}
                     onTilePress={selectCoverageTile}
                   />
                 </AdaptiveGrid>
@@ -1364,7 +2081,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                     </ScrollView>
                   ) : (
                     <View style={s.inlineEmptyState}>
-                      <View style={s.inlineEmptyIcon}><Ionicons name="call-outline" size={20} color={colors.mutedText} /></View>
+                      <View style={s.inlineEmptyIcon}><Ionicons name="call-outline" size={20} color={appearanceColor(colors.mutedText, 'secondary')} /></View>
                       <View style={{ flex: 1 }}>
                         <Text style={s.inlineEmptyTitle}>No on-call schedule available</Text>
                         <Text style={s.inlineEmptyText}>This week’s on-call roster has not been published to the dashboard.</Text>
@@ -1410,7 +2127,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                       <View style={s.exportGraphic}>
                         <View style={s.exportPaperBack} />
                         <View style={s.exportPaperFront}>
-                          <Ionicons name="document-text-outline" size={22} color={colors.coral} />
+                          <Ionicons name="document-text-outline" size={22} color={appearanceColor(colors.coral, 'accent')} />
                           <View style={s.exportPaperLine} />
                           <View style={[s.exportPaperLine, s.exportPaperLineShort]} />
                         </View>
@@ -1421,7 +2138,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
                         <Text style={s.exportTitle}>Export Official Schedule</Text>
                         <Text style={s.exportSub}>Build the approved PDF or Excel package with signatures and optional appendix.</Text>
                       </View>
-                      <View style={s.exportChevron}><Ionicons name="chevron-forward" size={20} color={colors.navy} /></View>
+                      <View style={s.exportChevron}><Ionicons name="chevron-forward" size={20} color={appearanceColor(colors.navy, 'text')} /></View>
                     </TouchableOpacity>
                   </>
                 )}
@@ -1431,11 +2148,12 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         )}
 
         <CoverageStaffModal
-          selected={selectedCoverageTile}
+          selected={summaryIdentity === dashboardIdentity || demo ? selectedCoverageTile : null}
           user={user}
           navigation={navigation}
           actingSupervisorAccess={actingSupervisorAccess}
           loadStatsFreshness={loadStatsFreshnessRef.current!}
+          clinicManpowerSlots={enableManpowerCoverage ? manpowerBySlot : {}}
           onLoadStatsResolved={commitModalLoadStatsResult}
           rosterUploadId={data.scheduleStatus?.rosterUploadId || ''}
           settings={c}
@@ -1504,12 +2222,14 @@ function ActingSupervisorAccessGate({
   loading: boolean;
   onHome: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   return (
     <PremiumCard style={s.actingGateCard}>
       <View style={s.actingGateIcon}>
         {loading
-          ? <ActivityIndicator color={colors.coral} />
-          : <Ionicons name="lock-closed-outline" size={28} color={colors.coral} />}
+          ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} />
+          : <Ionicons name="lock-closed-outline" size={28} color={appearanceColor(colors.coral, 'accent')} />}
       </View>
       <Text style={s.actingGateTitle}>
         {loading ? 'Verifying supervisor assignment' : 'Supervisor access ended'}
@@ -1546,6 +2266,7 @@ function ActingSupervisorDashboardHero({
   showBack?: boolean;
   onBack?: () => void;
 }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const isNight = access.assignment.shift === 'NIGHT';
   const remaining = actingSupervisorMinutesRemaining(access);
   const phase = actingSupervisorPhaseLabel(access.phase);
@@ -1663,12 +2384,13 @@ async function loadShiftEventImpactMapByQuery(dates: string[]) {
         where('status', 'in', ACTIVE_EVENT_IMPACT_STATUSES),
         limit(120),
       ));
+      if (snap.size >= 120) throw new Error('Coverage could not be fully verified.');
       result[date] = snap.docs
         .map((docSnap) => normalizeDashboardEventImpact(docSnap.id, docSnap.data()))
         .filter((event) => coverageEventAppliesOnDate(event, date));
     } catch (error) {
       console.log('Dashboard shift Event impact load error:', error);
-      result[date] = [];
+      throw error;
     }
   }));
   return result;
@@ -1695,6 +2417,7 @@ function normalizeDashboardEventImpact(id: string, raw: any): DashboardEventImpa
     code: String(raw?.code || '').trim(),
     hours: Number(raw?.hours) || 0,
     codeChangeSequence: Math.max(0, Number(raw?.codeChangeSequence) || 0),
+    operationalRevision: Math.max(0, Number(raw?.operationalRevision) || 0),
     createdAt: raw?.createdAt,
   };
 }
@@ -1719,7 +2442,7 @@ function makeDetailTileItem(title: string, category: string, shift: string, valu
     title,
     area: normalizedCategory,
     shift,
-    value: currentCounted,
+    value: day.projectionTotalsAuthoritative ? rosterCount : currentCounted,
     ideal,
     icon,
     date: day.date,
@@ -1974,6 +2697,7 @@ async function loadOnCallForwardWeek(context: DashboardContext) {
 }
 
 function SectionHeader({ icon, title, subtitle, tone = 'coral' }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const portal = usePortalPresentation();
   const compact = portal?.density === 'compact';
   const toneStyle = tone === 'sage'
@@ -2010,6 +2734,8 @@ function formatDashboardRoleLabel(role: string) {
 }
 
 function CoverageShiftBlock({ title, subtitle, total, items, onTilePress }: any) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const portal = usePortalPresentation();
   const compact = portal?.density === 'compact';
   return (
@@ -2017,7 +2743,7 @@ function CoverageShiftBlock({ title, subtitle, total, items, onTilePress }: any)
       <View style={s.coverageBlockHead}>
         <View style={s.coverageBlockTitleWrap}>
           <View style={s.coverageBlockPulse}>
-            <Ionicons name="pulse-outline" size={16} color={colors.coral} />
+            <Ionicons name="pulse-outline" size={16} color={appearanceColor(colors.coral, 'accent')} />
           </View>
           <View style={{ flex: 1, minWidth: 0 }}>
           <Text style={[s.cardTitle, compact && s.portalCardTitle]}>{title}</Text>
@@ -2042,20 +2768,29 @@ function CoverageShiftBlock({ title, subtitle, total, items, onTilePress }: any)
   );
 }
 
-function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed, loadStatsStatus, onPress }: any) {
+function CoverageTile({ title, value, icon, staff, needByHours, chairNeed, needSource, provisional, pendingReply, finalNeed, loadStatsStatus, onPress }: any) {
+  const appearanceColor = useAppearanceColor();
+  const { resolved } = usePremiumAppearance();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const portal = usePortalPresentation();
   const portalCompact = portal?.density === 'compact';
   const numericValue = safeNumber(value);
-  const numericIdeal = Math.max(0, safeNumber(ideal));
-  const pct = percentOf(numericValue, numericIdeal);
-  const diff = numericValue - numericIdeal;
-  const statusColor = diff < 0 ? colors.coral : colors.sage;
+  const target: number | null = typeof finalNeed === 'number' && Number.isFinite(finalNeed) ? finalNeed : null;
+  const pct = target === null || target === 0 ? null : percentOf(numericValue, target);
+  const diff = target === null ? null : numericValue - target;
+  const statusTone = resolvePremiumStatusTone(resolved,
+    diff === null ? 'neutral' : diff < 0 ? 'danger' : 'success', {
+      backgroundColor: diff === null ? '#F5F7FA' : diff < 0 ? '#FFF0EC' : '#EEF8F2',
+      color: diff === null ? colors.mutedText : diff < 0 ? colors.coral : colors.sage,
+    });
+  const statusColor = statusTone.color;
   const staffCount = Array.isArray(staff) ? staff.length : 0;
-  const required = Number.isFinite(Number(needByHours)) ? Number(needByHours) : null;
-  const finalNeedValue = Number.isFinite(Number(finalNeed)) ? Number(finalNeed) : numericIdeal;
-  const need = finalNeedValue - numericValue;
-  const identity = coverageTileIdentity(title);
-  const statusLabel = diff < 0 ? `Short ${Math.abs(diff)}` : 'On target';
+  const required = typeof needByHours === 'number' && Number.isFinite(needByHours) ? needByHours : null;
+  const identity = coverageTileIdentity(title, resolved);
+  const statusLabel = diff === null ? 'Need not available' : diff < 0 ? `Short ${Math.abs(diff)}`
+    : diff > 0 ? `Extra ${diff}` : 'On target';
+  const sourceLabel = needSource === 'chair_acting' ? 'Chair / Acting' : needSource === 'load_stats'
+    ? (pendingReply ? 'By hours · Awaiting reply' : provisional ? 'By hours' : 'From hours') : 'Need pending';
   return (
     <TouchableOpacity
       style={[s.coverageTile, { backgroundColor: identity.surface }, portalCompact && s.portalCoverageTile]}
@@ -2063,7 +2798,7 @@ function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed
       activeOpacity={0.88}
       hitSlop={HIT_SLOP_8}
       accessibilityRole="button"
-      accessibilityLabel={`${title}, ${numericValue} of ${numericIdeal}, ${diff < 0 ? `short ${Math.abs(diff)}` : 'on target'}. View staff`}
+      accessibilityLabel={`${title}, ${numericValue} scheduled, ${target === null ? 'staffing need not available' : `need ${target}, ${statusLabel}`}. ${sourceLabel}. View staff`}
     >
       <View pointerEvents="none" style={[s.coverageTileOrb, { backgroundColor: identity.orb }]} />
       <View pointerEvents="none" style={[s.coverageTileAccent, { backgroundColor: identity.accent }]} />
@@ -2071,39 +2806,44 @@ function CoverageTile({ title, value, ideal, icon, staff, needByHours, finalNeed
         <View style={[s.tileIcon, { backgroundColor: identity.soft }, portalCompact && s.portalTileIcon]}>
           <Ionicons name={icon} size={portalCompact ? 18 : 20} color={identity.icon} />
         </View>
-        <View style={[s.tilePercentPill, { backgroundColor: diff < 0 ? '#FFF0EC' : '#EEF8F2' }]}>
-          <Text style={[s.tilePct, { color: statusColor }]}>{pct}%</Text>
+        <View style={[s.tilePercentPill, { backgroundColor: statusTone.backgroundColor }]}>
+          <Text style={[s.tilePct, { color: statusColor }]}>{pct === null ? '—' : `${pct}%`}</Text>
         </View>
       </View>
       <Text style={s.tileTitle}>{title}</Text>
       <View style={s.valueLine}>
         <Text style={[s.tileValue, portalCompact && s.portalTileValue]}>{numericValue}</Text>
-        <Text style={s.tileIdeal}>/{numericIdeal}</Text>
+        <Text style={s.tileIdeal}>/{target === null ? '—' : target}</Text>
       </View>
-      <ProgressLine pct={pct} color={statusColor} />
-      <View style={[s.coverageStatusPill, { backgroundColor: diff < 0 ? '#FFF0EC' : '#EEF8F2' }]}>
-        <Ionicons name={diff < 0 ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={12} color={statusColor} />
+      <Text style={s.tileMutedNote}>Scheduled / Needed</Text>
+      {pct !== null ? <ProgressLine pct={pct} color={statusColor} /> : null}
+      <View style={[s.coverageStatusPill, { backgroundColor: statusTone.backgroundColor }]}>
+        <Ionicons name={diff === null ? 'time-outline' : diff < 0 ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={12} color={statusColor} />
         <Text style={[s.tileNote, s.coverageStatusText, { color: statusColor }]}>{statusLabel}</Text>
       </View>
+      <Text style={s.tileMutedNote}>{sourceLabel}</Text>
       {loadStatsStatus === 'loading' ? (
-        <Text style={s.tileMutedNote}>Refreshing load stats...</Text>
+        <Text style={s.tileMutedNote}>Updating hours...</Text>
       ) : loadStatsStatus === 'error' ? (
-        <Text style={s.tileMutedNote}>Load stats unavailable</Text>
-      ) : required !== null ? (
-        <Text style={[s.tileNote, { color: need > 0 ? colors.coral : colors.sage }]}>{`Hours need ${required.toFixed(2)}${need > 0 ? ` | Gap ${need.toFixed(0)}` : ' | Covered'}`}</Text>
-      ) : (title === 'CC Staff' || title === 'GC Staff' || title === 'ER Staff') ? (
-        <Text style={s.tileMutedNote}>Load stats not submitted</Text>
+        <Text style={s.tileMutedNote}>Hours unavailable</Text>
+      ) : required !== null && chairNeed !== null ? (
+        <Text style={s.tileMutedNote}>Hours suggest {required} staff</Text>
       ) : null}
       <View style={s.tapHintRow}>
-        <Ionicons name="list-outline" size={12} color={colors.mutedText} />
+        <Ionicons name="list-outline" size={12} color={appearanceColor(colors.mutedText, 'secondary')} />
         <Text style={s.tapHintText} numberOfLines={1}>{staffCount ? `${staffCount} names` : 'View names'}</Text>
-        <Ionicons name="chevron-forward" size={12} color={colors.mutedText} />
+        <Ionicons name="chevron-forward" size={12} color={appearanceColor(colors.mutedText, 'secondary')} />
       </View>
     </TouchableOpacity>
   );
 }
 
-function coverageTileIdentity(title: string) {
+function coverageTileIdentity(title: string, mode: ResolvedAppearance) {
+  if (mode === 'dark') {
+    const tone = String(title).startsWith('CC') ? 'coral' : String(title).startsWith('GC') ? 'sage' : String(title).startsWith('ER') ? 'lavender' : 'blue';
+    const t = premiumDarkCardTones[tone];
+    return { accent: t.fg, soft: t.iconBg, surface: t.bg, icon: t.fg, orb: 'rgba(196,216,243,0.035)' };
+  }
   if (String(title).startsWith('CC')) {
     return { accent: colors.coral, soft: '#FFF0EC', surface: '#FFFCFA', icon: '#B9443A', orb: 'rgba(244,116,99,0.055)' };
   }
@@ -2116,7 +2856,13 @@ function coverageTileIdentity(title: string) {
   return { accent: colors.blue, soft: '#EDF7FE', surface: '#FAFDFF', icon: colors.blue, orb: 'rgba(37,99,235,0.05)' };
 }
 
-function clinicTileIdentity(title: string) {
+function clinicTileIdentity(title: string, mode: ResolvedAppearance) {
+  if (mode === 'dark') {
+    const key = String(title || '').trim().toLowerCase();
+    const tone = key === 'pr' ? 'sage' : key === 'bronch' || key.includes('today 9d') ? 'lavender' : key === 'amb' ? 'coral' : 'blue';
+    const t = premiumDarkCardTones[tone];
+    return { surface: t.bg, soft: t.iconBg, icon: t.fg };
+  }
   const key = String(title || '').trim().toLowerCase();
   if (key === 'pft') return { surface: '#F8FCFF', soft: '#EAF6FE', icon: '#2563A6' };
   if (key === 'pr') return { surface: '#F8FCF9', soft: '#E9F7EF', icon: '#2B7655' };
@@ -2135,6 +2881,7 @@ function CoverageStaffModal({
   actingSupervisorAccess,
   loadStatsFreshness,
   onLoadStatsResolved,
+  clinicManpowerSlots,
   rosterUploadId,
   onChanged,
   onOperationalEventCommitted,
@@ -2147,12 +2894,15 @@ function CoverageStaffModal({
   actingSupervisorAccess?: ActingSupervisorAccess | null;
   loadStatsFreshness: DashboardLoadStatsFreshnessTracker;
   onLoadStatsResolved: (result: LoadStatsReadResult) => void;
+  clinicManpowerSlots: Record<string, ManpowerDailyCoverage | null>;
   rosterUploadId: string;
   onChanged: CoverageAdjustChangeHandler;
   onOperationalEventCommitted: (eventId: string, event: any) => void;
   onClose: () => void;
   settings: any;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const modalInsets = useSafeAreaInsets();
   const { width: screenWidth, fontScale } = useWindowDimensions();
   const [search, setSearch] = useState('');
@@ -2184,6 +2934,7 @@ function CoverageStaffModal({
   const [refreshingMatches, setRefreshingMatches] = useState(false);
   const [matchesRefreshMessage, setMatchesRefreshMessage] = useState('');
   const currentSelected = viewSelected || selected;
+  const limitedTrainerDetails = ['managed', 'acting'].includes(currentSelected?.coverageDay?.detailsScope || '');
   const rawStaff = Array.isArray(currentSelected?.staff) ? currentSelected.staff : [];
   const currentRole = roleKey(user?.role);
   const selectedArea = String(currentSelected?.area || '').toLowerCase();
@@ -2363,6 +3114,9 @@ function CoverageStaffModal({
   }, [addOpen, manualId, manualLookupCache]);
 
   async function readManualAssignmentsForDate(date: string, tile: SelectedCoverageTile | null) {
+    // A scoped projection is not permission to fetch a global date's trainer
+    // names. Keep operational readers' existing matching path unchanged.
+    if (tile?.coverageDay?.detailsScope === 'managed' || tile?.coverageDay?.detailsScope === 'acting') return [];
     return loadOrienteeManualAssignmentsForDate(date, tile);
   }
 
@@ -2520,12 +3274,12 @@ function CoverageStaffModal({
 
   const staffListEmptyComponent = useMemo(() => (
     <View style={s.staffEmptyBox}>
-      <Ionicons name="information-circle-outline" size={26} color={colors.mutedText} />
+      <Ionicons name="information-circle-outline" size={26} color={appearanceColor(colors.mutedText, 'secondary')} />
       <Text style={s.emptyText}>
-        {rawStaff.length ? 'No staff matched your search.' : 'Names will appear after the next successful schedule sync.'}
+        {rawStaff.length ? 'No staff matched your search.' : Number(currentSelected?.value || 0) > 0 ? 'Staff list is temporarily unavailable. Refresh to retry.' : 'No staff scheduled for this shift.'}
       </Text>
     </View>
-  ), [rawStaff.length]);
+  ), [rawStaff.length, currentSelected?.value]);
 
   const renderStaffMember = useCallback(({ item: member }: { item: OnDutyStaffMember }) => {
     const memberOrientees = matchedOrienteesByStaffKey.get(staffKey(member)) || [];
@@ -2560,7 +3314,7 @@ function CoverageStaffModal({
             {canUseStaffActions && (
               <View style={[s.staffActionRail, s.staffActionRailDense]}>
                 <Text style={[s.staffActionHint, s.staffActionHintDense]} numberOfLines={1}>{canAdjust ? (member.isExcluded ? 'Tap to include' : 'Tap to adjust') : 'Tap to act'}</Text>
-                <Ionicons name="chevron-forward" size={12} color={colors.mutedText} />
+                <Ionicons name="chevron-forward" size={12} color={appearanceColor(colors.mutedText, 'secondary')} />
               </View>
             )}
           </>
@@ -2597,7 +3351,7 @@ function CoverageStaffModal({
             {canUseStaffActions && (
               <View style={s.staffActionRail}>
                 <Text style={s.staffActionHint}>{canAdjust ? (member.isExcluded ? 'Tap to include' : 'Tap to adjust') : 'Tap to add event'}</Text>
-                <Ionicons name="chevron-forward" size={13} color={colors.mutedText} />
+                <Ionicons name="chevron-forward" size={13} color={appearanceColor(colors.mutedText, 'secondary')} />
               </View>
             )}
           </>
@@ -2614,6 +3368,7 @@ function CoverageStaffModal({
   }
 
   function recalculateSelectedValue(tile: SelectedCoverageTile) {
+    if (tile.coverageDay?.projectionTotalsAuthoritative) return tile.value;
     const area = String(tile.area || '').toLowerCase();
     if (area === 'educator9d' || area === 'education') {
       return countEducator9D(tile.staff || []);
@@ -3130,12 +3885,24 @@ function CoverageStaffModal({
   const loadStatsRows = Object.keys(loadStatsAreas).map((area) => ({ area, ...loadStatsAreas[area] }));
   const loadStatsClosedCount = loadStatsRows.filter((row: any) => row.operationalStatus === 'closed').length;
   const loadStatsNoPatientsCount = loadStatsRows.filter((row: any) => row.operationalStatus === 'no_patients').length;
-  const loadMinimum = Math.max(0, safeNumber(currentSelected?.minimumCoverage));
-  const loadNeedByHours = currentSelected?.needByHours == null ? null : Math.max(0, safeNumber(currentSelected?.needByHours));
-  const loadFinalNeed = Math.max(loadMinimum, loadNeedByHours ?? 0);
   const loadCurrent = Math.max(0, safeNumber(currentSelected?.value));
-  const loadGap = loadCurrent - loadFinalNeed;
+  const exactHoursNeed = ['cc','gc','er'].includes(selectedArea)
+    ? completeHoursNeed(selectedArea as 'cc'|'gc'|'er', effectiveLoadStats)
+    : null;
+  const certifiedHoursNeed = currentSelected?.needSource === 'load_stats'
+    && currentSelected?.provisional === false && typeof currentSelected?.needByHours === 'number'
+      ? currentSelected.needByHours : null;
+  const loadNeedByHours = certifiedHoursNeed ?? exactHoursNeed ?? currentSelected?.needByHours ?? null;
+  const loadChairNeed = typeof currentSelected?.chairNeed === 'number' ? currentSelected.chairNeed : null;
+  const loadFinalNeed = loadChairNeed ?? currentSelected?.finalNeed ?? loadNeedByHours;
+  const loadGap = loadFinalNeed == null ? null : loadCurrent - loadFinalNeed;
   const clinicRow = clinicRowKey ? loadStatsAreas?.[clinicRowKey] : null;
+  const clinicStaffNeed = clinicRowKey && currentSelected?.date ? selectClinicStaffNeed({
+    dateKey:String(currentSelected.date),area:clinicRowKey as 'PFT'|'PR'|'BRONCH',
+    model:clinicManpowerSlots[slotKey(String(currentSelected.date),'DAY')],
+    loadStats:effectiveLoadStats,
+  }) : null;
+  const clinicSavedNeed = clinicStaffNeed?.need ?? null;
   const isEducationTile = selectedArea === 'educator9d' || selectedArea === 'education';
   const secondaryTabLabel = isEducationTile ? 'Preceptor Matches' : 'Load Stats';
   const secondaryTabAccessibilityLabel = isEducationTile ? 'Preceptor matches' : 'Load stats';
@@ -3177,7 +3944,7 @@ function CoverageStaffModal({
             accessibilityRole="button"
             accessibilityLabel="Close coverage workspace"
           >
-            <Ionicons name="close" size={22} color={colors.text} />
+            <Ionicons name="close" size={22} color={appearanceColor(colors.text, 'text')} />
           </TouchableOpacity>
         </View>
 
@@ -3211,12 +3978,12 @@ function CoverageStaffModal({
         {tab === 'staff' ? (
           <>
             <View style={s.staffSearchBox}>
-              <Ionicons name="search" size={18} color={colors.mutedText} />
+              <Ionicons name="search" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
               <TextInput
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Search name, ID, area, or code"
-                placeholderTextColor={colors.mutedText}
+                placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                 style={s.staffSearchInput}
                 autoCorrect={false}
                 autoCapitalize="none"
@@ -3224,7 +3991,7 @@ function CoverageStaffModal({
               />
               {!!search.trim() && (
                 <TouchableOpacity onPress={() => setSearch('')} activeOpacity={0.85} hitSlop={HIT_SLOP_10}>
-                  <Ionicons name="close-circle" size={18} color={colors.mutedText} />
+                  <Ionicons name="close-circle" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
                 </TouchableOpacity>
               )}
             </View>
@@ -3253,17 +4020,17 @@ function CoverageStaffModal({
                       value={manualId}
                       onChangeText={setManualId}
                       placeholder="Employee ID"
-                      placeholderTextColor={colors.mutedText}
+                      placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                       style={s.addStaffInput}
                       keyboardType="number-pad"
                     />
                     {!!manualLookupMessage && (
                       <View style={s.lookupRow}>
-                        {manualLookupLoading ? <ActivityIndicator color={colors.coral} size="small" /> : null}
+                        {manualLookupLoading ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" /> : null}
                         <Text style={s.lookupText}>{manualLookupMessage}</Text>
                       </View>
                     )}
-                    <TextInput value={manualName} onChangeText={setManualName} placeholder="Employee name" placeholderTextColor={colors.mutedText} style={s.addStaffInput} />
+                    <TextInput value={manualName} onChangeText={setManualName} placeholder="Employee name" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.addStaffInput} />
                     {requiresManualShiftCode && (
                       <View style={s.codePickerBox}>
                         <Text style={s.codePickerTitle}>Available code</Text>
@@ -3352,14 +4119,14 @@ function CoverageStaffModal({
                     <View style={s.loadStatsStateSummaryRow}>
                       {loadStatsNoPatientsCount > 0 && (
                         <View style={[s.loadStatsStateSummaryPill, s.loadStatsStateSummaryNoPatients]}>
-                          <Ionicons name="bed-outline" size={12} color={colors.sage} />
-                          <Text style={[s.loadStatsStateSummaryText, { color: colors.sage }]}>{loadStatsNoPatientsCount} no patients</Text>
+                          <Ionicons name="bed-outline" size={12} color={appearanceColor(colors.sage, 'success')} />
+                          <Text style={[s.loadStatsStateSummaryText, { color: appearanceColor(colors.sage, 'success') }]}>{loadStatsNoPatientsCount} no patients</Text>
                         </View>
                       )}
                       {loadStatsClosedCount > 0 && (
                         <View style={[s.loadStatsStateSummaryPill, s.loadStatsStateSummaryClosed]}>
-                          <Ionicons name="lock-closed-outline" size={12} color={colors.purple} />
-                          <Text style={[s.loadStatsStateSummaryText, { color: colors.purple }]}>{loadStatsClosedCount} closed</Text>
+                          <Ionicons name="lock-closed-outline" size={12} color={appearanceColor(colors.purple, 'violet')} />
+                          <Text style={[s.loadStatsStateSummaryText, { color: appearanceColor(colors.purple, 'violet') }]}>{loadStatsClosedCount} closed</Text>
                         </View>
                       )}
                     </View>
@@ -3367,7 +4134,7 @@ function CoverageStaffModal({
                 </View>
                 {!!selectedLoadStatsSelection && (
                   <TouchableOpacity style={s.openLoadStatsButton} onPress={openSelectedLoadStatsEditor} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>
-                    <Ionicons name="open-outline" size={16} color={colors.navy} />
+                    <Ionicons name="open-outline" size={16} color={appearanceColor(colors.navy, 'text')} />
                     <Text style={s.openLoadStatsText}>{isEducationTile ? 'Load Stats' : 'Open Editor'}</Text>
                   </TouchableOpacity>
                 )}
@@ -3386,17 +4153,17 @@ function CoverageStaffModal({
                   </View>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>Matched</Text>
-                    <Text style={s.sheetSummaryValue}>{matchedOrientees.toFixed(0)}</Text>
+                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails ? '—' : matchedOrientees.toFixed(0)}</Text>
                   </View>
                 </View>
                 <View style={s.sheetSummaryRow}>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>Unmatched</Text>
-                    <Text style={s.sheetSummaryValue}>{unmatchedOrientees.toFixed(0)}</Text>
+                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails ? '—' : unmatchedOrientees.toFixed(0)}</Text>
                   </View>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>Unassigned</Text>
-                    <Text style={s.sheetSummaryValue}>{unassignedOrientees.toFixed(0)}</Text>
+                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails ? '—' : unassignedOrientees.toFixed(0)}</Text>
                   </View>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>Total</Text>
@@ -3411,9 +4178,9 @@ function CoverageStaffModal({
                   hitSlop={HIT_SLOP_8}
                 >
                   {refreshingMatches ? (
-                    <ActivityIndicator size="small" color={colors.navy} />
+                    <ActivityIndicator size="small" color={appearanceColor(colors.navy, 'text')} />
                   ) : (
-                    <Ionicons name="refresh-outline" size={17} color={colors.navy} />
+                    <Ionicons name="refresh-outline" size={17} color={appearanceColor(colors.navy, 'text')} />
                   )}
                   <Text style={s.recheckMatchesText}>{refreshingMatches ? 'Refreshing Matches...' : 'Refresh Matches'}</Text>
                 </TouchableOpacity>
@@ -3423,8 +4190,8 @@ function CoverageStaffModal({
                     {orienteeDetailRows.map((row, index) => {
                       const canOpenTrainerPicker = canManageOrientees && ['matched', 'manual', 'unmatched', 'unassigned'].includes(row.status);
                       const isChangeTrainer = row.status === 'matched' || row.status === 'manual';
-                      const isMatchedTrainer = row.status === 'matched' || row.status === 'manual';
-                      const isMissingTrainer = row.status === 'unmatched' || row.status === 'unassigned';
+                      const isMatchedTrainer = !limitedTrainerDetails && (row.status === 'matched' || row.status === 'manual');
+                      const isMissingTrainer = !limitedTrainerDetails && (row.status === 'unmatched' || row.status === 'unassigned');
                       return (
                         <View
                           key={row.key}
@@ -3439,9 +4206,9 @@ function CoverageStaffModal({
                         >
                           <View style={[s.orienteeDetailTop, isEducationTile && s.educationOrienteeDetailTop]}>
                             <Text style={[s.loadAreaName, isEducationTile && s.educationMatchName]} numberOfLines={2}>{index + 1}. {row.orienteeName} - {row.orienteeCode}</Text>
-                            <Text style={[s.orienteeStatusPill, isEducationTile && s.educationStatusPill, row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS PRECEPTOR' : 'UNASSIGNED'}</Text>
+                            <Text style={[s.orienteeStatusPill, isEducationTile && s.educationStatusPill, limitedTrainerDetails ? s.orienteeStatusUnassigned : row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{limitedTrainerDetails ? 'NOT AVAILABLE' : row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS PRECEPTOR' : 'UNASSIGNED'}</Text>
                           </View>
-                          <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Preceptor: {row.trainerName}{row.trainerCode ? ` (${row.trainerCode})` : ''}</Text>
+                          <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Preceptor: {limitedTrainerDetails ? 'Names unavailable' : `${row.trainerName}${row.trainerCode ? ` (${row.trainerCode})` : ''}`}</Text>
                           <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Target: {row.targetAreaLabel} {row.targetShiftLabel}</Text>
                           {canOpenTrainerPicker ? (
                             <TouchableOpacity
@@ -3464,7 +4231,7 @@ function CoverageStaffModal({
                   </View>
                 ) : (
                   <View style={s.staffEmptyBox}>
-                    <Ionicons name="school-outline" size={26} color={colors.mutedText} />
+                    <Ionicons name="school-outline" size={26} color={appearanceColor(colors.mutedText, 'secondary')} />
                     <Text style={s.emptyText}>No orientees are linked to this date.</Text>
                   </View>
                 )}
@@ -3473,30 +4240,30 @@ function CoverageStaffModal({
               <>
                 <View style={s.sheetSummaryRow}>
                   <View style={s.sheetSummaryPill}>
-                    <Text style={s.sheetSummaryLabel}>Current Counted</Text>
+                    <Text style={s.sheetSummaryLabel}>Scheduled Staff</Text>
                     <Text style={s.sheetSummaryValue}>{loadCurrent.toFixed(0)}</Text>
                   </View>
                   <View style={s.sheetSummaryPill}>
-                    <Text style={s.sheetSummaryLabel}>Ideal Count</Text>
-                    <Text style={s.sheetSummaryValue}>{Math.max(0, safeNumber(currentSelected?.ideal)).toFixed(0)}</Text>
+                    <Text style={s.sheetSummaryLabel}>{clinicStaffNeed?.source === 'chair_acting' ? 'Chair / Acting' : 'Saved Need'}</Text>
+                    <Text style={s.sheetSummaryValue}>{clinicSavedNeed === null ? '—' : clinicSavedNeed.toFixed(0)}</Text>
                   </View>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>{clinicNeedLabel(clinicRowKey)}</Text>
-                    <Text style={s.sheetSummaryValue}>{safeNumber(clinicRow?.patientCount).toFixed(0)}</Text>
+                    <Text style={s.sheetSummaryValue}>{clinicSavedNeed === null ? '—' : clinicSavedNeed.toFixed(0)}</Text>
                   </View>
                 </View>
                 <View style={s.clinicStatusSummaryRail}>
                   <View style={s.clinicStatusSummaryIcon}>
                     <Ionicons
-                      name={loadCurrent >= Math.max(0, safeNumber(currentSelected?.ideal)) ? 'checkmark-circle-outline' : 'alert-circle-outline'}
+                      name={clinicSavedNeed !== null && loadCurrent >= clinicSavedNeed ? 'checkmark-circle-outline' : 'alert-circle-outline'}
                       size={17}
-                      color={loadCurrent >= Math.max(0, safeNumber(currentSelected?.ideal)) ? colors.sage : colors.coral}
+                      color={clinicSavedNeed !== null && loadCurrent >= clinicSavedNeed ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.coral, 'accent')}
                     />
                   </View>
                   <View style={s.clinicStatusSummaryCopy}>
                     <Text style={s.clinicStatusSummaryLabel}>Coverage status</Text>
-                    <Text style={[s.clinicStatusSummaryValue, { color: loadCurrent >= Math.max(0, safeNumber(currentSelected?.ideal)) ? colors.sage : colors.coral }]}>
-                      {loadCurrent >= Math.max(0, safeNumber(currentSelected?.ideal)) ? 'On target' : `Short ${Math.max(0, Math.round(Math.max(0, safeNumber(currentSelected?.ideal)) - loadCurrent))}`}
+                    <Text style={[s.clinicStatusSummaryValue, { color: clinicSavedNeed !== null && loadCurrent >= clinicSavedNeed ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.coral, 'accent') }]}>
+                      {clinicSavedNeed !== null && loadCurrent >= clinicSavedNeed ? 'On target' : clinicSavedNeed === null ? 'Need not available' : `Short ${Math.max(0, Math.round(safeNumber(clinicSavedNeed) - loadCurrent))}`}
                     </Text>
                   </View>
                 </View>
@@ -3506,26 +4273,26 @@ function CoverageStaffModal({
                 <View style={s.sheetSummaryRow}>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>Total Hours</Text>
-                    <Text style={s.sheetSummaryValue}>{safeNumber(effectiveLoadStats?.totalHours).toFixed(0)}</Text>
+                    <Text style={s.sheetSummaryValue}>{formatWorkloadHours(effectiveLoadStats?.totalHours)}</Text>
                   </View>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>Need by Hours</Text>
-                    <Text style={s.sheetSummaryValue}>{loadNeedByHours == null ? '-' : loadNeedByHours.toFixed(2)}</Text>
+                    <Text style={s.sheetSummaryValue}>{loadNeedByHours == null ? '—' : loadNeedByHours.toFixed(0)}</Text>
                   </View>
                   <View style={s.sheetSummaryPill}>
-                    <Text style={s.sheetSummaryLabel}>Min Coverage</Text>
-                    <Text style={s.sheetSummaryValue}>{loadMinimum.toFixed(0)}</Text>
+                    <Text style={s.sheetSummaryLabel}>Chair / Acting</Text>
+                    <Text style={s.sheetSummaryValue}>{loadChairNeed === null ? '—' : loadChairNeed.toFixed(0)}</Text>
                   </View>
                 </View>
                 <View style={s.sheetSummaryRow}>
                   <View style={s.sheetSummaryPill}>
-                    <Text style={s.sheetSummaryLabel}>Current Counted</Text>
+                    <Text style={s.sheetSummaryLabel}>Scheduled Staff</Text>
                     <Text style={s.sheetSummaryValue}>{loadCurrent.toFixed(0)}</Text>
                   </View>
                   <View style={s.sheetSummaryPill}>
-                    <Text style={s.sheetSummaryLabel}>Gap / Status</Text>
-                    <Text style={[s.sheetSummaryValue, { color: loadGap < 0 ? colors.coral : colors.sage }]}>
-                      {loadGap < 0 ? `-${Math.abs(loadGap).toFixed(0)}` : 'On target'}
+                    <Text style={s.sheetSummaryLabel}>Gap / Coverage</Text>
+                    <Text style={[s.sheetSummaryValue, { color: loadGap===null ? appearanceColor(colors.mutedText, 'secondary') : loadGap < 0 ? appearanceColor(colors.coral, 'accent') : appearanceColor(colors.sage, 'success') }]}>
+                      {loadGap===null ? 'Need unavailable' : loadGap < 0 ? `-${Math.abs(loadGap).toFixed(0)}` : loadGap > 0 ? `+${loadGap.toFixed(0)}` : 'On target'}
                     </Text>
                   </View>
                 </View>
@@ -3554,7 +4321,7 @@ function CoverageStaffModal({
                         <Text style={s.loadAreaMetric}>Area closed for this shift · 0 hours</Text>
                       ) : (
                         <>
-                          <Text style={s.loadAreaMetric}>Hours: {safeNumber(row.hours).toFixed(2)}</Text>
+                          <Text style={s.loadAreaMetric}>Hours: {formatWorkloadHours(row.hours)}</Text>
                           <Text style={s.loadAreaMetric}>Need by hours: {safeNumber(row.requiredStaff).toFixed(2)} staff</Text>
                         </>
                       )}
@@ -3564,7 +4331,7 @@ function CoverageStaffModal({
               </View>
             ) : (
               <View style={s.staffEmptyBox}>
-                <Ionicons name="stats-chart-outline" size={26} color={colors.mutedText} />
+                <Ionicons name="stats-chart-outline" size={26} color={appearanceColor(colors.mutedText, 'secondary')} />
                 <Text style={s.emptyText}>{loadStatsEmptyMessage(effectiveLoadStatsStatus)}</Text>
               </View>
             ))}
@@ -3588,10 +4355,10 @@ function CoverageStaffModal({
                     activeOpacity={0.85}
                     hitSlop={HIT_SLOP_10}
                   >
-                    <Ionicons name="close" size={22} color={colors.text} />
+                    <Ionicons name="close" size={22} color={appearanceColor(colors.text, 'text')} />
                   </TouchableOpacity>
                   <View style={s.actionIconBox}>
-                    <Ionicons name="person-add-outline" size={30} color={colors.coral} />
+                    <Ionicons name="person-add-outline" size={30} color={appearanceColor(colors.coral, 'accent')} />
                   </View>
                   <Text style={s.actionTitle}>{assignOrientee.status === 'matched' || assignOrientee.status === 'manual' ? 'Change Preceptor' : 'Assign Preceptor'}</Text>
                   <View style={s.orienteePickerHeader}>
@@ -3645,12 +4412,12 @@ function CoverageStaffModal({
                   ) : (
                     <>
                       <View style={[s.staffSearchBox, s.trainerSearchBox]}>
-                        <Ionicons name="search" size={18} color={colors.mutedText} />
+                        <Ionicons name="search" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
                         <TextInput
                           value={trainerSearch}
                           onChangeText={setTrainerSearch}
                           placeholder="Search preceptors or area"
-                          placeholderTextColor={colors.mutedText}
+                          placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                           style={s.staffSearchInput}
                           autoCorrect={false}
                           autoCapitalize="none"
@@ -3658,7 +4425,7 @@ function CoverageStaffModal({
                         />
                         {!!trainerSearch.trim() && (
                           <TouchableOpacity onPress={() => setTrainerSearch('')} activeOpacity={0.85} hitSlop={HIT_SLOP_10}>
-                            <Ionicons name="close-circle" size={18} color={colors.mutedText} />
+                            <Ionicons name="close-circle" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
                           </TouchableOpacity>
                         )}
                       </View>
@@ -3696,17 +4463,17 @@ function CoverageStaffModal({
                                 </View>
                               </View>
                               {savingOrienteeAssignment ? (
-                                <ActivityIndicator color={colors.navy} />
+                                <ActivityIndicator color={appearanceColor(colors.navy, 'text')} />
                               ) : (
                                 <View style={s.trainerCandidateArrow}>
-                                  <Ionicons name={trainerCandidate.__currentTrainer ? 'checkmark' : 'chevron-forward'} size={17} color={trainerCandidate.__currentTrainer ? colors.sage : colors.navy} />
+                                  <Ionicons name={trainerCandidate.__currentTrainer ? 'checkmark' : 'chevron-forward'} size={17} color={trainerCandidate.__currentTrainer ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.navy, 'text')} />
                                 </View>
                               )}
                             </TouchableOpacity>
                           );
                         }) : (
                           <View style={s.staffEmptyBox}>
-                            <Ionicons name="information-circle-outline" size={24} color={colors.mutedText} />
+                            <Ionicons name="information-circle-outline" size={24} color={appearanceColor(colors.mutedText, 'secondary')} />
                             <Text style={s.emptyText}>No preceptors found</Text>
                           </View>
                         )}
@@ -3733,10 +4500,10 @@ function CoverageStaffModal({
                     activeOpacity={0.85}
                     hitSlop={HIT_SLOP_10}
                   >
-                    <Ionicons name="close" size={22} color={colors.text} />
+                    <Ionicons name="close" size={22} color={appearanceColor(colors.text, 'text')} />
                   </TouchableOpacity>
                   <View style={s.actionIconBox}>
-                    <Ionicons name={canAdjust && actionMember?.isExcluded ? 'refresh-outline' : 'calendar-number-outline'} size={30} color={colors.coral} />
+                    <Ionicons name={canAdjust && actionMember?.isExcluded ? 'refresh-outline' : 'calendar-number-outline'} size={30} color={appearanceColor(colors.coral, 'accent')} />
                   </View>
                   <Text style={s.actionTitle}>{actionMember?.employeeName || 'Staff'}</Text>
                   <Text style={s.actionSub}>{canAdjust ? 'Temporary adjustment for this shift only.' : 'Create a schedule event for this staff member.'}</Text>
@@ -3791,10 +4558,10 @@ function CoverageStaffModal({
                     activeOpacity={0.85}
                     hitSlop={HIT_SLOP_10}
                   >
-                    <Ionicons name="close" size={22} color={colors.text} />
+                    <Ionicons name="close" size={22} color={appearanceColor(colors.text, 'text')} />
                   </TouchableOpacity>
                   <View style={s.actionIconBox}>
-                    <Ionicons name="swap-horizontal-outline" size={30} color={colors.coral} />
+                    <Ionicons name="swap-horizontal-outline" size={30} color={appearanceColor(colors.coral, 'accent')} />
                   </View>
                   <Text style={s.actionTitle}>Quick Code Change</Text>
                   <Text style={s.actionSub}>Apply a Code Change directly to schedule views and tracking.</Text>
@@ -3807,7 +4574,7 @@ function CoverageStaffModal({
                   <View style={s.codeRailHeader}>
                     <Text style={s.addStaffTitle}>New code</Text>
                     {quickCodeChangeTargets.length > 3 ? (
-                      <View style={s.codeRailHint}><Text style={s.codeRailHintText}>Swipe for more</Text><Ionicons name="arrow-forward" size={13} color={colors.mutedText} /></View>
+                      <View style={s.codeRailHint}><Text style={s.codeRailHintText}>Swipe for more</Text><Ionicons name="arrow-forward" size={13} color={appearanceColor(colors.mutedText, 'secondary')} /></View>
                     ) : null}
                   </View>
                   {quickCodeChangeTargets.length ? (
@@ -3824,7 +4591,7 @@ function CoverageStaffModal({
                               activeOpacity={0.86}
                               hitSlop={HIT_SLOP_8}
                             >
-                              {target.kind === 'supervisor' && <View style={[s.supervisorPillBadge, selectedTarget && s.supervisorPillBadgeActive]}><Ionicons name="star" size={9} color={selectedTarget ? '#FFFFFF' : colors.purple} /><Text style={[s.supervisorPillBadgeText, selectedTarget && s.supervisorPillBadgeTextActive]}>SUP</Text></View>}<Text style={[s.codePillText, target.kind === 'supervisor' && s.codePillSupervisorText, selectedTarget && s.codePillTextActive]}>{target.label}</Text>
+                              {target.kind === 'supervisor' && <View style={[s.supervisorPillBadge, selectedTarget && s.supervisorPillBadgeActive]}><Ionicons name="star" size={9} color={selectedTarget ? '#FFFFFF' : appearanceColor(colors.purple, 'violet')} /><Text style={[s.supervisorPillBadgeText, selectedTarget && s.supervisorPillBadgeTextActive]}>SUP</Text></View>}<Text style={[s.codePillText, target.kind === 'supervisor' && s.codePillSupervisorText, selectedTarget && s.codePillTextActive]}>{target.label}</Text>
                             </TouchableOpacity>
                           );
                         })}
@@ -3832,13 +4599,13 @@ function CoverageStaffModal({
                     </View>
                   ) : (
                     <View style={s.staffEmptyBox}>
-                      <Ionicons name="information-circle-outline" size={24} color={colors.mutedText} />
+                      <Ionicons name="information-circle-outline" size={24} color={appearanceColor(colors.mutedText, 'secondary')} />
                       <Text style={s.emptyText}>No code options available for this shift.</Text>
                     </View>
                   )}
                   {!!quickCodeChangeConflict && (
                     <View style={s.quickConflictCard} accessibilityLiveRegion="assertive">
-                      <View style={s.quickConflictIcon}><Ionicons name="shield-outline" size={21} color={colors.coral} /></View>
+                      <View style={s.quickConflictIcon}><Ionicons name="shield-outline" size={21} color={appearanceColor(colors.coral, 'accent')} /></View>
                       <View style={{ flex: 1, minWidth: 0 }}>
                         <Text style={s.quickConflictKicker}>OPERATIONAL CONFLICT</Text>
                         <Text style={s.quickConflictTitle}>This shift changed before you saved</Text>
@@ -3852,7 +4619,7 @@ function CoverageStaffModal({
                     value={quickCodeChangeReason}
                     onChangeText={(value) => { setQuickCodeChangeReason(value); setQuickCodeChangeConflict(null); }}
                     placeholder="Add context if helpful"
-                    placeholderTextColor={colors.mutedText}
+                    placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                     style={[s.addStaffInput, { minHeight: 72, textAlignVertical: 'top', paddingTop: 12 }]}
                     multiline
                     editable={!savingQuickCodeChange}
@@ -3893,6 +4660,7 @@ function CoverageStaffModal({
 }
 
 function WeeklyBar({ item, maxValue }: { item: CoverageDay; maxValue: number }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const portal = usePortalPresentation();
   const compact = portal?.density === 'compact';
   const dayShift = safeNumber(item.dayShift);
@@ -3922,15 +4690,21 @@ function WeeklyBar({ item, maxValue }: { item: CoverageDay; maxValue: number }) 
   );
 }
 
-function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
+function ClinicsDayCard({ title, date, item, stats, manpower, onTilePress, unavailable = false }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const portal = usePortalPresentation();
   const compact = portal?.density === 'compact';
   const clinicDay = item || fallbackCoverageDay(date || '1970-01-01', 'DAY');
+  const clinicNeedByArea = {
+    pft: selectClinicStaffNeed({dateKey:date,area:'PFT',model:manpower,loadStats:stats}),
+    pr: selectClinicStaffNeed({dateKey:date,area:'PR',model:manpower,loadStats:stats}),
+    bronchoscopy: selectClinicStaffNeed({dateKey:date,area:'BRONCH',model:manpower,loadStats:stats}),
+  };
   const tiles = [
-    makeDetailTileItem('PFT', 'pft', 'clinic', clinicDay.activePftClinic || 0, getClinicIdealCount(settings, 'pft'), 'fitness-outline', clinicDay),
-    makeDetailTileItem('PR', 'pr', 'clinic', clinicDay.activePrClinic || 0, getClinicIdealCount(settings, 'pr'), 'heart-outline', clinicDay),
-    makeDetailTileItem('Bronch', 'bronchoscopy', 'clinic', clinicDay.activeBronchoscopyClinic || 0, getClinicIdealCount(settings, 'bronchoscopy'), 'medkit-outline', clinicDay),
-    makeDetailTileItem('AMB', 'ambulatory', 'clinic', clinicDay.activeAmbulatoryClinic || 0, getClinicIdealCount(settings, 'ambulatory'), 'briefcase-outline', clinicDay),
+    makeDetailTileItem('PFT', 'pft', 'clinic', clinicDay.activePftClinic || 0, 0, 'fitness-outline', clinicDay),
+    makeDetailTileItem('PR', 'pr', 'clinic', clinicDay.activePrClinic || 0, 0, 'heart-outline', clinicDay),
+    makeDetailTileItem('Bronch', 'bronchoscopy', 'clinic', clinicDay.activeBronchoscopyClinic || 0, 0, 'medkit-outline', clinicDay),
+    makeDetailTileItem('AMB', 'ambulatory', 'clinic', clinicDay.activeAmbulatoryClinic || 0, 0, 'briefcase-outline', clinicDay),
   ];
   return (
     <PremiumCard style={StyleSheet.flatten([s.sectionCard, compact && s.portalSectionCard])}>
@@ -3939,7 +4713,7 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
           <Text style={s.cardTitle}>{title}</Text>
           <Text style={s.cardSub}>{date ? formatShortDate(date) : 'Not available'}</Text>
         </View>
-        <Text style={s.coverageTotal}>{clinicDay.activePftClinic + clinicDay.activePrClinic + clinicDay.activeBronchoscopyClinic + clinicDay.activeAmbulatoryClinic}</Text>
+        <Text style={s.coverageTotal}>{unavailable ? '—' : clinicDay.activePftClinic + clinicDay.activePrClinic + clinicDay.activeBronchoscopyClinic + clinicDay.activeAmbulatoryClinic}</Text>
       </View>
       <AdaptiveGrid
         minItemWidth={compact ? 112 : 86}
@@ -3955,10 +4729,13 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
             title={tile.title}
             label={tile.title === 'PFT' ? 'P1/P7/P11/P15' : tile.title === 'PR' ? 'RH1' : tile.title === 'Bronch' ? 'BR1' : 'Ambulatory'}
             value={tile.value}
-            ideal={tile.ideal}
+            unavailable={unavailable}
+            need={tile.area === 'pft' ? clinicNeedByArea.pft.need
+              : tile.area === 'pr' ? clinicNeedByArea.pr.need
+              : tile.area === 'bronchoscopy' ? clinicNeedByArea.bronchoscopy.need : null}
             staffCount={tile.value}
             dense
-            onPress={() => onTilePress?.(tile)}
+            onPress={unavailable ? undefined : () => onTilePress?.(tile)}
           />
         ))}
         {!compact ? <View pointerEvents="none" style={s.clinicGridSpacer} /> : null}
@@ -3968,17 +4745,25 @@ function ClinicsDayCard({ title, date, item, settings, onTilePress }: any) {
   );
 }
 
-function ClinicTile({ icon, title, label, value, ideal, wide, dense, onPress, staffCount, orienteeCount }: any) {
+function ClinicTile({ icon, title, label, value, need, wide, dense, onPress, staffCount, orienteeCount, unavailable = false }: any) {
+  const appearanceColor = useAppearanceColor();
+  const { resolved } = usePremiumAppearance();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const portal = usePortalPresentation();
   const portalCompact = portal?.density === 'compact';
   const numericValue = safeNumber(value);
-  const numericIdeal = Math.max(0, safeNumber(ideal));
-  const hasStaffingTarget = numericIdeal > 0;
-  const pct = hasStaffingTarget ? percentOf(numericValue, numericIdeal) : 0;
-  const good = hasStaffingTarget && numericValue >= numericIdeal;
-  const color = !hasStaffingTarget ? colors.blue : good ? colors.sage : colors.coral;
-  const coverageNote = !hasStaffingTarget ? 'No staffing target' : good ? 'On target' : `Short ${Math.max(0, numericIdeal - numericValue)}`;
-  const identity = clinicTileIdentity(title);
+  const target = !unavailable && typeof need === 'number' && Number.isSafeInteger(need) && need >= 0 ? need : null;
+  const hasStaffingTarget = target !== null;
+  const pct = hasStaffingTarget && target !== 0 ? percentOf(numericValue, target) : null;
+  const good = hasStaffingTarget && numericValue >= (target ?? 0);
+  const statusTone = resolvePremiumStatusTone(resolved,
+    !hasStaffingTarget ? 'info' : good ? 'success' : 'danger', {
+      backgroundColor: !hasStaffingTarget ? '#EDF7FE' : good ? '#EEF8F2' : '#FFF0EC',
+      color: !hasStaffingTarget ? colors.blue : good ? colors.sage : colors.coral,
+    });
+  const color = statusTone.color;
+  const coverageNote = unavailable ? 'Not available' : !hasStaffingTarget ? 'Need not available' : good ? 'On target' : `Short ${Math.max(0, (target ?? 0) - numericValue)}`;
+  const identity = clinicTileIdentity(title, resolved);
   return (
     <TouchableOpacity
       style={[s.clinicTile, dense && s.clinicTileDense, { backgroundColor: identity.surface }, portalCompact && s.portalClinicTile]}
@@ -3987,28 +4772,28 @@ function ClinicTile({ icon, title, label, value, ideal, wide, dense, onPress, st
       disabled={!onPress}
       hitSlop={onPress ? HIT_SLOP_8 : undefined}
       accessibilityRole={onPress ? 'button' : undefined}
-      accessibilityLabel={onPress ? (hasStaffingTarget ? `${title}, ${numericValue} of ${numericIdeal}. View staff` : `${title}, ${numericValue} counted, no staffing target. View staff`) : undefined}
+      accessibilityLabel={onPress ? (hasStaffingTarget ? `${title}, ${numericValue} scheduled, need ${target}. View staff` : `${title}, ${numericValue} counted, no staffing target. View staff`) : undefined}
     >
       <View style={s.clinicTop}>
         <View style={[s.tileIcon, dense && s.clinicTileIconDense, { backgroundColor: identity.soft }, portalCompact && s.portalTileIcon]}><Ionicons name={icon} size={portalCompact ? 18 : dense ? 17 : 21} color={identity.icon} /></View>
-        <View style={[s.clinicStatusPill, dense && s.clinicStatusPillDense, { backgroundColor: !hasStaffingTarget ? '#EDF7FE' : good ? '#EEF8F2' : '#FFF0EC' }]}>
-          <Text style={[s.tilePct, dense && s.clinicTilePctDense, { color }]}>{hasStaffingTarget ? `${pct}%` : '—'}</Text>
+        <View style={[s.clinicStatusPill, dense && s.clinicStatusPillDense, { backgroundColor: statusTone.backgroundColor }]}>
+          <Text style={[s.tilePct, dense && s.clinicTilePctDense, { color }]}>{pct === null ? '—' : `${pct}%`}</Text>
         </View>
       </View>
       <View style={[s.valueLine, dense && s.clinicValueLineDense]}>
-        <Text style={[s.tileValue, dense && s.clinicTileValueDense, portalCompact && s.portalTileValue]}>{numericValue}</Text>
-        <Text style={[s.tileIdeal, dense && s.clinicTileIdealDense]}>/{numericIdeal}</Text>
+        <Text style={[s.tileValue, dense && s.clinicTileValueDense, portalCompact && s.portalTileValue]}>{unavailable ? '—' : numericValue}</Text>
+        <Text style={[s.tileIdeal, dense && s.clinicTileIdealDense]}>/{target === null ? '—' : target}</Text>
       </View>
       <Text style={[s.tileTitle, dense && s.clinicTileTitleDense]} numberOfLines={1}>{title}</Text>
       <Text style={[s.tileLabel, dense && s.clinicTileLabelDense]} numberOfLines={dense ? 2 : 1}>{label}</Text>
-      <ProgressLine pct={pct} color={color} />
+      {pct !== null ? <ProgressLine pct={pct} color={color} /> : null}
       <Text style={[s.tileNote, dense && s.clinicTileNoteDense, { color }]} numberOfLines={dense ? 2 : undefined}>{coverageNote}</Text>
       {Number.isFinite(Number(orienteeCount)) ? (
         <Text style={s.tileMutedNote}>Orientees: {Number(orienteeCount || 0)}</Text>
       ) : null}
       {onPress ? (
         <View style={s.tapHintRow}>
-          <Ionicons name="list-outline" size={12} color={colors.mutedText} />
+          <Ionicons name="list-outline" size={12} color={appearanceColor(colors.mutedText, 'secondary')} />
           <Text style={s.tapHintText}>{Number(staffCount || 0) ? `${staffCount} names` : 'View names'}</Text>
         </View>
       ) : null}
@@ -4017,6 +4802,7 @@ function ClinicTile({ icon, title, label, value, ideal, wide, dense, onPress, st
 }
 
 function OnCallChip({ item }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const portal = usePortalPresentation();
   const compact = portal?.density === 'compact';
   const name = formatOnCallName(item.onCallName || item.name || item.code || '');
@@ -4053,6 +4839,7 @@ function formatOnCallName(value: any) {
 }
 
 function ScheduleStatusPanel({ status }: { status: any }) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const portal = usePortalPresentation();
   const compact = portal?.density === 'compact';
   const totalEmployees = status?.totalEmployees || 'Not available';
@@ -4080,9 +4867,11 @@ function ScheduleStatusPanel({ status }: { status: any }) {
 }
 
 function ScheduleStatusFact({ icon, label, value }: { icon: any; label: string; value: any }) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   return (
     <View style={s.scheduleStatusFact}>
-      <View style={s.scheduleStatusFactIcon}><Ionicons name={icon} size={16} color={colors.navy} /></View>
+      <View style={s.scheduleStatusFactIcon}><Ionicons name={icon} size={16} color={appearanceColor(colors.navy, 'text')} /></View>
       <Text style={s.scheduleStatusFactLabel}>{label}</Text>
       <Text style={s.scheduleStatusFactValue} numberOfLines={2}>{String(value ?? 'Not available')}</Text>
     </View>
@@ -4090,6 +4879,7 @@ function ScheduleStatusFact({ icon, label, value }: { icon: any; label: string; 
 }
 
 function ProgressLine({ pct, color }: any) {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   const width = `${clampPercent(pct)}%`;
   return (
     <View style={s.progressBg}>
@@ -4099,6 +4889,7 @@ function ProgressLine({ pct, color }: any) {
 }
 
 function Divider() {
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/OperationsDashboardScreen.tsx']);
   return <View style={s.divider} />;
 }
 
@@ -4668,7 +5459,7 @@ function initials(name: string) {
   return parts.slice(0, 2).map((part) => part[0]).join('').toUpperCase();
 }
 
-const s = StyleSheet.create({
+const baseScreenStyles = StyleSheet.create({
   dashboardBackUtility: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.cream2, borderWidth: 0, marginBottom: 12, shadowOpacity: 0, elevation: 0 },
   actingGateCard: {
     marginTop: 26,
@@ -5217,3 +6008,4 @@ const s = StyleSheet.create({
   dashboardRetryText: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
 
 });
+const s = baseScreenStyles;

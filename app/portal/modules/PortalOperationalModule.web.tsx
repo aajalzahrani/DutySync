@@ -5,7 +5,7 @@ import Ionicons from '../../icons/DutySyncIonicons';
 import { normalizeRole } from '../../roles';
 import type { PortalModuleDefinition } from '../portalModuleRegistry';
 import { PortalButton, PortalEmptyState } from '../ui/PortalPrimitives';
-import { portalTheme } from '../ui/portalTheme';
+import { portalTheme, usePortalStyles, type PortalTheme } from '../ui/portalTheme';
 import { permittedPortalActions, portalModuleScreens } from './portalOperationalContracts';
 
 class PortalModuleBoundary extends Component<{ title: string; children: React.ReactNode }, { failed: boolean }> {
@@ -21,6 +21,7 @@ class PortalModuleBoundary extends Component<{ title: string; children: React.Re
 }
 
 export default function PortalOperationalModule({ module, navigation, session }: { module: PortalModuleDefinition; navigation: any; session: any }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   const Screen = portalModuleScreens[module.key];
   const user = session?.currentUser || null;
   const role = normalizeRole(session?.canonicalRole || user?.role);
@@ -30,7 +31,7 @@ export default function PortalOperationalModule({ module, navigation, session }:
     <View style={styles.content}>
       <View style={styles.moduleToolbar}>
         <View style={styles.moduleIdentity}>
-          <View style={styles.icon}><Ionicons name={module.icon as any} size={19} color={portalTheme.colors.navy} /></View>
+          <View style={styles.icon}><Ionicons name={module.icon as any} size={19} color={portalTheme.colors.iconPrimary} /></View>
           <Text style={styles.description}>{module.description}</Text>
         </View>
         {actions.length ? <View style={styles.actions}>{actions.map((action) => <PortalButton key={action.route} label={action.title} icon={action.icon} onPress={() => navigation.navigate(action.route, { user })} />)}</View> : null}
@@ -49,7 +50,7 @@ export default function PortalOperationalModule({ module, navigation, session }:
   );
 }
 
-const styles = StyleSheet.create({
+const createPortalStyles = (portalTheme:PortalTheme) => StyleSheet.create({
   content: { flex: 1, minHeight: 0, width: '100%', gap: 10 },
   moduleToolbar: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 },
   moduleIdentity: { minWidth: 240, flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -70,3 +71,4 @@ const styles = StyleSheet.create({
   loading: { minHeight: 260, alignItems: 'center', justifyContent: 'center', gap: 10 },
   loadingText: { color: portalTheme.colors.muted, fontSize: 12, fontWeight: '800' },
 });
+const styles = createPortalStyles(portalTheme);

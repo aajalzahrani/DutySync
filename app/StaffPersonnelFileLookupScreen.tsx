@@ -1,4 +1,10 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { resolvePremiumStatusTone } from './appearance/premiumCardTones';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -12,7 +18,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -22,7 +27,7 @@ import Ionicons from './icons/DutySyncIonicons';
 import { useDutySyncModalAlert } from './components/DutySyncModalAlert';
 import PersonnelDocumentViewer from './PersonnelDocumentViewer';
 import { colors, shadow } from './theme';
-import { EmptyBox, PremiumCard, formatHumanDate, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, formatHumanDate, useDutySyncUI } from './DutySyncUI';
 import AdaptiveGrid from './components/AdaptiveGrid';
 import DutySyncDateRangeCalendar from './components/DutySyncDateRangeCalendar';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
@@ -230,6 +235,10 @@ function useAndroidNoHistoryFallback(navigation: any) {
 }
 
 export default function StaffPersonnelFileLookupScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   useAndroidNoHistoryFallback(navigation);
   const [home, setHome] = useState<PersonnelControlHome | null>(null);
@@ -636,7 +645,7 @@ export default function StaffPersonnelFileLookupScreen({ navigation, route }: an
           ) : (
             <>
               <View style={s.accessRow}>
-                <View style={s.accessBadge}><Ionicons name="shield-checkmark-outline" size={17} color="#2B7655" /><Text style={s.accessBadgeText}>{roleLabel}</Text></View>
+                <View style={s.accessBadge}><Ionicons name="shield-checkmark-outline" size={17} color={appearanceColor("#2B7655", 'success')} /><Text style={s.accessBadgeText}>{roleLabel}</Text></View>
                 <Text style={s.accessDate}>Today · {access.todayDateKey || '—'}</Text>
               </View>
 
@@ -648,7 +657,7 @@ export default function StaffPersonnelFileLookupScreen({ navigation, route }: an
                   ['activity', 'History', 'time-outline'],
                 ] as Array<[TabKey, string, any]>).map(([key, label, icon]) => (
                   <TouchableOpacity key={key} style={[s.tab, tab === key && s.tabActive]} onPress={() => selectTab(key)} accessibilityRole="button" accessibilityState={{ selected: tab === key }}>
-                    <Ionicons name={icon} size={16} color={tab === key ? '#fff' : colors.navy} />
+                    <Ionicons name={icon} size={16} color={tab === key ? '#fff' : appearanceColor(colors.navy, 'text')} />
                     <Text style={[s.tabText, tab === key && s.tabTextActive]}>{label}</Text>
                   </TouchableOpacity>
                 ))}
@@ -859,6 +868,9 @@ function ActionCenterTab({
   onLoadMoreFilingHistory,
   onPreviewFiled,
 }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const [bookingView, setBookingView] = useState<BookingLaneView>('review');
   const [filingView, setFilingView] = useState<FilingLaneView>('new');
 
@@ -956,12 +968,12 @@ function ActionCenterTab({
         </View>
         <View style={s.staffSearchRow}>
           <View style={s.staffSearchInputWrap}>
-            <Ionicons name="search-outline" size={18} color={colors.mutedText} />
+            <Ionicons name="search-outline" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
             <TextInput
               value={employeeSearch}
               onChangeText={setEmployeeSearch}
               placeholder="Employee name or KFMC ID"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
               style={s.staffSearchInput}
               autoCapitalize="none"
               autoCorrect={false}
@@ -995,7 +1007,7 @@ function ActionCenterTab({
           </View>
         ) : employeeSearchTouched && !employeeSearchLoading && !employeeSearchError ? (
           <View style={s.staffSearchEmpty}>
-            <Ionicons name="search-outline" size={18} color={colors.mutedText} />
+            <Ionicons name="search-outline" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
             <Text style={s.staffSearchEmptyText}>No matching active staff member was found.</Text>
           </View>
         ) : null}
@@ -1022,7 +1034,7 @@ function ActionCenterTab({
           </View>
           {home?.bookingRegister?.pendingTruncated ? (
             <View style={s.registerNotice}>
-              <Ionicons name="information-circle-outline" size={18} color="#6A57B6" />
+              <Ionicons name="information-circle-outline" size={18} color={appearanceColor("#6A57B6", 'violet')} />
               <Text style={s.registerNoticeText}>More booking requests are waiting than fit in the first review page. Complete or refresh the queue to continue.</Text>
             </View>
           ) : null}
@@ -1048,7 +1060,7 @@ function ActionCenterTab({
           {bookingLoadError ? <Text style={s.staffSearchError}>{bookingLoadError}</Text> : null}
           {bookingView === 'confirmed' && home?.bookingRegister?.hasMore ? (
             <TouchableOpacity style={[s.loadMoreButton, bookingLoadingMore && s.disabled]} onPress={onLoadMoreBookings} disabled={bookingLoadingMore} accessibilityRole="button" accessibilityLabel="Load more confirmed bookings">
-              {bookingLoadingMore ? <ActivityIndicator size="small" color={colors.navy} /> : <Ionicons name="ticket-outline" size={17} color={colors.navy} />}
+              {bookingLoadingMore ? <ActivityIndicator size="small" color={appearanceColor(colors.navy, 'text')} /> : <Ionicons name="ticket-outline" size={17} color={appearanceColor(colors.navy, 'text')} />}
               <Text style={s.loadMoreText}>Load More Bookings</Text>
             </TouchableOpacity>
           ) : bookingView === 'confirmed' && confirmedBookings.length ? <Text style={s.recordsCompleteText}>All current confirmed bookings are loaded.</Text> : null}
@@ -1091,7 +1103,7 @@ function ActionCenterTab({
               {!auditLoading && !auditError && !filedEvents.length ? <StatePanel icon="checkmark-done-outline" title="No filed records yet" text="Records will move here after the team completes filing." /> : null}
               {auditHasMore ? (
                 <TouchableOpacity style={[s.loadMoreButton, auditLoading && s.disabled]} onPress={onLoadMoreFilingHistory} disabled={auditLoading} accessibilityRole="button" accessibilityLabel="Load more filed records">
-                  {auditLoading ? <ActivityIndicator size="small" color={colors.navy} /> : <Ionicons name="time-outline" size={17} color={colors.navy} />}
+                  {auditLoading ? <ActivityIndicator size="small" color={appearanceColor(colors.navy, 'text')} /> : <Ionicons name="time-outline" size={17} color={appearanceColor(colors.navy, 'text')} />}
                   <Text style={s.loadMoreText}>Load More Filed Records</Text>
                 </TouchableOpacity>
               ) : filedEvents.length ? <Text style={s.recordsCompleteText}>All loaded filing history is complete.</Text> : null}
@@ -1104,19 +1116,22 @@ function ActionCenterTab({
 }
 
 function ActionLaneCard({ active, icon, eyebrow, title, value, detail, tone, onPress }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const toneStyle = tone === 'purple' ? s.laneCardPurple : tone === 'green' ? s.laneCardGreen : s.laneCardBlue;
   const iconColor = tone === 'purple' ? '#6551B4' : tone === 'green' ? '#2B7655' : '#35679F';
   return (
     <TouchableOpacity style={[s.laneCard, toneStyle, active && s.laneCardActive]} onPress={onPress} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ selected: active }} accessibilityLabel={`${title}, ${value}`}>
       <View style={s.laneCardTop}>
-        <View style={s.laneIcon}><Ionicons name={icon} size={20} color={iconColor} /></View>
+        <View style={s.laneIcon}><Ionicons name={icon} size={20} color={appearance.color(iconColor, tone === 'purple' ? 'violet' : tone === 'green' ? 'success' : 'info')} /></View>
         <Text style={s.laneValue}>{value}</Text>
       </View>
       <Text style={s.laneEyebrow}>{eyebrow}</Text>
       <Text style={s.laneTitle}>{title}</Text>
       <Text style={s.laneDetail}>{detail}</Text>
       <View style={[s.laneSelection, active && s.laneSelectionActive]}>
-        <Ionicons name={active ? 'checkmark-circle' : 'arrow-forward-circle-outline'} size={16} color={active ? '#fff' : colors.navy} />
+        <Ionicons name={active ? 'checkmark-circle' : 'arrow-forward-circle-outline'} size={16} color={active ? '#fff' : appearanceColor(colors.navy, 'text')} />
         <Text style={[s.laneSelectionText, active && s.laneSelectionTextActive]}>{active ? 'Selected' : 'Open'}</Text>
       </View>
     </TouchableOpacity>
@@ -1124,15 +1139,18 @@ function ActionLaneCard({ active, icon, eyebrow, title, value, detail, tone, onP
 }
 
 function PersonnelStaffSearchResultRow({ row, busy, onOpen }: { row: PersonnelEmployeeSearchResult; busy: boolean; onOpen: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   return (
     <View style={s.staffResultRow}>
-      <View style={s.staffResultAvatar}><Ionicons name="person-outline" size={18} color={colors.navy} /></View>
+      <View style={s.staffResultAvatar}><Ionicons name="person-outline" size={18} color={appearanceColor(colors.navy, 'text')} /></View>
       <View style={s.flex}>
         <Text style={s.staffResultName}>{row.employeeName || `Employee ${row.employeeId}`}</Text>
         <Text style={s.staffResultMeta}>KFMC ID {row.employeeId}{row.department ? ` · ${row.department}` : ''}</Text>
       </View>
       <TouchableOpacity style={[s.staffOpenButton, busy && s.disabled]} onPress={onOpen} disabled={busy} accessibilityRole="button" accessibilityLabel={`Open Personnel file for ${row.employeeName || row.employeeId}`}>
-        {busy ? <ActivityIndicator size="small" color={colors.navy} /> : <Ionicons name="folder-open-outline" size={17} color={colors.navy} />}
+        {busy ? <ActivityIndicator size="small" color={appearanceColor(colors.navy, 'text')} /> : <Ionicons name="folder-open-outline" size={17} color={appearanceColor(colors.navy, 'text')} />}
         <Text style={s.staffOpenButtonText}>Open File</Text>
       </TouchableOpacity>
     </View>
@@ -1140,10 +1158,13 @@ function PersonnelStaffSearchResultRow({ row, busy, onOpen }: { row: PersonnelEm
 }
 
 function ReviewQueueRow({ item, onPress }: { item: PersonnelControlSubmission; onPress: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const acknowledged = item.acknowledgedByMe === true;
   return (
     <TouchableOpacity style={s.reviewRow} onPress={onPress} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`Review ${item.requirementName || 'certificate'} for ${item.employeeName || 'employee'}`}>
-      <View style={[s.reviewIcon, s.reviewIconBlue]}><Ionicons name="document-text-outline" size={20} color="#35679F" /></View>
+      <View style={[s.reviewIcon, s.reviewIconBlue]}><Ionicons name="document-text-outline" size={20} color={appearanceColor("#35679F", 'info')} /></View>
       <View style={s.flex}>
         <Text style={s.rowKicker}>CERTIFICATE REVIEW</Text>
         <Text style={s.rowTitle}>{item.requirementName || pretty(item.requirementKey)}</Text>
@@ -1152,23 +1173,26 @@ function ReviewQueueRow({ item, onPress }: { item: PersonnelControlSubmission; o
       </View>
       <View style={s.rowRight}>
         <View style={[s.ackPill, acknowledged ? s.ackPillDone : s.ackPillPending]}>
-          <Ionicons name={acknowledged ? 'checkmark-circle-outline' : 'sparkles-outline'} size={12} color={acknowledged ? '#2B7655' : '#8F5A00'} />
-          <Text style={[s.ackPillText, { color: acknowledged ? '#2B7655' : '#8F5A00' }]}>{acknowledged ? 'Acknowledged' : 'New to you'}</Text>
+          <Ionicons name={acknowledged ? 'checkmark-circle-outline' : 'sparkles-outline'} size={12} color={acknowledged ? appearanceColor('#2B7655', 'success') : appearanceColor('#8F5A00', 'warning')} />
+          <Text style={[s.ackPillText, { color: acknowledged ? appearanceColor('#2B7655', 'success') : appearanceColor('#8F5A00', 'warning') }]}>{acknowledged ? 'Acknowledged' : 'New to you'}</Text>
         </View>
-        <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />
+        <Ionicons name="chevron-forward" size={19} color={appearanceColor(colors.mutedText, 'secondary')} />
       </View>
     </TouchableOpacity>
   );
 }
 
 function BookingRegisterRow({ item, canAcknowledge, ackBusy, onAcknowledge, onReview }: { item: PersonnelControlSubmission; canAcknowledge: boolean; ackBusy: boolean; onAcknowledge: () => void; onReview: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const pending = lower(item.status) === 'needs_review';
   const reconciledLegacy = lower(item.reconciliationSource) === 'legacy_personnel_file';
   const acknowledged = item.acknowledgedByMe === true;
   return (
     <View style={[s.bookingRow, pending ? s.bookingRowPending : s.bookingRowConfirmed]}>
       <View style={[s.bookingIcon, pending ? s.bookingIconPending : s.bookingIconConfirmed]}>
-        <Ionicons name={pending ? 'time-outline' : 'ticket-outline'} size={21} color={pending ? '#8F5A00' : '#5C4DAF'} />
+        <Ionicons name={pending ? 'time-outline' : 'ticket-outline'} size={21} color={pending ? appearanceColor('#8F5A00', 'warning') : appearanceColor('#5C4DAF', 'violet')} />
       </View>
       <View style={s.flex}>
         <View style={s.bookingTitleLine}>
@@ -1177,12 +1201,12 @@ function BookingRegisterRow({ item, canAcknowledge, ackBusy, onAcknowledge, onRe
             <Text style={s.rowTitle}>{item.requirementName || pretty(item.requirementKey)}</Text>
           </View>
           <View style={[s.bookingStatePill, pending ? s.bookingStatePending : s.bookingStateConfirmed]}>
-            <Text style={[s.bookingStateText, { color: pending ? '#8F5A00' : '#5C4DAF' }]}>{pending ? 'Awaiting Review' : 'Confirmed'}</Text>
+            <Text style={[s.bookingStateText, { color: pending ? appearanceColor('#8F5A00', 'warning') : appearanceColor('#5C4DAF', 'violet') }]}>{pending ? 'Awaiting Review' : 'Confirmed'}</Text>
           </View>
         </View>
         <Text style={s.rowMeta}>{item.employeeName || 'Employee'} · {item.employeeId || 'No ID'}</Text>
         <View style={s.bookingDateLine}>
-          <Ionicons name="calendar-outline" size={14} color={colors.navy} />
+          <Ionicons name="calendar-outline" size={14} color={appearanceColor(colors.navy, 'text')} />
           <Text style={s.bookingDateText}>{item.bookingDate ? formatHumanDate(item.bookingDate) : 'Booking date unavailable'}</Text>
         </View>
         <Text style={s.rowSub}>
@@ -1197,7 +1221,7 @@ function BookingRegisterRow({ item, canAcknowledge, ackBusy, onAcknowledge, onRe
           ) : null}
           {canAcknowledge ? (
             <TouchableOpacity style={[s.recordAckButton, acknowledged && s.recordAckButtonDone, ackBusy && s.disabled]} onPress={onAcknowledge} disabled={acknowledged || ackBusy} accessibilityRole="button" accessibilityLabel={`Acknowledge booking for ${item.employeeName || item.employeeId}`}>
-              {ackBusy ? <ActivityIndicator size="small" color={acknowledged ? '#2B7655' : '#fff'} /> : <Ionicons name={acknowledged ? 'checkmark-circle' : 'eye-outline'} size={15} color={acknowledged ? '#2B7655' : '#fff'} />}
+              {ackBusy ? <ActivityIndicator size="small" color={acknowledged ? appearanceColor('#2B7655', 'success') : '#fff'} /> : <Ionicons name={acknowledged ? 'checkmark-circle' : 'eye-outline'} size={15} color={acknowledged ? appearanceColor('#2B7655', 'success') : '#fff'} />}
               <Text style={[s.recordAckText, acknowledged && s.recordAckTextDone]}>{acknowledged ? 'Acknowledged' : 'Acknowledge'}</Text>
             </TouchableOpacity>
           ) : null}
@@ -1208,6 +1232,9 @@ function BookingRegisterRow({ item, canAcknowledge, ackBusy, onAcknowledge, onRe
 }
 
 function FilingQueueRow({ item, busy, canAcknowledge, ackBusy, onAcknowledge, onOpen, onComplete }: { item: PersonnelControlSubmission; busy: boolean; canAcknowledge: boolean; ackBusy: boolean; onAcknowledge: () => void; onOpen: () => void; onComplete: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const acknowledged = item.acknowledgedByMe === true;
   const approvalMode = lower(item.approvalMode);
   const approvalRoute = approvalMode === 'official_auto_approval'
@@ -1217,7 +1244,7 @@ function FilingQueueRow({ item, busy, canAcknowledge, ackBusy, onAcknowledge, on
       : 'Approved after Personnel review';
   return (
     <View style={s.filingRow}>
-      <View style={s.filingIcon}><Ionicons name="folder-open-outline" size={21} color="#35679F" /></View>
+      <View style={s.filingIcon}><Ionicons name="folder-open-outline" size={21} color={appearanceColor("#35679F", 'info')} /></View>
       <View style={s.flex}>
         <View style={s.approvedTitleRow}>
           <View style={s.flex}>
@@ -1225,7 +1252,7 @@ function FilingQueueRow({ item, busy, canAcknowledge, ackBusy, onAcknowledge, on
             <Text style={s.rowTitle}>{item.requirementName || pretty(item.requirementKey)}</Text>
           </View>
           <View style={[s.ackPill, acknowledged ? s.ackPillDone : s.ackPillPending]}>
-            <Text style={[s.ackPillText, { color: acknowledged ? '#2B7655' : '#8F5A00' }]}>{acknowledged ? 'Acknowledged' : 'New to you'}</Text>
+            <Text style={[s.ackPillText, { color: acknowledged ? appearanceColor('#2B7655', 'success') : appearanceColor('#8F5A00', 'warning') }]}>{acknowledged ? 'Acknowledged' : 'New to you'}</Text>
           </View>
         </View>
         <Text style={s.rowMeta}>{item.employeeName || 'Employee'} · {item.employeeId || 'No ID'}</Text>
@@ -1233,13 +1260,13 @@ function FilingQueueRow({ item, busy, canAcknowledge, ackBusy, onAcknowledge, on
         <View style={s.recordActions}>
           {item.storageAvailable ? (
             <TouchableOpacity style={s.recordSecondaryButton} onPress={onOpen} disabled={busy}>
-              <Ionicons name="document-text-outline" size={15} color={colors.navy} />
+              <Ionicons name="document-text-outline" size={15} color={appearanceColor(colors.navy, 'text')} />
               <Text style={s.recordSecondaryText}>Open Document</Text>
             </TouchableOpacity>
           ) : null}
           {canAcknowledge ? (
             <TouchableOpacity style={[s.recordAckButton, acknowledged && s.recordAckButtonDone, ackBusy && s.disabled]} onPress={onAcknowledge} disabled={acknowledged || ackBusy || busy} accessibilityRole="button" accessibilityLabel={`Acknowledge filing record for ${item.employeeName || item.employeeId}`}>
-              {ackBusy ? <ActivityIndicator size="small" color={acknowledged ? '#2B7655' : '#fff'} /> : <Ionicons name={acknowledged ? 'checkmark-circle' : 'eye-outline'} size={15} color={acknowledged ? '#2B7655' : '#fff'} />}
+              {ackBusy ? <ActivityIndicator size="small" color={acknowledged ? appearanceColor('#2B7655', 'success') : '#fff'} /> : <Ionicons name={acknowledged ? 'checkmark-circle' : 'eye-outline'} size={15} color={acknowledged ? appearanceColor('#2B7655', 'success') : '#fff'} />}
               <Text style={[s.recordAckText, acknowledged && s.recordAckTextDone]}>{acknowledged ? 'Acknowledged' : 'Acknowledge'}</Text>
             </TouchableOpacity>
           ) : null}
@@ -1254,6 +1281,9 @@ function FilingQueueRow({ item, busy, canAcknowledge, ackBusy, onAcknowledge, on
 }
 
 function FiledHistoryRow({ event, onOpen }: { event: PersonnelAuditEvent; onOpen: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const employee = clean(event.targetEmployeeName) || 'Employee';
   const employeeId = clean(event.targetEmployeeId) || 'No ID';
   const requirement = personnelAuditRequirementLabel(event.requirementName, event.requirementKey);
@@ -1262,21 +1292,21 @@ function FiledHistoryRow({ event, onOpen }: { event: PersonnelAuditEvent; onOpen
   const canOpen = !!submissionId && event.documentAvailable !== false;
   return (
     <View style={s.filingRow}>
-      <View style={[s.filingIcon, { backgroundColor: '#EAF6EF' }]}><Ionicons name="checkmark-done-outline" size={21} color="#2B7655" /></View>
+      <View style={[s.filingIcon, { backgroundColor: appearanceColor('#EAF6EF', 'successSoft') }]}><Ionicons name="checkmark-done-outline" size={21} color={appearanceColor("#2B7655", 'success')} /></View>
       <View style={s.flex}>
         <View style={s.approvedTitleRow}>
           <View style={s.flex}>
             <Text style={s.rowKicker}>FILED</Text>
             <Text style={s.rowTitle}>{requirement}</Text>
           </View>
-          <View style={[s.statusBadge, s.statusBadgeOk]}><Text style={[s.statusBadgeText, { color: '#2B7655' }]}>Done</Text></View>
+          <View style={[s.statusBadge, s.statusBadgeOk]}><Text style={[s.statusBadgeText, { color: appearanceColor('#2B7655', 'success') }]}>Done</Text></View>
         </View>
         <Text style={s.rowMeta}>{employee} · {employeeId}</Text>
         <Text style={s.rowSub}>Filed {personnelCallableDateLabel(event.createdAt)} · {filedBy}</Text>
         {canOpen ? (
           <View style={s.recordActions}>
             <TouchableOpacity style={s.recordSecondaryButton} onPress={onOpen} accessibilityRole="button" accessibilityLabel={`Open filed ${requirement}`}>
-              <Ionicons name="document-text-outline" size={15} color={colors.navy} />
+              <Ionicons name="document-text-outline" size={15} color={appearanceColor(colors.navy, 'text')} />
               <Text style={s.recordSecondaryText}>Open Document</Text>
             </TouchableOpacity>
           </View>
@@ -1287,9 +1317,12 @@ function FiledHistoryRow({ event, onOpen }: { event: PersonnelAuditEvent; onOpen
 }
 
 function DocumentMaintenanceRow({ item, busy, onComplete }: { item: PersonnelControlSubmission; busy: boolean; onComplete: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   return (
     <View style={s.filingFollowupRow}>
-      <View style={s.filingFollowupIcon}><Ionicons name="folder-open-outline" size={20} color="#8F5A00" /></View>
+      <View style={s.filingFollowupIcon}><Ionicons name="folder-open-outline" size={20} color={appearanceColor("#8F5A00", 'warning')} /></View>
       <View style={s.flex}>
         <Text style={s.rowKicker}>DOCUMENT MAINTENANCE</Text>
         <Text style={s.rowTitle}>{item.requirementName || pretty(item.requirementKey)}</Text>
@@ -1297,7 +1330,7 @@ function DocumentMaintenanceRow({ item, busy, onComplete }: { item: PersonnelCon
         <Text style={s.rowSub}>A secure document cleanup task needs an administrative retry. This is not filing work.</Text>
       </View>
       <TouchableOpacity style={[s.followupCompleteButton, busy && s.disabled]} onPress={onComplete} disabled={busy}>
-        {busy ? <ActivityIndicator size="small" color="#8F5A00" /> : <Ionicons name="refresh-outline" size={16} color="#8F5A00" />}
+        {busy ? <ActivityIndicator size="small" color={appearanceColor("#8F5A00", 'warning')} /> : <Ionicons name="refresh-outline" size={16} color={appearanceColor("#8F5A00", 'warning')} />}
         <Text style={s.followupCompleteText}>Complete</Text>
       </TouchableOpacity>
     </View>
@@ -1306,6 +1339,9 @@ function DocumentMaintenanceRow({ item, busy, onComplete }: { item: PersonnelCon
 
 
 function ComplianceTab({ report, loading, error, rows, search, setSearch, filter, setFilter, onRefresh }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   if (loading && !report) return <StatePanel icon="analytics-outline" title="Preparing Personnel reports" text="Loading the current staff readiness summary." loading />;
   if (error && !report) return <StatePanel icon="alert-circle-outline" title="Report unavailable" text={error} action="Retry" onAction={onRefresh} />;
   if (!report) return <StatePanel icon="analytics-outline" title="Personnel reports" text="Load the current staff readiness summary." action="Load" onAction={onRefresh} />;
@@ -1323,7 +1359,7 @@ function ComplianceTab({ report, loading, error, rows, search, setSearch, filter
         <Metric label="Missing" value={m.missing} tone="bad" icon="help-circle-outline" />
         <Metric label="Booked" value={m.booked} tone="purple" icon="ticket-outline" />
       </AdaptiveGrid>
-      <TextInput value={search} onChangeText={setSearch} placeholder="Search employee name or KFMC ID" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCapitalize="none" />
+      <TextInput value={search} onChangeText={setSearch} placeholder="Search employee name or KFMC ID" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.searchInput} autoCapitalize="none" />
       <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.chipRow}>
         {([['all', 'All'], ['action', 'Action'], ['expired', 'Expired'], ['expiring', 'Expiring'], ['missing', 'Missing'], ['compliant', 'Compliant']] as Array<[ComplianceFilter, string]>).map(([key, label]) => <Chip key={key} label={label} active={filter === key} onPress={() => setFilter(key)} />)}
       </ScrollView>
@@ -1336,17 +1372,23 @@ function ComplianceTab({ report, loading, error, rows, search, setSearch, filter
 }
 
 function ComplianceRow({ row }: { row: PersonnelComplianceRow }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const action = num(row.summary.actionNeeded) > 0 || num(row.summary.blockingIssues) > 0;
   return (
     <View style={s.employeeRow}>
-      <View style={[s.employeeAvatar, action ? s.employeeAvatarWarn : s.employeeAvatarOk]}><Ionicons name={action ? 'warning-outline' : 'checkmark-outline'} size={19} color={action ? '#B9443A' : '#2B7655'} /></View>
+      <View style={[s.employeeAvatar, action ? s.employeeAvatarWarn : s.employeeAvatarOk]}><Ionicons name={action ? 'warning-outline' : 'checkmark-outline'} size={19} color={action ? appearanceColor('#B9443A', 'danger') : appearanceColor('#2B7655', 'success')} /></View>
       <View style={s.flex}><Text style={s.rowTitle}>{row.employeeName}</Text><Text style={s.rowMeta}>KFMC ID {row.employeeId}</Text><Text style={s.rowSub}>Expired {num(row.summary.expired)} · Expiring {num(row.summary.nearlyExpired)} · Missing {num(row.summary.missingRequired)}</Text></View>
-      <View style={[s.statusBadge, action ? s.statusBadgeWarn : s.statusBadgeOk]}><Text style={[s.statusBadgeText, { color: action ? '#B9443A' : '#2B7655' }]}>{action ? 'Action' : 'Compliant'}</Text></View>
+      <View style={[s.statusBadge, action ? s.statusBadgeWarn : s.statusBadgeOk]}><Text style={[s.statusBadgeText, { color: action ? appearanceColor('#B9443A', 'danger') : appearanceColor('#2B7655', 'success') }]}>{action ? 'Action' : 'Compliant'}</Text></View>
     </View>
   );
 }
 
 function RequirementsTab({ access, requirements, sources, loading, error, onEdit, onAdd, onRefresh, lifecycleIssues, cleanupBusyId, onRetryCleanup }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const canConfigure = access?.capabilities?.canConfigureRequirements === true;
   const sourceMap = new Map<string, PersonnelVerificationSource>();
   (sources as PersonnelVerificationSource[]).forEach((item) => {
@@ -1365,9 +1407,9 @@ function RequirementsTab({ access, requirements, sources, loading, error, onEdit
             const source = sourceMap.get(item.key);
             return (
               <TouchableOpacity key={item.key} style={s.requirementRow} onPress={() => onEdit(item)} activeOpacity={0.86}>
-                <View style={[s.requirementIcon, { backgroundColor: item.enabled === false ? '#F1F2F4' : '#EEF8F1' }]}><Ionicons name={item.bookable ? 'ticket-outline' : 'document-text-outline'} size={19} color={item.enabled === false ? '#7C838C' : '#2B7655'} /></View>
+                <View style={[s.requirementIcon, { backgroundColor: item.enabled === false ? appearanceColor('#F1F2F4', 'disabledSurface') : appearanceColor('#EEF8F1', 'successSoft') }]}><Ionicons name={item.bookable ? 'ticket-outline' : 'document-text-outline'} size={19} color={item.enabled === false ? appearanceColor('#7C838C', 'disabledText') : appearanceColor('#2B7655', 'success')} /></View>
                 <View style={s.flex}><Text style={s.rowTitle}>{item.displayName}</Text><Text style={s.rowSub}>{personnelDocumentTypeLabel(item.documentType)} · {num(item.warningDays)} day warning · {item.bookable ? 'Booking available' : 'Booking unavailable'}{source?.officialUrl ? ' · Online verification' : ''}</Text></View>
-                <View style={[s.statusBadge, item.enabled === false ? s.statusBadgeNeutral : s.statusBadgeOk]}><Text style={[s.statusBadgeText, { color: item.enabled === false ? '#6C747E' : '#2B7655' }]}>{item.enabled === false ? 'Off' : 'Active'}</Text></View>
+                <View style={[s.statusBadge, item.enabled === false ? s.statusBadgeNeutral : s.statusBadgeOk]}><Text style={[s.statusBadgeText, { color: item.enabled === false ? appearanceColor('#6C747E', 'disabledText') : appearanceColor('#2B7655', 'success') }]}>{item.enabled === false ? 'Off' : 'Active'}</Text></View>
               </TouchableOpacity>
             );
           })}
@@ -1393,6 +1435,9 @@ function RequirementsTab({ access, requirements, sources, loading, error, onEdit
 }
 
 function AuditTab({ events, loading, error, hasMore, onPreview, onRefresh, onLoadMore }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   return (
     <View style={s.sectionGap}>
       <SectionHeader eyebrow="HISTORY" title="Personnel history" subtitle="A chronological record of reviews, approvals, rejections, filing, document activity, and administration changes." action="Refresh" onAction={onRefresh} />
@@ -1406,7 +1451,7 @@ function AuditTab({ events, loading, error, hasMore, onPreview, onRefresh, onLoa
       )}
       {hasMore ? (
         <TouchableOpacity style={[s.loadMoreButton, loading && s.disabled]} onPress={onLoadMore} disabled={loading} accessibilityRole="button" accessibilityLabel="Load more Personnel history">
-          {loading ? <ActivityIndicator size="small" color={colors.navy} /> : <Ionicons name="time-outline" size={17} color={colors.navy} />}
+          {loading ? <ActivityIndicator size="small" color={appearanceColor(colors.navy, 'text')} /> : <Ionicons name="time-outline" size={17} color={appearanceColor(colors.navy, 'text')} />}
           <Text style={s.loadMoreText}>Load More History</Text>
         </TouchableOpacity>
       ) : events.length ? <Text style={s.recordsCompleteText}>All available history is loaded.</Text> : null}
@@ -1415,6 +1460,10 @@ function AuditTab({ events, loading, error, hasMore, onPreview, onRefresh, onLoa
 }
 
 function AuditRow({ event, onPreview }: { event: PersonnelAuditEvent; onPreview: (event: PersonnelAuditEvent) => void }) {
+  const appearanceColor = useAppearanceColor();
+  const { resolved } = usePremiumAppearance();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const actionLabel = personnelAuditActionLabel(event.action);
   const tone = personnelAuditTone(event.action);
   const actorLabel = personnelAuditActorLabel(event.actor, event.action);
@@ -1424,7 +1473,7 @@ function AuditRow({ event, onPreview }: { event: PersonnelAuditEvent; onPreview:
   const submissionKind = clean(event.submissionKind || event.details?.submissionKind || (event.action === 'booking_evidence_submitted' ? 'booking' : 'credential')) || 'credential';
   const canPreview = !!submissionId && event.documentAvailable !== false;
   const isBooking = submissionKind === 'booking';
-  const visual = tone === 'ok'
+  const lightVisual = tone === 'ok'
     ? { icon: 'checkmark-circle-outline' as const, color: '#2B7655', bg: '#EAF6EF', border: '#D4E9DC' }
     : tone === 'bad'
       ? { icon: 'close-circle-outline' as const, color: '#B9443A', bg: '#FFF2EF', border: '#F0D0CA' }
@@ -1433,6 +1482,10 @@ function AuditRow({ event, onPreview }: { event: PersonnelAuditEvent; onPreview:
         : tone === 'info'
           ? { icon: isBooking ? 'ticket-outline' as const : 'document-text-outline' as const, color: '#35679F', bg: '#F1F6FB', border: '#D9E5F0' }
           : { icon: 'time-outline' as const, color: '#68717C', bg: '#F4F5F7', border: '#E1E4E8' };
+  const status = resolvePremiumStatusTone(resolved,
+    tone === 'ok' ? 'success' : tone === 'bad' ? 'danger' : tone === 'warn' ? 'warning' : tone === 'info' ? 'info' : 'neutral',
+    { backgroundColor: lightVisual.bg, color: lightVisual.color, borderColor: lightVisual.border });
+  const visual = { ...lightVisual, bg: status.backgroundColor, color: status.color, border: status.borderColor || lightVisual.border };
   const byline = actorLabel === 'DutySync' ? 'DutySync' : `By ${actorLabel}`;
   return (
     <View style={[s.auditCard, { borderColor: visual.border }]}>
@@ -1454,7 +1507,7 @@ function AuditRow({ event, onPreview }: { event: PersonnelAuditEvent; onPreview:
       {canPreview && (
         <View style={s.auditActions}>
           <TouchableOpacity style={s.auditPreviewButton} onPress={() => onPreview(event)} accessibilityRole="button" accessibilityLabel={`Preview ${requirementLabel}`}>
-            <Ionicons name="eye-outline" size={16} color={colors.navy} />
+            <Ionicons name="eye-outline" size={16} color={appearanceColor(colors.navy, 'text')} />
             <Text style={s.auditPreviewButtonText}>Quick Preview</Text>
           </TouchableOpacity>
         </View>
@@ -1464,6 +1517,9 @@ function AuditRow({ event, onPreview }: { event: PersonnelAuditEvent; onPreview:
 }
 
 function DocumentDetails({ details }: { details: NonNullable<PersonnelControlSubmission['documentDetails']> }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const expiryNote = personnelExpirySourceNote(details.expirySource);
   const employeeReference = clean(details.employeeReference);
   const referenceValue = employeeReference || 'Not printed';
@@ -1473,7 +1529,7 @@ function DocumentDetails({ details }: { details: NonNullable<PersonnelControlSub
     <View style={s.documentDetailsCard}>
       <View style={s.evidenceHeader}>
         <View style={s.flex}><Text style={s.cardTitle}>Document details</Text><Text style={s.cardSubtitle}>Information read from the submitted certificate</Text></View>
-        <Ionicons name="document-text-outline" size={22} color="#5C4DAF" />
+        <Ionicons name="document-text-outline" size={22} color={appearanceColor("#5C4DAF", 'violet')} />
       </View>
       <AdaptiveGrid minItemWidth={132} maxColumns={2} gap={8}>
         <InfoTile label="Certificate" value={clean(details.certificateType) || 'Not detected'} />
@@ -1501,6 +1557,9 @@ function ReviewModal({ submission, todayDateKey, ackBusy, canAcknowledge, onAckn
   onReviewed: () => Promise<void> | void;
   onVerificationChanged: () => Promise<void> | void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const [reason, setReason] = useState('');
   const [reviewerExpiryDate, setReviewerExpiryDate] = useState('');
   const [expiryCalendarOpen, setExpiryCalendarOpen] = useState(false);
@@ -1613,10 +1672,10 @@ function ReviewModal({ submission, todayDateKey, ackBusy, canAcknowledge, onAckn
       <KeyboardAvoidingView style={s.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><View style={s.modalSheet}>
         <View style={s.modalHandle} />
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={s.modalScroll} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
-          <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="shield-checkmark-outline" size={22} color={colors.navy} /></View><View style={s.flex}><Text style={s.modalKicker}>PERSONNEL REVIEW</Text><Text style={s.modalTitle}>{submission.requirementName || pretty(submission.requirementKey)}</Text><Text style={s.modalSubtitle}>{submission.employeeName || 'Employee'} · {submission.employeeId}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
+          <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="shield-checkmark-outline" size={22} color={appearanceColor(colors.navy, 'text')} /></View><View style={s.flex}><Text style={s.modalKicker}>PERSONNEL REVIEW</Text><Text style={s.modalTitle}>{submission.requirementName || pretty(submission.requirementKey)}</Text><Text style={s.modalSubtitle}>{submission.employeeName || 'Employee'} · {submission.employeeId}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity></View>
 
           <View style={[s.acknowledgePanel, acknowledged && s.acknowledgePanelDone]}>
-            <View style={[s.acknowledgeIcon, acknowledged && s.acknowledgeIconDone]}><Ionicons name={acknowledged ? 'checkmark-circle' : 'eye-outline'} size={20} color={acknowledged ? '#2B7655' : '#5C4DAF'} /></View>
+            <View style={[s.acknowledgeIcon, acknowledged && s.acknowledgeIconDone]}><Ionicons name={acknowledged ? 'checkmark-circle' : 'eye-outline'} size={20} color={acknowledged ? appearanceColor('#2B7655', 'success') : appearanceColor('#5C4DAF', 'violet')} /></View>
             <View style={s.flex}><Text style={s.cardTitle}>{acknowledged ? 'Acknowledged' : 'Acknowledge this item'}</Text><Text style={s.cardSubtitle}>{acknowledged ? `You acknowledged this item${submission.acknowledgedAt ? ` · ${personnelCallableDateLabel(submission.acknowledgedAt)}` : ''}.` : 'This only confirms you have seen the item. It does not approve or reject it.'}</Text></View>
             {canAcknowledge && !acknowledged ? <TouchableOpacity style={[s.acknowledgeButton, ackBusy && s.disabled]} onPress={() => { void onAcknowledge(submission); }} disabled={ackBusy || busy}>{ackBusy ? <ActivityIndicator size="small" color="#fff" /> : <Text style={s.acknowledgeButtonText}>Acknowledge</Text>}</TouchableOpacity> : null}
           </View>
@@ -1635,10 +1694,10 @@ function ReviewModal({ submission, todayDateKey, ackBusy, canAcknowledge, onAckn
             <View style={s.reviewFindingsPanel}>
               <View style={s.evidenceHeader}>
                 <View style={s.flex}><Text style={s.cardTitle}>Needs review</Text><Text style={s.cardSubtitle}>Check these items before making a decision.</Text></View>
-                <Ionicons name="alert-circle-outline" size={22} color="#8F5A00" />
+                <Ionicons name="alert-circle-outline" size={22} color={appearanceColor("#8F5A00", 'warning')} />
               </View>
               <View style={s.reviewFindingsList}>
-                {displayedReviewFindings.map((entry) => <View key={entry.code} style={s.reviewFindingRow}><Ionicons name="ellipse" size={7} color="#8F5A00" /><Text style={s.reviewFindingText}>{entry.message}</Text></View>)}
+                {displayedReviewFindings.map((entry) => <View key={entry.code} style={s.reviewFindingRow}><Ionicons name="ellipse" size={7} color={appearanceColor("#8F5A00", 'warning')} /><Text style={s.reviewFindingText}>{entry.message}</Text></View>)}
               </View>
             </View>
           )}
@@ -1647,12 +1706,12 @@ function ReviewModal({ submission, todayDateKey, ackBusy, canAcknowledge, onAckn
             <View style={s.expiryRequiredPanel}>
               <View style={s.evidenceHeader}>
                 <View style={s.flex}><Text style={s.cardTitle}>Expiry date required</Text><Text style={s.cardSubtitle}>Confirm the date shown on the submitted certificate before approving.</Text></View>
-                <Ionicons name="calendar-outline" size={22} color="#5C4DAF" />
+                <Ionicons name="calendar-outline" size={22} color={appearanceColor("#5C4DAF", 'violet')} />
               </View>
               <TouchableOpacity style={s.expiryDateButton} onPress={() => setExpiryCalendarOpen((value) => !value)} disabled={busy} accessibilityRole="button" accessibilityLabel="Select expiry date">
-                <Ionicons name="calendar-clear-outline" size={18} color="#5C4DAF" />
+                <Ionicons name="calendar-clear-outline" size={18} color={appearanceColor("#5C4DAF", 'violet')} />
                 <Text style={[s.expiryDateButtonText, !reviewerExpiryDate && s.expiryDatePlaceholder]}>{reviewerExpiryDate || 'Select expiry date'}</Text>
-                <Ionicons name={expiryCalendarOpen ? 'chevron-up' : 'chevron-down'} size={17} color={colors.mutedText} />
+                <Ionicons name={expiryCalendarOpen ? 'chevron-up' : 'chevron-down'} size={17} color={appearanceColor(colors.mutedText, 'secondary')} />
               </TouchableOpacity>
               {expiryCalendarOpen && <DutySyncDateRangeCalendar mode="single" title="Expiry Date" subtitle="Select the date shown on the submitted certificate." singleLabel="Expiry" singleDate={personnelDateFromIso(reviewerExpiryDate)} fallbackDate={personnelDateFromIso(reviewerExpiryDate) || personnelDateFromIso(todayDateKey) || new Date()} minimumDate={personnelDateFromIso(todayDateKey)} applyLabel="Confirm Date" onApplyDate={(date) => { setReviewerExpiryDate(personnelIsoFromDate(date)); setExpiryCalendarOpen(false); }} onClose={() => setExpiryCalendarOpen(false)} />}
             </View>
@@ -1664,11 +1723,11 @@ function ReviewModal({ submission, todayDateKey, ackBusy, canAcknowledge, onAckn
               <Text style={s.cardSubtitle}>{verificationCopy.detail}</Text>
               {!!verification?.providerName && <View style={s.precheckWrap}><Signal label="Issuer / Provider" neutral text={verification.providerName} /><Signal label="Submitted course" ok={verification?.courseMatched === true} neutral={verification?.courseMatched == null} text={courseDisplay} />{verification?.holderName ? <Signal label="Certificate holder" ok={verification?.nameMatched === true} neutral={verification?.nameMatched == null} text={verification.holderName} /> : null}{verification?.expiryDate ? <Signal label="Expiry" ok={verification?.expiryMatched === true} neutral={verification?.expiryMatched == null} text={credentialExpiryLabel(verification.expiryDate, verification.expiryPrecision)} /> : null}<Signal label="Official verification" ok={verification?.status === 'officially_verified'} neutral={!['official_invalid', 'official_not_found', 'official_revoked', 'official_identity_mismatch', 'official_credential_mismatch', 'official_date_conflict', 'suspicious_verification_link'].includes(String(verification?.status || '')) && verification?.status !== 'officially_verified'} text={officialSignalText} />{verification?.securityState === 'suspicious' ? <Signal label="Security check" text="The verification link in this document could not be trusted" /> : null}</View>}
               {!!reference?.value && <View style={s.copyRefBox}><Text style={s.copyRefLabel}>{reference.label}</Text><Text selectable style={s.copyRefValue}>{reference.value}</Text><Text style={s.copyRefHint}>{providerKey === 'aha' ? 'DutySync read this eCard Code automatically · press and hold to copy' : providerKey === 'sha' ? 'DutySync uses this ID for the SHA official check · press and hold to copy' : 'Press and hold the number to copy'}</Text></View>}
-              {heartSubmission && submission.status === 'needs_review' && <TouchableOpacity style={[s.linkBtn, { marginTop: 10 }]} onPress={() => { void refreshVerification(); }} disabled={verificationRefreshing || busy}>{verificationRefreshing ? <ActivityIndicator size="small" color="#5C4DAF" /> : <Ionicons name="refresh-outline" size={17} color="#5C4DAF" />}<Text style={s.linkBtnText}>{providerKey === 'sha' ? 'Run SHA verification again' : 'Refresh certificate check'}</Text></TouchableOpacity>}
-              {!!verification?.directUrl && <TouchableOpacity style={[s.linkBtn, { marginTop: 8 }]} onPress={() => openOfficialUrl(verification.directUrl, modalAlert.showAlert)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>{providerKey === 'aha' ? 'View official AHA eCard' : 'Open official result'}</Text></TouchableOpacity>}
-              {canOpenPreparedOfficial && <TouchableOpacity style={[s.linkBtn, { marginTop: 8 }]} onPress={() => openOfficialUrl(verification?.officialUrl, modalAlert.showAlert)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>{officialActionLabel}</Text></TouchableOpacity>}
+              {heartSubmission && submission.status === 'needs_review' && <TouchableOpacity style={[s.linkBtn, { marginTop: 10 }]} onPress={() => { void refreshVerification(); }} disabled={verificationRefreshing || busy}>{verificationRefreshing ? <ActivityIndicator size="small" color={appearanceColor("#5C4DAF", 'violet')} /> : <Ionicons name="refresh-outline" size={17} color={appearanceColor("#5C4DAF", 'violet')} />}<Text style={s.linkBtnText}>{providerKey === 'sha' ? 'Run SHA verification again' : 'Refresh certificate check'}</Text></TouchableOpacity>}
+              {!!verification?.directUrl && <TouchableOpacity style={[s.linkBtn, { marginTop: 8 }]} onPress={() => openOfficialUrl(verification.directUrl, modalAlert.showAlert)}><Ionicons name="open-outline" size={17} color={appearanceColor("#5C4DAF", 'violet')} /><Text style={s.linkBtnText}>{providerKey === 'aha' ? 'View official AHA eCard' : 'Open official result'}</Text></TouchableOpacity>}
+              {canOpenPreparedOfficial && <TouchableOpacity style={[s.linkBtn, { marginTop: 8 }]} onPress={() => openOfficialUrl(verification?.officialUrl, modalAlert.showAlert)}><Ionicons name="open-outline" size={17} color={appearanceColor("#5C4DAF", 'violet')} /><Text style={s.linkBtnText}>{officialActionLabel}</Text></TouchableOpacity>}
               {heartSubmission && !verification?.directUrl && !reference?.value && <Text style={s.copyRefHint}>Certificate ID / eCard Code was not detected. Review the submitted document or request a clearer image before using the official site.</Text>}
-              {!verification && p.verificationSourceMatched === true && !!submission.verificationUrl && <TouchableOpacity style={[s.linkBtn, { marginTop: 10 }]} onPress={() => openOfficialUrl(submission.verificationUrl, modalAlert.showAlert)}><Ionicons name="open-outline" size={17} color="#5C4DAF" /><Text style={s.linkBtnText}>Open verification link</Text></TouchableOpacity>}
+              {!verification && p.verificationSourceMatched === true && !!submission.verificationUrl && <TouchableOpacity style={[s.linkBtn, { marginTop: 10 }]} onPress={() => openOfficialUrl(submission.verificationUrl, modalAlert.showAlert)}><Ionicons name="open-outline" size={17} color={appearanceColor("#5C4DAF", 'violet')} /><Text style={s.linkBtnText}>Open verification link</Text></TouchableOpacity>}
             </View>
           )}
 
@@ -1681,19 +1740,19 @@ function ReviewModal({ submission, todayDateKey, ackBusy, canAcknowledge, onAckn
 
           {(submission.submissionKind !== 'booking' || submission.storageAvailable) && (
             <View style={s.evidenceCard}>
-              <View style={s.evidenceHeader}><View style={s.flex}><Text style={s.cardTitle}>{submission.submissionKind === 'booking' ? 'Booking attachment' : 'Submitted document'}</Text><Text style={s.cardSubtitle}>{submission.fileName || 'Uploaded document'}</Text></View><TouchableOpacity style={s.secondarySmall} onPress={() => { if (submission.contentType === 'application/pdf') setViewerOpen(true); else void loadEvidence(); }} disabled={loadingEvidence || busy}>{loadingEvidence ? <ActivityIndicator size="small" color={colors.navy} /> : <Text style={s.secondarySmallText}>{submission.contentType === 'application/pdf' ? 'View PDF' : evidence ? 'Reload' : 'Load'}</Text>}</TouchableOpacity></View>
+              <View style={s.evidenceHeader}><View style={s.flex}><Text style={s.cardTitle}>{submission.submissionKind === 'booking' ? 'Booking attachment' : 'Submitted document'}</Text><Text style={s.cardSubtitle}>{submission.fileName || 'Uploaded document'}</Text></View><TouchableOpacity style={s.secondarySmall} onPress={() => { if (submission.contentType === 'application/pdf') setViewerOpen(true); else void loadEvidence(); }} disabled={loadingEvidence || busy}>{loadingEvidence ? <ActivityIndicator size="small" color={appearanceColor(colors.navy, 'text')} /> : <Text style={s.secondarySmallText}>{submission.contentType === 'application/pdf' ? 'View PDF' : evidence ? 'Reload' : 'Load'}</Text>}</TouchableOpacity></View>
               {!!imageEvidence && <Image source={{ uri: imageEvidence }} resizeMode="contain" style={s.evidenceImage} />}
             </View>
           )}
 
           <Text style={s.fieldLabel}>Review note (optional for approval)</Text>
-          <TextInput value={reason} onChangeText={setReason} placeholder="Add the decision reason or reviewer note" placeholderTextColor={colors.mutedText} multiline maxLength={500} style={[s.searchInput, s.reasonInput]} editable={!busy} />
+          <TextInput value={reason} onChangeText={setReason} placeholder="Add the decision reason or reviewer note" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} multiline maxLength={500} style={[s.searchInput, s.reasonInput]} editable={!busy} />
 
           <TouchableOpacity style={[s.approveBtn, approveBlocked && s.disabled]} onPress={() => confirmDecision('approve')} disabled={approveBlocked}><Ionicons name="checkmark-circle-outline" size={18} color="#fff" /><Text style={s.approveText}>{submission.submissionKind === 'booking' ? 'Approve Booking' : 'Approve & Send to Filing'}</Text></TouchableOpacity>
           {submission.submissionKind === 'booking' ? (
-            <TouchableOpacity style={[s.rejectBtn, busy && s.disabled]} onPress={() => confirmDecision('reject')} disabled={busy}><Ionicons name="close-circle-outline" size={17} color="#B9443A" /><Text style={s.rejectText}>Reject Booking</Text></TouchableOpacity>
+            <TouchableOpacity style={[s.rejectBtn, busy && s.disabled]} onPress={() => confirmDecision('reject')} disabled={busy}><Ionicons name="close-circle-outline" size={17} color={appearanceColor("#B9443A", 'danger')} /><Text style={s.rejectText}>Reject Booking</Text></TouchableOpacity>
           ) : (
-            <View style={s.decisionRow}><TouchableOpacity style={[s.requestBtn, busy && s.disabled]} onPress={() => confirmDecision('request_new_document')} disabled={busy}><Ionicons name="return-down-back-outline" size={17} color="#8F5A00" /><Text style={s.requestText}>Request New Document</Text></TouchableOpacity><TouchableOpacity style={[s.rejectBtn, busy && s.disabled]} onPress={() => confirmDecision('reject')} disabled={busy}><Ionicons name="close-circle-outline" size={17} color="#B9443A" /><Text style={s.rejectText}>Reject</Text></TouchableOpacity></View>
+            <View style={s.decisionRow}><TouchableOpacity style={[s.requestBtn, busy && s.disabled]} onPress={() => confirmDecision('request_new_document')} disabled={busy}><Ionicons name="return-down-back-outline" size={17} color={appearanceColor("#8F5A00", 'warning')} /><Text style={s.requestText}>Request New Document</Text></TouchableOpacity><TouchableOpacity style={[s.rejectBtn, busy && s.disabled]} onPress={() => confirmDecision('reject')} disabled={busy}><Ionicons name="close-circle-outline" size={17} color={appearanceColor("#B9443A", 'danger')} /><Text style={s.rejectText}>Reject</Text></TouchableOpacity></View>
           )}
         </ScrollView>
       </View>
@@ -1715,6 +1774,9 @@ function ReviewModal({ submission, todayDateKey, ackBusy, canAcknowledge, onAckn
 }
 
 function EmployeeModal({ row, state, requirements, loading, ackBusyId, canAcknowledge, canAssign, canManageCredentials, onAcknowledgeActivity, onDocumentShared, onClose, onToggleAssignment, onCredentialSubmitted }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const [credentialRequirement, setCredentialRequirement] = useState<PersonnelRequirement | null>(null);
   const [viewerTarget, setViewerTarget] = useState<{ id: string; title: string } | null>(null);
   const modalAlert = useDutySyncModalAlert();
@@ -1751,17 +1813,17 @@ function EmployeeModal({ row, state, requirements, loading, ackBusyId, canAcknow
             <View style={s.modalHandle} />
             <ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
               <View style={s.modalHeader}>
-                <View style={s.modalHeaderIcon}><Ionicons name="person-outline" size={22} color={colors.navy} /></View>
+                <View style={s.modalHeaderIcon}><Ionicons name="person-outline" size={22} color={appearanceColor(colors.navy, 'text')} /></View>
                 <View style={s.flex}>
                   <Text style={s.modalKicker}>EMPLOYEE PERSONNEL FILE</Text>
                   <Text style={s.modalTitle}>{row.employeeName}</Text>
                   <Text style={s.modalSubtitle}>KFMC ID {row.employeeId}</Text>
                 </View>
-                <TouchableOpacity style={s.closeBtn} onPress={onClose}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity>
+                <TouchableOpacity style={s.closeBtn} onPress={onClose}><Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
               </View>
 
               {loading && !state ? (
-                <ActivityIndicator color={colors.coral} style={{ marginVertical: 30 }} />
+                <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginVertical: 30 }} />
               ) : (
                 <>
                   {!state?.file ? (
@@ -1798,13 +1860,13 @@ function EmployeeModal({ row, state, requirements, loading, ackBusyId, canAcknow
                               <View style={s.recordActions}>
                                 {item.evidenceSubmissionId ? (
                                   <TouchableOpacity style={s.recordSecondaryButton} onPress={() => setViewerTarget({ id: clean(item.evidenceSubmissionId), title: clean(title) })} disabled={loading}>
-                                    <Ionicons name="document-text-outline" size={15} color="#5C4DAF" />
+                                    <Ionicons name="document-text-outline" size={15} color={appearanceColor("#5C4DAF", 'violet')} />
                                     <Text style={s.recordSecondaryText}>View Document</Text>
                                   </TouchableOpacity>
                                 ) : null}
                                 {canManageCredentials && requirement ? (
                                   <TouchableOpacity style={s.recordSecondaryButton} onPress={() => setCredentialRequirement(requirement)} disabled={loading}>
-                                    <Ionicons name="cloud-upload-outline" size={15} color={colors.navy} />
+                                    <Ionicons name="cloud-upload-outline" size={15} color={appearanceColor(colors.navy, 'text')} />
                                     <Text style={s.recordSecondaryText}>Update Certificate</Text>
                                   </TouchableOpacity>
                                 ) : null}
@@ -1842,7 +1904,7 @@ function EmployeeModal({ row, state, requirements, loading, ackBusyId, canAcknow
                         <View style={s.assignmentWrap}>
                           {availableToAdd.map((item: PersonnelRequirement) => (
                             <TouchableOpacity key={item.key} style={s.assignmentChip} disabled={loading} onPress={() => setCredentialRequirement(item)}>
-                              <Ionicons name="add-circle-outline" size={15} color={colors.navy} />
+                              <Ionicons name="add-circle-outline" size={15} color={appearanceColor(colors.navy, 'text')} />
                               <Text style={s.assignmentText}>{item.displayName}</Text>
                             </TouchableOpacity>
                           ))}
@@ -1860,7 +1922,7 @@ function EmployeeModal({ row, state, requirements, loading, ackBusyId, canAcknow
                       const assigned = state?.requirements?.[item.key]?.assigned === true;
                       return (
                         <TouchableOpacity key={item.key} style={[s.assignmentChip, assigned && s.assignmentChipActive]} disabled={!canAssign || loading} onPress={() => { void toggleRequirement(item, assigned); }}>
-                          <Ionicons name={assigned ? 'checkmark-circle' : 'add-circle-outline'} size={15} color={assigned ? '#fff' : colors.navy} />
+                          <Ionicons name={assigned ? 'checkmark-circle' : 'add-circle-outline'} size={15} color={assigned ? '#fff' : appearanceColor(colors.navy, 'text')} />
                           <Text style={[s.assignmentText, assigned && s.assignmentTextActive]}>{item.displayName}</Text>
                         </TouchableOpacity>
                       );
@@ -1897,11 +1959,14 @@ function EmployeeModal({ row, state, requirements, loading, ackBusyId, canAcknow
 }
 
 function CurrentRecordAcknowledgement({ label, activity, canAcknowledge, busy, onAcknowledge }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const acknowledged = activity?.acknowledgedByMe === true;
   return (
     <View style={[s.currentAckRow, acknowledged && s.currentAckRowDone]}>
       <View style={[s.currentAckIcon, acknowledged && s.currentAckIconDone]}>
-        <Ionicons name={acknowledged ? 'checkmark-circle-outline' : 'eye-outline'} size={17} color={acknowledged ? '#2B7655' : '#8F5A00'} />
+        <Ionicons name={acknowledged ? 'checkmark-circle-outline' : 'eye-outline'} size={17} color={acknowledged ? appearanceColor('#2B7655', 'success') : appearanceColor('#8F5A00', 'warning')} />
       </View>
       <View style={s.flex}>
         <Text style={s.currentAckLabel}>{label}</Text>
@@ -1909,7 +1974,7 @@ function CurrentRecordAcknowledgement({ label, activity, canAcknowledge, busy, o
       </View>
       {canAcknowledge && !acknowledged ? (
         <TouchableOpacity style={[s.currentAckButton, busy && s.disabled]} onPress={onAcknowledge} disabled={busy} accessibilityRole="button" accessibilityLabel={`Acknowledge ${label}`}>
-          {busy ? <ActivityIndicator size="small" color="#8F5A00" /> : <Text style={s.currentAckButtonText}>Acknowledge</Text>}
+          {busy ? <ActivityIndicator size="small" color={appearanceColor("#8F5A00", 'warning')} /> : <Text style={s.currentAckButtonText}>Acknowledge</Text>}
         </TouchableOpacity>
       ) : null}
     </View>
@@ -1929,6 +1994,9 @@ function ControlCredentialUpdateModal({
   onClose: () => void;
   onSubmitted: () => Promise<boolean | void> | boolean | void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const [evidence, setEvidence] = useState<PersonnelPickedEvidence | null>(null);
   const [busy, setBusy] = useState(false);
   const modalAlert = useDutySyncModalAlert();
@@ -2002,13 +2070,13 @@ function ControlCredentialUpdateModal({
           <View style={s.modalHandle} />
           <ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             <View style={s.modalHeader}>
-              <View style={s.modalHeaderIcon}><Ionicons name="cloud-upload-outline" size={22} color={colors.navy} /></View>
+              <View style={s.modalHeaderIcon}><Ionicons name="cloud-upload-outline" size={22} color={appearanceColor(colors.navy, 'text')} /></View>
               <View style={s.flex}>
                 <Text style={s.modalKicker}>UPDATE CERTIFICATE</Text>
                 <Text style={s.modalTitle}>{requirement.displayName}</Text>
                 <Text style={s.modalSubtitle}>{employeeName} - KFMC ID {employeeId}</Text>
               </View>
-              <TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity>
+              <TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
             </View>
 
             <View style={s.precheckPanel}>
@@ -2048,6 +2116,9 @@ function ControlCredentialUpdateModal({
 }
 
 function RequirementEditor({ value, sources, canConfigure, canConfigureSources, onClose, onSaved }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
   const open = !!value;
   const existing = value && value !== 'new' ? value as PersonnelRequirement : null;
   const onlineVerificationDisabled = existing?.key === 'scfhs_license';
@@ -2097,7 +2168,7 @@ function RequirementEditor({ value, sources, canConfigure, canConfigureSources, 
     finally { setBusy(false); }
   }
   return <Modal visible={open} transparent animationType="slide" onRequestClose={busy || modalAlert.visible ? undefined : onClose}><KeyboardAvoidingView style={s.modalBackdrop} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}><View style={s.modalSheet}><View style={s.modalHandle} /><ScrollView contentContainerStyle={s.modalScroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled" keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}>
-    <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="options-outline" size={22} color={colors.navy} /></View><View style={s.flex}><Text style={s.modalKicker}>REQUIREMENT SETTINGS</Text><Text style={s.modalTitle}>{existing ? existing.displayName : 'New Personnel requirement'}</Text><Text style={s.modalSubtitle}>{canConfigure ? 'Manage requirement settings' : 'View requirement settings'}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={colors.navy} /></TouchableOpacity></View>
+    <View style={s.modalHeader}><View style={s.modalHeaderIcon}><Ionicons name="options-outline" size={22} color={appearanceColor(colors.navy, 'text')} /></View><View style={s.flex}><Text style={s.modalKicker}>REQUIREMENT SETTINGS</Text><Text style={s.modalTitle}>{existing ? existing.displayName : 'New Personnel requirement'}</Text><Text style={s.modalSubtitle}>{canConfigure ? 'Manage requirement settings' : 'View requirement settings'}</Text></View><TouchableOpacity style={s.closeBtn} onPress={onClose} disabled={busy}><Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity></View>
     <Text style={s.fieldLabel}>Requirement name</Text><TextInput value={displayName} onChangeText={setDisplayName} editable={canConfigure && !busy} style={s.searchInput} />
     <Text style={s.fieldLabel}>Warning days</Text><TextInput value={warningDays} onChangeText={setWarningDays} editable={canConfigure && !busy} keyboardType="number-pad" style={s.searchInput} />
     <ToggleRow label="Requirement enabled" value={enabled} onChange={setEnabled} disabled={!canConfigure || busy} /><ToggleRow label="Expiry date required" value={expiryRequired} onChange={setExpiryRequired} disabled={!canConfigure || busy} />
@@ -2107,21 +2178,42 @@ function RequirementEditor({ value, sources, canConfigure, canConfigureSources, 
     {onlineVerificationDisabled ? (
       <View style={s.precheckPanel}><Text style={s.cardTitle}>Document review</Text><Text style={s.cardSubtitle}>SCFHS details are reviewed from the submitted document.</Text></View>
     ) : (
-      <><Text style={s.subheading}>Official verification</Text><Text style={s.fieldLabel}>Official verification page</Text><TextInput value={officialUrl} onChangeText={setOfficialUrl} editable={canConfigureSources && !busy} autoCapitalize="none" keyboardType="url" placeholder="https://..." placeholderTextColor={colors.mutedText} style={s.searchInput} /><Text style={s.fieldLabel}>Approved verification websites</Text><TextInput value={allowedHosts} onChangeText={setAllowedHosts} editable={canConfigureSources && !busy} autoCapitalize="none" placeholder="example.org, verify.example.org" placeholderTextColor={colors.mutedText} style={s.searchInput} /></>
+      <><Text style={s.subheading}>Official verification</Text><Text style={s.fieldLabel}>Official verification page</Text><TextInput value={officialUrl} onChangeText={setOfficialUrl} editable={canConfigureSources && !busy} autoCapitalize="none" keyboardType="url" placeholder="https://..." placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.searchInput} /><Text style={s.fieldLabel}>Approved verification websites</Text><TextInput value={allowedHosts} onChangeText={setAllowedHosts} editable={canConfigureSources && !busy} autoCapitalize="none" placeholder="example.org, verify.example.org" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.searchInput} /></>
     )}
     {canConfigure ? <TouchableOpacity style={[s.approveBtn, busy && s.disabled]} onPress={() => { void save(); }} disabled={busy || !displayName.trim() || !(existing?.key || generatedPersonnelRequirementKey(displayName))}>{busy ? <ActivityIndicator color="#fff" /> : <Ionicons name="save-outline" size={18} color="#fff" />}<Text style={s.approveText}>Save Requirement</Text></TouchableOpacity> : <StatePanel icon="lock-closed-outline" title="Read-only" text="Owner or Operation access is required to change requirement configuration." />}
   </ScrollView></View>{modalAlert.element}</KeyboardAvoidingView></Modal>;
 }
 
-function SectionHeader({ eyebrow, title, subtitle, action, onAction }: any) { return <View style={s.sectionHeader}><View style={s.flex}><Text style={s.sectionEyebrow}>{eyebrow}</Text><Text style={s.sectionTitle}>{title}</Text><Text style={s.sectionSubtitle}>{subtitle}</Text></View>{action && <TouchableOpacity style={s.headerAction} onPress={onAction}><Text style={s.headerActionText}>{action}</Text></TouchableOpacity>}</View>; }
-function StatePanel({ icon, title, text, loading, action, onAction }: any) { return <View style={s.statePanel}>{loading ? <ActivityIndicator color={colors.coral} /> : <Ionicons name={icon} size={24} color={colors.navy} />}<Text style={s.stateTitle}>{title}</Text><Text style={s.stateText}>{text}</Text>{action && <TouchableOpacity style={s.stateAction} onPress={onAction}><Text style={s.stateActionText}>{action}</Text></TouchableOpacity>}</View>; }
-function Chip({ label, active, onPress, disabled }: any) { return <TouchableOpacity style={[s.chip, active && s.chipActive, disabled && s.disabled]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected: active, disabled: !!disabled }}><Text style={[s.chipText, active && s.chipTextActive]}>{label}</Text></TouchableOpacity>; }
-function ToggleRow({ label, value, onChange, disabled }: any) { return <View style={s.toggleRow}><Text style={s.toggleLabel}>{label}</Text><Switch value={!!value} onValueChange={onChange} disabled={disabled} trackColor={{ false: '#D9DEE6', true: colors.sage }} thumbColor="#fff" /></View>; }
-function InfoTile({ label, value }: any) { return <View style={s.infoTile}><Text style={s.infoLabel}>{label}</Text><Text style={s.infoValue}>{String(value || '—')}</Text></View>; }
-function Signal({ label, text, ok, neutral }: any) { const tone = neutral ? '#6C747E' : ok ? '#2B7655' : '#B9443A'; return <View style={s.signal}><Ionicons name={neutral ? 'remove-circle-outline' : ok ? 'checkmark-circle-outline' : 'alert-circle-outline'} size={15} color={tone} /><View><Text style={s.signalLabel}>{label}</Text><Text style={[s.signalValue, { color: tone }]}>{text}</Text></View></View>; }
-function Metric({ label, value, tone, icon }: any) { const visual: any = tone === 'ok' ? { c: '#2B7655', bg: '#F0F8F3' } : tone === 'bad' ? { c: '#B9443A', bg: '#FFF2EF' } : tone === 'purple' ? { c: '#5C4DAF', bg: '#F7F4FE' } : tone === 'warn' ? { c: '#9A6500', bg: '#FFF8EA' } : { c: '#35679F', bg: '#F1F6FB' }; return <View style={[s.metric, { backgroundColor: visual.bg }]}><Ionicons name={icon} size={18} color={visual.c} /><Text style={[s.metricValue, { color: visual.c }]}>{num(value)}</Text><Text style={s.metricLabel}>{label}</Text></View>; }
+function SectionHeader({ eyebrow, title, subtitle, action, onAction }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles; return <View style={s.sectionHeader}><View style={s.flex}><Text style={s.sectionEyebrow}>{eyebrow}</Text><Text style={s.sectionTitle}>{title}</Text><Text style={s.sectionSubtitle}>{subtitle}</Text></View>{action && <TouchableOpacity style={s.headerAction} onPress={onAction}><Text style={s.headerActionText}>{action}</Text></TouchableOpacity>}</View>; }
+function StatePanel({ icon, title, text, loading, action, onAction }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles; return <View style={s.statePanel}>{loading ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : <Ionicons name={icon} size={24} color={appearanceColor(colors.navy, 'text')} />}<Text style={s.stateTitle}>{title}</Text><Text style={s.stateText}>{text}</Text>{action && <TouchableOpacity style={s.stateAction} onPress={onAction}><Text style={s.stateActionText}>{action}</Text></TouchableOpacity>}</View>; }
+function Chip({ label, active, onPress, disabled }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles; return <TouchableOpacity style={[s.chip, active && s.chipActive, disabled && s.disabled]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected: active, disabled: !!disabled }}><Text style={[s.chipText, active && s.chipTextActive]}>{label}</Text></TouchableOpacity>; }
+function ToggleRow({ label, value, onChange, disabled }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles; return <View style={s.toggleRow}><Text style={s.toggleLabel}>{label}</Text><Switch value={!!value} onValueChange={onChange} disabled={disabled} trackColor={{ false: '#D9DEE6', true: colors.sage }} thumbColor="#fff" /></View>; }
+function InfoTile({ label, value }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles; return <View style={s.infoTile}><Text style={s.infoLabel}>{label}</Text><Text style={s.infoValue}>{String(value || '—')}</Text></View>; }
+function Signal({ label, text, ok, neutral }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles; const tone = neutral ? '#6C747E' : ok ? '#2B7655' : '#B9443A'; return <View style={s.signal}><Ionicons name={neutral ? 'remove-circle-outline' : ok ? 'checkmark-circle-outline' : 'alert-circle-outline'} size={15} color={appearance.color(tone, neutral ? 'secondary' : ok ? 'success' : 'danger')} /><View><Text style={s.signalLabel}>{label}</Text><Text style={[s.signalValue, { color: appearance.color(tone, neutral ? 'secondary' : ok ? 'success' : 'danger') }]}>{text}</Text></View></View>; }
+function Metric({ label, value, tone, icon }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.staffPersonnel);
+  const s = appearance.styles;
+  const visual: any = tone === 'ok' ? { c: '#2B7655', bg: '#F0F8F3' } : tone === 'bad' ? { c: '#B9443A', bg: '#FFF2EF' } : tone === 'purple' ? { c: '#5C4DAF', bg: '#F7F4FE' } : tone === 'warn' ? { c: '#9A6500', bg: '#FFF8EA' } : { c: '#35679F', bg: '#F1F6FB' };
+  const status = resolvePremiumStatusTone(appearance.resolved,
+    tone === 'ok' ? 'success' : tone === 'bad' ? 'danger' : tone === 'purple' ? 'violet' : tone === 'warn' ? 'warning' : 'info',
+    { backgroundColor: visual.bg, color: visual.c });
+  return <View style={[s.metric, { backgroundColor: status.backgroundColor }]}><Ionicons name={icon} size={18} color={status.color} /><Text style={[s.metricValue, { color: status.color }]}>{num(value)}</Text><Text style={s.metricLabel}>{label}</Text></View>;
+}
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scroll: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingTop: 10, paddingBottom: 80, gap: 14 },
   flex: { flex: 1, minWidth: 0 }, screenFlex: { flex: 1 }, sectionGap: { gap: 12 }, stack: { gap: 10 }, disabled: { opacity: 0.5 },
   commandStatusRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 12 }, commandStatusPill: { minHeight: 29, borderRadius: 15, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' }, commandStatusText: { color: '#D7E7DE', fontSize: 9.5, fontWeight: '900' },

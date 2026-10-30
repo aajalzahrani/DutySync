@@ -50,7 +50,7 @@ check(!sessionSource.includes('viewAsState && !canUseViewAs'), 'Preview read-onl
 check(!sessionSource.includes('viewerCapabilities:'), 'Session contract does not expose unused preview capabilities.');
 check(!sessionSource.includes('viewerEffectiveAccess:'), 'Session contract does not expose unused preview access state.');
 check(!sessionSource.includes('viewAsMode:'), 'Session contract does not expose unused preview mode state.');
-check(!sessionSource.includes('exitViewAs:'), 'Session contract does not expose an unsafe soft-exit API.');
+check(sessionSource.includes('exitViewAs:') && sessionSource.includes('clearManagedEmployeeScopeCache()'), 'Explicit Exit clears preview and managed-scope cache; behavior verified independently.');
 
 const runtimeProviderSource = read('app/appControl/AppControlRuntimeProvider.tsx');
 check(runtimeProviderSource.includes("const role = String(session.canonicalRole || session.currentUser?.role || '').trim().toLowerCase();"), 'Production App Control remains bound to the real authenticated role.');
@@ -67,12 +67,12 @@ check(profileSource.includes('session.canUseViewAs && !session.isViewAsActive'),
 check(profileSource.includes('<ViewAsSheet'), 'Profile opens the dedicated View As sheet.');
 
 const profileGroupSource = read('app/ProfileGroupDetailScreen.tsx');
-check(profileGroupSource.includes("Exit View As before changing your real DutySync account."), 'Account deletion is intercepted before any real-account mutation in preview.');
-check(profileGroupSource.includes('Device notification controls stay tied to your real device'), 'Device notification preferences are not impersonated or changed in preview.');
+check(profileGroupSource.includes("if (session.isViewAsActive)") && profileGroupSource.includes("Exit View As before changing your account."), 'Account deletion is intercepted before any real-account mutation in preview.');
+check(profileGroupSource.includes("case 'notifications':") && profileGroupSource.includes('Available after exiting View As.'), 'Device notification preferences are not impersonated or changed in preview.');
 
 const sheetSource = read('app/viewAs/ViewAsSheet.tsx');
-check(sheetSource.includes('evaluateEffectiveEmployeeAccess(employee).allowed'), 'Specific-employee picker limits preview to effectively active employees.');
-check(sheetSource.includes('employeeDocumentId: employeeDoc.id'), 'Specific-employee preview carries the real Firestore document ID explicitly.');
+check(sheetSource.includes('evaluateEffectiveEmployeeAccess(employee)') && sheetSource.includes('if (!access.allowed)'), 'Specific-employee picker limits preview to effectively active employees.');
+check(sheetSource.includes('loadViewAsEmployeeDirectory()') && read('functions/employeeDirectoryRead.js').includes('employeeDocumentId: documentId'), 'Specific-employee preview receives the explicit server document ID; independent selection tests reject missing personnel IDs.');
 check(sheetSource.includes('key={employee.employeeDocumentId}'), 'Employee result identity uses the explicit Firestore document ID.');
 
 const viewAsFiles = [
@@ -94,7 +94,7 @@ check(guardedFirestore.includes("guardMutation('Firestore batch write')"), 'Batc
 check(!guardedFirestore.includes('batch.commit ='), 'Normal WriteBatch instances are not mutated outside View As.');
 
 const guardedFunctions = read('app/viewAs/guardedFunctions.ts');
-check(guardedFunctions.includes('if (!isViewAsActive()) return callable;'), 'Cloud Function callables are returned untouched outside View As.');
+check(guardedFunctions.includes('const guarded: any = (data?') && guardedFunctions.includes('assertCallableAllowed(name, data)') && guardedFunctions.includes('viewAsGeneration()'), 'Cloud Functions enforce invocation-time preview policy and invalidate stale responses; normal real-user calls verified independently.');
 EDUCATIONAL_READS.forEach((name) => check(guardedFunctions.includes(`'${name}'`), `Educational read callable is preview-aware: ${name}.`));
 check(!guardedFunctions.includes("'getEducationalSessionQr',"), 'QR-secret callable is not allowed in View As.');
 

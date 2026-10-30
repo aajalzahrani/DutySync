@@ -211,8 +211,9 @@ async function main() {
     assert.equal(approved.record.status, 'pending_educator');
   });
   await check('Educator approval finalizes the same synthetic record', async () => {
-    const approved = await hub('owner-hub', 'daily_progress_educator_decide', {
+    const approved = await hub('owner-hub', 'daily_progress_educator_decide_v3', {
       directoryId: trainee.employeeId, recordId, decision: 'approve', educatorComment: comment,
+      preceptorQuality: { assignmentQuality: 2, statisticsAccuracy: 2, preceptorComments: 2, feedback: '' },
     });
     assert.equal(approved.record.status, 'finalized');
     const reopened = await hub('orientee-hub', 'daily_progress_home', { dateKey: date });
@@ -234,19 +235,19 @@ async function main() {
     assert.equal(reviewed.record.status, 'pending_educator');
   });
   await check('new client final approval fails closed without Preceptor quality', async () => {
-    await assert.rejects(hub('owner-hub', 'daily_progress_educator_decide_v2', {
+    await assert.rejects(hub('owner-hub', 'daily_progress_educator_decide_v3', {
       directoryId: traineeV2.employeeId, recordId: recordIdV2, decision: 'approve', educatorComment: comment,
     }), (error) => error.code === 'invalid-argument');
     const unchanged = await hub('orientee-v2-hub', 'daily_progress_home', { dateKey: date });
     assert.equal(unchanged.record.status, 'pending_educator');
   });
   await check('new client final approval stores one assessed quality review atomically', async () => {
-    const approved = await hub('owner-hub', 'daily_progress_educator_decide_v2', {
+    const approved = await hub('owner-hub', 'daily_progress_educator_decide_v3', {
       directoryId: traineeV2.employeeId, recordId: recordIdV2, decision: 'approve', educatorComment: comment,
       preceptorQuality: {
         assignmentQuality: 2,
         statisticsAccuracy: 1,
-        preceptorComments: 'not_assessed',
+        preceptorComments: 2,
         feedback: 'Synthetic improvement feedback.',
       },
     });
@@ -255,10 +256,10 @@ async function main() {
     const stored = (await db.collection('educatorHub').doc('dailyClinicalProgress')
       .collection('trainees').doc(traineeKey).collection('items').doc(recordIdV2).get()).data();
     assert.equal(stored.preceptorQualityReviewState, 'assessed');
-    assert.equal(stored.preceptorQualityContractVersion, 2);
+    assert.equal(stored.preceptorQualityContractVersion, 3);
     const quality = await db.collection('educatorHub').doc('qualityReports').collection('records').get();
-    assert.equal(quality.size, 1);
-    assert.equal(quality.docs[0].data().ratings.statisticsAccuracy, 1);
+    assert.equal(quality.size, 2);
+    assert.equal(quality.docs.filter(doc => doc.data().recordId === recordIdV2)[0].data().ratings.statisticsAccuracy, 1);
   });
   console.log(`Orientee/Preceptor v2.0.0 Firestore Emulator: ${passed}/${passed} PASS`);
 }

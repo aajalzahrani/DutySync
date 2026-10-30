@@ -120,7 +120,7 @@ async function main() {
     const gcMissing = project('NIGHT', [member('NS', 'CC NS only', 'CC-NS', 'cc')]);
     assert.equal(gcMissing.gc.rows.find((row) => row.code === 'NS')?.employees.length, 0);
     const cardSource = fs.readFileSync(path.join(process.cwd(), 'app', 'dashboard', 'supervisors', 'OnDutySupervisorsCard.tsx'), 'utf8');
-    assert.match(cardSource, /employee\?\.employeeName \|\| 'Not assigned'/);
+    assert.match(cardSource, /employee\?\.employeeName \|\| \(namesLimited \? 'Names unavailable' : 'Not assigned'\)/);
   });
 
   await test('multiple correct-table employees preserve source order and exclude other-table matches', () => {

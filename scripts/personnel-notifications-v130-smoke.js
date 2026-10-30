@@ -147,9 +147,12 @@ check("Android native manifest already has notification support primitives", () 
   assert(androidManifest.includes("android.permission.VIBRATE"));
 });
 
-check("no native configuration file is changed by this patch", () => {
+check("notification release remains on the approved Build 137 native runtime", () => {
   const manifest = JSON.parse(source("app.json"));
-  assert.equal(manifest.expo.version, "1.28.86");
+  assert.equal(manifest.expo.version, "1.28.87");
+  assert.equal(manifest.expo.ios.buildNumber, "137");
+  assert.equal(manifest.expo.android.versionCode, 137);
+  assert.deepEqual(manifest.expo.runtimeVersion, {policy: "appVersion"});
 });
 
 console.log(`Personnel Notifications v1.3.0 smoke: ${passed} PASS, 0 FAIL`);

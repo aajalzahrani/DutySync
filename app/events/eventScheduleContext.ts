@@ -1,7 +1,8 @@
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 
-import { loadConfirmedBookingLeaveImpactMap } from '../bookingScheduleImpact';
+import { loadConfirmedBookingLeaveImpactMap, loadConfirmedBookingLeaveImpactMapStrict, normalizeBookingLeaveImpacts } from '../bookingScheduleImpact';
 import { db } from '../firebaseConfig';
+import { loadDashboardCoverageProjection } from '../dashboard/dashboardCoverageService';
 import { classifyScheduleCode, getDisplayLabelForCode, normalizeScheduleCode } from '../scheduleCodeContract';
 import { getPeriodForDate } from '../usePeriodCalculation';
 import {
@@ -29,6 +30,8 @@ export type EventScheduleContext = {
   days: CoverageDay[];
   assignments: Record<string, EffectiveEmployeeAssignment>;
   effectiveAssignments: Record<string, EffectiveEmployeeAssignment>;
+  /** Server-computed slot availability; populated only for the managed scope. */
+  authorizedAvailableCodeKeys?: Record<string, { day: string[]; night: string[] }>;
 };
 
 function normalizeEventImpact(id: string, raw: any): DashboardEventImpact {
@@ -67,10 +70,10 @@ async function loadCoverageDocs(dates: string[]) {
   return result;
 }
 
-async function loadEventImpacts(dates: string[], excludeEventId = '') {
+async function loadEventImpacts(dates: string[], excludeEventId = '', strict = false) {
   const result: Record<string, DashboardEventImpact[]> = {};
   const excludedId = String(excludeEventId || '').trim();
-  const bookingMap = await loadConfirmedBookingLeaveImpactMap(dates);
+  const bookingMap = await (strict ? loadConfirmedBookingLeaveImpactMapStrict(dates) : loadConfirmedBookingLeaveImpactMap(dates));
   await Promise.all(dates.map(async (date) => {
     const snap = await getDocs(query(
       collection(db, 'shiftEvents'),
@@ -78,6 +81,7 @@ async function loadEventImpacts(dates: string[], excludeEventId = '') {
       where('status', 'in', Array.from(ACTIVE_EVENT_IMPACT_STATUSES)),
       limit(120),
     ));
+    if (strict && snap.size >= 120) throw new Error('Coverage could not be fully verified.');
     result[date] = [
       ...snap.docs.filter((entry) => !excludedId || entry.id !== excludedId).map((entry) => normalizeEventImpact(entry.id, entry.data())),
       ...((bookingMap[date] || []) as DashboardEventImpact[]),
@@ -163,7 +167,20 @@ function unavailableEventForEmployee(events: DashboardEventImpact[], employeeId:
   return events.find((event) => UNAVAILABLE_EVENT_TYPES.has(event.eventType) && normalizeEmployeeId(event.employeeIdNormalized || event.employeeId) === target) || null;
 }
 
-async function loadEmployeeRosterDocs(employeeId: string, dates: string[]) {
+async function loadEmployeeRosterDocs(employeeId: string, dates: string[], accessMode: 'operational' | 'managed' = 'operational') {
+  // For a managed employee, probing deterministic IDs across roster types is
+  // not a permitted way to test missing documents. Firestore rules evaluate
+  // resource.data for each GET, and a missing document is not a valid scope proof.
+  // Querying a single indexed identity is authorized only for that employee.
+  if (accessMode === 'managed') {
+    const snap = await getDocs(query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', employeeId), limit(61)));
+    if (snap.size >= 61) throw new Error('Employee roster could not be fully verified.');
+    const docs = snap.docs.map((entry) => entry.data());
+    if (docs.some((row) => normalizeEmployeeId(row?.employeeIdNormalized) !== employeeId)) {
+      throw new Error('Employee roster identity mismatch.');
+    }
+    return docs;
+  }
   const periods = Array.from(new Map(dates.map((date) => {
     const period = getPeriodForDate(date);
     return [`${period.year}|${period.period}`, period] as const;
@@ -186,23 +203,97 @@ async function loadEmployeeRosterDocs(employeeId: string, dates: string[]) {
   return Array.from(docsById.values());
 }
 
-export async function loadEmployeeRosterScheduleContext(input: { employeeId: string; dates: string[] }): Promise<EventScheduleContext> {
+export async function loadEmployeeRosterScheduleContext(input: { employeeId: string; dates: string[]; accessMode?: 'managed' }): Promise<EventScheduleContext> {
   const dates = Array.from(new Set(input.dates.filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))));
   const employeeId = normalizeEmployeeId(input.employeeId);
   if (!dates.length || !employeeId) return { days: [], assignments: {}, effectiveAssignments: {} };
 
-  const rosterDocs = await loadEmployeeRosterDocs(employeeId, dates);
+  const rosterDocs = await loadEmployeeRosterDocs(employeeId, dates, input.accessMode || 'operational');
   const assignments: Record<string, EffectiveEmployeeAssignment> = {};
   dates.forEach((date) => {
     assignments[date] = assignmentFromRoster(date, rosterCodeForDate(rosterDocs, date));
   });
+  if (input.accessMode === 'managed' && dates.some((date) => assignments[date].source === 'missing')) {
+    throw new Error('The selected employee roster is not verified.');
+  }
   return { days: [], assignments, effectiveAssignments: assignments };
 }
 
-export async function loadEventScheduleContext(input: { employeeId: string; dates: string[]; excludeEventId?: string }): Promise<EventScheduleContext> {
+/** This is a managed-user reader, not an alternative global Event projection.
+ * It uses the deployed server-authorized dashboard coverage read-model for
+ * whole-shift availability. It never loads unrelated Events/Bookings in the
+ * manager's Firestore session, and refuses capped/incomplete evidence. */
+async function loadManagedEventScheduleContext(employeeId: string, employeeIdRaw: string, dates: string[], excludedId: string): Promise<EventScheduleContext> {
+  if (dates.length > 8) throw new Error('The selected schedule range cannot be fully verified.');
+  const slots = dates.flatMap((date) => ([
+    { date, shift: 'DAY' as const, area: 'all' as const },
+    { date, shift: 'NIGHT' as const, area: 'all' as const },
+  ]));
+  const [rosterDocs, projection, eventSnap, bookingSnap] = await Promise.all([
+    loadEmployeeRosterDocs(employeeId, dates, 'managed'),
+    loadDashboardCoverageProjection(slots, true),
+    getDocs(query(collection(db, 'shiftEvents'), where('employeeIdNormalized', '==', employeeId), limit(501))),
+    getDocs(query(collection(db, 'bookings'), where('employeeId', '==', employeeIdRaw), limit(81))),
+  ]);
+  if (eventSnap.size >= 501 || bookingSnap.size >= 81) throw new Error('Schedule impacts could not be fully verified.');
+  if (projection?.completeness !== 'complete') throw new Error('Authorized schedule coverage is incomplete.');
+  const eventRows = eventSnap.docs.map((entry) => normalizeEventImpact(entry.id, entry.data()))
+    .filter((entry) => (!excludedId || entry.id !== excludedId)
+      && Array.from(ACTIVE_EVENT_IMPACT_STATUSES).includes(entry.status)
+      && entry.employeeIdNormalized === employeeId);
+  const bookingRows = bookingSnap.docs.flatMap((entry) => normalizeBookingLeaveImpacts(entry.id, entry.data()))
+    .filter((entry) => normalizeEmployeeId(entry.employeeIdNormalized || entry.employeeId) === employeeId);
+  const days: CoverageDay[] = [];
+  const assignments: Record<string, EffectiveEmployeeAssignment> = {};
+  const effectiveAssignments: Record<string, EffectiveEmployeeAssignment> = {};
+  const authorizedAvailableCodeKeys: Record<string, { day: string[]; night: string[] }> = {};
+  for (const date of dates) {
+    const dayEntry = projection.coverage.find((entry) => entry.slot.date === date && entry.slot.shift === 'DAY');
+    const nightEntry = projection.coverage.find((entry) => entry.slot.date === date && entry.slot.shift === 'NIGHT');
+    if (!dayEntry || !nightEntry) throw new Error('Authorized schedule slots are incomplete.');
+    const day = dayEntry.day as CoverageDay & { availableCodeKeys?: { day?: string[]; night?: string[] } };
+    const night = nightEntry.day as CoverageDay & { availableCodeKeys?: { day?: string[]; night?: string[] } };
+    const availability = day.availableCodeKeys;
+    if (day.date !== date || night.date !== date || !availability
+        || !Array.isArray(availability.day) || !Array.isArray(availability.night)) {
+      throw new Error('Authorized shift availability could not be verified.');
+    }
+    if (availability.day.some((key) => typeof key !== 'string') || availability.night.some((key) => typeof key !== 'string')) {
+      throw new Error('Authorized shift keys are invalid.');
+    }
+    authorizedAvailableCodeKeys[date] = { day: availability.day, night: availability.night };
+    days.push(day);
+    const baseAssignment = assignmentFromRoster(date, rosterCodeForDate(rosterDocs, date));
+    assignments[date] = baseAssignment;
+    const impacts = [...eventRows, ...bookingRows].filter((event) => event.affectedDates.includes(date)
+      || (event.startDate <= date && date <= event.endDate));
+    const unavailable = unavailableEventForEmployee(impacts as DashboardEventImpact[], employeeId);
+    if (unavailable) {
+      effectiveAssignments[date] = {
+        date,
+        code: normalizeScheduleCode(unavailable.code) || unavailable.eventTypeLabel,
+        label: unavailable.eventTypeLabel || 'Unavailable',
+        area: String(unavailable.area || '').trim().toLowerCase(),
+        shift: unavailable.shift === 'night' ? 'night' : unavailable.shift === 'day' ? 'day' : baseAssignment.shift,
+        isWorking: false,
+        isOff: false,
+        source: 'event_unavailable',
+      };
+      continue;
+    }
+    const member = findEmployeeMember(day, employeeId) || findEmployeeMember(night, employeeId);
+    effectiveAssignments[date] = member ? assignmentFromMember(date, member) : baseAssignment;
+  }
+  return { days, assignments, effectiveAssignments, authorizedAvailableCodeKeys };
+}
+
+export async function loadEventScheduleContext(input: { employeeId: string; dates: string[]; excludeEventId?: string; accessMode?: 'managed' }): Promise<EventScheduleContext> {
   const dates = Array.from(new Set(input.dates.filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))));
   const employeeId = normalizeEmployeeId(input.employeeId);
   if (!dates.length || !employeeId) return { days: [], assignments: {}, effectiveAssignments: {} };
+  if (input.accessMode === 'managed') {
+    return loadManagedEventScheduleContext(employeeId, String(input.employeeId || '').trim(), dates, String(input.excludeEventId || '').trim());
+  }
 
   const [coverageDocs, eventMap, rosterDocs] = await Promise.all([
     loadCoverageDocs(dates),
@@ -245,4 +336,17 @@ export async function loadEventScheduleContext(input: { employeeId: string; date
 
 export async function loadEducationEventImpactMap(dates: string[], excludeEventId = '') {
   return loadEventImpacts(dates, excludeEventId);
+}
+
+/** One date only, using the same imported coverage and Event/Booking projection
+ * as Dashboard. A capped or failed impact read never becomes complete evidence. */
+export async function loadOperationalReportDay(date: string): Promise<CoverageDay & {sourceDocumentCount:number}> {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Choose a valid date.');
+  const [docs, impacts] = await Promise.all([loadCoverageDocs([date]), loadEventImpacts([date], '', true)]);
+  if (!(docs[date] || []).some(row => Array.isArray(row.onDutyStaffDay) || Array.isArray(row.coverageStaff))) {
+    throw new Error('Schedule unavailable.');
+  }
+  const base = selectCoverageDayFromDocuments({date, docs:docs[date], forcedShift:'DAY', currentSlot:{date,shift:'DAY'}});
+  return {...selectCoverageDayWithEventImpacts(base, impacts[date]),
+    sourceDocumentCount:docs[date].filter(row => Array.isArray(row.onDutyStaffDay) || Array.isArray(row.coverageStaff)).length};
 }

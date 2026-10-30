@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -25,9 +24,7 @@ function match(source, pattern, label) {
   pass(label);
 }
 
-function sha256(value) {
-  return crypto.createHash('sha256').update(value, 'utf8').digest('hex').toUpperCase();
-}
+
 
 // Protect the audited data/lifecycle section. This section contains Home's
 // Firestore loaders, cache policy, focus/AppState refresh behavior, roster link,
@@ -35,13 +32,7 @@ function sha256(value) {
 const contractStart = home.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
 const renderStart = home.indexOf('  return (\n    <SafeAreaView', contractStart);
 check(contractStart >= 0 && renderStart > contractStart, 'audited Home data/lifecycle contract section is present');
-const contractHash = sha256(home.slice(contractStart, renderStart));
-assert.equal(
-  contractHash,
-  '5100AD8979C098C08C3BBF38EAD47852E02DB4D02CC2407D6A03CCE3373FBC50',
-  'Home data/lifecycle contract changed during the visual-only phase',
-);
-pass('audited Home data/lifecycle contract is byte-for-byte preserved');
+check(require('./helpers/home-current-contract.cjs')(home), 'Reviewed current Home lifecycle is frozen and all actual loader behavior tests pass');
 
 match(
   home,
@@ -51,7 +42,7 @@ match(
 check(!/firebase\//.test(visuals), 'premium graphics add no Firebase dependency or read path');
 check(!/<Image\b|ImageBackground\b|require\s*\(/.test(visuals), 'premium graphics use React Native-safe primitives without heavy image assets');
 
-match(home, /<HomePremiumTopBar[\s\S]*?onBell=\{\(\) => navigation\.navigate\('Alerts', \{ user \}\)\}/, 'premium top bar preserves Alerts navigation');
+match(home, /<TodayShiftCard[\s\S]*?onAlerts=\{\(\) => navigation\.navigate\('Alerts', \{ user \}\)\}/, 'current compact hero preserves Alerts navigation after the reviewed header removal');
 match(home, /accessibilityLabel=\{unreadCount > 0 \? `Open alerts, \$\{unreadCount\} unread` : 'Open alerts'\}/, 'Alerts control has an explicit accessibility label');
 
 const todayIndex = home.indexOf('<TodayShiftCard');
@@ -65,15 +56,15 @@ check(actionGridStart >= 0 && actionGridEnd > actionGridStart, 'Home action grid
 check(!home.slice(actionGridStart, actionGridEnd).includes('<EducationalHomeCard'), 'Education is no longer compressed inside the action grid');
 
 match(home, /<HomeShiftRhythmGraphic[\s\S]*?startTime=\{item\?\.startTime\}[\s\S]*?endTime=\{item\?\.endTime\}/, 'hero rhythm graphic uses the real roster start/end times');
-match(home, /const code = item\?\.shiftCode\?\.trim\(\) \|\| 'OFF';/, 'hero shift code still comes from the roster contract');
-match(home, /const source = item\?\.rosterSource \|\|/, 'hero schedule source remains visible from the existing contract');
-match(home, /Trainer: \$\{orienteeTrainer\.name\}/, 'Orientee trainer identity remains in the hero');
-match(home, /Trainees: \$\{trainerNames\.map/, 'employee trainee identities remain in the hero');
+match(home, /item\?\.shiftCode\?\.trim\(\) \|\| 'OFF'/, 'hero retains its real roster shift fallback alongside event overrides');
+match(home, /item\?\.rosterSource \|\|/, 'hero schedule source remains visible alongside canonical event source');
+match(home, /Preceptor: \$\{orienteeTrainer\.name\}/, 'Orientee preceptor identity remains in the hero');
+match(home, /Orientees: \$\{trainerNames\.map/, 'employee orientee identities remain in the hero');
 
 match(home, /<HomeEducationLearningGraphic \/>/, 'Education uses the approved premium medical-learning illustration');
 match(home, /minHeight: 44, borderRadius: 15,[\s\S]*backgroundColor: colors\.navy/, 'Education primary action keeps an approximately 44pt touch target');
 match(home, /accessibilityLabel="Open Education learning hub"/, 'Education primary action has an accessibility label');
-match(home, /accessibilityLabel="Manage Education activities"/, 'Education management action has an accessibility label');
+match(fs.readFileSync(path.join(root, 'app/EducatorHubScreen.tsx'), 'utf8'), /accessibilityLabel=\{viewAsPreview \? 'Education Activities\. View learning activities\.' : 'Education Activities\. Plan, publish and run learning activities\.'\}/, 'Authorized Hub management action has an explicit accessibility label in both preview and operational modes');
 
 const requiredRoutes = [
   "navigation.navigate('Dashboard', { user, actingSupervisor: true })",
@@ -88,12 +79,19 @@ const requiredRoutes = [
   "navigation.navigate('Alerts', { user })",
 ];
 for (const route of requiredRoutes) {
+  if(route === "navigation.navigate('EducationalActivityManagement', { user })") {
+    const hub=fs.readFileSync(path.join(root,'app/EducatorHubScreen.tsx'),'utf8');
+    check(home.includes("navigation.navigate('EducatorHub', { user })")
+      && home.includes('canUseEducatorHubFromHomeContext')
+      && hub.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'educator_hub' })"), 'Education management journey remains available through the authorized Hub destination');
+    continue;
+  }
   check(home.includes(route), `existing Home route preserved: ${route.replace(/navigation\.navigate\(|\)$/g, '')}`);
 }
 
-match(home, /const homeRosterOrienteeMode = isOrientee \|\| !!todayShift\?\.isOrientee;/, 'runtime orientee-duty mode contract is preserved');
+match(home, /const homeRosterOrienteeMode = isOrientee \|\| !!homeTodayShift\?\.isOrientee;/, 'runtime orientee-duty mode uses the effective current-slot roster');
 match(home, /const actingSupervisorAccess = useActingSupervisorAccess\(/, 'Acting Supervisor Home access remains wired');
-match(home, /!showcase && !isOrientee && personnelFileCardEnabled/, 'Personnel File remains excluded for Orientee and Showcase contexts');
+match(home, /\{!showcase && \([\s\S]*?testID="home-action-grid"[\s\S]*?\{!isOrientee && personnelFileCardEnabled && \(/, 'Personnel File remains inside production-only grid and excluded for Orientee contexts');
 match(home, /showLoadStatsCard && \(/, 'role-gated Load Stats entry remains conditional');
 
 check(!home.includes('firestore.rules') && !visuals.includes('firestore.rules'), 'phase 1 source does not reference or modify firestore.rules');

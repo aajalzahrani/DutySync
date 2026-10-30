@@ -1,3 +1,5 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -10,7 +12,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import Ionicons from './icons/DutySyncIonicons';
-import { EmptyBox, PremiumCard, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, useDutySyncUI } from './DutySyncUI';
 import { colors } from './theme';
 import { useAppSession } from './session/AppSessionContext';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
@@ -31,6 +33,9 @@ import type {
 } from './educatorHub/educatorHubTypes';
 
 export default function EducatorTraineeProfileScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeProfile);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const seed = route?.params?.trainee as OrienteeHubRecord | undefined;
@@ -188,23 +193,23 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
 
           <View style={s.tabs} accessibilityRole="tablist">
             <TouchableOpacity style={[s.tab, tab === 'overview' && s.tabOn]} onPress={() => setTab('overview')} activeOpacity={0.86} accessibilityRole="tab" accessibilityState={{ selected: tab === 'overview' }}>
-              <Ionicons name="pulse-outline" size={17} color={tab === 'overview' ? '#FFFFFF' : colors.navy} />
+              <Ionicons name="pulse-outline" size={17} color={tab === 'overview' ? '#FFFFFF' : appearance.color(colors.navy, 'text')} />
               <Text style={[s.tabText, tab === 'overview' && s.tabTextOn]}>Overview</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[s.tab, tab === 'history' && s.tabOn]} onPress={() => setTab('history')} activeOpacity={0.86} accessibilityRole="tab" accessibilityState={{ selected: tab === 'history' }}>
-              <Ionicons name="time-outline" size={17} color={tab === 'history' ? '#FFFFFF' : colors.navy} />
+              <Ionicons name="time-outline" size={17} color={tab === 'history' ? '#FFFFFF' : appearance.color(colors.navy, 'text')} />
               <Text style={[s.tabText, tab === 'history' && s.tabTextOn]}>History</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[s.tab, tab === 'events' && s.tabOn]} onPress={() => setTab('events')} activeOpacity={0.86} accessibilityRole="tab" accessibilityState={{ selected: tab === 'events' }}>
-              <Ionicons name="calendar-outline" size={17} color={tab === 'events' ? '#FFFFFF' : colors.navy} />
+              <Ionicons name="calendar-outline" size={17} color={tab === 'events' ? '#FFFFFF' : appearance.color(colors.navy, 'text')} />
               <Text style={[s.tabText, tab === 'events' && s.tabTextOn]}>Events</Text>
             </TouchableOpacity>
           </View>
 
-          {!!error && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{error}</Text></View>}
+          {!!error && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color={appearance.color("#B85247", 'danger')} /><Text style={s.errorText}>{error}</Text></View>}
 
           {loading ? (
-            <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading orientee development...</Text></View>
+            <View style={s.loading}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} /><Text style={s.loadingText}>Loading orientee development...</Text></View>
           ) : !trainee ? (
             <EmptyBox title="Orientee unavailable" subtitle="This Orientee Directory record could not be resolved." />
           ) : tab === 'overview' ? (
@@ -223,11 +228,11 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
             <View style={s.section}>
               <SectionHeading title="Spot Check history" subtitle="Completed Spot Checks appear here" icon="time-outline" />
               {loadingHistory ? (
-                <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading Spot Check history...</Text></View>
+                <View style={s.loading}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} /><Text style={s.loadingText}>Loading Spot Check history...</Text></View>
               ) : bundle?.history?.length ? bundle.history.map((item) => <HistoryCard key={item.id} item={item} onPress={() => openHistory(item)} />) : <EmptyBox title="No Spot Checks yet" subtitle="Start a Spot Check to create the first historical record." />}
               {!!bundle?.nextCursorKey && (
                 <TouchableOpacity style={s.loadMore} onPress={() => void loadMore()} disabled={loadingMore} activeOpacity={0.86} accessibilityRole="button">
-                  {loadingMore ? <ActivityIndicator color={colors.navy} /> : <Ionicons name="chevron-down-outline" size={18} color={colors.navy} />}
+                  {loadingMore ? <ActivityIndicator color={appearance.color(colors.navy, 'text')} /> : <Ionicons name="chevron-down-outline" size={18} color={appearance.color(colors.navy, 'text')} />}
                   <Text style={s.loadMoreText}>{loadingMore ? 'Loading...' : 'Load Earlier Checks'}</Text>
                 </TouchableOpacity>
               )}
@@ -242,7 +247,7 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
                 </TouchableOpacity>
               </View>
               {loadingEvents ? (
-                <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading Orientee Events...</Text></View>
+                <View style={s.loading}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} /><Text style={s.loadingText}>Loading Orientee Events...</Text></View>
               ) : eventItems.length ? eventItems.map((item) => <TraineeEventTimelineCard key={item.id} item={item} />) : (
                 <EmptyBox title="No Orientee Events" subtitle="No schedule-impact events have been recorded for this orientee." />
               )}
@@ -256,6 +261,8 @@ export default function EducatorTraineeProfileScreen({ navigation, route }: any)
 
 
 function TraineeEventTimelineCard({ item }: { item: TraineeEventItem }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.traineeProfile);
+  const s = appearance.styles;
   const cancelled = item.status === 'cancelled';
   const range = item.startDate === item.endDate ? item.startDate : `${item.startDate} → ${item.endDate}`;
   const schedule = item.impactKind === 'code_change' && item.newShiftCode
@@ -264,7 +271,7 @@ function TraineeEventTimelineCard({ item }: { item: TraineeEventItem }) {
   return (
     <PremiumCard>
       <View style={s.eventCardTop}>
-        <View style={[s.eventIcon, item.impactKind === 'unavailable' && s.eventIconWarn]}><Ionicons name={item.impactKind === 'code_change' ? 'swap-horizontal-outline' : item.impactKind === 'support' ? 'add-circle-outline' : 'calendar-outline'} size={19} color={item.impactKind === 'unavailable' ? colors.coral : colors.navy} /></View>
+        <View style={[s.eventIcon, item.impactKind === 'unavailable' && s.eventIconWarn]}><Ionicons name={item.impactKind === 'code_change' ? 'swap-horizontal-outline' : item.impactKind === 'support' ? 'add-circle-outline' : 'calendar-outline'} size={19} color={item.impactKind === 'unavailable' ? appearance.color(colors.coral, 'accent') : appearance.color(colors.navy, 'text')} /></View>
         <View style={{ flex: 1, minWidth: 0 }}><Text style={s.eventTitle}>{item.eventTypeLabel}</Text><Text style={s.eventMeta}>{range} · {schedule}</Text></View>
         <View style={[s.eventStatus, cancelled && s.eventStatusOff]}><Text style={[s.eventStatusText, cancelled && s.eventStatusTextOff]}>{cancelled ? 'Cancelled' : 'Active'}</Text></View>
       </View>
@@ -273,7 +280,7 @@ function TraineeEventTimelineCard({ item }: { item: TraineeEventItem }) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: 8 },
   shell: { width: '100%', maxWidth: 980, alignSelf: 'center' },
   tabs: { flexDirection: 'row', gap: 7, backgroundColor: '#F0ECE6', borderRadius: 18, padding: 5, marginBottom: 15 },

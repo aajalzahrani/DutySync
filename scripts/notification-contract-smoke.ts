@@ -148,7 +148,7 @@ test('schedule synchronization contract is hidden and cannot request push', () =
   assert.equal(fields.shouldPush, false);
 });
 
-test('direct client notification producers use the production builder', () => {
+test('client workflows delegate notification creation to the trusted server writer', () => {
   const files = [
     'app/BookingsScreen.tsx',
     'app/OperationsPortalScreen.tsx',
@@ -156,9 +156,9 @@ test('direct client notification producers use the production builder', () => {
   ];
   files.forEach((file) => {
     const body = source(file);
-    assert(body.includes('buildClientNotificationDocument'), `${file} does not import the canonical builder`);
-    assert(body.includes("collection(db, 'notifications')"), `${file} notification producer was not found`);
-    assert(!body.includes("collection(db, 'notifications'), {\n"), `${file} still has a raw notification object`);
+    assert(body.includes('mutateTrustedWorkflow'), `${file} does not use the trusted workflow service`);
+    assert(!body.includes("collection(db, 'notifications')"), `${file} must not write notification documents directly`);
+    assert(!body.includes('buildClientNotificationDocument'), `${file} must not mint trusted notification identity on the client`);
   });
 });
 

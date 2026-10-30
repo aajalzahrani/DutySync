@@ -217,9 +217,9 @@ check('Trainer gets a notification immediately after trainee submit', () => {
 });
 
 check('Notification normalization preserves Daily Clinical routing context', () => {
-  assert.match(routing, /recordId: text\(data\?\.recordId\)/);
-  assert.match(routing, /dateKey: text\(data\?\.dateKey\)/);
-  assert.match(routing, /dailyClinicalAudience: text\(data\?\.dailyClinicalAudience \|\| data\?\.audience\)\.toLowerCase\(\)/);
+  assert.match(routing, /recordId: text\(data\?\.recordId \|\| data\?\.data\?\.recordId\)/);
+  assert.match(routing, /dateKey: text\(data\?\.dateKey \|\| data\?\.data\?\.dateKey\)/);
+  assert.match(routing, /dailyClinicalAudience: text\(data\?\.dailyClinicalAudience \|\| data\?\.data\?\.dailyClinicalAudience \|\| data\?\.audience\)\.toLowerCase\(\)/);
 });
 
 check('Trainer notification deep-links to the captured review', () => {

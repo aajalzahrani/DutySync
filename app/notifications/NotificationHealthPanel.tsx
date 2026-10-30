@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -84,6 +86,8 @@ function lastSeenLabel(value: number | null) {
 }
 
 export default function NotificationHealthPanel() {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.notificationHealth);
+  const s = appearance.styles;
   const [data, setData] = useState<NotificationHealthResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -122,7 +126,7 @@ export default function NotificationHealthPanel() {
   if (loading && !data) {
     return (
       <View style={s.loadingCard}>
-        <ActivityIndicator color={colors.coral} />
+        <ActivityIndicator color={appearance.color(colors.coral, 'accent')} />
         <Text style={s.loadingText}>Checking notification delivery health...</Text>
       </View>
     );
@@ -173,7 +177,7 @@ export default function NotificationHealthPanel() {
 
       {!!error && (
         <View style={s.errorCard}>
-          <Ionicons name="alert-circle-outline" size={21} color="#B83A34" />
+          <Ionicons name="alert-circle-outline" size={21} color={appearance.color("#B83A34", 'danger')} />
           <View style={{ flex: 1 }}>
             <Text style={s.errorTitle}>Could not refresh health</Text>
             <Text style={s.errorText}>{error}</Text>
@@ -184,7 +188,7 @@ export default function NotificationHealthPanel() {
       {(data?.counts.denied || 0) > 0 && (
         <View style={s.guidanceCard}>
           <View style={s.guidanceIcon}>
-            <Ionicons name="settings-outline" size={21} color="#B83A34" />
+            <Ionicons name="settings-outline" size={21} color={appearance.color("#B83A34", 'danger')} />
           </View>
           <View style={{ flex: 1 }}>
             <Text style={s.guidanceTitle}>Permission denied needs device settings</Text>
@@ -215,7 +219,7 @@ export default function NotificationHealthPanel() {
 
       {rows.length === 0 ? (
         <View style={s.emptyCard}>
-          <View style={s.emptyIcon}><Ionicons name="checkmark-circle-outline" size={28} color="#2B7655" /></View>
+          <View style={s.emptyIcon}><Ionicons name="checkmark-circle-outline" size={28} color={appearance.color("#2B7655", 'success')} /></View>
           <Text style={s.emptyTitle}>Nothing to review here</Text>
           <Text style={s.emptyText}>No employees match this filter right now.</Text>
         </View>
@@ -265,7 +269,7 @@ export default function NotificationHealthPanel() {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   wrap: { gap: 14 },
   loadingCard: { minHeight: 170, borderRadius: 24, backgroundColor: '#FFFDFC', alignItems: 'center', justifyContent: 'center', gap: 12, ...shadow },
   loadingText: { color: colors.mutedText, fontSize: 13.5, fontWeight: '700' },

@@ -1,3 +1,6 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, BackHandler, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -6,7 +9,7 @@ import DateTimePicker from '@react-native-community/datetimepicker';
 import Ionicons from './icons/DutySyncIonicons';
 
 import { colors, shadow } from './theme';
-import { EmptyBox, formatHumanDate, ui } from './DutySyncUI';
+import { EmptyBox, formatHumanDate, useDutySyncUI } from './DutySyncUI';
 import { useDutySyncModalAlert } from './components/DutySyncModalAlert';
 import PersonnelDocumentViewer from './PersonnelDocumentViewer';
 import { personnelErrorMessage, personnelReviewerFeedbackMessage, personnelUploadErrorMessage } from './personnelPresentation';
@@ -80,28 +83,40 @@ function useAndroidNoHistoryFallback(navigation: any) {
 }
 
 export default function PersonnelFileScreen({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.personnelFile);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const [record, setRecord] = useState<PersonnelFileRecord | null>(null);
   const [enabled, setEnabled] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [fileLoadFailed, setFileLoadFailed] = useState(false);
+  const [fileRetry, setFileRetry] = useState(0);
   const routeFilter = String(route?.params?.initialFilter || '').trim().toLowerCase();
   const initialFilter = (['all', 'action', 'expired', 'expiring', 'active', 'booked'].includes(routeFilter) ? routeFilter : 'all') as FilterKey;
   const focusedRequirementKey = String(route?.params?.initialRequirementKey || '').trim().toLowerCase();
   const personnelNotificationId = String(route?.params?.initialPersonnelNotificationId || '').trim();
+  const linkedSubmissionId = String(route?.params?.initialSubmissionId || '').trim();
+  const linkedSubmissionKind = String(route?.params?.initialSubmissionKind || '').trim().toLowerCase();
+  const portalViewerKey = String(session.authUid || user?.employeeDocumentId || user?.employeeId || user?.id || '').trim();
   const [filter, setFilter] = useState<FilterKey>(initialFilter);
   const [credentialsOffsetY, setCredentialsOffsetY] = useState<number | null>(null);
   const [portalState, setPortalState] = useState<PersonnelPortalState | null>(null);
+  const [portalStateViewerKey, setPortalStateViewerKey] = useState('');
   const [portalError, setPortalError] = useState('');
+  const [linkedSubmissionUnavailable, setLinkedSubmissionUnavailable] = useState(false);
   const [submissionTarget, setSubmissionTarget] = useState<SubmissionTarget | null>(null);
   const [cancellingSubmissionId, setCancellingSubmissionId] = useState('');
   const [viewerSubmission, setViewerSubmission] = useState<PersonnelSubmissionSummary | null>(null);
   const [controlAccess, setControlAccess] = useState<PersonnelControlAccess | null>(null);
-  const fileLoadInFlightRef = useRef(false);
-  const portalLoadInFlightRef = useRef(false);
-  const controlAccessLoadInFlightRef = useRef(false);
+  const portalLoadInFlightRef = useRef('');
   const scrollRef = useRef<ScrollView | null>(null);
   const handledPersonnelNotificationRef = useRef('');
+  const handledLinkedSubmissionRef = useRef('');
+  const activePortalViewerKeyRef = useRef(portalViewerKey);
+  activePortalViewerKeyRef.current = portalViewerKey;
 
   useAndroidNoHistoryFallback(navigation);
 
@@ -111,17 +126,24 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
 
   useEffect(() => {
     let mounted = true;
+    let inFlight = false;
     async function load() {
-      if (fileLoadInFlightRef.current) return;
-      fileLoadInFlightRef.current = true;
+      if (!mounted || inFlight) return;
+      inFlight = true;
       try {
         setLoading(true);
+        setFileLoadFailed(false);
         const result = await loadPersonnelFileForUser(user);
         if (!mounted) return;
         setEnabled(result.settings.enabled || result.settings.employeeHomeCardEnabled);
         setRecord(result.file);
+      } catch {
+        if (mounted) {
+          setRecord(null);
+          setFileLoadFailed(true);
+        }
       } finally {
-        fileLoadInFlightRef.current = false;
+        inFlight = false;
         if (mounted) setLoading(false);
       }
     }
@@ -131,18 +153,19 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
       mounted = false;
       unsub?.();
     };
-  }, [navigation, user?.employeeId, user?.id]);
+  }, [navigation, session.authUid, user?.employeeId, user?.id, fileRetry]);
 
   useEffect(() => {
     let mounted = true;
+    let inFlight = false;
 
     async function loadControlAccess() {
       if (session.isViewAsActive) {
         if (mounted) setControlAccess(null);
         return;
       }
-      if (controlAccessLoadInFlightRef.current) return;
-      controlAccessLoadInFlightRef.current = true;
+      if (!mounted || inFlight) return;
+      inFlight = true;
       try {
         const access = await loadPersonnelControlAccess();
         if (!mounted) return;
@@ -154,7 +177,7 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
         }
         if (mounted) setControlAccess(null);
       } finally {
-        controlAccessLoadInFlightRef.current = false;
+        inFlight = false;
       }
     }
 
@@ -164,7 +187,7 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
       mounted = false;
       unsub?.();
     };
-  }, [navigation, session.isViewAsActive]);
+  }, [navigation, session.authUid, session.isViewAsActive]);
 
   const items = useMemo(() => {
     const source = Array.isArray(record?.items) ? [...record.items] : [];
@@ -205,27 +228,31 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
     let mounted = true;
 
     async function loadPortalState() {
+      const requestedViewerKey = portalViewerKey;
       if (session.isViewAsActive) {
         if (mounted) {
           setPortalState(null);
+          setPortalStateViewerKey('');
           setPortalError('');
         }
         return;
       }
-      if (portalLoadInFlightRef.current) return;
-      portalLoadInFlightRef.current = true;
+      if (portalLoadInFlightRef.current === requestedViewerKey) return;
+      portalLoadInFlightRef.current = requestedViewerKey;
       try {
         const portal = await loadPersonnelPortalState();
-        if (!mounted) return;
+        if (!mounted || activePortalViewerKeyRef.current !== requestedViewerKey) return;
+        setPortalStateViewerKey(requestedViewerKey);
         setPortalState(portal);
         setPortalError('');
       } catch (error) {
         console.log('Personnel self-service state load error:', error);
-        if (!mounted) return;
+        if (!mounted || activePortalViewerKeyRef.current !== requestedViewerKey) return;
         setPortalState(null);
+        setPortalStateViewerKey('');
         setPortalError('Document updates are temporarily unavailable. Your current Personnel File remains unchanged.');
       } finally {
-        portalLoadInFlightRef.current = false;
+        if (portalLoadInFlightRef.current === requestedViewerKey) portalLoadInFlightRef.current = '';
       }
     }
 
@@ -235,7 +262,29 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
       mounted = false;
       unsub?.();
     };
-  }, [navigation, session.isViewAsActive, user?.employeeId, user?.id]);
+  }, [navigation, portalViewerKey, session.isViewAsActive, user?.employeeId, user?.id]);
+
+  // Open only a submission already returned by the authenticated self-service
+  // portal. Never fetch an arbitrary document ID or bypass server ownership.
+  useEffect(() => {
+    if (!linkedSubmissionId) {
+      setLinkedSubmissionUnavailable(false);
+      return;
+    }
+    if (!portalState || portalStateViewerKey !== portalViewerKey || session.isViewAsActive || session.isShowcaseActive) return;
+    const signature = `${portalViewerKey}|${linkedSubmissionId}|${linkedSubmissionKind}`;
+    if (handledLinkedSubmissionRef.current === signature) return;
+    handledLinkedSubmissionRef.current = signature;
+    const match = portalState.submissions.find((submission) =>
+      submission.id === linkedSubmissionId
+      && (!linkedSubmissionKind || submission.submissionKind === linkedSubmissionKind));
+    if (!match) {
+      setLinkedSubmissionUnavailable(true);
+      return;
+    }
+    setLinkedSubmissionUnavailable(false);
+    setViewerSubmission(match);
+  }, [linkedSubmissionId, linkedSubmissionKind, portalState, portalStateViewerKey, portalViewerKey, session.isViewAsActive, session.isShowcaseActive]);
 
   const requirementByKey = useMemo(() => new Map((portalState?.requirements || []).map((entry) => [entry.key, entry])), [portalState?.requirements]);
   const pendingByKey = useMemo(() => {
@@ -267,8 +316,11 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
 
   async function refreshPortalState() {
     if (session.isViewAsActive) return;
+    const requestedViewerKey = portalViewerKey;
     try {
       const next = await loadPersonnelPortalState();
+      if (activePortalViewerKeyRef.current !== requestedViewerKey) return;
+      setPortalStateViewerKey(requestedViewerKey);
       setPortalState(next);
       setPortalError('');
     } catch (error) {
@@ -322,7 +374,20 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
         {loading ? (
           <>
             <PersonnelHero navigation={navigation} state="loading" />
-            <View style={s.loader}><ActivityIndicator color={colors.coral} /><Text style={s.loaderText}>Updating your personnel file…</Text></View>
+            <View style={s.loader}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.loaderText}>Updating your personnel file…</Text></View>
+          </>
+        ) : fileLoadFailed ? (
+          <>
+            <PersonnelHero navigation={navigation} state="neutral" />
+            <EmptyBox title="Personnel File unavailable" subtitle="We couldn't load your personnel file. Please try again." />
+            <TouchableOpacity
+              style={s.filterChip}
+              onPress={() => setFileRetry((value) => value + 1)}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading personnel file"
+            >
+              <Text style={s.filterText}>Try again</Text>
+            </TouchableOpacity>
           </>
         ) : !enabled ? (
           <>
@@ -351,13 +416,13 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
                 accessibilityRole="button"
                 accessibilityLabel="Open Personnel File Control Center"
               >
-                <View style={s.reviewerAccessIcon}><Ionicons name="shield-checkmark-outline" size={20} color={colors.navy} /></View>
+                <View style={s.reviewerAccessIcon}><Ionicons name="shield-checkmark-outline" size={20} color={appearanceColor(colors.navy, 'text')} /></View>
                 <View style={s.reviewerAccessCopy}>
                   <Text style={s.reviewerAccessKicker}>AUTHORIZED ACCESS</Text>
                   <Text style={s.reviewerAccessTitle}>Personnel File Control Center</Text>
                   <Text style={s.reviewerAccessSub}>Open the review tools available to your role and current duty assignment.</Text>
                 </View>
-                <Ionicons name="chevron-forward" size={18} color={colors.navy} />
+                <Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.navy, 'text')} />
               </TouchableOpacity>
             )}
 
@@ -377,7 +442,7 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
                 accessibilityRole="button"
                 accessibilityLabel={`Review priority personnel file items. ${attentionLabel}`}
               >
-                <View style={s.attentionIcon}><Ionicons name="warning-outline" size={22} color={colors.coral} /></View>
+                <View style={s.attentionIcon}><Ionicons name="warning-outline" size={22} color={appearanceColor(colors.coral, 'accent')} /></View>
                 <View style={s.attentionBody}>
                   <Text style={s.attentionKicker}>PRIORITY ATTENTION</Text>
                   <Text style={s.attentionTitle}>Review items that need action</Text>
@@ -385,12 +450,12 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
                 </View>
                 <View style={s.attentionAction}>
                   <Text style={s.attentionActionText}>Review</Text>
-                  <Ionicons name="chevron-forward" size={18} color={colors.coral} />
+                  <Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.coral, 'accent')} />
                 </View>
               </TouchableOpacity>
             ) : (
               <View style={s.healthyRibbon}>
-                <View style={s.healthyRibbonIcon}><Ionicons name="shield-checkmark-outline" size={21} color={colors.sage} /></View>
+                <View style={s.healthyRibbonIcon}><Ionicons name="shield-checkmark-outline" size={21} color={appearanceColor(colors.sage, 'success')} /></View>
                 <View style={s.healthyRibbonBody}>
                   <Text style={s.healthyRibbonTitle}>Compliance looks current</Text>
                   <Text style={s.healthyRibbonSub}>No expired or missing required items are flagged.</Text>
@@ -408,8 +473,15 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
 
             {!!portalError && !session.isViewAsActive && (
               <View style={s.selfServiceNotice}>
-                <Ionicons name="cloud-offline-outline" size={18} color={colors.coral} />
+                <Ionicons name="cloud-offline-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
                 <Text style={s.selfServiceNoticeText}>{portalError}</Text>
+              </View>
+            )}
+
+            {linkedSubmissionUnavailable && !session.isViewAsActive && (
+              <View style={s.selfServiceNotice}>
+                <Ionicons name="information-circle-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
+                <Text style={s.selfServiceNoticeText}>This submission is no longer available to your account.</Text>
               </View>
             )}
 
@@ -492,6 +564,8 @@ export default function PersonnelFileScreen({ navigation, route }: any) {
 }
 
 function PersonnelHero({ navigation, state, syncedAt }: { navigation: any; state: 'healthy' | 'action' | 'loading' | 'neutral'; syncedAt?: any }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.personnelFile);
+  const s = appearance.styles;
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 390 || fontScale > 1.15;
   const showArt = width >= 390 && fontScale <= 1.25;
@@ -576,6 +650,9 @@ function PersonnelHero({ navigation, state, syncedAt }: { navigation: any; state
 }
 
 function PassportArt({ state }: { state: 'healthy' | 'action' | 'loading' | 'neutral' }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.personnelFile);
+  const s = appearance.styles;
   const hasAction = state === 'action';
   const healthy = state === 'healthy';
   return (
@@ -584,7 +661,7 @@ function PassportArt({ state }: { state: 'healthy' | 'action' | 'loading' | 'neu
       <View style={[s.passportSheet, s.passportSheetBack]} />
       <View style={s.passportSheet}>
         <View style={s.passportBand} />
-        <View style={s.passportPhoto}><Ionicons name="person-outline" size={22} color="#667B96" /></View>
+        <View style={s.passportPhoto}><Ionicons name="person-outline" size={22} color={appearanceColor("#667B96", 'secondary')} /></View>
         <View style={s.passportLines}>
           <View style={[s.passportLine, { width: '82%' }]} />
           <View style={[s.passportLine, { width: '64%' }]} />
@@ -599,18 +676,22 @@ function PassportArt({ state }: { state: 'healthy' | 'action' | 'loading' | 'neu
 }
 
 function Metric({ label, value, tone, icon }: { label: string; value: any; tone: MetricTone; icon: any }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.personnelFile);
+  const s = appearance.styles;
   const visual = metricVisual(tone);
   return (
-    <View style={[s.metricCard, { backgroundColor: visual.surface, borderColor: visual.border }]}>
-      <View style={[s.metricIcon, { backgroundColor: visual.iconSurface }]}><Ionicons name={icon} size={16} color={visual.color} /></View>
-      <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={[s.metricValue, { color: visual.color }]}>{String(value || 0)}</Text>
+    <View style={[s.metricCard, { backgroundColor: appearance.color(visual.surface, 'surface'), borderColor: appearance.color(visual.border, 'border') }]}>
+      <View style={[s.metricIcon, { backgroundColor: appearance.color(visual.iconSurface, tone === 'ok' ? 'successSoft' : tone === 'warn' ? 'warningSoft' : tone === 'bad' || tone === 'missing' ? 'dangerSoft' : 'violetSoft') }]}><Ionicons name={icon} size={16} color={appearance.color(visual.color, tone === 'ok' ? 'success' : tone === 'warn' ? 'warning' : tone === 'bad' || tone === 'missing' ? 'danger' : 'violet')} /></View>
+      <Text numberOfLines={1} maxFontSizeMultiplier={1.15} style={[s.metricValue, { color: appearance.color(visual.color, tone === 'ok' ? 'success' : tone === 'warn' ? 'warning' : tone === 'bad' || tone === 'missing' ? 'danger' : 'violet') }]}>{String(value || 0)}</Text>
       <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.66} maxFontSizeMultiplier={1.08} style={s.metricLabel}>{label}</Text>
-      <View style={[s.metricSignal, { backgroundColor: visual.color }]} />
+      <View style={[s.metricSignal, { backgroundColor: appearance.color(visual.color, tone === 'ok' ? 'success' : tone === 'warn' ? 'warning' : tone === 'bad' || tone === 'missing' ? 'danger' : 'violet') }]} />
     </View>
   );
 }
 
 function TwoColumnGrid({ children }: { children: React.ReactNode }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.personnelFile);
+  const s = appearance.styles;
   const nodes = React.Children.toArray(children);
   const rows: React.ReactNode[][] = [];
   for (let index = 0; index < nodes.length; index += 2) rows.push(nodes.slice(index, index + 2));
@@ -656,6 +737,9 @@ function CertificateRow({
   onView: () => void;
   onCancelPending: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.personnelFile);
+  const s = appearance.styles;
   const status = normalizePersonnelStatus(item.status || item.employeeVisibleStatus);
   const visual = statusVisual(status);
   const title = String(item.certificateName || item.displayName || item.certificate || item.certificateKey || 'Certificate');
@@ -664,7 +748,7 @@ function CertificateRow({
   const canBook = requirement?.bookable === true;
   const showAction = canSelfService && !!requirement && !pending && (canReplace || canBook);
   return (
-    <View style={[s.itemCard, focused && s.itemCardFocused, { borderColor: focused ? colors.purple : visual.border, backgroundColor: visual.surface }]}>
+    <View style={[s.itemCard, focused && s.itemCardFocused, { borderColor: appearance.color(focused ? colors.purple : visual.border, focused ? 'violet' : 'border'), backgroundColor: appearance.color(visual.surface, 'surface') }]}>
       <View style={s.itemCardTop}>
         <View style={[s.itemIcon, { backgroundColor: visual.iconSurface }]}>
           <Ionicons name={visual.icon as any} size={19} color={visual.color} />
@@ -686,12 +770,12 @@ function CertificateRow({
         <Text style={s.itemTitle} numberOfLines={2} maxFontSizeMultiplier={1.15}>{title}</Text>
         <View style={s.itemMetaRow}>
           <View style={s.itemMeta}>
-            <Ionicons name="calendar-outline" size={15} color={colors.mutedText} />
+            <Ionicons name="calendar-outline" size={15} color={appearanceColor(colors.mutedText, 'secondary')} />
             <Text style={s.itemSub}>{expiryAvailable ? `Expires ${formatHumanDate(item.expiryDate)}` : 'Expiry not on file'}</Text>
           </View>
           {!!item.bookingDate && (
             <View style={s.itemMeta}>
-              <Ionicons name="ticket-outline" size={15} color={colors.mutedText} />
+              <Ionicons name="ticket-outline" size={15} color={appearanceColor(colors.mutedText, 'secondary')} />
               <Text style={s.itemSub}>Booked {formatHumanDate(item.bookingDate)}</Text>
             </View>
           )}
@@ -700,14 +784,14 @@ function CertificateRow({
 
         {!!approved && (
           <TouchableOpacity style={s.viewDocumentBtn} onPress={onView} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`View ${title}`}>
-            <Ionicons name="document-text-outline" size={17} color="#5C4DAF" />
+            <Ionicons name="document-text-outline" size={17} color={appearanceColor("#5C4DAF", 'violet')} />
             <Text style={s.viewDocumentText}>View PDF</Text>
           </TouchableOpacity>
         )}
 
         {!!feedback && !pending && (
           <View style={feedback.status === 'changes_requested' ? s.reviewFeedbackRow : s.reviewFeedbackRejectedRow}>
-            <View style={s.reviewFeedbackIcon}><Ionicons name={feedback.status === 'changes_requested' ? 'return-down-back-outline' : 'close-circle-outline'} size={17} color={feedback.status === 'changes_requested' ? '#8F5A00' : '#B9443A'} /></View>
+            <View style={s.reviewFeedbackIcon}><Ionicons name={feedback.status === 'changes_requested' ? 'return-down-back-outline' : 'close-circle-outline'} size={17} color={feedback.status === 'changes_requested' ? appearanceColor('#8F5A00', 'warning') : appearanceColor('#B9443A', 'danger')} /></View>
             <View style={s.reviewFeedbackCopy}>
               <Text style={feedback.status === 'changes_requested' ? s.reviewFeedbackTitle : s.reviewFeedbackRejectedTitle}>
                 {feedback.submissionKind === 'booking'
@@ -723,7 +807,7 @@ function CertificateRow({
           <View style={s.pendingSubmissionRow}>
             <View style={s.pendingSubmissionCopy}>
               <View style={s.pendingSubmissionTitleRow}>
-                <Ionicons name="hourglass-outline" size={15} color="#5C4DAF" />
+                <Ionicons name="hourglass-outline" size={15} color={appearanceColor("#5C4DAF", 'violet')} />
                 <Text style={s.pendingSubmissionTitle}>{pending.submissionKind === 'booking' ? 'Booking pending' : 'Replacement pending'}</Text>
               </View>
               <Text style={s.pendingSubmissionMeta} numberOfLines={1}>{pending.submissionKind === 'booking' ? 'Booking date · Awaiting approval or rejection' : `${pending.fileName || 'Document'} · Review required`}</Text>
@@ -736,16 +820,16 @@ function CertificateRow({
               accessibilityRole="button"
               accessibilityLabel={`Cancel pending ${title} submission`}
             >
-              {cancelling ? <ActivityIndicator size="small" color={colors.coral} /> : <Text style={s.pendingCancelText}>Cancel</Text>}
+              {cancelling ? <ActivityIndicator size="small" color={appearanceColor(colors.coral, 'accent')} /> : <Text style={s.pendingCancelText}>Cancel</Text>}
             </TouchableOpacity>
           </View>
         )}
 
         {showAction && (
           <TouchableOpacity style={s.updateDocumentBtn} onPress={onUpdate} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel={`Update ${title}`}>
-            <Ionicons name="cloud-upload-outline" size={17} color={colors.navy} />
+            <Ionicons name="cloud-upload-outline" size={17} color={appearanceColor(colors.navy, 'text')} />
             <Text style={s.updateDocumentText}>{canReplace && canBook ? 'Update or add booking' : canBook ? 'Add booking' : 'Upload replacement'}</Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.navy} />
+            <Ionicons name="chevron-forward" size={16} color={appearanceColor(colors.navy, 'text')} />
           </TouchableOpacity>
         )}
       </View>
@@ -754,6 +838,9 @@ function CertificateRow({
 }
 
 function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { visible: boolean; target: SubmissionTarget | null; onClose: () => void; onSubmitted: () => Promise<void> | void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.personnelFile);
+  const s = appearance.styles;
   const requirement = target?.requirement || null;
   const item = target?.item || null;
   const currentStatus = normalizePersonnelStatus(item?.status || item?.employeeVisibleStatus);
@@ -839,25 +926,25 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
           >
           <View style={s.submissionHandle} />
           <View style={s.submissionHeader}>
-            <View style={s.submissionHeaderIcon}><Ionicons name="shield-checkmark-outline" size={22} color={colors.navy} /></View>
+            <View style={s.submissionHeaderIcon}><Ionicons name="shield-checkmark-outline" size={22} color={appearanceColor(colors.navy, 'text')} /></View>
             <View style={s.submissionHeaderCopy}>
               <Text style={s.submissionKicker}>PERSONNEL UPDATE</Text>
               <Text style={s.submissionTitle}>{title}</Text>
               <Text style={s.submissionSubtitle}>Your existing approved record stays active while this update is reviewed.</Text>
             </View>
             <TouchableOpacity style={s.submissionCloseBtn} onPress={onClose} disabled={busy} accessibilityRole="button" accessibilityLabel="Close personnel update">
-              <Ionicons name="close" size={20} color={colors.navy} />
+              <Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} />
             </TouchableOpacity>
           </View>
 
           {replacementAllowed && bookingAllowed && (
             <View style={s.submissionSegmentRow}>
               <TouchableOpacity style={[s.submissionSegment, submissionKind === 'credential' && s.submissionSegmentActive]} onPress={() => { setSubmissionKind('credential'); setEvidence(null); setSelectedDate(null); }} disabled={busy}>
-                <Ionicons name="document-text-outline" size={16} color={submissionKind === 'credential' ? '#fff' : colors.navy} />
+                <Ionicons name="document-text-outline" size={16} color={submissionKind === 'credential' ? '#fff' : appearanceColor(colors.navy, 'text')} />
                 <Text style={[s.submissionSegmentText, submissionKind === 'credential' && s.submissionSegmentTextActive]}>Replacement</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[s.submissionSegment, submissionKind === 'booking' && s.submissionSegmentActive]} onPress={() => { setSubmissionKind('booking'); setEvidence(null); setSelectedDate(null); }} disabled={busy}>
-                <Ionicons name="ticket-outline" size={16} color={submissionKind === 'booking' ? '#fff' : colors.navy} />
+                <Ionicons name="ticket-outline" size={16} color={submissionKind === 'booking' ? '#fff' : appearanceColor(colors.navy, 'text')} />
                 <Text style={[s.submissionSegmentText, submissionKind === 'booking' && s.submissionSegmentTextActive]}>Booking</Text>
               </TouchableOpacity>
             </View>
@@ -865,12 +952,12 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
 
           {submissionKind === 'credential' && (
             <TouchableOpacity style={s.filePickerCard} onPress={() => { void chooseDocument(); }} disabled={busy} activeOpacity={0.86} accessibilityRole="button">
-              <View style={s.filePickerIcon}><Ionicons name={evidence ? 'checkmark-circle-outline' : 'cloud-upload-outline'} size={23} color={evidence ? colors.sage : colors.navy} /></View>
+              <View style={s.filePickerIcon}><Ionicons name={evidence ? 'checkmark-circle-outline' : 'cloud-upload-outline'} size={23} color={evidence ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.navy, 'text')} /></View>
               <View style={s.filePickerCopy}>
                 <Text style={s.filePickerTitle}>{evidence ? evidence.fileName : requirement.documentType === 'image_or_pdf' ? 'Choose PDF or image' : 'Choose PDF'}</Text>
                 <Text style={s.filePickerSubtitle}>{evidence ? `${formatPersonnelBytes(evidence.byteSize)} · Ready to submit` : requirement.documentType === 'image_or_pdf' ? 'PDF, JPG, JPEG or PNG · up to 5 MB' : 'PDF · up to 5 MB'}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.navy} />
+              <Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.navy, 'text')} />
             </TouchableOpacity>
           )}
 
@@ -878,12 +965,12 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
             <>
               {bookingAttachmentRequired ? (
                 <TouchableOpacity style={s.filePickerCard} onPress={() => { void chooseDocument(); }} disabled={busy} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel="Choose Life Support booking attachment">
-                  <View style={s.filePickerIcon}><Ionicons name={evidence ? 'checkmark-circle-outline' : 'attach-outline'} size={23} color={evidence ? colors.sage : colors.navy} /></View>
+                  <View style={s.filePickerIcon}><Ionicons name={evidence ? 'checkmark-circle-outline' : 'attach-outline'} size={23} color={evidence ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.navy, 'text')} /></View>
                   <View style={s.filePickerCopy}>
                     <Text style={s.filePickerTitle}>{evidence ? evidence.fileName : 'Choose booking attachment'}</Text>
                     <Text style={s.filePickerSubtitle}>{evidence ? `${formatPersonnelBytes(evidence.byteSize)} · Ready to submit` : 'Required · PDF, JPG, JPEG or PNG · up to 5 MB'}</Text>
                   </View>
-                  <Ionicons name="chevron-forward" size={18} color={colors.navy} />
+                  <Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.navy, 'text')} />
                 </TouchableOpacity>
               ) : null}
               <Text style={s.manualDateHint}>
@@ -895,14 +982,14 @@ function PersonnelSubmissionModal({ visible, target, onClose, onSubmitted }: { v
               </Text>
               <Text style={s.submissionFieldLabel}>Confirmed booking date</Text>
               <TouchableOpacity style={s.submissionDateBtn} onPress={() => setShowDatePicker(true)} disabled={busy} accessibilityRole="button">
-                <Ionicons name="calendar-outline" size={18} color={colors.navy} />
+                <Ionicons name="calendar-outline" size={18} color={appearanceColor(colors.navy, 'text')} />
                 <Text style={[s.submissionDateText, !selectedDate && s.submissionPlaceholder]}>{selectedDate ? selectedDate.toLocaleDateString() : 'Select date'}</Text>
               </TouchableOpacity>
             </>
           ) : evidence ? (
             <View style={s.inspectionCard}>
               <View style={s.inspectionHeader}>
-                <Ionicons name="sparkles-outline" size={19} color="#5C4DAF" />
+                <Ionicons name="sparkles-outline" size={19} color={appearanceColor("#5C4DAF", 'violet')} />
                 <Text style={s.inspectionTitle}>Ready to check</Text>
               </View>
               <Text style={s.inspectionSummary}>DutySync will read the document and apply the approved expiry rules when you submit.</Text>
@@ -997,7 +1084,7 @@ function statusVisual(status: string) {
   return { color: '#8F5A00', surface: '#FFFFFF', border: 'rgba(245,166,35,0.18)', iconSurface: colors.amberSoft, pillSurface: '#FFF3DB', icon: 'time-outline' };
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scrollContent: { width: '100%', maxWidth: 960, alignSelf: 'center', paddingBottom: 44, gap: 12 },
   loader: { minHeight: 130, backgroundColor: '#fff', borderRadius: 26, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', gap: 10 },
   loaderText: { color: colors.mutedText, fontSize: 13, fontWeight: '800' },

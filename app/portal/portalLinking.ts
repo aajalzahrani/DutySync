@@ -60,6 +60,15 @@ export const portalLinking = {
     },
   },
   getStateFromPath(path: string, options: any) {
+    // The legacy navigation query parser tolerates malformed percent escapes
+    // through a vulnerable decoder. Validate without altering valid URLs and
+    // bound work before that parser sees browser-controlled input.
+    if (typeof path !== 'string' || path.length > 8192) return undefined;
+    try {
+      decodeURIComponent(path);
+    } catch {
+      return undefined;
+    }
     return sanitizePortalNavigationState(
       defaultGetStateFromPath(path, options),
     );

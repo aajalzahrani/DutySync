@@ -4,7 +4,7 @@ import React, { useCallback, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { AppHeader, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import {
   getWorkbenchCardByKey,
   isWorkbenchCardOpen,
@@ -33,6 +33,7 @@ function getAccessLabel(card: RealWorkbenchCard) {
 }
 
 export default function SchedulingEngineWorkbenchScreen({ navigation, route }: any) {
+  const ui = useDutySyncUI();
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
   const isOwner = roleKey(user?.role) === 'owner';

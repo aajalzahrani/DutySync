@@ -90,7 +90,7 @@ const MANUAL_REASON_KEYS = new Set([
 ]);
 const ROSTER_COVERAGE_TYPES = ["admin", "cc", "gc", "ambulatory"];
 const RIYADH_OFFSET = "+03:00";
-const DAY_MS = 24 * 60 * 60 * 1000;
+
 
 function clean(value, max = 1000) {
   return String(value == null ? "" : value).trim().slice(0, max);
@@ -900,9 +900,7 @@ function isAllowedCoverageDurationMinutes(minutes) {
   return FIXED_RULES.allowedCoverageBlockMinutes.includes(Math.round(Number(minutes || 0)));
 }
 
-function isAllowedTimeBackDurationMinutes(minutes) {
-  return FIXED_RULES.allowedTimeBackBlockMinutes.includes(Math.round(Number(minutes || 0)));
-}
+
 
 function gapIsClaimable(gap) {
   return minutesBetween(gap.startMs, gap.endMs) >= FIXED_RULES.minimumCoverageBlockMinutes;
@@ -1049,18 +1047,11 @@ function coverageEligibilityAnalysis({ opportunity, claims, identity, schedule }
   return { windows, guidance: { availableDurations, unavailableByMinutes } };
 }
 
-async function coverageEligibilityForEmployee({ db, opportunity, claims, identity, schedule }) {
+async function coverageEligibilityForEmployee({ opportunity, claims, identity, schedule }) {
   return coverageEligibilityAnalysis({ opportunity, claims, identity, schedule }).windows;
 }
 
-function normalizeNotificationRecipient(identity) {
-  return {
-    employeeId: identity.employeeId,
-    employeeIdExact: identity.employeeId,
-    employeeDocumentId: identity.employeeDocumentId,
-    authUid: identity.authUid,
-  };
-}
+
 
 async function createNotification({ db, admin, identity, title, body, entityId, subtype, data = {} }) {
   if (!identity?.employeeId) return;
@@ -1241,7 +1232,7 @@ function balanceMinutesLabel(minutes) {
 
 function opportunityStatusFromClaims(opportunity, claims) {
   if (!opportunityInterval(opportunity)) return clean(opportunity.status, 40) || "draft";
-  const root = opportunityInterval(opportunity);
+  (opportunityInterval(opportunity));
   const needed = Math.max(Number(opportunity.employeesNeeded || 0), 0);
   let fullyCoveredSeats = 0;
   for (let seat = 0; seat < needed; seat += 1) {
@@ -1721,7 +1712,7 @@ async function reconcileEducationBookingCredit({ db, admin, bookingId, attendanc
   }, canonicalEmployeeId, normalizeRole);
   if (!target || target.role === "orientee") return { changed: false, reason: "employee_ineligible" };
   const factor = bookingAttendanceFactor(booking.attendanceStatus);
-  const baseMovementPrefix = stableId("education_credit_base", bookingId);
+  (stableId("education_credit_base", bookingId));
   const employeeLedgerSnap = await db.collection(COLLECTIONS.ledger)
     .where("employeeDocumentId", "==", target.employeeDocumentId)
     .limit(500)
@@ -1969,7 +1960,7 @@ function createTimeBalanceFunctions({
   async function loadTimeBalanceHomeSummary(payload, context) {
     const { identity, isPreview } = await actorFor(context, payload, { allowViewAs: true });
     const policyPromise = loadPolicy(db);
-    const policy = identity.role === "orientee" ? await policyPromise : null;
+    (identity.role === "orientee" ? await policyPromise : null);
     if (identity.role === "orientee") {
       return {
         eligible: false,
@@ -2529,7 +2520,7 @@ function createTimeBalanceFunctions({
     if (!initialSnap.exists) throw new HttpsError("not-found", "Coverage request was not found.");
     const initial = initialSnap.data() || {};
     const opportunitySnap = await db.collection(COLLECTIONS.opportunities).doc(clean(initial.opportunityId, 200)).get();
-    const opportunity = opportunitySnap.exists ? opportunitySnap.data() || {} : {};
+    (opportunitySnap.exists ? opportunitySnap.data() || {} : {});
     const initialStartMs = readMillis(initial.startAt);
     const initialEndMs = readMillis(initial.endAt);
     await assertManagementForInterval(functions, db, actor, initialStartMs, initialEndMs, normalizeRole);
@@ -2564,7 +2555,7 @@ function createTimeBalanceFunctions({
     if (!snap.exists) throw new HttpsError("not-found", "Coverage request was not found.");
     const claim = snap.data() || {};
     const opportunitySnap = await db.collection(COLLECTIONS.opportunities).doc(clean(claim.opportunityId, 200)).get();
-    const opportunity = opportunitySnap.exists ? opportunitySnap.data() || {} : {};
+    (opportunitySnap.exists ? opportunitySnap.data() || {} : {});
     await assertManagementForInterval(functions, db, actor, readMillis(claim.startAt), readMillis(claim.endAt), normalizeRole);
     if (!COVERAGE_COMPLETABLE_STATUSES.has(clean(claim.status, 40).toLowerCase())) throw new HttpsError("failed-precondition", "Confirm the schedule placement before completing this coverage.");
     const claimEndMs = readMillis(claim.endAt);
@@ -2580,7 +2571,7 @@ function createTimeBalanceFunctions({
     const movementId = stableId("coverage_credit", claimId);
     const accountRef = db.collection(COLLECTIONS.accounts).doc(target.employeeDocumentId);
     const ledgerRef = db.collection(COLLECTIONS.ledger).doc(movementId);
-    let movementPosted = false;
+
 
     await db.runTransaction(async (transaction) => {
       const reads = [transaction.get(claimRef)];
@@ -2627,8 +2618,7 @@ function createTimeBalanceFunctions({
           reservedTimeBackMinutes: reserved,
           updatedAt: now,
         }, { merge: true });
-        movementPosted = true;
-      }
+        }
       transaction.update(claimRef, {
         status: "completed",
         actualWorkedMinutes,

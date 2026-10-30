@@ -1,3 +1,5 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import DateTimePicker from './components/SemanticDateTimePicker';
@@ -5,7 +7,7 @@ import SemanticTextInput from './components/SemanticTextInput';
 import Ionicons from './icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { PremiumCard, ui } from './DutySyncUI';
+import { PremiumCard, useDutySyncUI } from './DutySyncUI';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { colors } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
@@ -122,6 +124,9 @@ const defaultManualRates: Record<string, number> = {
 };
 
 export default function HelpfulToolsScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const demo = isDemoUser(route?.params?.user);
   const [section, setSection] = useState<HelpfulSection>(normalizeSection(route?.params?.section));
 
@@ -714,7 +719,7 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
               <ToolCard title="Gregorian to Hijri" icon="calendar-outline" tone="purple">
                 <TouchableOpacity style={s.pickBtn} onPress={() => setShowGregorianPicker(true)} activeOpacity={0.88}>
                   <Text style={s.pickBtnText}>{formatGregorianDate(gregorianDate)}</Text>
-                  <Ionicons name="chevron-down" size={18} color={colors.mutedText} />
+                  <Ionicons name="chevron-down" size={18} color={appearance.color(colors.mutedText, 'secondary')} />
                 </TouchableOpacity>
                 {showGregorianPicker && (
                   <DateTimePicker
@@ -748,7 +753,7 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
               <View style={s.rowBetween}>
                 <Text style={s.label}>From</Text>
                 <TouchableOpacity onPress={swapCurrencies} style={s.swapBtn} activeOpacity={0.86}>
-                  <Ionicons name="swap-horizontal" size={16} color={colors.navy} />
+                  <Ionicons name="swap-horizontal" size={16} color={appearance.color(colors.navy, 'text')} />
                   <Text style={s.swapText}>Swap</Text>
                 </TouchableOpacity>
               </View>
@@ -757,7 +762,7 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
               <CurrencyStrip selected={toCurrency} onSelect={setToCurrency} />
               <ToolInput label={`Manual rate: 1 ${fromCurrency}`} suffix={toCurrency} value={manualRate} onChangeText={setManualRate} />
               <ActionButton label={currencyLoading ? 'Converting...' : 'Convert'} onPress={convertCurrency} disabled={currencyLoading} />
-              {currencyLoading ? <ActivityIndicator color={colors.coral} style={{ marginTop: 12 }} /> : null}
+              {currencyLoading ? <ActivityIndicator color={appearance.color(colors.coral, 'accent')} style={{ marginTop: 12 }} /> : null}
               <ResultGrid rows={[['Converted amount', currencyResult || 'Waiting for conversion'], ['Rate note', currencyNote]]} />
             </ToolCard>
           )}
@@ -784,16 +789,16 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
               return (
                 <React.Fragment key={group.title}>
                   <PremiumCard>
-                    <View style={[s.toolGroupPanel, { backgroundColor: palette.soft2 }]}>
+                    <View style={[s.toolGroupPanel, { backgroundColor: appearance.color(palette.soft2, group.tone === 'sage' ? 'successSoft' : group.tone === 'amber' ? 'warningSoft' : group.tone === 'purple' ? 'violetSoft' : group.tone === 'blue' ? 'infoSoft' : 'accentSoft') }]}>
                       <View style={s.toolGroupHeader}>
-                        <View style={[s.toolGroupIcon, { backgroundColor: palette.soft }]}>
-                          <Ionicons name={group.icon} size={17} color={palette.accent} />
+                        <View style={[s.toolGroupIcon, { backgroundColor: appearance.color(palette.soft, group.tone === 'sage' ? 'successSoft' : group.tone === 'amber' ? 'warningSoft' : group.tone === 'purple' ? 'violetSoft' : group.tone === 'blue' ? 'infoSoft' : 'accentSoft') }]}>
+                          <Ionicons name={group.icon} size={17} color={appearance.color(palette.accent, group.tone === 'sage' ? 'success' : group.tone === 'amber' ? 'warning' : group.tone === 'purple' ? 'violet' : group.tone === 'blue' ? 'info' : 'accent')} />
                         </View>
                         <View style={{ flex: 1 }}>
                           <Text style={s.toolGroupTitle}>{group.title}</Text>
                         </View>
-                        <View style={[s.toolGroupCount, { backgroundColor: palette.soft }]}>
-                          <Text style={[s.toolGroupCountText, { color: palette.accent }]}>{group.tools.length}</Text>
+                        <View style={[s.toolGroupCount, { backgroundColor: appearance.color(palette.soft, group.tone === 'sage' ? 'successSoft' : group.tone === 'amber' ? 'warningSoft' : group.tone === 'purple' ? 'violetSoft' : group.tone === 'blue' ? 'infoSoft' : 'accentSoft') }]}>
+                          <Text style={[s.toolGroupCountText, { color: appearance.color(palette.accent, group.tone === 'sage' ? 'success' : group.tone === 'amber' ? 'warning' : group.tone === 'purple' ? 'violet' : group.tone === 'blue' ? 'info' : 'accent') }]}>{group.tools.length}</Text>
                         </View>
                       </View>
                       <View style={s.toolGrid}>
@@ -824,6 +829,8 @@ export default function HelpfulToolsScreen({ navigation, route }: any) {
 }
 
 function ToolCard({ title, subtitle, icon, children, tone = 'coral' }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
   const palette = toolTonePalette[tone as ToolTone] || toolTonePalette.coral;
   return (
     <PremiumCard>
@@ -832,11 +839,11 @@ function ToolCard({ title, subtitle, icon, children, tone = 'coral' }: any) {
           <Text style={s.cardTitle}>{title}</Text>
           {subtitle ? <Text style={s.cardSub}>{subtitle}</Text> : null}
         </View>
-        <View style={[s.headerVisual, { backgroundColor: palette.soft }]}>
-          <View style={[s.headerVisualDotLarge, { backgroundColor: palette.accent }]} />
-          <View style={[s.headerVisualDotSmall, { backgroundColor: palette.accent }]} />
+        <View style={[s.headerVisual, { backgroundColor: appearance.color(palette.soft, tone === 'sage' ? 'successSoft' : tone === 'amber' ? 'warningSoft' : tone === 'purple' ? 'violetSoft' : tone === 'blue' ? 'infoSoft' : 'accentSoft') }]}>
+          <View style={[s.headerVisualDotLarge, { backgroundColor: appearance.color(palette.accent, tone === 'sage' ? 'success' : tone === 'amber' ? 'warning' : tone === 'purple' ? 'violet' : tone === 'blue' ? 'info' : 'accent') }]} />
+          <View style={[s.headerVisualDotSmall, { backgroundColor: appearance.color(palette.accent, tone === 'sage' ? 'success' : tone === 'amber' ? 'warning' : tone === 'purple' ? 'violet' : tone === 'blue' ? 'info' : 'accent') }]} />
           <View style={s.headerVisualIcon}>
-            <Ionicons name={icon} size={22} color={palette.accent} />
+            <Ionicons name={icon} size={22} color={appearance.color(palette.accent, tone === 'sage' ? 'success' : tone === 'amber' ? 'warning' : tone === 'purple' ? 'violet' : tone === 'blue' ? 'info' : 'accent')} />
           </View>
         </View>
       </View>
@@ -846,6 +853,8 @@ function ToolCard({ title, subtitle, icon, children, tone = 'coral' }: any) {
 }
 
 function ToolChip({ label, icon, tone = 'coral', active, onPress }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
   const palette = toolTonePalette[tone as ToolTone] || toolTonePalette.coral;
   return (
     <TouchableOpacity
@@ -856,11 +865,11 @@ function ToolChip({ label, icon, tone = 'coral', active, onPress }: any) {
       accessibilityState={{ selected: !!active }}
       style={[
         s.toolChip,
-        !active && { backgroundColor: palette.soft, borderColor: `${palette.accent}22` },
+        !active && { backgroundColor: appearance.color(palette.soft, tone === 'sage' ? 'successSoft' : tone === 'amber' ? 'warningSoft' : tone === 'purple' ? 'violetSoft' : tone === 'blue' ? 'infoSoft' : 'accentSoft'), borderColor: appearance.color(`${palette.accent}22`, 'border') },
         active && s.toolChipActive,
       ]}
     >
-      <Ionicons name={icon} size={16} color={active ? '#fff' : palette.accent} />
+      <Ionicons name={icon} size={16} color={active ? '#fff' : appearance.color(palette.accent, tone === 'sage' ? 'success' : tone === 'amber' ? 'warning' : tone === 'purple' ? 'violet' : tone === 'blue' ? 'info' : 'accent')} />
       <Text style={[s.toolChipText, active && s.toolChipTextActive]}>{label}</Text>
     </TouchableOpacity>
   );
@@ -874,9 +883,11 @@ const clinicalTonePalette: Record<ClinicalTone, { accent: string; soft: string }
 };
 
 function ClinicalStatus({ interpretation }: { interpretation: { title: string; body: string; tone: ClinicalTone } }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
   const palette = clinicalTonePalette[interpretation.tone];
   return (
-    <View style={[s.statusStrip, { backgroundColor: palette.soft }]}>
+    <View style={[s.statusStrip, { backgroundColor: appearance.color(palette.soft, interpretation.tone === 'positive' ? 'successSoft' : interpretation.tone === 'caution' ? 'warningSoft' : interpretation.tone === 'neutral' ? 'elevated' : 'infoSoft') }]}>
       <Ionicons
         name={interpretation.tone === 'caution'
           ? 'alert-circle-outline'
@@ -886,23 +897,27 @@ function ClinicalStatus({ interpretation }: { interpretation: { title: string; b
               ? 'ellipse-outline'
               : 'information-circle-outline'}
         size={17}
-        color={palette.accent}
+        color={appearance.color(palette.accent, interpretation.tone === 'positive' ? 'success' : interpretation.tone === 'caution' ? 'warning' : interpretation.tone === 'neutral' ? 'secondary' : 'info')}
       />
-      <Text style={[s.statusText, { color: palette.accent }]}>{interpretation.title}</Text>
+      <Text style={[s.statusText, { color: appearance.color(palette.accent, interpretation.tone === 'positive' ? 'success' : interpretation.tone === 'caution' ? 'warning' : interpretation.tone === 'neutral' ? 'secondary' : 'info') }]}>{interpretation.title}</Text>
     </View>
   );
 }
 
 function SafetyStrip({ text }: { text: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
   return (
     <View style={s.safetyStrip}>
-      <Ionicons name="shield-outline" size={17} color={colors.navy} />
+      <Ionicons name="shield-outline" size={17} color={appearance.color(colors.navy, 'text')} />
       <Text style={s.safetyText}>{text}</Text>
     </View>
   );
 }
 
 function SmallChip({ label, active, onPress }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
   return (
     <TouchableOpacity onPress={onPress} activeOpacity={0.86} style={[s.smallChip, active && s.smallChipActive]}>
       <Text style={[s.smallChipText, active && s.smallChipTextActive]}>{label}</Text>
@@ -911,6 +926,8 @@ function SmallChip({ label, active, onPress }: any) {
 }
 
 function Segmented({ value, onChange, options }: { value: any; onChange: (value: any) => void; options: Array<{ value: any; label: string }> }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
   return (
     <View style={s.segmentRow}>
       {options.map((option) => (
@@ -921,6 +938,8 @@ function Segmented({ value, onChange, options }: { value: any; onChange: (value:
 }
 
 function ToolInput({ label, suffix, value, onChangeText, integer }: { label: string; suffix?: string; value: string; onChangeText: (value: string) => void; integer?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
   return (
     <View style={s.inputWrap}>
       <Text style={s.label}>{label}</Text>
@@ -933,7 +952,7 @@ function ToolInput({ label, suffix, value, onChangeText, integer }: { label: str
           onChangeText={(text) => onChangeText(cleanNumber(text, integer))}
           keyboardType={integer ? 'number-pad' : 'decimal-pad'}
           placeholder="0"
-          placeholderTextColor={colors.mutedText}
+          placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
           style={s.input}
         />
         {!!suffix && <Text style={s.suffix}>{suffix}</Text>}
@@ -943,6 +962,8 @@ function ToolInput({ label, suffix, value, onChangeText, integer }: { label: str
 }
 
 function ResultGrid({ rows }: { rows: Array<[string, string]> }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
   return (
     <View style={s.resultGrid}>
       {rows.map(([label, value]) => (
@@ -956,6 +977,8 @@ function ResultGrid({ rows }: { rows: Array<[string, string]> }) {
 }
 
 function ActionButton({ label, onPress, disabled }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
   return (
     <TouchableOpacity style={[s.actionBtn, disabled && { opacity: 0.6 }]} onPress={onPress} disabled={disabled} activeOpacity={0.88}>
       <Text style={s.actionText}>{label}</Text>
@@ -964,6 +987,8 @@ function ActionButton({ label, onPress, disabled }: any) {
 }
 
 function CurrencyStrip({ selected, onSelect }: { selected: string; onSelect: (currency: string) => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.helpfulTools);
+  const s = appearance.styles;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.currencyStrip}>
       {currencies.map((currency) => (
@@ -1108,7 +1133,7 @@ function convertHijriToGregorian(day: number, month: number, year: number) {
   return null;
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   toolGroups: { gap: 12 },
   inlineToolBranch: { gap: 12, marginTop: -2, marginBottom: 2 },

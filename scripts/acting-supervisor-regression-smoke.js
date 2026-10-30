@@ -7,8 +7,6 @@ const path = require("node:path");
 const {
   ACTING_SUPERVISOR_BUFFER_MINUTES,
   applyOperationalAssignmentLocksToRosterDocs,
-  assignmentWindow,
-  phaseForWindow,
   supervisorCandidate,
   slotAllowed,
   resolveActingSupervisorFromRosterDocs,
@@ -289,10 +287,14 @@ check("Home exposes premium Acting Supervisor entry without changing permanent r
   assert.match(source, /actingSupervisor:\s*true/);
 });
 
-check("scoped dashboard exposes current and next only and filters effective area", () => {
+check("Dashboard reads are universal while Acting mutations retain area and slot limits", () => {
   const source = fs.readFileSync(path.join(process.cwd(), "app", "OperationsDashboardScreen.tsx"), "utf8");
   assert.match(source, /scopeDashboardContextForActingSupervisor/);
-  assert.match(source, /allowedArea=\{actingSupervisorAccess\?\.area\}/);
+  assert.match(source, /allowedArea=\{undefined\}/);
+  assert.match(source, /setDashboardProjectionInterest\(plan.priority, 'operational'\)/);
+  assert.match(source, /actingSelectionAllowed = !!actingSupervisorAccess/);
+  assert.match(source, /isActingSupervisorSlotAllowed\(/);
+  assert.match(source, /canExportOfficialSchedule = \['owner', 'operation'\]/);
   assert.match(source, /actingAllowedEmployeeIds/);
   assert.match(source, /Current \+ immediate next/);
 });

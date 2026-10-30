@@ -4,7 +4,7 @@ import { Text, TouchableOpacity, View } from 'react-native';
 import Ionicons from '../icons/DutySyncIonicons';
 import SemanticTextInput from '../components/SemanticTextInput';
 import { colors } from '../theme';
-import { educationalStyles } from './EducationalActivitiesUI';
+import { useEducationalStyles } from './EducationalActivitiesUI';
 import {
   EDUCATIONAL_ATTENDANCE_POLICY_OPTIONS,
   EDUCATIONAL_AUDIENCE_POLICY_OPTIONS,
@@ -22,6 +22,7 @@ export default function EducationalActivityPolicyEditor({
   draft: EducationalActivityDraft;
   onChange: (changes: Partial<EducationalActivityDraft>) => void;
 }) {
+  const educationalStyles = useEducationalStyles();
   const course = draft.structureMode === 'multi_session_course';
   return (
     <>
@@ -195,6 +196,7 @@ export default function EducationalActivityPolicyEditor({
 }
 
 export function EducationalActivityPolicySummary({ draft }: { draft: EducationalActivityDraft }) {
+  const educationalStyles = useEducationalStyles();
   const structure = draft.structureMode === 'multi_session_course'
     ? 'Multi-session Course'
     : 'Repeated Offering';
@@ -237,6 +239,7 @@ function PolicySection({
   subtitle: string;
   children: React.ReactNode;
 }) {
+  const educationalStyles = useEducationalStyles();
   return (
     <View style={[educationalStyles.panel, { marginBottom: 14 }]}>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 6 }}>
@@ -264,6 +267,7 @@ function PolicyChoice({
   disabled?: boolean;
   onPress: () => void;
 }) {
+  const educationalStyles = useEducationalStyles();
   return (
     <TouchableOpacity
       onPress={onPress}
@@ -309,6 +313,7 @@ function NumericPolicyField({
   suffix?: string;
   onChange: (value: number) => void;
 }) {
+  const educationalStyles = useEducationalStyles();
   const commit = (candidate: unknown) => {
     const parsed = Number(candidate);
     const next = Number.isFinite(parsed) ? Math.round(parsed) : minimum;
@@ -352,6 +357,7 @@ function NumericPolicyField({
 }
 
 function SummaryLine({ label, value }: { label: string; value: string }) {
+  const educationalStyles = useEducationalStyles();
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', gap: 12, paddingVertical: 7 }}>
       <Text style={educationalStyles.muted}>{label}</Text>

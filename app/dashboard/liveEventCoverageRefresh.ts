@@ -127,11 +127,19 @@ export function refreshSelectedCoverageTileFromDay(
     value = countCoverageCategory(staff, area);
   }
 
-  const finalNeed = Number.isFinite(Number(selected.finalNeed))
-    ? Number(selected.finalNeed)
-    : Number.isFinite(Number(selected.ideal))
-      ? Number(selected.ideal)
-      : 0;
+  const finalNeed = typeof selected.finalNeed === 'number' && Number.isFinite(selected.finalNeed)
+    ? selected.finalNeed : null;
+
+  // Authorized global totals must not be recalculated from a Manager's
+  // deliberately scoped detail list.
+  if (day.projectionTotalsAuthoritative) {
+    const metric = ['cc','gc','er'].includes(area)
+      ? `${area}${shift === 'night' ? 'Night' : 'Day'}`
+      : ({pft:'activePftClinic',pr:'activePrClinic',bronchoscopy:'activeBronchoscopyClinic',ambulatory:'activeAmbulatoryClinic',education:'educator9D',racd:'racdCoordinator'} as Record<string,string>)[area];
+    const total = metric ? (day as any)[metric] : undefined;
+    if (typeof total !== 'number' || !Number.isFinite(total)) return null;
+    value = total;
+  }
 
   return {
     ...selected,
@@ -142,6 +150,6 @@ export function refreshSelectedCoverageTileFromDay(
     orienteeStaff: day.orienteeStaff || [],
     rosterCount: value,
     adjustmentDelta: 0,
-    gap: value - finalNeed,
+    gap: finalNeed === null ? null : value - finalNeed,
   };
 }

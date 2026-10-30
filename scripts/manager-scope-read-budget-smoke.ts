@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 
 import {
   MANAGER_REFERENCE_FIELDS,
@@ -235,7 +236,18 @@ async function main() {
   check(!events.includes('manager-scope:${sessionIdentity}'), 'Events-specific manager-scope coalescing is removed');
   check(requests.includes('loadManagedEmployeeIds(user, true)'), 'Requests reuses shared manager-scope cache');
   check(bookings.includes('loadManagedEmployeeIds(user, true)'), 'Bookings reuses shared manager-scope cache');
-  check(session.match(/clearManagedEmployeeScopeCache\(\)/g)?.length === 2, 'logout and account deletion clear shared scope memory');
+  // Additional preview entry/exit boundaries now clear the same cache. Prove
+  // the original two callbacks individually instead of forbidding extra clears.
+  const sessionAst = ts.createSourceFile('AppSessionContext.tsx', session, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const clearingCallbacks = new Set<string>();
+  const inspect = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer
+      && node.initializer.getText(sessionAst).includes('clearManagedEmployeeScopeCache()')) clearingCallbacks.add(node.name.text);
+    ts.forEachChild(node, inspect);
+  };
+  inspect(sessionAst);
+  check(clearingCallbacks.has('signOutSafely') && clearingCallbacks.has('completeAccountDeletionLocally'), 'logout and account deletion each clear shared scope memory');
+  check(['exitViewAs', 'startViewAsRole', 'startViewAsEmployee'].every(name => clearingCallbacks.has(name)), 'preview boundaries additionally clear shared scope memory');
 
   console.log(`Manager scope read-budget smoke passed: ${assertions} assertions`);
   console.log(JSON.stringify({

@@ -373,6 +373,9 @@ check(backend.includes('sessionCancellationBlockReason') && backend.includes('tr
 check(qrDisplay.includes('Session Date') && qrDisplay.includes('Attendance') && qrDisplay.includes('shareEducationalSessionQr'), 'QR display shows Activity and Session metadata and uses the production share path.');
 check(service.includes('educational-session-qr-${Date.now()}.svg'), 'Shared QR temporary filename contains no raw token.');
 check(service.includes('deleteAsync(fileUri, { idempotent: true })'), 'Shared QR temporary file is cleaned up.');
-check(pkg.dependencies['expo-sharing'] === '~14.0.8' && pkg.dependencies['expo-file-system'] === '~19.0.23', 'Existing Expo sharing dependencies are reused without installation.');
+const nativeSdkContract = JSON.parse(read('node_modules/expo/bundledNativeModules.json'));
+check(pkg.dependencies['expo-sharing'] === nativeSdkContract['expo-sharing'] && pkg.dependencies['expo-file-system'] === nativeSdkContract['expo-file-system'], 'Sharing and FileSystem match the actual installed Expo SDK native contract.');
+const shareProof = require('node:child_process').spawnSync(process.execPath, ['scripts/educational-qr-share-behavior-smoke.cjs'], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+check(shareProof.status === 0, `Actual QR share success/failure cleanup behavior: ${shareProof.stderr}`);
 
 console.log(`Educational activities integration smoke passed: ${assertions} assertions.`);

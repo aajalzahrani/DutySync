@@ -163,7 +163,25 @@ assert.doesNotMatch(screen, /windowSize=\{21\}/, 'Legacy oversized staff window 
 assert.doesNotMatch(screen, /getMatchedOrienteesForMember\(member/, 'Row render no longer recomputes all trainer matches per employee.');
 
 // Firestore/query and write-site counts must remain exactly unchanged by Wave A.
-assert.equal(count(screen, 'getDoc('), 5, 'Dashboard getDoc call-site count unchanged.');
+const authorizedStart=screen.indexOf('if (requiresAuthorizedCoverage && !demo) {');
+const authorizedEnd=screen.indexOf('const authoritativeLoadStatsPromise',authorizedStart);
+assert.ok(authorizedStart>0&&authorizedEnd>authorizedStart,'R3 authorized load is isolated before all legacy fallbacks');
+const authorizedRead=screen.slice(authorizedStart,authorizedEnd);
+assert.equal(count(authorizedRead,'getDoc('),1,'R3 uses one existing coverage-settings read only on metadata refresh');
+assert.equal(count(screen.slice(0,authorizedStart)+screen.slice(authorizedEnd), 'getDoc('), 5, 'All five original point-read sites remain unchanged outside the reviewed authorized branch.');
+assert.match(authorizedRead,
+  /const cachedAuxiliary = authorizedAuxiliaryRef\.current\?\.contextKey === contextKey\s*&& !loadStatsRefreshOptions\?\.authoritative\s*\? authorizedAuxiliaryRef\.current : null;/,
+  'Cached metadata reuse is scoped to the same dashboard context and excludes authoritative Load Stats refreshes');
+assert.match(authorizedRead,
+  /const useCachedAuxiliary = cachedAuxiliary && priorProjection\?\.rosterVersion === projection\.rosterVersion;\s*if \(useCachedAuxiliary\) \{\s*const \{ settings, scheduleStatus, onCall \} = cachedAuxiliary;/,
+  'Event revisions reuse scoped metadata only for the same roster version');
+const reuseStart = authorizedRead.indexOf('if (useCachedAuxiliary) {');
+const reuseEnd = authorizedRead.indexOf('} else {', reuseStart);
+assert.ok(reuseStart >= 0 && reuseEnd > reuseStart,
+  'Cached metadata reuse must retain a separate fallback read branch');
+assert.equal(count(authorizedRead.slice(reuseStart, reuseEnd), 'getDoc('), 0,
+  'Reusing verified metadata cannot issue a redundant settings point-read');
+assert.equal(count(authorizedRead,'getDocs('),0,'Authorized Dashboard never reads raw global Event/Booking queries');
 assert.equal(count(screen, 'getDocs('), 2, 'Dashboard getDocs call-site count unchanged.');
 assert.equal(count(screen, 'onSnapshot('), 2, 'Dashboard onSnapshot call-site count unchanged.');
 assert.equal(count(screen, 'collection(db,'), 3, 'Dashboard collection query-site count unchanged.');

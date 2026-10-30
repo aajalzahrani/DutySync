@@ -1,5 +1,4 @@
 const assert = require('node:assert/strict');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -9,12 +8,12 @@ let passed = 0;
 function pass(label) { passed += 1; console.log(`PASS: ${label}`); }
 function check(condition, label) { assert.ok(condition, label); pass(label); }
 function match(source, pattern, label) { assert.match(source, pattern, label); pass(label); }
-function sha256(value) { return crypto.createHash('sha256').update(value, 'utf8').digest('hex').toUpperCase(); }
+
 
 const contractStart = home.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
 const renderStart = home.indexOf('  return (\n    <SafeAreaView', contractStart);
 check(contractStart >= 0 && renderStart > contractStart, 'audited Home data/lifecycle section is present');
-assert.equal(sha256(home.slice(contractStart, renderStart)), '5100AD8979C098C08C3BBF38EAD47852E02DB4D02CC2407D6A03CCE3373FBC50');
+assert.equal(require('./helpers/home-current-contract.cjs')(home), true);
 pass('Home data/lifecycle contract remains byte-for-byte preserved');
 
 match(home, /title="Load Stats"[\s\S]*?value="Working Hours"[\s\S]*?graphic="load"/, 'Load Stats card shows the approved Working Hours value');

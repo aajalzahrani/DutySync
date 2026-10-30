@@ -21,6 +21,7 @@ export const CANONICAL_NOTIFICATION_TYPES = [
   'personnel',
   'broadcast',
   'load_stats_reminder',
+  'manpower_needed',
   'technical_support',
   'schedule_sync',
 ] as const;
@@ -38,6 +39,9 @@ export const NOTIFICATION_ROUTE_ALLOWLIST = [
   'TraineeAttendance',
   'TimeBalance',
   'EmployeeManagement',
+  'RequestDetails',
+  'EducatorEvaluationDetails',
+  'EducatorSpotCheckDetails',
   'DailyClinicalProgress',
   'MyEvaluationDetails',
   'EducatorHub',
@@ -86,6 +90,7 @@ const TYPE_ALIASES: Record<string, CanonicalNotificationType> = {
   broadcast: 'broadcast',
   load_stats_reminder: 'load_stats_reminder',
   load_stats: 'load_stats_reminder',
+  manpower_needed: 'manpower_needed',
   technical_support: 'technical_support',
   schedule_sync: 'schedule_sync',
   schedule_sync_log: 'schedule_sync',
@@ -123,6 +128,9 @@ export type PendingNotificationResponse = {
   targetRoute: string;
   relatedId: string;
   requestId: string;
+  manpowerService: string;
+  nativeActionIdentifier: string;
+  nativeTextInput: string;
   bookingId: string;
   swapId: string;
   eventId: string;
@@ -131,6 +139,10 @@ export type PendingNotificationResponse = {
   recordId: string;
   dateKey: string;
   dailyClinicalAudience: string;
+  directoryId: string;
+  timeBalanceSubtype: string;
+  timeBackRequestId: string;
+  claimId: string;
   loadStatsDate: string;
   loadStatsShift: string;
   loadStatsGroup: string;
@@ -202,14 +214,21 @@ export function normalizePendingNotification(
     targetRoute: text(data?.targetRoute),
     relatedId: text(data?.relatedId),
     requestId: text(data?.requestId),
+    manpowerService: text(data?.manpowerService),
+    nativeActionIdentifier: text(data?.nativeActionIdentifier),
+    nativeTextInput: text(data?.nativeTextInput),
     bookingId: text(data?.bookingId),
     swapId: text(data?.swapId),
     eventId: text(data?.eventId),
     activityId: text(data?.activityId),
     sessionId: text(data?.sessionId),
-    recordId: text(data?.recordId),
-    dateKey: text(data?.dateKey),
-    dailyClinicalAudience: text(data?.dailyClinicalAudience || data?.audience).toLowerCase(),
+    recordId: text(data?.recordId || data?.data?.recordId),
+    dateKey: text(data?.dateKey || data?.data?.dateKey),
+    dailyClinicalAudience: text(data?.dailyClinicalAudience || data?.data?.dailyClinicalAudience || data?.audience).toLowerCase(),
+    directoryId: text(data?.directoryId || data?.data?.directoryId),
+    timeBalanceSubtype: text(data?.timeBalanceSubtype || data?.data?.timeBalanceSubtype),
+    timeBackRequestId: text(data?.timeBackRequestId || data?.data?.timeBackRequestId),
+    claimId: text(data?.claimId || data?.data?.claimId),
     loadStatsDate: text(data?.loadStatsDate),
     loadStatsShift: text(data?.loadStatsShift).toUpperCase(),
     loadStatsGroup: text(data?.loadStatsGroup).toLowerCase(),
@@ -240,7 +259,10 @@ export function minimalPendingResponse(response: any): PendingNotificationRespon
   const createdAt = Number.isFinite(parsedDate) && parsedDate > 0
     ? parsedDate
     : Date.now();
-  return normalizePendingNotification(request?.content?.data || {}, {
+  return normalizePendingNotification({...(request?.content?.data || {}),
+    nativeActionIdentifier: response?.actionIdentifier,
+    nativeTextInput: typeof response?.userText === 'string' ? response.userText : '',
+  }, {
     responseId: responseIdentity(response),
     createdAt,
     expiresAt: createdAt + 24 * 60 * 60 * 1000,
@@ -310,7 +332,8 @@ export function resolveNotificationRoute(raw: Partial<PendingNotificationRespons
   }
 
   if (canonicalType === 'access_request') {
-    if (!ownerOperation) {
+    // UI and Firestore rules both restrict accessRequests to Owner only.
+    if (canonicalRole !== 'owner') {
       return alertFallback(data, canonicalType, 'This notification is not available for your account.', false);
     }
     const requestId = firstId(data.requestId, data.entityId, data.targetId, data.relatedId);
@@ -406,7 +429,12 @@ export function resolveNotificationRoute(raw: Partial<PendingNotificationRespons
     const entityId = firstId(data.entityId, data.targetId, data.relatedId);
     return {
       route: 'TimeBalance',
-      params: entityId ? { entityId } : {},
+      params: {
+        ...(entityId ? { entityId } : {}),
+        ...(data.timeBalanceSubtype ? { timeBalanceSubtype: data.timeBalanceSubtype } : {}),
+        ...(data.timeBackRequestId ? { timeBackRequestId: data.timeBackRequestId } : {}),
+        ...(data.claimId ? { claimId: data.claimId } : {}),
+      },
       entityId: entityId || undefined,
       sensitive: true,
       authorized: true,
@@ -501,6 +529,59 @@ export function resolveNotificationRoute(raw: Partial<PendingNotificationRespons
     };
   }
 
+  // Chairperson and Acting appointments are separate from DutySync's management
+  // role. Route to Alerts; the protected reply callable independently verifies
+  // current recipient, appointment, attendance and expiration at submission.
+  if (canonicalType === 'manpower_needed') {
+    const requestId = text(data.requestId);
+    if (!/^\d{4}-\d{2}-\d{2}_(DAY|NIGHT|CLINIC)_(critical_care|general_care|ambulatory_er|ambulatory_clinics)$/.test(requestId)) {
+      return alertFallback(data, canonicalType, 'This staffing request is no longer available.', false);
+    }
+    return {
+      route: 'Alerts',
+      params: { notificationId: data.notificationId, manpowerRequestId: requestId },
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
+  if (canonicalType === 'management' && data.entityType === 'summative_evaluation') {
+    const evaluationId = firstId(data.entityId, data.relatedId, data.targetId);
+    if (!evaluationId) return alertFallback(data, canonicalType, 'This evaluation is no longer available.');
+    // Both detail screens use server-authorized callables, not client role alone.
+    return {
+      route: canonicalRole === 'orientee' ? 'MyEvaluationDetails' : 'EducatorEvaluationDetails',
+      params: { evaluationId },
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
+  if (canonicalType === 'management' && data.entityType === 'spot_check') {
+    const spotCheckId = firstId(data.entityId, data.relatedId, data.targetId);
+    if (!spotCheckId) return alertFallback(data, canonicalType, 'This Spot Check is no longer available.');
+    if (canonicalRole === 'orientee') {
+      return {
+        route: 'MyEvaluationDetails',
+        params: { reviewType: 'spot_check', spotCheckId },
+        sensitive: true,
+        authorized: true,
+        canonicalType,
+      };
+    }
+    // Educator detail API requires BOTH directoryId and spotCheckId.
+    if (!data.directoryId) return alertFallback(data, canonicalType, 'This Spot Check is no longer available.');
+    return {
+      route: 'EducatorSpotCheckDetails',
+      params: { directoryId: data.directoryId, spotCheckId },
+      sensitive: true,
+      authorized: true,
+      canonicalType,
+    };
+  }
+
   if (canonicalType === 'management') {
     if (!ownerOperation) {
       return alertFallback(data, canonicalType, 'This notification is not available for your account.', false);
@@ -519,8 +600,8 @@ export function resolveNotificationRoute(raw: Partial<PendingNotificationRespons
     const requestId = firstId(data.requestId, data.entityId, data.targetId, data.relatedId);
     if (!requestId) return alertFallback(data, canonicalType, 'This item is no longer available.');
     return {
-      route: 'MainTabs',
-      params: { screen: 'RequestsTab', params: { requestId } },
+      route: 'RequestDetails',
+      params: { requestId },
       entityCollection: 'requests',
       entityId: requestId,
       sensitive: true,
@@ -541,6 +622,8 @@ export function notificationEntityId(data: any) {
   return firstId(
     target.entityId,
     target.params?.requestId,
+    target.params?.evaluationId,
+    target.params?.spotCheckId,
     target.params?.bookingId,
     target.params?.swapId,
     target.params?.eventId,
@@ -554,6 +637,8 @@ export function notificationEntityId(data: any) {
 export function routeContextEntityId(params?: Record<string, any>) {
   return firstId(
     params?.requestId,
+    params?.evaluationId,
+    params?.spotCheckId,
     params?.bookingId,
     params?.swapId,
     params?.eventId,

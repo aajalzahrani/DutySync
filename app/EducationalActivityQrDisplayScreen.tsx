@@ -20,10 +20,11 @@ import {
   EducationalButton,
   EducationalErrorState,
   EducationalLoading,
-  educationalStyles,
+  useEducationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
 
 export default function EducationalActivityQrDisplayScreen({ navigation, route }: any) {
+  const educationalStyles = useEducationalStyles();
   const appSession = useAppSession();
   const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const sessionId = String(route?.params?.sessionId || '');

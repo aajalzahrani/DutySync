@@ -1,3 +1,5 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { BannerAd, BannerAdSize } from 'react-native-google-mobile-ads';
@@ -50,6 +52,8 @@ export default function DutySyncAdBanner({
 }: {
   placement?: AdPlacement;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.sponsoredNative);
+  const s = appearance.styles;
   const session = useAppSession();
   const adsEnabled = useFirebaseAdsEnabled(session.isShowcaseActive);
   const unitId = Platform.OS === 'ios' ? ADS_CONFIG.iosBannerUnitId : ADS_CONFIG.androidBannerUnitId;
@@ -74,7 +78,7 @@ export default function DutySyncAdBanner({
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   wrap: {
     marginTop: 8,
     marginBottom: 18,

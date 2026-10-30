@@ -56,7 +56,7 @@ check('core responsive grids remain AdaptiveGrid based', screen.includes('testID
 check('coverage uses a premium adaptive three-column phone canvas', screen.includes('minItemWidth={compact ? 150 : 88}') && screen.includes('maxColumns={compact ? 4 : 3}') && screen.includes('testID="dashboard-coverage-grid"'));
 check('coverage identity graphics distinguish CC GC and ER without changing operational status semantics', screen.includes('function coverageTileIdentity') && screen.includes("String(title).startsWith('CC')") && screen.includes("String(title).startsWith('GC')") && screen.includes("String(title).startsWith('ER')") && screen.includes('coverageTileOrb') && screen.includes('coverageTileAccent'));
 check('nested coverage tiles stay flat and clean on mobile without Android elevation walls or outlined boxes', screen.includes("style={[s.coverageTile, { backgroundColor: identity.surface }") && screen.includes("borderWidth: 0") && screen.includes("shadowColor: 'transparent'") && screen.includes("shadowOpacity: 0") && screen.includes("elevation: 0") && screen.includes("left: 12, right: 12, top: 0, height: 3"));
-check('coverage cards preserve operational content while removing dead space', screen.includes('Hours need ${required.toFixed(2)}') && screen.includes("staffCount ? `${staffCount} names` : 'View names'") && screen.includes('coverageStatusPill'));
+check('coverage cards preserve real need and operational content while removing dead space', screen.includes('Hours suggest {required} staff') && screen.includes('Scheduled / Needed') && screen.includes("staffCount ? `${staffCount} names` : 'View names'") && screen.includes('coverageStatusPill'));
 check('dashboard scroll keeps keyboard taps usable', screen.includes('keyboardShouldPersistTaps="handled"'));
 
 check('coverage workspace remains full-screen for dense operations', screen.includes('presentationStyle="fullScreen"'));
@@ -88,10 +88,21 @@ check('standalone Education three-column cards keep the purpose-built compact vi
 check('clinic and education staff workspaces use dense three-column cards on normal phones without final-row stretch', screen.includes("const denseStaffGrid = isClinicStaffTile || isEducationStaffTile") && screen.includes("const staffCardColumns = denseStaffGrid ? ((screenWidth < 340 || fontScale > 1.15) ? 2 : 3)") && screen.includes('const denseStaffCardWidth = denseStaffGrid') && screen.includes('s.staffGridCardDense'));
 check('education trainer matches use two columns on phones and three on wider surfaces', screen.includes('const trainerMatchColumns = screenWidth >= 560 ? 3 : 2') && screen.includes('s.educationMatchRowTwo') && screen.includes('s.educationMatchRowThree') && screen.includes("educationMatchRowThree: { width: '31.5%'"));
 check('clinic modal load metrics use a compact three-column grid and a dedicated status rail', screen.includes('clinicRowKey && s.clinicLoadStatsRow') && screen.includes("clinicLoadStatsRow: { width: '31.5%'") && screen.includes('clinicStatusSummaryRail'));
-check('trainer match cards preserve trainer target status and action content after compaction', screen.includes('Trainer: {row.trainerName}') && screen.includes('Target: {row.targetAreaLabel} {row.targetShiftLabel}') && screen.includes('s.educationTrainerActionButton'));
+// The end-user vocabulary was deliberately migrated from Trainer to Preceptor.
+// Verify the parsed JSX binding rather than an obsolete byte-exact label.
+const ts = require('typescript');
+const jsxTree = ts.createSourceFile('OperationsDashboardScreen.tsx', screen, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const preceptorLabels: any[] = [];
+function visitMatchLabel(node: any) {
+  if (ts.isJsxElement(node) && node.openingElement.tagName.getText(jsxTree) === 'Text'
+    && node.children.some((child: any) => ts.isJsxText(child) && child.text.includes('Preceptor:'))) preceptorLabels.push(node);
+  ts.forEachChild(node, visitMatchLabel);
+}
+visitMatchLabel(jsxTree);
+check('Preceptor match cards preserve the actual row identity binding, target and action after compaction', preceptorLabels.length === 1 && preceptorLabels[0].children.some((child: any) => ts.isJsxExpression(child) && child.expression?.getText(jsxTree) === 'row.trainerName') && screen.includes('Target: {row.targetAreaLabel} {row.targetShiftLabel}') && screen.includes('s.educationTrainerActionButton'));
 check('trainer picker uses full-width premium rows instead of centered tiles', screen.includes('style={[s.trainerCandidateRow, trainerDisabled && s.actionButtonDisabled]}') && screen.includes("trainerCandidateRow: { width: '100%'"));
 check('quick code selector explicitly teaches horizontal discovery without changing code options', screen.includes('Swipe for more') && screen.includes('quickCodeChangeTargets.length > 3'));
-check('clinic zero-target state avoids false zero-percent shortage messaging', screen.includes("const coverageNote = !hasStaffingTarget ? 'No staffing target'") && screen.includes("hasStaffingTarget ? `${pct}%` : '—'"));
+check('clinic explicit zero remains a real target while missing need shows no false percent', screen.includes('const hasStaffingTarget = target !== null') && screen.includes("const coverageNote = !hasStaffingTarget ? 'Need not available'") && screen.includes("pct === null ? '—' : `${pct}%`"));
 check('dashboard request and swap reporting surfaces are completely removed', !screen.includes('requestSignalRail') && !screen.includes('dashboard-request-grid') && !screen.includes('requestsSnapshot') && !screen.includes('loadLiveRequestsSnapshot') && !screen.includes("collection(db, 'requests')") && !screen.includes("collection(db, 'swaps')"));
 check('coverage staff names and metadata remain readable after modal compaction', fontSizeFor(screen, 'staffGridName') >= 14.5 && fontSizeFor(screen, 'staffGridMeta') >= 12.5 && fontSizeFor(screen, 'staffGridArea') >= 12);
 check('hero refresh rail uses compact ready copy to prevent mobile truncation', screen.includes("nextRefreshLabel={canRefresh ? 'Ready' : undefined}"));

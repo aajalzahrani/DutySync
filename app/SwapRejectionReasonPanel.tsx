@@ -1,9 +1,11 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -27,6 +29,8 @@ type Props = {
 };
 
 export default function SwapRejectionReasonPanel({ swap, busy = false, onCancel, onSubmit, compact = false }: Props) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapReason);
+  const s = appearance.styles;
   const suggestedCode = swapSuggestedOperationRejectionReasonCode(swap) as SwapOperationReasonCode | '';
   const [selectedCode, setSelectedCode] = useState<SwapOperationReasonCode | ''>(suggestedCode);
   const [note, setNote] = useState('');
@@ -45,7 +49,7 @@ export default function SwapRejectionReasonPanel({ swap, busy = false, onCancel,
           <Text style={s.subtitle}>Choose the reason that best explains this decision.</Text>
         </View>
         <TouchableOpacity onPress={onCancel} hitSlop={REQUEST_TOUCH_HIT_SLOP} accessibilityLabel="Close rejection reason">
-          <Ionicons name="close" size={18} color={requestExperienceColors.mutedText} />
+          <Ionicons name="close" size={18} color={appearance.color(requestExperienceColors.mutedText, 'secondary')} />
         </TouchableOpacity>
       </View>
 
@@ -58,7 +62,7 @@ export default function SwapRejectionReasonPanel({ swap, busy = false, onCancel,
           accessibilityRole="button"
           accessibilityState={{ selected: selectedCode === suggested.code }}
         >
-          <View style={s.suggestedIcon}><Ionicons name="sparkles" size={16} color={colors.purple} /></View>
+          <View style={s.suggestedIcon}><Ionicons name="sparkles" size={16} color={appearance.color(colors.purple, 'info')} /></View>
           <View style={{ flex: 1, minWidth: 0 }}>
             <View style={s.suggestedTop}>
               <Text style={s.suggestedEyebrow}>SUGGESTED</Text>
@@ -67,7 +71,7 @@ export default function SwapRejectionReasonPanel({ swap, busy = false, onCancel,
             <Text style={s.suggestedTitle}>{suggested.label}</Text>
             <Text style={s.suggestedCopy}>{operationReasonSuggestionCopy(suggested.code)}</Text>
           </View>
-          <Ionicons name={selectedCode === suggested.code ? 'checkmark-circle' : 'ellipse-outline'} size={21} color={selectedCode === suggested.code ? colors.purple : requestExperienceColors.mutedText} />
+          <Ionicons name={selectedCode === suggested.code ? 'checkmark-circle' : 'ellipse-outline'} size={21} color={selectedCode === suggested.code ? appearance.color(colors.purple, 'info') : appearance.color(requestExperienceColors.mutedText, 'secondary')} />
         </TouchableOpacity>
       )}
 
@@ -85,7 +89,7 @@ export default function SwapRejectionReasonPanel({ swap, busy = false, onCancel,
               accessibilityRole="button"
               accessibilityState={{ selected: active }}
             >
-              <Ionicons name={option.icon as any} size={14} color={active ? '#fff' : colors.navy} />
+              <Ionicons name={option.icon as any} size={14} color={active ? '#fff' : appearance.color(colors.navy, 'text')} />
               <Text style={[s.chipText, active && s.chipTextActive]}>{option.label}</Text>
             </TouchableOpacity>
           );
@@ -95,7 +99,7 @@ export default function SwapRejectionReasonPanel({ swap, busy = false, onCancel,
       {!!selected && (
         <View style={s.noteCard}>
           <View style={s.noteHeader}>
-            <View style={s.noteTitleRow}><Ionicons name="create-outline" size={15} color={colors.navy} /><Text style={s.noteTitle}>{requiresNote ? 'Add the reason' : 'Add a note'}</Text></View>
+            <View style={s.noteTitleRow}><Ionicons name="create-outline" size={15} color={appearance.color(colors.navy, 'text')} /><Text style={s.noteTitle}>{requiresNote ? 'Add the reason' : 'Add a note'}</Text></View>
             <Text style={s.noteCounter}>{note.length}/280</Text>
           </View>
           <TextInput
@@ -104,11 +108,11 @@ export default function SwapRejectionReasonPanel({ swap, busy = false, onCancel,
             maxLength={280}
             multiline
             placeholder={requiresNote ? 'Tell the request participants why this swap cannot be approved…' : 'Optional — add a helpful explanation for the request participants…'}
-            placeholderTextColor={requestExperienceColors.mutedText}
+            placeholderTextColor={appearance.color(requestExperienceColors.mutedText, 'secondary')}
             style={s.noteInput}
             textAlignVertical="top"
           />
-          <View style={s.visibilityRow}><Ionicons name="eye-outline" size={13} color={requestExperienceColors.mutedText} /><Text style={s.visibilityText}>Shared with the request participants</Text></View>
+          <View style={s.visibilityRow}><Ionicons name="eye-outline" size={13} color={appearance.color(requestExperienceColors.mutedText, 'secondary')} /><Text style={s.visibilityText}>Shared with the request participants</Text></View>
         </View>
       )}
 
@@ -142,7 +146,7 @@ function operationReasonSuggestionCopy(code: SwapOperationReasonCode) {
   return copy[code];
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   shell: { marginTop: 9, backgroundColor: colors.cream, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 13, overflow: 'hidden' },
   shellCompact: { marginTop: 12 },
   head: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },

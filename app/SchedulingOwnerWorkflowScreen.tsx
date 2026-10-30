@@ -1,18 +1,18 @@
 import Ionicons from './icons/DutySyncIonicons';
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { AppHeader, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import SemanticTextInput from './components/SemanticTextInput';
 import { formatLocalIsoDate } from './schedulingEngine/schedulingPeriodUtils';
@@ -126,6 +126,7 @@ function BulletList({ title, items, tone = 'muted' }: { title: string; items: st
 }
 
 export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any) {
+  const ui = useDutySyncUI();
   const user = route?.params?.user || {};
   const mode = (route?.params?.mode || 'analyzer') as SchedulingWorkflowMode;
   const insets = useSafeAreaInsets();
@@ -175,7 +176,6 @@ export default function SchedulingOwnerWorkflowScreen({ navigation, route }: any
 
   useEffect(() => {
     refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
   async function runAction(action: () => Promise<string | void>, success: string) {

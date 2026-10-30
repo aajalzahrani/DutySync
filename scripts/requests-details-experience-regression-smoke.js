@@ -17,7 +17,8 @@ function has(text) { return source.includes(text); }
 function count(text) { return source.split(text).length - 1; }
 
 // Existing data contract and navigation are preserved.
-check(has("const request = route?.params?.request || {};"), 'request route contract remains intact');
+check(has("const requestId = String(route?.params?.requestId || '').trim();"), 'request ID route contract is present');
+check(has("const request = requestId ? (currentLinkedRequest || {}) : (route?.params?.request || {});"), 'inline and linked request route contracts remain compatible');
 check(has("request.startDate || request.from"), 'startDate/from alias is preserved');
 check(has("request.endDate || request.to || start"), 'endDate/to alias is preserved');
 check(has('request.requestedStartDate'), 'requestedStartDate remains readable');
@@ -37,8 +38,9 @@ check(has('request.decisionDate'), 'decisionDate remains readable');
 check(has('request.rejectionReason'), 'rejectionReason remains readable');
 
 // This screen remains strictly read-only.
-check(!has("from 'firebase/firestore'"), 'Request Details does not import Firestore');
-check(!has("from './firebaseConfig'"), 'Request Details does not import Firebase config');
+check(has("import { doc, getDoc } from 'firebase/firestore';"), 'Request Details performs one rules-authorized record lookup');
+check(has("getDoc(doc(db, 'requests', requestId))"), 'Request Details reads only the exact linked request ID');
+check(has("linkedRequest?.authUid === session.authUid"), 'Request Details isolates linked records by authenticated session');
 check(!has('addDoc('), 'Request Details does not add documents');
 check(!has('updateDoc('), 'Request Details does not update documents');
 check(!has('deleteDoc('), 'Request Details does not delete documents');
@@ -116,7 +118,7 @@ check(count('<ScrollView') === 1, 'screen uses one primary scroll surface');
 check(count('<LinearGradient') === 1, 'screen uses one focused hero gradient');
 check(!has("navigation.navigate('NewRequest'"), 'detail screen does not alter creation navigation');
 check(!has("navigation.navigate('SwapRequest'"), 'detail screen does not alter swap navigation');
-check(!has('useAppSession('), 'detail presentation does not add role/session side effects');
+check(count('useAppSession(') === 1 && has('linkedRequest?.authUid === session.authUid'), 'detail session is used only to isolate the linked record');
 check(!has('canDecideRequests'), 'detail presentation does not duplicate decision permissions');
 
 console.log(`PASS: Requests details experience regression smoke (${assertions} assertions).`);

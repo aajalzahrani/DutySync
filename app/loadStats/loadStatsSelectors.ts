@@ -1,4 +1,5 @@
 import { canUseDashboard } from '../roles';
+import { isValidLoadStatsNumberEntry, normalizeLoadStatsNumberEntry } from './loadStatsNumberInput';
 import {
   buildLoadStatsDocumentId,
   createLoadStatsSelection,
@@ -76,7 +77,13 @@ export function normalizeLoadStatsSummary(
     totalPatients: normalizeLoadStatsNumber(data?.totalPatients)
       || areaValues.reduce((sum, item) => sum + normalizeLoadStatsNumber(item.patientCount), 0),
     schemaVersion: Number.isFinite(rawSchemaVersion) && rawSchemaVersion > 0 ? rawSchemaVersion : undefined,
+    verifiedInputAreas: Array.isArray(data?.verifiedInputAreas)
+      ? data.verifiedInputAreas.filter((area): area is string => typeof area === 'string') : undefined,
     submissionStatus: data?.submissionStatus == null ? undefined : String(data.submissionStatus),
+    explicitInputSchemaVersion: data?.explicitInputSchemaVersion === 1 ? 1 : undefined,
+    explicitAreas: data?.explicitInputSchemaVersion === 1 && Array.isArray(data?.explicitAreas)
+      ? data.explicitAreas.filter((item): item is string => typeof item === 'string')
+      : undefined,
     submittedAt: data?.submittedAt,
     updatedAt: data?.updatedAt,
     updatedBy: data?.updatedBy == null ? undefined : String(data.updatedBy),
@@ -94,8 +101,14 @@ export function projectLoadStatsFormValues(
   const sourceAreas = data?.areas && typeof data.areas === 'object' ? data.areas : {};
   return Object.freeze(Object.fromEntries(areas.map((area) => {
     const source = sourceAreas[area] || {};
+    const rawClinicValue = source.patientCount ?? '';
+    // Previous Clinic saves converted a blank to 0. Without an explicit-input
+    // marker there is no way to tell a real 0 from a missing response.
+    const clinicInputConfirmed = data?.explicitInputSchemaVersion === 1
+      ? Array.isArray(data?.explicitAreas) && data.explicitAreas.includes(area)
+      : rawClinicValue !== 0;
     const raw = selection.group === 'clinics'
-      ? source.patientCount ?? ''
+      ? (clinicInputConfirmed ? rawClinicValue : '')
       : source.hours ?? source.actualHours ?? '';
     if (selection.group !== 'clinics') {
       const explicitStatus = normalizeLoadStatsOperationalStatus(source.operationalStatus);
@@ -183,11 +196,22 @@ export function buildLoadStatsSavePayload(input: {
   updatedAt: unknown;
 }) {
   const selection = createLoadStatsSelection(input.selection);
+  const values = Object.fromEntries(input.areas.map(area => [
+    area, normalizeLoadStatsNumberEntry(String(input.values[area] ?? '')).trim(),
+  ]));
+  const explicitClinicAreas = selection.group === 'clinics'
+    ? input.areas.filter((area) => {
+        const raw = values[area];
+        return raw !== '' && raw !== null && raw !== undefined
+          && /^\d+$/.test(String(raw).trim())
+          && Number.isSafeInteger(Number(raw));
+      })
+    : [];
   const allAreasComplete = selection.group === 'clinics'
-    ? true
+    ? explicitClinicAreas.length === input.areas.length
     : findIncompleteLoadStatsAreas({
         areas: input.areas,
-        values: input.values,
+        values,
         operationalStates: input.operationalStates || {},
       }).length === 0;
 
@@ -201,16 +225,25 @@ export function buildLoadStatsSavePayload(input: {
   const rows: SaveRow[] = [];
 
   input.areas.forEach((area) => {
-    const rawValue = input.values[area];
-    const hasRawValue = rawValue !== '' && rawValue !== null && rawValue !== undefined;
+    const rawValue = values[area];
+    const hasRawValue = rawValue !== null && rawValue !== undefined
+      && String(rawValue).trim() !== '';
     const parsed = Number(hasRawValue ? rawValue : 0);
     const ideal = Number(input.ideals[area] || 0);
+
+    if (hasRawValue && !isValidLoadStatsNumberEntry(String(rawValue), selection.group === 'clinics')) {
+      throw new Error(selection.group === 'clinics' ? `INVALID_CLINIC_STAFF_COUNT:${area}` : 'INVALID_LOAD_STATS_VALUE');
+    }
 
     if (!Number.isFinite(parsed) || parsed < 0) {
       throw new Error('INVALID_LOAD_STATS_VALUE');
     }
 
     if (selection.group === 'clinics') {
+      // A blank is unresolved, never a deliberate zero. Intentionally entered
+      // zero is persisted as 0 together with explicitAreas evidence.
+      if (!hasRawValue) return;
+      if (!Number.isSafeInteger(parsed)) throw new Error(`INVALID_CLINIC_STAFF_COUNT:${area}`);
       rows.push({ area, actual: parsed, ideal, required: 0, operationalStatus: '' });
       return;
     }
@@ -236,7 +269,7 @@ export function buildLoadStatsSavePayload(input: {
     });
   });
 
-  const submissionStatus = selection.group === 'clinics' || allAreasComplete
+  const submissionStatus = allAreasComplete
     ? LOAD_STATS_SUBMISSION_STATUS_COMPLETE
     : LOAD_STATS_SUBMISSION_STATUS_IN_PROGRESS;
 
@@ -245,6 +278,7 @@ export function buildLoadStatsSavePayload(input: {
     shift: selection.shift,
     group: selection.group,
     schemaVersion: LOAD_STATS_SCHEMA_VERSION,
+    ...(selection.group === 'clinics' ? { explicitInputSchemaVersion: 1, explicitAreas: explicitClinicAreas } : {}),
     submissionStatus,
     ...(submissionStatus === LOAD_STATS_SUBMISSION_STATUS_COMPLETE ? { submittedAt: input.updatedAt } : {}),
     areas: Object.fromEntries(rows.map((row) => [

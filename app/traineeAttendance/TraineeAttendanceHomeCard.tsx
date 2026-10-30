@@ -4,6 +4,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '../icons/DutySyncIonicons';
 import { roleKey } from '../DutySyncUI';
 import { colors, shadow } from '../theme';
+import { usePremiumAppearance } from '../appearance/PremiumAppearanceContext';
 import { loadTraineeAttendanceHome, loadTrainerAttendanceHome } from './traineeAttendanceService';
 
 function AttendanceSignalGraphic({ trainer }: { trainer: boolean }) {
@@ -26,6 +27,8 @@ function AttendanceSignalGraphic({ trainer }: { trainer: boolean }) {
 }
 
 export default function TraineeAttendanceHomeCard({ user, navigation }: { user: any; navigation: any }) {
+  const { palette, resolved } = usePremiumAppearance();
+  const dark = resolved === 'dark';
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 380 || fontScale > 1.12;
   const largeText = fontScale > 1.45;
@@ -89,6 +92,10 @@ export default function TraineeAttendanceHomeCard({ user, navigation }: { user: 
     else navigation.navigate('TraineeAttendance', params);
   };
 
+  const cardGradient: [string, string, string] = dark
+    ? trainer ? ['#102C32', '#163D41', '#143044'] : ['#1B2340', '#26294F', '#152C46']
+    : trainer ? ['#FFFDFC', '#F2F8F6', '#EEF5FF'] : ['#FFFDFC', '#F7F3FF', '#EEF6FF'];
+
   return (
     <TouchableOpacity
       style={styles.shell}
@@ -98,25 +105,23 @@ export default function TraineeAttendanceHomeCard({ user, navigation }: { user: 
       accessibilityLabel={`${title}. ${subtitle}`}
     >
       <LinearGradient
-        colors={trainer
-          ? ['#FFFDFC', '#F2F8F6', '#EEF5FF']
-          : ['#FFFDFC', '#F7F3FF', '#EEF6FF']}
+        colors={cardGradient}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={[styles.card, compact && styles.cardCompact]}
+        style={[styles.card, compact && styles.cardCompact, dark && { borderColor: palette.border }]}
       >
-        <View pointerEvents="none" style={styles.orb} />
-        <View style={[styles.icon, trainer && styles.iconTrainer]}>
-          <Ionicons name="scan-outline" size={22} color={trainer ? '#2F7557' : '#6651C7'} />
+        <View pointerEvents="none" style={[styles.orb, dark && { backgroundColor: 'rgba(214,229,248,0.07)' }]} />
+        <View style={[styles.icon, trainer && styles.iconTrainer, dark && { backgroundColor: trainer ? palette.successSoft : palette.violetSoft, borderColor: palette.border }]}>
+          <Ionicons name="scan-outline" size={22} color={dark ? (trainer ? palette.success : palette.violet) : trainer ? '#2F7557' : '#6651C7'} />
         </View>
         <View style={styles.copy}>
-          <Text style={[styles.kicker, trainer && styles.kickerTrainer]}>TODAY</Text>
-          <Text style={styles.title}>{title}</Text>
-          <Text style={styles.subtitle} numberOfLines={compact ? undefined : 1}>{subtitle}</Text>
+          <Text style={[styles.kicker, trainer && styles.kickerTrainer, dark && { color: trainer ? palette.success : palette.violet }]}>TODAY</Text>
+          <Text style={[styles.title, dark && { color: palette.text }]}>{title}</Text>
+          <Text style={[styles.subtitle, dark && { color: palette.secondary }]} numberOfLines={compact ? undefined : 1}>{subtitle}</Text>
         </View>
         {!largeText && <View style={compact && styles.graphicCompact}><AttendanceSignalGraphic trainer={trainer} /></View>}
-        <View style={styles.trailing}>
-          <Ionicons name="arrow-forward" size={17} color={colors.navy} />
+        <View style={[styles.trailing, dark && { backgroundColor: palette.elevated, borderColor: palette.border }]}>
+          <Ionicons name="arrow-forward" size={17} color={dark ? palette.text : colors.navy} />
         </View>
       </LinearGradient>
     </TouchableOpacity>

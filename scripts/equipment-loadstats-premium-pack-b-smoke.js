@@ -27,10 +27,11 @@ function check(label, fn) {
   console.log(`PASS ${passed}: ${label}`);
 }
 
-check('Equipment uses the dedicated Device Flow premium hero.', () => {
+check('Equipment uses the dedicated premium hero with current end-user copy.', () => {
   assert.match(equipment, /EquipmentHero/);
-  assert.match(visuals, /DEVICE FLOW/);
-  assert.match(visuals, /SCAN \/ VERIFY \/ LOCATE/);
+  assert.match(visuals, /EQUIPMENT/);
+  assert.match(visuals, /Respiratory Equipment/);
+  assert.match(visuals, /Find, scan and act/);
 });
 check('Equipment hero integrates Back without changing menu versus workspace behavior.', () => {
   assert.match(visuals, /menu \? goBackOrFallback\(navigation, APP_HOME_FALLBACK\) : setMode\('menu'\)/);
@@ -48,10 +49,10 @@ check('Equipment preserves all four real workflows.', () => {
   assert.match(equipment, /onPress=\{loadReport\}/);
   assert.match(equipment, /onPress=\{openReadiness\}/);
 });
-check('Equipment report status counts use a 3-column-capable real-data grid.', () => {
-  assert.match(equipment, /testID="equipment-report-status-grid"/);
-  assert.match(equipment, /Object\.entries\(statusCounts\)/);
-  assert.match(equipment, /minItemWidth=\{94\} maxColumns=\{3\}/);
+check('Equipment paginated report shows actual loaded rows and their status, not an invented global status aggregate.', () => {
+  assert.match(equipment, /Showing \{reportRows\.length\} loaded device/);
+  assert.match(equipment, /reportRows\.map\(\(row\) => \([\s\S]*?row\.statusName \|\| 'Not Set'/);
+  assert.match(equipment, /hasMoreReport \? \([\s\S]*?onPress=\{loadMoreReport\}[\s\S]*?disabled=\{loadingMoreReport\}/);
 });
 check('Equipment readiness uses a 3-column-capable real-data grid.', () => {
   assert.match(equipment, /testID=\{`equipment-readiness-\$\{row\.deviceTypeId\}`\}/);
@@ -62,7 +63,8 @@ check('Equipment keeps view/update/export role contracts.', () => {
   assert.match(equipment, /const canView = canViewRespiratoryEquipment\(user\?\.role\)/);
   assert.match(equipment, /const canUpdate = canUpdateRespiratoryEquipment\(user\?\.role\)/);
   assert.match(equipment, /const canExport = canExportRespiratoryReport\(user\?\.role\)/);
-  assert.match(equipment, /Orientees can view and search, but cannot update devices\./);
+  assert.match(equipment, /const canMutate = canUpdate && !session\.isViewAsActive/);
+  assert.match(equipment, /!canMutate \? <EmptyBox title="View only"/);
 });
 check('Equipment keeps local lookup filtering and OCR boundaries.', () => {
   assert.doesNotMatch(equipment, /searchRespiratoryLookupItems/);
@@ -87,13 +89,17 @@ check('Equipment redesign adds no direct Firestore API surface.', () => {
 check('Equipment premium graphics do not introduce fake readiness numbers.', () => {
   assert.doesNotMatch(visuals, /\b(?:5 Shifts|Balanced|All checked|95%|100%)\b/);
 });
-check('Equipment lookup lifecycle block is byte-preserved from the audited baseline.', () => {
-  const value = segment(equipment, "  useEffect(() => {\n    if (!canView) return;", '\n\n  function hydrateForm');
-  assert.equal(sha(value), '1B50DF4005DC8DF224B1A81C3F1BB1FD71BC34C3CC08FFEEFD5F5F44EA800D6A');
+check('Equipment reviewed lazy lookup lifecycle is frozen and actual production behavior is mandatory.', () => {
+  const contract=require('./fixtures/equipment-lookup-v2.contract.json');
+  const value = segment(equipment, '  async function loadEquipmentLookups()', '\n\n  function hydrateForm');
+  assert.equal(sha(value), contract.lookupSha256);
+  const env={...process.env};delete env.DUTYSYNC_EQUIPMENT_BEHAVIOR_SOURCE;
+  const run=require('node:child_process').spawnSync(process.execPath,[contract.requiredBehaviorSuite],{cwd:root,env,encoding:'utf8',windowsHide:true});
+  assert.equal(run.status,0,run.stdout+run.stderr);process.stdout.write(run.stdout);
 });
-check('Equipment loadDevice function is byte-preserved from the audited baseline.', () => {
+check('Equipment reviewed loadDevice function stays frozen after stale-rejection repair.', () => {
   const value = segment(equipment, '  async function loadDevice', '\n\n  async function handleScan');
-  assert.equal(sha(value), '541BE94A51DAA999887F0EAB1254DB94C034D9BC4F1E06883A76E9EA34264356');
+  assert.equal(sha(value), require('./fixtures/equipment-lookup-v2.contract.json').loadDeviceSha256);
 });
 
 check('Load Stats uses the dedicated Working Hours Pulse premium hero.', () => {
@@ -164,7 +170,9 @@ check('Load Stats read lifecycle still uses concurrent coverage plus exact stats
 check('Load Stats area state contract is unchanged.', () => {
   for (const state of ["'active'", "'no_patients'", "'closed'"]) assert.ok(loadStats.includes(state));
   assert.match(loadStats, /Active areas need working hours above zero/);
-  assert.match(loadStats, /Every area needs working hours, No patients, or Closed/);
+  assert.match(loadStats, /const completedAreaCount = Math\.max\(0, areas\.length - incompleteAreas\.length\)/);
+  assert.match(loadStats, /if \(completedAreaCount === 0\) \{[\s\S]*?'Nothing to save yet'[\s\S]*?return;/);
+  assert.match(loadStats, /Reminders continue until every area is complete/);
 });
 check('Load Stats preserves exact selection before save to prevent context drift.', () => {
   assert.match(loadStats, /const selectionAtSave = loadStatsSelection/);

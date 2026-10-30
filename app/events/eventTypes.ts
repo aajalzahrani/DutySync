@@ -27,7 +27,7 @@ export type PresentationStatus =
   | 'closed'
   | 'unknown';
 
-export type EventSection = 'events' | 'pending' | 'history';
+export type EventSection = 'events' | 'pending' | 'upcoming' | 'history';
 export type EventRangePreset = 'today' | 'this_week' | 'next_7' | 'next_30' | 'this_month' | 'previous_30' | 'custom';
 
 export type EventTraineeCoverageAssignment = {
@@ -117,11 +117,16 @@ export type ShiftEvent = {
   lineManagerApprovedByName?: string;
   lineManagerRejectedAt?: any;
   lineManagerRejectedByName?: string;
+  operationClosedAt?: any;
+  operationClosedBy?: string;
+  operationClosedByName?: string;
   lineManagerClosedAt?: any;
   lineManagerClosedBy?: string;
   lineManagerClosedByName?: string;
   cancelledAt?: any;
   cancelledByName?: string;
+  // Verified sidecar display state; never persisted into shiftEvents.
+  administrativeClosureState?: 'closed' | 'review_required';
   operationalRevision?: number;
   amendmentCount?: number;
   lastAmendedAt?: any;
@@ -331,6 +336,9 @@ export function normalizeEvent(id: string, raw: any): ShiftEvent {
     lineManagerApprovedByName: String(raw?.lineManagerApprovedByName || '').trim(),
     lineManagerRejectedAt: raw?.lineManagerRejectedAt,
     lineManagerRejectedByName: String(raw?.lineManagerRejectedByName || '').trim(),
+    operationClosedAt: raw?.operationClosedAt,
+    operationClosedBy: String(raw?.operationClosedBy || '').trim(),
+    operationClosedByName: String(raw?.operationClosedByName || '').trim(),
     lineManagerClosedAt: raw?.lineManagerClosedAt,
     lineManagerClosedBy: String(raw?.lineManagerClosedBy || '').trim(),
     lineManagerClosedByName: String(raw?.lineManagerClosedByName || '').trim(),

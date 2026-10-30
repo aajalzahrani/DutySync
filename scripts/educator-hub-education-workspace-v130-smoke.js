@@ -42,9 +42,13 @@ check("Education workspace uses a dedicated Trainer workspace instead of Dashboa
   assert.doesNotMatch(workspace, /CoverageStaffModal/);
 });
 
-check("Education workspace reuses canonical coverage plus existing Event and Booking impact paths", () => {
-  assert.match(workspace, /loadOperationalCoverageDocsByDates/);
-  assert.match(workspace, /loadEducationEventImpactMap/);
+check("Education workspace uses authorized server snapshot with canonical coverage and sanitized Event/Booking impacts", () => {
+  assert.match(workspace, /loadEducatorHubEducationCoverageSnapshot/);
+  assert.doesNotMatch(workspace, /loadOperationalCoverageDocsByDates|loadEducationEventImpactMap/);
+  const coverageRead = read('functions/educationCoverageRead.js');
+  assert.match(coverageRead, /collection\('rosterDailyCoverage'\)/);
+  assert.match(coverageRead, /collection\('shiftEvents'\)/);
+  assert.match(coverageRead, /collection\('bookings'\)/);
   assert.match(eventContext, /loadConfirmedBookingLeaveImpactMap/);
   assert.match(workspace, /selectCoverageDayWithEventImpacts/);
 });

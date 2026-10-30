@@ -188,8 +188,8 @@ function comparePersonNames(sourceData, targetData, options = {}) {
       sourceNameSha256: requestedSourceHash,
       targetNameSha256: requestedTargetHash,
     },
-    sourceCandidates: sourceCandidates.map(({ normalized, normalizedHash, ...candidate }) => candidate),
-    targetCandidates: targetCandidates.map(({ normalized, normalizedHash, ...candidate }) => candidate),
+    sourceCandidates: sourceCandidates.map((source) => { const candidate = { ...source }; delete candidate.normalized; delete candidate.normalizedHash; return candidate; }),
+    targetCandidates: targetCandidates.map((source) => { const candidate = { ...source }; delete candidate.normalized; delete candidate.normalizedHash; return candidate; }),
     matchingPairs,
   };
 }
@@ -360,7 +360,7 @@ function meaningfulRawId(sourceData, targetData, targetId) {
   for (const value of [targetData.employeeIdRaw, sourceData.employeeIdRaw, targetId]) {
     try {
       if (canonicalEmployeeId(value) === targetId) return String(value).trim().normalize('NFKC');
-    } catch {}
+    } catch { /* An invalid candidate is ignored; keep looking for the exact canonical identity. */ }
   }
   return targetId;
 }

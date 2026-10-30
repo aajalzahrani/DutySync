@@ -34,7 +34,7 @@ assert('Returned Orientee records can bypass new-entry date gate', hub.includes(
 assert('Effective statistics merge reported plus verification overrides', hub.includes('return { ...reported, ...verified };'));
 assert('Count units are normalized to whole numbers', hub.includes("unit === 'count' ? Math.round(number)"));
 assert('Direct routes persist Educator verification statistics', hub.includes('educatorVerifiedStatistics: directVerifiedStatistics'));
-assert('Direct routes allow unrated Educator criteria but require comments for selected low ratings', !hub.includes('directRatings?.[domain.id]') && hub.includes('sanitizeDailyCriterionComments(payload?.criterionComments, directRatings, { requireLowRatings: true })'));
+assert('Direct routes allow unrated Educator criteria but require comments for selected low ratings', !hub.includes('directRatings?.[domain.id]') && hub.includes("sanitizeDailyCriterionComments(payload?.criterionComments, directRatings, { requireLowRatings: decision === 'approve' })"));
 assert('Normal Educator final approval rejects missing Preceptor ratings', hub.includes('Preceptor ${domain.label} rating is missing'));
 assert('Workflow snapshot audits Educator verification', workflow.includes('educatorVerifiedStatistics') && workflow.includes('educatorCriterionComments'));
 assert('Dashboard returns actual With Preceptor queue', hub.includes('withPreceptor,') && types.includes('withPreceptor: DailyClinicalQueueItem[]'));

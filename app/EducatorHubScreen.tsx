@@ -1,18 +1,21 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Keyboard,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import Ionicons from './icons/DutySyncIonicons';
-import { EmptyBox, PremiumCard, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, useDutySyncUI } from './DutySyncUI';
 import { colors } from './theme';
 import { useAppSession } from './session/AppSessionContext';
 import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
@@ -69,6 +72,10 @@ export default function EducatorHubScreen(props: any) {
 }
 
 function EducatorHubWorkspace({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educatorHub);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const viewAsPreview = session.isViewAsActive && isViewAsEmployeePreview();
@@ -311,7 +318,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
           ) : accessError ? (
             <PremiumCard style={s.accessStateCard}>
               <View style={s.accessStateGraphic}>
-                <Ionicons name="shield-outline" size={24} color={colors.coral} />
+                <Ionicons name="shield-outline" size={24} color={appearanceColor(colors.coral, 'accent')} />
               </View>
               <Text style={s.accessStateTitle}>Couldn’t open Educator Hub</Text>
               <Text style={s.accessStateText}>We couldn’t confirm access. Try again.</Text>
@@ -328,7 +335,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
           ) : accessLoading || verifiedAccessKey !== accessIdentityKey ? (
             <PremiumCard style={s.accessStateCard}>
               <View style={s.accessStateRow}>
-                <ActivityIndicator color={colors.purple} />
+                <ActivityIndicator color={appearanceColor(colors.purple, 'violet')} />
                 <View style={s.accessStateCopy}>
                   <Text style={s.accessStateTitle}>Opening Educator Hub</Text>
                   <Text style={s.accessStateText}>Getting things ready...</Text>
@@ -378,7 +385,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                       </View>
                     </View>
                     <View style={s.activityToolArrow}>
-                      <Ionicons name="arrow-forward" size={19} color={colors.navy} />
+                      <Ionicons name="arrow-forward" size={19} color={appearanceColor(colors.navy, 'text')} />
                     </View>
                   </TouchableOpacity>
                 </View>
@@ -400,18 +407,18 @@ function EducatorHubWorkspace({ navigation, route }: any) {
               {!viewAsPreview ? <View style={s.toolSection}>
                 <SectionHeading title="Education Reports" subtitle="Spot Checks, Daily Statistics and Preceptor quality" icon="bar-chart-outline" />
                 <TouchableOpacity style={s.operationsToggle} onPress={() => navigation.navigate('EducatorHub', { user, mode: 'qualityReports' })} activeOpacity={0.86} accessibilityRole="button" accessibilityLabel="Open Education Reports">
-                  <View style={s.operationsIcon}><Ionicons name="analytics-outline" size={20} color="#6651C7" /></View>
+                  <View style={s.operationsIcon}><Ionicons name="analytics-outline" size={20} color={appearanceColor("#6651C7", 'violet')} /></View>
                   <View style={s.operationsCopy}><Text style={s.operationsTitle}>Education Reports</Text><Text style={s.operationsMeta}>Preceptor · Orientee · Educator</Text></View>
-                  <Ionicons name="chevron-forward" size={19} color={colors.mutedText} />
+                  <Ionicons name="chevron-forward" size={19} color={appearanceColor(colors.mutedText, 'secondary')} />
                 </TouchableOpacity>
               </View> : null}
 
               <View style={s.toolSection}>
                 <SectionHeading title="Education Operations" subtitle="9D coverage and preceptor assignment" icon="briefcase-outline" />
                 <TouchableOpacity style={s.operationsToggle} onPress={() => setOperationsOpen((value) => !value)} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ expanded: operationsOpen }}>
-                  <View style={s.operationsIcon}><Ionicons name="people-outline" size={20} color="#6651C7" /></View>
+                  <View style={s.operationsIcon}><Ionicons name="people-outline" size={20} color={appearanceColor("#6651C7", 'violet')} /></View>
                   <View style={s.operationsCopy}><Text style={s.operationsTitle}>Education Operations</Text><Text style={s.operationsMeta}>{'9D coverage \u00B7 Preceptor Assignment'}</Text></View>
-                  <Ionicons name={operationsOpen ? 'chevron-up' : 'chevron-down'} size={20} color={colors.mutedText} />
+                  <Ionicons name={operationsOpen ? 'chevron-up' : 'chevron-down'} size={20} color={appearanceColor(colors.mutedText, 'secondary')} />
                 </TouchableOpacity>
                 {operationsOpen ? <EducatorHubEducationWorkspace user={user} navigation={navigation} cacheIdentity={`${accessIdentityKey}:${todayDateKey || 'riyadh-today'}`} onTodayCoverageReady={setTodayCoverageTile} /> : null}
               </View>
@@ -431,7 +438,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                 accessibilityRole="button"
                 accessibilityLabel="Back to Educator Hub"
               >
-                <View style={s.toolBackIcon}><Ionicons name="arrow-back" size={18} color={colors.navy} /></View>
+                <View style={s.toolBackIcon}><Ionicons name="arrow-back" size={18} color={appearanceColor(colors.navy, 'text')} /></View>
                 <View style={s.toolBackCopy}><Text style={s.toolBackKicker}>EDUCATOR HUB</Text><Text style={s.toolBackTitle}>Clinical Assessments</Text></View>
               </TouchableOpacity>}
 
@@ -440,14 +447,14 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                 <View style={{ flex: 1, minWidth: 0 }}><Text style={s.spotCenterKicker}>SPOT CHECK CENTER</Text><Text style={s.spotCenterTitle}>Clinical feedback</Text><Text style={s.spotCenterSub}>Create a Spot Check or follow each orientee's progress.</Text></View>
               </View>
               <View style={s.segment}>
-                <TouchableOpacity style={[s.segmentBtn, spotView === 'new' && s.segmentBtnOn]} onPress={() => setSpotView('new')} accessibilityRole="button" accessibilityState={{ selected: spotView === 'new' }}><Ionicons name="add-circle-outline" size={17} color={spotView === 'new' ? '#FFFFFF' : colors.navy} /><Text style={[s.segmentText, spotView === 'new' && s.segmentTextOn]}>New Spot Check</Text></TouchableOpacity>
-                {!viewAsPreview && <TouchableOpacity style={[s.segmentBtn, spotView === 'progress' && s.segmentBtnOn]} onPress={() => setSpotView('progress')} accessibilityRole="button" accessibilityState={{ selected: spotView === 'progress' }}><Ionicons name="analytics-outline" size={17} color={spotView === 'progress' ? '#FFFFFF' : colors.navy} /><Text style={[s.segmentText, spotView === 'progress' && s.segmentTextOn]}>Progress</Text></TouchableOpacity>}
+                <TouchableOpacity style={[s.segmentBtn, spotView === 'new' && s.segmentBtnOn]} onPress={() => setSpotView('new')} accessibilityRole="button" accessibilityState={{ selected: spotView === 'new' }}><Ionicons name="add-circle-outline" size={17} color={spotView === 'new' ? '#FFFFFF' : appearanceColor(colors.navy, 'text')} /><Text style={[s.segmentText, spotView === 'new' && s.segmentTextOn]}>New Spot Check</Text></TouchableOpacity>
+                {!viewAsPreview && <TouchableOpacity style={[s.segmentBtn, spotView === 'progress' && s.segmentBtnOn]} onPress={() => setSpotView('progress')} accessibilityRole="button" accessibilityState={{ selected: spotView === 'progress' }}><Ionicons name="analytics-outline" size={17} color={spotView === 'progress' ? '#FFFFFF' : appearanceColor(colors.navy, 'text')} /><Text style={[s.segmentText, spotView === 'progress' && s.segmentTextOn]}>Progress</Text></TouchableOpacity>}
               </View>
 
               {spotView === 'progress' ? <View style={s.section}>
                 <SectionHeading title="Spot Check Progress" subtitle="Progress by orientee" icon="analytics-outline" />
-                {!!progressError && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{progressError}</Text></View>}
-                {progressLoading && !progressTrainees.length ? <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading progress...</Text></View> : progressTrainees.length ? progressTrainees.map((summary) => <SpotProgressCard key={summary.stableKey || summary.directoryId} summary={summary} expanded={expandedDirectoryId === summary.directoryId} history={historyByDirectory[summary.directoryId] || []} loadingHistory={historyLoadingDirectoryId === summary.directoryId} onToggle={() => void toggleProgressTrainee(summary)} onOpenRecord={(item) => navigation.navigate('EducatorSpotCheckDetails', { user, trainee: traineeFromSummary(summary), directoryId: summary.directoryId, spotCheckId: item.id })} />) : <EmptyBox title="No Spot Checks yet" subtitle="New Spot Checks will appear here." />}
+                {!!progressError && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color={appearanceColor("#B85247", 'danger')} /><Text style={s.errorText}>{progressError}</Text></View>}
+                {progressLoading && !progressTrainees.length ? <View style={s.loading}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.loadingText}>Loading progress...</Text></View> : progressTrainees.length ? progressTrainees.map((summary) => <SpotProgressCard key={summary.stableKey || summary.directoryId} summary={summary} expanded={expandedDirectoryId === summary.directoryId} history={historyByDirectory[summary.directoryId] || []} loadingHistory={historyLoadingDirectoryId === summary.directoryId} onToggle={() => void toggleProgressTrainee(summary)} onOpenRecord={(item) => navigation.navigate('EducatorSpotCheckDetails', { user, trainee: traineeFromSummary(summary), directoryId: summary.directoryId, spotCheckId: item.id })} />) : <EmptyBox title="No Spot Checks yet" subtitle="New Spot Checks will appear here." />}
               </View> : <>
               <View style={s.section}>
                 <SectionHeading
@@ -456,20 +463,20 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                   icon="today-outline"
                 />
                 {loading ? (
-                  <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading today's orientees...</Text></View>
+                  <View style={s.loading}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.loadingText}>Loading today's orientees...</Text></View>
                 ) : onDuty.length ? (
                   onDuty.map((option) => {
                     const resolving = resolvingRosterIdentity === option.rosterIdentity;
                     return (
                       <View key={`${option.rosterIdentity}-${option.shiftCode}`} style={s.onDutyCard}>
                         <TouchableOpacity style={s.onDutyMain} onPress={() => void resolveOnDutyTrainee(option, 'profile')} activeOpacity={0.86} disabled={!!resolvingRosterIdentity} accessibilityRole="button">
-                          <View style={s.onDutyIcon}><Ionicons name="person-outline" size={19} color="#6651C7" /></View>
+                          <View style={s.onDutyIcon}><Ionicons name="person-outline" size={19} color={appearanceColor("#6651C7", 'violet')} /></View>
                           <View style={s.onDutyCopy}>
                             <Text style={s.onDutyName}>{option.displayName || option.rosterIdentity}</Text>
                             <Text style={s.onDutyMeta}>{[option.rosterIdentity, option.activeEvent?.impactKind === 'code_change' ? option.activeEvent.newShiftCode : option.shiftCode, option.dutyContext.shift, option.dutyContext.section || option.dutyContext.unit].filter(Boolean).join(' \u00B7 ')}</Text>
-                            {!!option.activeEvent && <View style={[s.traineeEventPill, option.activeEvent.impactKind === 'unavailable' ? s.traineeEventPillDanger : s.traineeEventPillInfo]}><Ionicons name="calendar-outline" size={12} color={option.activeEvent.impactKind === 'unavailable' ? '#B54539' : '#6651C7'} /><Text style={[s.traineeEventPillText, option.activeEvent.impactKind === 'unavailable' ? s.traineeEventPillTextDanger : s.traineeEventPillTextInfo]}>{option.activeEvent.eventTypeLabel}</Text></View>}
+                            {!!option.activeEvent && <View style={[s.traineeEventPill, option.activeEvent.impactKind === 'unavailable' ? s.traineeEventPillDanger : s.traineeEventPillInfo]}><Ionicons name="calendar-outline" size={12} color={option.activeEvent.impactKind === 'unavailable' ? appearanceColor('#B54539', 'danger') : appearanceColor('#6651C7', 'violet')} /><Text style={[s.traineeEventPillText, option.activeEvent.impactKind === 'unavailable' ? s.traineeEventPillTextDanger : s.traineeEventPillTextInfo]}>{option.activeEvent.eventTypeLabel}</Text></View>}
                           </View>
-                          {resolving ? <ActivityIndicator size="small" color={colors.coral} /> : <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />}
+                          {resolving ? <ActivityIndicator size="small" color={appearanceColor(colors.coral, 'accent')} /> : <Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />}
                         </TouchableOpacity>
                         <TouchableOpacity style={[s.onDutySpot, option.activeEvent?.impactKind === 'unavailable' && s.onDutySpotDisabled]} onPress={() => void resolveOnDutyTrainee(option, 'spot')} activeOpacity={0.86} disabled={!!resolvingRosterIdentity || option.activeEvent?.impactKind === 'unavailable'} accessibilityRole="button" accessibilityLabel={option.activeEvent?.impactKind === 'unavailable' ? `${option.activeEvent.eventTypeLabel} active for ${option.displayName || option.rosterIdentity}` : `Start Spot Check for ${option.displayName || option.rosterIdentity}`}>
                           <Ionicons name={option.activeEvent?.impactKind === 'unavailable' ? 'calendar-outline' : 'clipboard-outline'} size={16} color="#FFFFFF" />
@@ -485,7 +492,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
 
               <PremiumCard style={s.searchCard}>
                 <View style={s.searchHeading}>
-                  <View style={s.searchIcon}><Ionicons name="search" size={20} color="#6651C7" /></View>
+                  <View style={s.searchIcon}><Ionicons name="search" size={20} color={appearanceColor("#6651C7", 'violet')} /></View>
                   <View style={{ flex: 1 }}>
                     <Text style={s.searchTitle}>Find orientee</Text>
                     <Text style={s.searchHelper}>Search by orientee name or ID.</Text>
@@ -496,7 +503,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                     value={queryText}
                     onChangeText={setQueryText}
                     placeholder="Name or orientee ID"
-                    placeholderTextColor={colors.mutedText}
+                    placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                     style={s.input}
                     autoCapitalize="none"
                     returnKeyType="search"
@@ -515,7 +522,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                 </View>
               </PremiumCard>
 
-              {!!error && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color="#B85247" /><Text style={s.errorText}>{error}</Text></View>}
+              {!!error && <View style={s.errorCard}><Ionicons name="alert-circle-outline" size={20} color={appearanceColor("#B85247", 'danger')} /><Text style={s.errorText}>{error}</Text></View>}
 
               {searched && !searching ? (
                 <View style={s.section}>
@@ -536,7 +543,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
               <View style={s.section}>
                 <SectionHeading title="Recent orientees" subtitle="Previous Spot Checks" icon="people-outline" />
                 {loading ? (
-                  <View style={s.loading}><ActivityIndicator color={colors.coral} /><Text style={s.loadingText}>Loading recent orientee records...</Text></View>
+                  <View style={s.loading}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={s.loadingText}>Loading recent orientee records...</Text></View>
                 ) : recent.length ? (
                   recent.map((summary) => {
                     const trainee = traineeFromSummary(summary);
@@ -563,7 +570,7 @@ function EducatorHubWorkspace({ navigation, route }: any) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   scroll: { paddingHorizontal: 16, paddingTop: 8 },
   shell: { width: '100%', maxWidth: 980, alignSelf: 'center' },
   accessStateCard: { minHeight: 142, marginBottom: 14, alignItems: 'center', justifyContent: 'center', paddingVertical: 18 },

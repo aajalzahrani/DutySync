@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Image, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -28,6 +30,8 @@ function safeHttpsUrl(value: unknown) {
 }
 
 export default function InternalAnnouncementBanner({ placement }: { placement: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.announcement);
+  const styles = appearance.styles;
   const session = useAppSession();
   const runtime = useAppControlRuntime();
   const accountKey = String(session.authUid || '').trim();
@@ -140,14 +144,14 @@ export default function InternalAnnouncementBanner({ placement }: { placement: s
       ) : null}
       {advertisement.dismissible ? (
         <Pressable accessibilityRole="button" accessibilityLabel="Dismiss announcement" onPress={() => void dismiss()} style={styles.dismissButton}>
-          <Ionicons name="close" size={20} color={colors.text} />
+          <Ionicons name="close" size={20} color={appearance.color(colors.text, 'text')} />
         </Pressable>
       ) : null}
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   banner: { width: '100%', marginTop: 8, marginBottom: 12, flexDirection: 'row', alignItems: 'center', gap: 11, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8, padding: 11, overflow: 'hidden' },
   image: { width: 64, height: 64, borderRadius: 6, backgroundColor: colors.cream2 },
   copy: { flex: 1, minWidth: 0 },

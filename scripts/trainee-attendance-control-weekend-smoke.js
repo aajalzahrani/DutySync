@@ -83,7 +83,7 @@ check('check-in server window starts 30 minutes before shift and closes at end',
 check('normal checkout opens at shift end not before', () => { has(attendance, 'if (nowMs < times.endMs)'); has(attendance, 'Normal check-out opens when the shift ends'); });
 check('normal checkout has bounded 60 minute post-shift grace before Auto Checkout', () => { has(attendance, 'NORMAL_CHECKOUT_WINDOW_MINUTES = 60'); has(attendance, 'times.endMs + NORMAL_CHECKOUT_WINDOW_MINUTES * 60 * 1000'); has(attendance, 'window has closed'); });
 check('Early Leave remains before shift end and after shift start', () => { has(attendance, 'if (nowMs < times.startMs)'); has(attendance, 'if (nowMs >= times.endMs)'); });
-check('Early Leave request reason is mandatory in trainee UI and server', () => { has(traineeScreen, 'Request Early Leave'); has(traineeScreen, 'disabled={!reason.trim() || !!mutationBusy}'); has(attendance, 'if (!reason) throw new HttpsError(\"invalid-argument\", \"Reason is required.\")'); });
+check('Early Leave request reason is mandatory in trainee UI and server', () => { has(traineeScreen, 'Request Early Leave'); has(traineeScreen, 'disabled={!reason.trim() || !!mutationBusy}'); has(attendance, 'if (!reason) throw new HttpsError("invalid-argument", "Reason is required.")'); });
 check('Early Leave request reason stays outside compact QR and is stored server-side', () => { has(attendance, 'earlyLeaveRequestReason: reason'); has(attendance, 'traineeAttendanceQrApprovals'); has(attendance, 'reason: earlyLeaveRequest.reason'); assert(!/signCompactQr[\s\S]{0,600}(reason|earlyLeaveRequestReason)/.test(attendance)); });
 check('Attendance Control API is on existing callable surface', () => { has(attendance, 'attendance_report_day'); has(attendance, 'attendance_manual_correction'); has(service, 'loadTraineeAttendanceDayReport'); has(service, 'correctTraineeAttendance'); });
 check('Attendance Control access uses the same 3-day weekly Education eligibility', () => {
@@ -108,7 +108,7 @@ check('View As guard forwards selected employee context to Attendance reads', ()
 check('Attendance backend resolves View As employee only for read-only home actions', () => { has(attendance, 'ATTENDANCE_VIEW_AS_READ_ACTIONS = new Set(["trainer_home", "trainee_home"])'); has(attendance, 'viewAsConfig.ownerEmail'); has(attendance, 'db.collection("employees").doc(employeeDocumentId).get()'); has(attendance, 'viewAsPreview: true'); });
 check('Attendance backend blocks View As mutations even if client guard is bypassed', () => { has(attendance, 'if (!ATTENDANCE_VIEW_AS_READ_ACTIONS.has(action))'); has(attendance, 'View As is read-only. Exit preview mode to perform this attendance action.'); });
 check('Attendance View As remains read-only without duplicate preview copy', () => { assert(!traineeScreen.includes('Read-only preview')); assert(!traineeScreen.includes('READ-ONLY PREVIEW')); has(traineeScreen, 'disabled={viewAsPreview || !checkInQrAvailable}'); has(traineeScreen, 'disabled={readOnly}'); assert(!traineeScreen.includes('Â·')); assert(!traineeScreen.includes('â€“')); has(traineeScreen, '\\u00B7'); has(traineeScreen, '\\u2013'); });
-check('daily report keeps expected trainees while reading existing attendance records by date', () => { has(attendance, 'authority.relationships'); has(attendance, '.where(\"date\", \"==\", dateKey)'); has(attendance, 'publicSession(relationship, records.get(relationship.sessionId), serverNowMs)'); has(attendance, 'pending: rows.filter'); assert(!attendance.includes('reportAttendanceMap(authority.relationships)')); });
+check('daily report keeps expected trainees while reading existing attendance records by date', () => { has(attendance, 'authority.relationships'); has(attendance, '.where("date", "==", dateKey)'); has(attendance, 'publicSession(relationship, records.get(relationship.sessionId), serverNowMs)'); has(attendance, 'pending: rows.filter'); assert(!attendance.includes('reportAttendanceMap(authority.relationships)')); });
 check('report scope is bounded', () => has(attendance, 'CONTROL_REPORT_LIMIT = 220'));
 check('manual correction requires note and revision match', () => { has(attendance, 'Correction Note is required.'); has(attendance, 'currentRevision !== expectedRevision'); });
 check('manual correction creates immutable before and after audit evidence', () => { has(attendance, 'action: "manual_correction"'); has(attendance, 'revisionBefore'); has(attendance, 'revisionAfter'); has(attendance, 'before,'); has(attendance, 'after,'); });
@@ -216,12 +216,26 @@ check('Attendance Control report and history have no listener or polling path', 
 check('Attendance Control shows bounded server-side check-in attempt evidence', () => { has(attendance, 'CONTROL_ATTEMPT_LIMIT = 440'); has(attendance, 'reportCheckInAttemptRecords'); has(attendance, 'mergeCheckInAttemptsIntoSessions'); has(control, 'Check-in issue'); has(control, 'Check-in completed'); });
 check('attempt monitoring does not replace or block the primary attendance report', () => { has(attendance, 'attemptMonitorAvailable: attemptReport.available'); has(attendance, 'return { available: false, truncated: false, records: [] }'); has(types, 'CheckInAttemptSummary'); });
 check('Attendance Control resolves every styles.* reference to StyleSheet.create', () => {
-  const marker = 'const styles = StyleSheet.create({';
-  const markerIndex = control.indexOf(marker);
-  assert(markerIndex >= 0, 'Attendance Control StyleSheet.create block is missing');
-  const styleBlock = control.slice(markerIndex + marker.length);
-  const references = new Set(Array.from(control.matchAll(/\bstyles\.([A-Za-z_][A-Za-z0-9_]*)/g), (match) => match[1]));
-  const definitions = new Set(Array.from(styleBlock.matchAll(/^  ([A-Za-z_][A-Za-z0-9_]*):/gm), (match) => match[1]));
+  // Validate the REAL themed source rather than reconstructing an obsolete
+  // whole-file presentation hash. Source-byte protection remains in the gate.
+  const ts = require('typescript');
+  const tree = ts.createSourceFile('control.tsx', control, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const definitions = new Set();
+  const references = new Set();
+  function visit(node) {
+    if (ts.isVariableDeclaration(node) && node.name.getText(tree) === 'baseReviewedStyles' && node.initializer && ts.isCallExpression(node.initializer)) {
+      assert.strictEqual(node.initializer.expression.getText(tree), 'StyleSheet.create');
+      const object = node.initializer.arguments[0];
+      assert(ts.isObjectLiteralExpression(object));
+      for (const property of object.properties) if (ts.isPropertyAssignment(property)) definitions.add(property.name.getText(tree));
+    }
+    if (ts.isPropertyAccessExpression(node) && node.expression.getText(tree) === 'styles') references.add(node.name.text);
+    ts.forEachChild(node, visit);
+  }
+  visit(tree);
+  assert(definitions.size > 0, 'Attendance Control StyleSheet.create block is missing');
+  assert(control.includes('useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.attendanceControl)'));
+  assert(control.includes('const styles = appearance.styles;'));
   const unresolved = Array.from(references).filter((name) => !definitions.has(name)).sort();
   assert.deepStrictEqual(unresolved, [], `Unresolved Attendance Control styles: ${unresolved.join(', ')}`);
 });

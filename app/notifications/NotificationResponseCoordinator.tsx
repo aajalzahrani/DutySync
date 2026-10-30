@@ -1,20 +1,21 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Notifications from 'expo-notifications';
 import React, { useCallback, useEffect, useRef } from 'react';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 
-import { evaluateEffectiveEmployeeAccess } from '../employeeAccess';
-import { db } from '../firebaseConfig';
+import { auth } from '../firebaseConfig';
+import { takeNativeManpowerDraft, clearNativeManpowerDraft, parseNativeNotificationResponse } from './manpowerNativeActions';
+import { sendNativeManpowerReply } from './manpowerDirectReply';
 import { useAppSession } from '../session/AppSessionContext';
 import {
   buildNotificationIdentityContext,
-  exactNotificationEmployeeId,
   notificationMatchesIdentity,
 } from './notificationQuery';
 import { NOTIFICATION_HANDLED_TTL_MS } from './notificationLifecycle';
 import { markNotificationReadOnce } from './notificationReadService';
+import { resolveNotificationResponseRecord } from './notificationHistoryService';
 import {
   minimalPendingResponse,
+  normalizePendingNotification,
   resolveNotificationRoute,
   type PendingNotificationResponse,
 } from './notificationRouting';
@@ -22,6 +23,9 @@ import { validateNotificationTarget } from './notificationTargetValidation';
 
 export const NOTIFICATION_PENDING_KEY = 'dutysync:notifications:pending-response:v1';
 export const NOTIFICATION_HANDLED_KEY = 'dutysync:notifications:handled-responses:v1';
+// Distinct taps on the same OS notification may be separated by minutes.
+// Only duplicate callbacks very close together are suppressed.
+export const NOTIFICATION_RESPONSE_CALLBACK_DEDUP_MS = 10_000;
 
 async function readHandledResponses() {
   try {
@@ -64,10 +68,12 @@ async function loadPending() {
     const raw = await AsyncStorage.getItem(NOTIFICATION_PENDING_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw) as PendingNotificationResponse;
-    if (!data?.responseId || Number(data.expiresAt || 0) <= Date.now()) {
+    if (!data?.responseId) {
       await AsyncStorage.removeItem(NOTIFICATION_PENDING_KEY);
       return null;
     }
+    // Do not silently discard old clicks on cold start. processPending handles
+    // stale responses with an identity-scoped Alerts fallback after sign-in.
     return data;
   } catch {
     await AsyncStorage.removeItem(NOTIFICATION_PENDING_KEY).catch(() => null);
@@ -82,15 +88,26 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
     authUid,
     canonicalRole,
     isViewAsActive,
+    isDemo,
+    isShowcaseActive,
     verificationStatus,
   } = useAppSession();
   const processingRef = useRef(false);
+  const nativeReplyInFlightRef = useRef<Set<string>>(new Set());
   const activeResponseIdRef = useRef('');
   const queuedResponseRef = useRef<PendingNotificationResponse | null>(null);
   const processPendingRef = useRef<((pending: PendingNotificationResponse) => Promise<void>) | null>(null);
+  const sessionKey = [authUid, employeeId, canonicalRole, verificationStatus,
+    isViewAsActive, isDemo, isShowcaseActive, currentUser?.employeeDocumentId || currentUser?.id || ''].join('|');
+  const sessionKeyRef = useRef(sessionKey);
+  sessionKeyRef.current = sessionKey;
+  useEffect(() => () => { sessionKeyRef.current = ''; }, []);
 
   const processPending = useCallback(async (pending: PendingNotificationResponse) => {
-    if (isViewAsActive || !pending?.responseId) return;
+    if (isViewAsActive || isDemo || isShowcaseActive || !pending?.responseId) return;
+    const requestedSession = sessionKey;
+    const sessionCurrent = () => sessionKeyRef.current === requestedSession
+      && (!authUid || auth.currentUser?.uid === authUid);
     if (processingRef.current) {
       if (activeResponseIdRef.current !== pending.responseId) {
         queuedResponseRef.current = pending;
@@ -103,7 +120,9 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
     activeResponseIdRef.current = pending.responseId;
     try {
       const handled = await readHandledResponses();
-      if (handled.some((item) => item.id === pending.responseId)) {
+      if (!sessionCurrent()) return;
+      if (handled.some((item) => item.id === pending.responseId
+        && Date.now() - Number(item.handledAt || 0) < NOTIFICATION_RESPONSE_CALLBACK_DEDUP_MS)) {
         await removePendingIfResponse(pending.responseId);
         return;
       }
@@ -111,9 +130,23 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
         await persistPending(pending);
         return;
       }
+      if (verificationStatus === 'blocked') return;
+      // An old Push is not authority to open an old entity. Open this user's
+      // current Alerts instead; the center performs fresh identity-scoped reads.
       if (pending.expiresAt <= Date.now()) {
-        await removePendingIfResponse(pending.responseId);
+        navigationRef.navigate('Alerts', {});
         await markResponseHandled(pending.responseId);
+        await removePendingIfResponse(pending.responseId);
+        await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);
+        return;
+      }
+      // UID-less legacy Push contains NO notification/document identifier by
+      // design. Never infer a recipient from its token or title/body.
+      if (!pending.recipientAuthUid && !pending.notificationId
+        && pending.type === 'notification') {
+        navigationRef.navigate('Alerts', {});
+        await markResponseHandled(pending.responseId);
+        await removePendingIfResponse(pending.responseId);
         await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);
         return;
       }
@@ -125,27 +158,16 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
         false,
       );
       let responseBelongsToUser = notificationMatchesIdentity(pending, baseIdentity);
-      if (!responseBelongsToUser && pending.recipientIdentitySchemaVersion < 2) {
-        const possibleOwners = await getDocs(query(
-          collection(db, 'employeeNotificationIdentities'),
-          where('employeeIdNormalized', '==', employeeId),
-          limit(3),
-        )).catch(() => null);
-        const activeExactIds = new Set((possibleOwners?.docs || [])
-          .filter((item) => evaluateEffectiveEmployeeAccess(item.data()).allowed)
-          .map((item) => exactNotificationEmployeeId(
-            item.data()?.employeeIdExact
-              || item.data()?.employeeIdRaw
-              || item.data()?.staffProfile?.employeeId
-              || item.data()?.employeeId
-              || item.id,
-          ))
-          .filter(Boolean));
-        responseBelongsToUser = notificationMatchesIdentity(pending, {
-          ...baseIdentity,
-          legacyUnique: activeExactIds.size === 1
-            && activeExactIds.has(baseIdentity.employeeIdExact),
-        });
+      // A local document/exact-ID match or schema label cannot bypass the
+      // server's rolling legacy window. Only explicit UID ownership stays local.
+      if (!pending.recipientAuthUid) {
+        const record = pending.notificationId
+          ? await resolveNotificationResponseRecord(pending.notificationId) : null;
+        if (!sessionCurrent()) return;
+        responseBelongsToUser = record !== null;
+        if (record) pending = normalizePendingNotification({...record,notificationId:record.id,
+          nativeActionIdentifier:pending.nativeActionIdentifier,nativeTextInput:pending.nativeTextInput},
+        {responseId:pending.responseId,createdAt:pending.createdAt,expiresAt:pending.expiresAt});
       }
       if (!responseBelongsToUser) {
         await removePendingIfResponse(pending.responseId);
@@ -154,14 +176,43 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
         return;
       }
 
+      // Old UID-bound Expo payloads were missing the audience/directory
+      // details even though the authenticated notification document has them.
+      // Recover only from the server's own recipient-scoped exact-ID read;
+      // never guess a recipient, trainee, or record from a push title.
+      const needsHistoricalContext = Boolean(pending.recipientAuthUid && pending.notificationId && (
+        (['daily_clinical_progress', 'daily_progress'].includes(pending.type) && !pending.dailyClinicalAudience)
+        || (pending.type === 'management' && pending.entityType === 'spot_check' && !pending.directoryId)
+      ));
+      if (needsHistoricalContext) {
+        const historical = await resolveNotificationResponseRecord(pending.notificationId).catch(() => null);
+        if (!sessionCurrent()) return;
+        if (!historical || String(historical.recipientAuthUid || '') !== authUid) {
+          navigationRef.navigate('Alerts', { notificationId: pending.notificationId,
+            safeMessage: 'Open your notifications to review this update.' });
+          await markResponseHandled(pending.responseId);
+          await removePendingIfResponse(pending.responseId);
+          await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);
+          return;
+        }
+        pending = normalizePendingNotification({ ...historical, notificationId: historical.id || pending.notificationId,
+          nativeActionIdentifier: pending.nativeActionIdentifier, nativeTextInput: pending.nativeTextInput },
+        { responseId: pending.responseId, createdAt: pending.createdAt, expiresAt: pending.expiresAt });
+      }
+
       const target = resolveNotificationRoute(pending, canonicalRole, employeeId);
       if (verificationStatus === 'stale_offline' && target.sensitive) {
         await persistPending(pending);
         return;
       }
-      if (verificationStatus === 'blocked') {
-        await removePendingIfResponse(pending.responseId);
+      if (pending.type === 'manpower_needed'
+        && pending.nativeActionIdentifier === 'dutysync_manpower_submit') {
+        // Older OS categories may still deliver numeric actions. They are
+        // navigation intents only; this release requires explicit in-app reply.
+        navigationRef.navigate('Alerts', {notificationId:pending.notificationId,
+          safeMessage:'Open your staffing request to review your response.'});
         await markResponseHandled(pending.responseId);
+        await removePendingIfResponse(pending.responseId);
         await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);
         return;
       }
@@ -171,14 +222,14 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
         employeeId,
         canonicalRole,
       );
+      if (!sessionCurrent()) return;
 
-      const marked = pending.notificationId
-        ? await markNotificationReadOnce(pending.notificationId).catch(() => false)
-        : true;
-      if (!marked) {
-        await persistPending(pending);
-        return;
+      // Navigating must not depend on a write succeeding (offline/rules race).
+      // The read marker is best-effort and cannot grant access to a target.
+      if (pending.notificationId) {
+        void markNotificationReadOnce(pending.notificationId).catch(() => false);
       }
+      if (!sessionCurrent()) return;
 
       if (!targetAvailable) {
         navigationRef.navigate('Alerts', {
@@ -189,9 +240,12 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
         navigationRef.navigate(target.route, target.params);
       }
       await markResponseHandled(pending.responseId);
+      if (!sessionCurrent()) return;
       await removePendingIfResponse(pending.responseId);
+      if (!sessionCurrent()) return;
       await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);
     } catch (error) {
+      if (!sessionCurrent()) return;
       console.log('Notification response routing error:', error);
       await persistPending(pending);
     } finally {
@@ -203,25 +257,70 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
         void processPendingRef.current?.(queued);
       }
     }
-  }, [authUid, canonicalRole, currentUser, employeeId, isViewAsActive, navigationRef, verificationStatus]);
+  }, [authUid, canonicalRole, currentUser, employeeId, isViewAsActive, isDemo, isShowcaseActive, navigationRef, sessionKey, verificationStatus]);
 
   processPendingRef.current = processPending;
 
   useEffect(() => {
-    if (isViewAsActive) return undefined;
-    const subscription = Notifications.addNotificationResponseReceivedListener((response) => {
+    if (isViewAsActive || isDemo || isShowcaseActive) return undefined;
+    const processResponse = (response:any) => {
+      const draft=parseNativeNotificationResponse(response);
+      // Numeric quick reply is a deliberate action, NOT a navigation request.
+      // The server validates current authority and deadline atomically.
+      if (draft) {
+        const key=String(response?.notification?.request?.identifier||'')+'|'+String(response?.actionIdentifier||'')+'|'+draft.requestId;
+        if (nativeReplyInFlightRef.current.has(key)) return;
+        nativeReplyInFlightRef.current.add(key);
+        void sendNativeManpowerReply(draft).then((accepted)=>{
+          if (accepted) {
+            void (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(()=>null);
+          } else void processPending(minimalPendingResponse(response));
+        }).catch(()=>void processPending(minimalPendingResponse(response)))
+          .finally(()=>{nativeReplyInFlightRef.current.delete(key);});
+        return;
+      }
       void processPending(minimalPendingResponse(response));
-    });
+    };
+    const subscription = Notifications.addNotificationResponseReceivedListener(processResponse);
     void Notifications.getLastNotificationResponseAsync().then((response) => {
-      if (response) void processPending(minimalPendingResponse(response));
+      if (response) processResponse(response);
     }).catch(() => null);
     return () => subscription.remove();
-  }, [isViewAsActive, processPending]);
+  }, [isViewAsActive, isDemo, isShowcaseActive, processPending]);
 
   useEffect(() => {
-    if (isViewAsActive || !employeeId || verificationStatus !== 'verified') return;
+    if (isViewAsActive || isDemo || isShowcaseActive || !employeeId || verificationStatus !== 'verified') return;
     void loadPending().then((pending) => { if (pending) void processPending(pending); });
-  }, [employeeId, isViewAsActive, processPending, verificationStatus]);
+  }, [employeeId, isViewAsActive, isDemo, isShowcaseActive, processPending, verificationStatus]);
+
+  // Old headless drafts are navigation intents, never automatic submissions.
+  // Revalidate ownership before opening the existing authenticated review UI.
+  useEffect(() => {
+    if (isViewAsActive || isDemo || isShowcaseActive || verificationStatus !== 'verified' || !authUid || !employeeId) return;
+    let live = true;
+    const requestedSession = sessionKey;
+    const sessionCurrent = () => live && sessionKeyRef.current === requestedSession
+      && auth.currentUser?.uid === authUid;
+    void takeNativeManpowerDraft().then(async (draft) => {
+      if (!sessionCurrent() || !draft || draft.recipientAuthUid !== authUid) return;
+      try {
+        if (!navigationRef?.isReady?.()) return;
+        const record = await resolveNotificationResponseRecord(draft.notificationId);
+        if (!sessionCurrent()) return;
+        if (!record || record.recipientAuthUid !== authUid
+          || record.type !== 'manpower_needed' || record.requestId !== draft.requestId) return;
+        navigationRef.navigate('Alerts', {
+          notificationId:draft.notificationId,safeMessage:'Open your staffing request to review your response.',
+        });
+        if (!sessionCurrent()) return;
+        await clearNativeManpowerDraft();
+      } catch {
+        // Do not delete a transient offline action. It expires automatically
+        // by its own Riyadh response deadline; backend always validates again.
+      }
+    });
+    return () => {live=false;};
+  }, [authUid,employeeId,isViewAsActive,isDemo,isShowcaseActive,navigationRef,sessionKey,verificationStatus]);
 
   return null;
 }

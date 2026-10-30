@@ -1,11 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from '../components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Modal,
   SafeAreaView,
   ScrollView,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -15,7 +15,7 @@ import { loadEmployeesOnce, Employee } from '../useEmployees';
 import { colors } from '../theme';
 import { dedupeEducationalPeople, educationalPerson } from './educationalActivityDomain';
 import { EducationalPerson } from './educationalActivityTypes';
-import { EducationalButton, educationalStyles } from './EducationalActivitiesUI';
+import { EducationalButton, useEducationalStyles } from './EducationalActivitiesUI';
 import { getDemoEmployees, isDemoUser } from '../demoData';
 
 let educationalEmployeeCache: { expiresAt: number; rows: Employee[] } | null = null;
@@ -55,6 +55,7 @@ export default function EducationalPeoplePicker({
   onClose: () => void;
   onChange: (people: EducationalPerson[]) => void;
 }) {
+  const educationalStyles = useEducationalStyles();
   const [employees, setEmployees] = useState<Employee[]>([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');

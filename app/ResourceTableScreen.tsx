@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -10,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -20,13 +20,15 @@ import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { EmptyBox, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import { ResourceTableConfig, getDefaultResource } from './resourceDefaults';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
 import { setDoc } from './viewAs/guardedFirestore';
 import ProfileJourneyHero from './profile/ProfileJourneyChrome';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { adaptResourceAppearance } from './appearance/premiumEntryAppearance';
 
 type DirectoryContact = {
   id: string;
@@ -51,6 +53,9 @@ const resourceSettingsId = (documentId: string) => `resource_${documentId}`;
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
 export default function ResourceTableScreen({ navigation, route }: any) {
+  const ui = useDutySyncUI();
+  const s=useResourceStyles();
+  const {palette}=usePremiumAppearance();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const documentId = route?.params?.documentId || 'rcaDirectory';
@@ -185,7 +190,7 @@ export default function ResourceTableScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={[ui.screen,{backgroundColor:palette.background}]} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <ScrollView
         contentContainerStyle={[ui.scroll, s.journeyScroll]}
@@ -228,7 +233,7 @@ export default function ResourceTableScreen({ navigation, route }: any) {
                 value={search}
                 onChangeText={setSearch}
                 placeholder="Search contact, area, extension"
-                placeholderTextColor={colors.mutedText}
+                placeholderTextColor={palette.secondary}
                 style={s.searchInput}
               />
             </View>
@@ -335,6 +340,7 @@ function demoResource(documentId: string, defaults: ResourceTableConfig): Resour
 }
 
 function DirectoryCard({ item, demo }: { item: DirectoryContact; demo: boolean }) {
+  const s=useResourceStyles();
   const hasDetails = !!item.extension || !!item.pager;
   return (
     <PremiumCard style={s.contactCard}>
@@ -362,10 +368,12 @@ function DirectoryCard({ item, demo }: { item: DirectoryContact; demo: boolean }
 }
 
 function LeaveCard({ item }: { item: LeaveItem }) {
+  const s=useResourceStyles();
+  const {resolved}=usePremiumAppearance();
   return (
     <PremiumCard>
       <View style={s.leaveHead}>
-        <View style={s.leaveIcon}><Ionicons name={leaveIcon(item.concern) as any} size={20} color={colors.purple} /></View>
+        <View style={s.leaveIcon}><Ionicons name={leaveIcon(item.concern) as any} size={20} color={resolved==='dark'?'#B8A7FF':colors.purple} /></View>
         <Text style={s.leaveTitle}>{item.concern}</Text>
       </View>
       <ActionBlock label="During Working Hours" value={item.during} tone="day" />
@@ -375,6 +383,7 @@ function LeaveCard({ item }: { item: LeaveItem }) {
 }
 
 function AboutDetails({ title, subtitle, rows, demo }: { title: string; subtitle?: string; rows: string[][]; demo: boolean }) {
+  const s=useResourceStyles();
   const details = rows.slice(1).map((row, index) => ({
     id: `about_${index}`,
     label: String(row[0] || '').trim(),
@@ -442,6 +451,7 @@ function AboutDetails({ title, subtitle, rows, demo }: { title: string; subtitle
 }
 
 function InfoPill({ label, value }: { label: string; value: string }) {
+  const s=useResourceStyles();
   if (!value) return null;
   return (
     <View style={s.infoPill}>
@@ -452,6 +462,7 @@ function InfoPill({ label, value }: { label: string; value: string }) {
 }
 
 function ActionBlock({ label, value, tone }: { label: string; value: string; tone: 'day' | 'night' }) {
+  const s=useResourceStyles();
   return (
     <View style={[s.actionBlock, tone === 'night' && s.actionBlockNight]}>
       <Text style={s.actionLabel}>{label}</Text>
@@ -461,6 +472,7 @@ function ActionBlock({ label, value, tone }: { label: string; value: string; ton
 }
 
 function DirectoryEditor({ item, onChange, onDelete }: { item: DirectoryContact; onChange: (next: DirectoryContact) => void; onDelete: () => void }) {
+  const s=useResourceStyles();
   return (
     <PremiumCard>
       <View style={s.editorHead}>
@@ -482,6 +494,7 @@ function DirectoryEditor({ item, onChange, onDelete }: { item: DirectoryContact;
 }
 
 function LeaveEditor({ item, onChange, onDelete }: { item: LeaveItem; onChange: (next: LeaveItem) => void; onDelete: () => void }) {
+  const s=useResourceStyles();
   return (
     <PremiumCard>
       <View style={s.editorHead}>
@@ -499,15 +512,19 @@ function LeaveEditor({ item, onChange, onDelete }: { item: LeaveItem; onChange: 
 }
 
 function EditInput({ label, value, onChangeText, multiline = false }: any) {
+  const s=useResourceStyles();
+  const {palette}=usePremiumAppearance();
   return (
     <View style={s.editField}>
       <Text style={s.editLabel}>{label}</Text>
-      <TextInput value={value} onChangeText={onChangeText} multiline={multiline} style={[s.editInput, multiline && s.editInputMulti]} placeholder={label} placeholderTextColor={colors.mutedText} />
+      <TextInput value={value} onChangeText={onChangeText} multiline={multiline} style={[s.editInput, multiline && s.editInputMulti]} placeholder={label} placeholderTextColor={palette.secondary} />
     </View>
   );
 }
 
 function OwnerActions({ saving, onAdd, onSave }: any) {
+  const s=useResourceStyles();
+  const {palette, resolved}=usePremiumAppearance();
   return (
     <View style={s.ownerActions}>
       <TouchableOpacity style={s.smallBtn} onPress={onAdd}>
@@ -515,7 +532,7 @@ function OwnerActions({ saving, onAdd, onSave }: any) {
         <Text style={s.smallBtnText}>Add</Text>
       </TouchableOpacity>
       <TouchableOpacity style={[s.saveBtn, saving && { opacity: 0.6 }]} onPress={onSave} disabled={saving}>
-        {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>Save</Text>}
+        {saving ? <ActivityIndicator color={resolved === 'dark' ? palette.onCoralAction : colors.navy} /> : <Text style={s.saveText}>Save</Text>}
       </TouchableOpacity>
     </View>
   );
@@ -659,7 +676,12 @@ function leaveIcon(concern: string) {
   return 'document-text-outline';
 }
 
-const s = StyleSheet.create({
+function useResourceStyles(){
+  const {palette,resolved}=usePremiumAppearance();
+  return React.useMemo(()=>adaptResourceAppearance(baseStyles,palette,resolved),[palette,resolved]);
+}
+
+const baseStyles = StyleSheet.create({
   journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   journeyEditBtn: { width: 46, height: 46, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
@@ -725,5 +747,5 @@ const s = StyleSheet.create({
   smallBtn: { flex: 1, minHeight: 50, borderRadius: 18, backgroundColor: colors.coralSoft, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   smallBtnText: { color: colors.coral, fontSize: 13, fontWeight: '900' },
   saveBtn: { flex: 1, minHeight: 50, borderRadius: 18, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center' },
-  saveText: { color: '#fff', fontSize: 13, fontWeight: '900' },
+  saveText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
 });

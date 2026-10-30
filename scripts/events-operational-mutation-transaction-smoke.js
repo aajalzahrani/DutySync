@@ -79,17 +79,30 @@ class FakeDocRef {
 }
 
 class FakeQuery {
-  constructor(db, collectionPath, filters = [], limitCount = 0) {
+  constructor(db, collectionPath, filters = [], limitCount = 0, orders = [], afterDoc = null) {
     this.db = db;
     this.collectionPath = collectionPath;
     this.filters = filters;
     this.limitCount = limitCount;
+    this.orders = orders;
+    this.afterDoc = afterDoc;
   }
   where(field, op, value) {
-    return new FakeQuery(this.db, this.collectionPath, [...this.filters, { field, op, value }], this.limitCount);
+    return new FakeQuery(this.db, this.collectionPath, [...this.filters, { field, op, value }], this.limitCount, this.orders, this.afterDoc);
+  }
+  orderBy(field, direction = 'asc') {
+    assert.equal(typeof field, 'string', 'FakeQuery supports explicit Firestore field paths');
+    assert.ok(direction === 'asc' || direction === 'desc', 'Unknown fake query ordering direction');
+    return new FakeQuery(this.db, this.collectionPath, this.filters, this.limitCount, [...this.orders, { field, direction }], this.afterDoc);
+  }
+  startAfter(snapshot) {
+    assert.ok(snapshot instanceof FakeDocSnapshot, 'Cursor must be a document snapshot');
+    assert.ok(snapshot.ref.path.startsWith(`${this.collectionPath}/`), 'Cursor must belong to the queried collection');
+    return new FakeQuery(this.db, this.collectionPath, this.filters, this.limitCount, this.orders, snapshot);
   }
   limit(count) {
-    return new FakeQuery(this.db, this.collectionPath, this.filters, count);
+    assert.ok(Number.isInteger(count) && count > 0, 'FakeQuery limit must be a positive integer');
+    return new FakeQuery(this.db, this.collectionPath, this.filters, count, this.orders, this.afterDoc);
   }
   async get() {
     return this.db.querySnapshot(this);
@@ -182,15 +195,39 @@ class FakeFirestore {
   querySnapshot(query) {
     const prefix = `${query.collectionPath}/`;
     const expectedSegments = query.collectionPath.split('/').length + 1;
+    const queryField = (doc, field) => field === '__name__' ? doc.id : valueAt(doc._value, field);
+    const scalarCompare = (a, b) => {
+      if (a === b) return 0;
+      if (a === undefined) return -1;
+      if (b === undefined) return 1;
+      if (typeof a !== typeof b) throw new Error('Unsupported mixed-type FakeQuery ordering');
+      if (['number', 'string', 'boolean'].includes(typeof a)) return a < b ? -1 : 1;
+      if (typeof a?.toMillis === 'function' && typeof b?.toMillis === 'function') {
+        const av = a.toMillis(), bv = b.toMillis();
+        return av === bv ? 0 : av < bv ? -1 : 1;
+      }
+      throw new Error('Unsupported FakeQuery order value');
+    };
+    const compareDocs = (a, b) => {
+      for (const { field, direction } of query.orders) {
+        const value = scalarCompare(queryField(a, field), queryField(b, field));
+        if (value) return direction === 'desc' ? -value : value;
+      }
+      // Firestore uses document ID as the deterministic final tie-breaker.
+      return a.id === b.id ? 0 : a.id < b.id ? -1 : 1;
+    };
     const docs = [];
     for (const [path, data] of this.store.entries()) {
       if (!path.startsWith(prefix)) continue;
       if (path.split('/').length !== expectedSegments) continue;
       if (!query.filters.every((filter) => matchesFilter(data, filter))) continue;
-      docs.push(new FakeDocSnapshot(new FakeDocRef(this, path), data));
+      const doc = new FakeDocSnapshot(new FakeDocRef(this, path), data);
+      if (query.orders.some(({ field }) => queryField(doc, field) === undefined)) continue;
+      docs.push(doc);
     }
-    docs.sort((a, b) => a.id.localeCompare(b.id, 'en'));
-    return new FakeQuerySnapshot(query.limitCount ? docs.slice(0, query.limitCount) : docs);
+    docs.sort(compareDocs);
+    const pastCursor = query.afterDoc ? docs.filter((doc) => compareDocs(doc, query.afterDoc) > 0) : docs;
+    return new FakeQuerySnapshot(query.limitCount ? pastCursor.slice(0, query.limitCount) : pastCursor);
   }
   async runTransaction(callback) {
     const transaction = new FakeTransaction(this);
@@ -210,7 +247,7 @@ class FakeHttpsError extends Error {
 
 const db = new FakeFirestore();
 const functions = { https: { HttpsError: FakeHttpsError } };
-const admin = { firestore: { FieldValue: { serverTimestamp: () => SERVER_TIMESTAMP } } };
+const admin = { firestore: { FieldValue: { serverTimestamp: () => SERVER_TIMESTAMP }, FieldPath: { documentId: () => '__name__' } } };
 const canonicalEmployeeId = (value) => {
   const text = String(value || '').trim();
   if (!/^\d+$/.test(text)) return text;
@@ -218,10 +255,13 @@ const canonicalEmployeeId = (value) => {
 };
 const actors = {
   owner: { id: 'owner-doc', data: { employeeId: '0001', fullName: 'Owner', role: 'owner' } },
-  manager: { id: 'manager-doc', data: { employeeId: '2001', fullName: 'Line Manager', role: 'line_manager' } },
+  manager: { id: 'manager-doc', data: { employeeId: '2001', fullName: 'Line Manager', role: 'line_manager', authUid:'synthetic-manager-2001', isActive:true } },
 };
+// Production now verifies the authenticated Manager again inside the commit.
+// Model the existing verified identity faithfully; expectations below stay intact.
+db.store.set('employees/manager-doc',actors.manager.data);
 let activeActor = actors.owner;
-const handler = createShiftEventMutationHandler({
+const serverHandler = createShiftEventMutationHandler({
   functions,
   admin,
   db,
@@ -229,6 +269,7 @@ const handler = createShiftEventMutationHandler({
   normalizeRole: (value) => String(value || '').trim().toLowerCase(),
   canonicalEmployeeId,
 });
+const handler=(payload,context)=>serverHandler(payload,{...context,auth:{uid:activeActor.data.authUid || 'synthetic-owner'}});
 
 function seedBaseRoster(employeeId, code, area = 'cc', date = '2026-08-17', shift = 'night') {
   const normalized = canonicalEmployeeId(employeeId);
@@ -280,6 +321,63 @@ function eventPayload(employeeId, eventType, extras = {}) {
 }
 
 async function main() {
+  // These checks exercise the fake query independently of the lifecycle tests.
+  // In particular, an Event whose ID sorts first must not leap ahead of an
+  // earlier lifecycleDueAt, and startAfter must cross an equal-time page boundary.
+  const queryFixture = new FakeFirestore();
+  for (const [id, dueAt] of [
+    ['z-tied', '2026-09-02T00:00:00.000Z'],
+    ['a-tied', '2026-09-02T00:00:00.000Z'],
+    ['a-later', '2026-09-03T00:00:00.000Z'],
+    ['z-earliest', '2026-09-01T00:00:00.000Z'],
+  ]) queryFixture.store.set(`shiftEvents/${id}`, { lifecycleDueAt: dueAt });
+  queryFixture.store.set('shiftEvents/missing-due', { status: 'pending' });
+  const q = queryFixture.collection('shiftEvents')
+    .where('lifecycleDueAt', '<=', '2026-09-30T00:00:00.000Z')
+    .orderBy('lifecycleDueAt', 'asc')
+    .orderBy(admin.firestore.FieldPath.documentId(), 'asc')
+    .limit(2);
+  const q1 = await q.get();
+  assert.deepEqual(q1.docs.map((d) => d.id), ['z-earliest', 'a-tied']); checks += 1;
+  const q2 = await q.startAfter(q1.docs[q1.docs.length - 1]).get();
+  assert.deepEqual(q2.docs.map((d) => d.id), ['z-tied', 'a-later']); checks += 1;
+  const q3 = await q.startAfter(q2.docs[q2.docs.length - 1]).get();
+  equal(q3.empty, true, 'Cursor pagination ends without duplicate pages');
+  const desc = await queryFixture.collection('shiftEvents')
+    .orderBy('lifecycleDueAt', 'desc').orderBy('__name__', 'desc').limit(2).get();
+  assert.deepEqual(desc.docs.map((d) => d.id), ['a-later', 'z-tied']); checks += 1;
+
+  // 205 sealed historical Events must not starve the one legitimate modern B
+  // transition. Uses the *real* lifecycle function against the ordered fake DB.
+  const pagedDb = new FakeFirestore();
+  for (let i = 0; i < 205; i += 1) {
+    const id = `sealed-${String(i).padStart(4, '0')}`;
+    pagedDb.store.set(`shiftEvents/${id}`, {
+      eventType: 'sick_leave', status: 'line_manager_approved',
+      lifecycleDueAt: '2026-09-01T00:00:00.000Z', operationalRevision: 1,
+    });
+    pagedDb.store.set(`shiftEventAdministrativeClosures/${id}`, { sealed: true });
+  }
+  pagedDb.store.set('shiftEvents/current-followup', {
+    id: 'current-followup', ...eventPayload('00991', 'sick_leave', {
+      shift: 'day', startDate: '2026-09-28', endDate: '2026-09-28',
+      affectedDates: ['2026-09-28'],
+    }),
+    status: 'line_manager_approved', scheduleImpactStatus: 'active',
+    lifecycleDueAt: '2026-09-29T07:00:00.000Z', lifecycleStage: 'follow_up_scheduled',
+    lifecycleAutomationVersion: 'events_wave2_v1', operationalRevision: 4,
+  });
+  const pagedTransitions = await processDueEventLifecycle({
+    admin, db: pagedDb, now: new Date('2026-09-30T00:00:00.000Z'), limit: 1,
+  });
+  assert.deepEqual(pagedTransitions.map((x) => [x.eventId, x.kind]), [['current-followup', 'follow_up_due']]); checks += 1;
+  equal(pagedDb.store.get('shiftEvents/sealed-0000').operationalRevision, 1,
+    'Sealed historical Events remain untouched while the query advances pages');
+  equal(pagedDb.store.get('shiftEvents/current-followup').operationalRevision, 5,
+    'Eligible modern Event still receives its one real lifecycle revision');
+  ok(![...pagedDb.store.keys()].some((p) => p.startsWith('notifications/')),
+    'No notification documents are manufactured by the lifecycle fixture');
+
   // Base-roster truth used by the callable must match the client eligibility/availability contract.
   seedBaseRoster('00123', 'N12');
   seedBaseRoster('00456', 'N22');
@@ -622,14 +720,17 @@ async function main() {
   // Line Manager scope must mirror the app: raw stored references for queries, canonical comparison only at the boundary.
   db.store.set('employees/direct-lm', { employeeId: '00123', isActive: true, lineManagerId: 'LM01' });
   db.store.set('employees/second-level', { employeeId: '000777', isActive: true, lineManagerId: '00123' });
-  const lineManagerHandler = createShiftEventMutationHandler({
+  const managerFixture={id:'lm-doc',data:{employeeId:'LM01',fullName:'Line Manager',role:'line_manager',isActive:true,authUid:'synthetic-lm01'}};
+  db.store.set('employees/lm-doc',managerFixture.data);
+  const lineManagerServerHandler = createShiftEventMutationHandler({
     functions,
     admin,
     db,
-    resolveAuthenticatedEmployee: async () => ({ id: 'lm-doc', data: { employeeId: 'LM01', fullName: 'Line Manager', role: 'line_manager' } }),
+    resolveAuthenticatedEmployee: async () => managerFixture,
     normalizeRole: (value) => String(value || '').trim().toLowerCase(),
     canonicalEmployeeId,
   });
+  const lineManagerHandler=(payload,context)=>lineManagerServerHandler(payload,{...context,auth:{uid:managerFixture.data.authUid}});
   const managedCreate = await lineManagerHandler({
     action: 'create',
     event: { ...eventPayload('000777', 'sick_leave'), startDate: '2026-08-18', endDate: '2026-08-18', affectedDates: ['2026-08-18'] },

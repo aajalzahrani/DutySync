@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
 import * as Updates from 'expo-updates';
@@ -89,6 +91,8 @@ function RuntimeButton({ title, icon, secondary, disabled, onPress }: {
   disabled?: boolean;
   onPress: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.appControlRuntime);
+  const styles = appearance.styles;
   return (
     <Pressable
       accessibilityRole="button"
@@ -97,7 +101,7 @@ function RuntimeButton({ title, icon, secondary, disabled, onPress }: {
       onPress={onPress}
       style={[styles.button, secondary && styles.buttonSecondary, disabled && styles.buttonDisabled]}
     >
-      <Ionicons name={icon} size={18} color={secondary ? colors.text : '#FFFFFF'} />
+      <Ionicons name={icon} size={18} color={secondary ? appearance.color(colors.text, 'text') : '#FFFFFF'} />
       <Text style={[styles.buttonText, secondary && styles.buttonTextSecondary]}>{title}</Text>
     </Pressable>
   );
@@ -114,6 +118,8 @@ function BlockingPolicyScreen({
   otaBusy: boolean;
   onRetry: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.appControlRuntime);
+  const styles = appearance.styles;
   const maintenance = decision.kind === 'maintenance';
   const ota = decision.kind === 'mandatory_ota';
 
@@ -126,12 +132,12 @@ function BlockingPolicyScreen({
     <View style={styles.blockingScreen}>
       <View style={styles.blockingCard}>
         <View style={styles.iconWrap}>
-          <Ionicons name={maintenance ? 'construct-outline' : ota ? 'cloud-download-outline' : 'storefront-outline'} size={38} color={colors.coral} />
+          <Ionicons name={maintenance ? 'construct-outline' : ota ? 'cloud-download-outline' : 'storefront-outline'} size={38} color={appearance.color(colors.coral, 'accent')} />
         </View>
         <Text style={styles.kicker}>DUTYSYNC</Text>
         <Text style={styles.blockingTitle}>{maintenance ? 'Maintenance' : ota ? 'Update Required' : 'New Version Required'}</Text>
         <Text style={styles.message}>{displayMessage(decision)}</Text>
-        {ota && otaBusy ? <View style={styles.progressRow}><ActivityIndicator color={colors.coral} /><Text style={styles.progressText}>Installing update</Text></View> : null}
+        {ota && otaBusy ? <View style={styles.progressRow}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} /><Text style={styles.progressText}>Installing update</Text></View> : null}
         {ota && otaResult && otaResult.category !== 'reload_requested' ? <Text style={styles.statusText}>The required update could not be verified. Try again when your connection is stable.</Text> : null}
         <View style={styles.buttonRow}>
           {!maintenance && decision.storeUrl ? <RuntimeButton title="Open Store" icon="open-outline" onPress={() => void openStore()} /> : null}
@@ -143,6 +149,8 @@ function BlockingPolicyScreen({
 }
 
 export function AppControlRuntimeProvider({ children }: PropsWithChildren) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.appControlRuntime);
+  const styles = appearance.styles;
   const session = useAppSession();
   const accountKey = String(session.authUid || '').trim();
   const authorizedSession = Boolean(
@@ -320,7 +328,7 @@ export function AppControlRuntimeProvider({ children }: PropsWithChildren) {
             </View>
             {decision.storeUrl ? <RuntimeButton title="Update" icon="open-outline" onPress={() => void openRecommendedStore()} /> : null}
             <Pressable accessibilityRole="button" accessibilityLabel="Dismiss update recommendation" onPress={() => void dismissRecommended()} style={styles.dismissButton}>
-              <Ionicons name="close" size={20} color={colors.text} />
+              <Ionicons name="close" size={20} color={appearance.color(colors.text, 'text')} />
             </Pressable>
           </View>
         ) : null}
@@ -333,7 +341,7 @@ export function useAppControlRuntime() {
   return useContext(AppControlRuntimeContext);
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   appHost: { flex: 1 },
   blockingScreen: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24, backgroundColor: colors.cream },
   blockingCard: { width: '100%', maxWidth: 520, alignItems: 'center', gap: 12, padding: 24, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 8 },

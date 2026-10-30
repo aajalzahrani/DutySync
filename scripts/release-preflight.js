@@ -91,7 +91,12 @@ check(/android\.minSdkVersion=24/.test(gradleProperties), 'Native Android minSdk
 const localAuthPlugin = pluginOptions(expo, 'expo-local-authentication');
 check(Boolean(localAuthPlugin), 'expo-local-authentication plugin is configured');
 check(/DutySync.*Face ID/i.test(String(localAuthPlugin?.faceIDPermission || '')), 'iOS Face ID usage text is configured for DutySync');
-check(packageJson.dependencies?.['expo-local-authentication'] === '~17.0.8', 'Expo SDK 54 local-authentication dependency remains pinned to ~17.0.8');
+const sdkLocalAuthRange = json('node_modules/expo/bundledNativeModules.json')['expo-local-authentication'];
+const installedLocalAuthVersion = json('node_modules/expo-local-authentication/package.json').version;
+check(/^~\d+\.\d+\.\d+$/.test(sdkLocalAuthRange || '')
+  && packageJson.dependencies?.['expo-local-authentication'] === sdkLocalAuthRange
+  && require('semver').satisfies(installedLocalAuthVersion, sdkLocalAuthRange),
+  `Local authentication matches the installed Expo SDK pin (${sdkLocalAuthRange}; installed ${installedLocalAuthVersion})`);
 check(/disableDeviceFallback:\s*false/.test(nativeBiometricRuntime), 'System device credential fallback is enabled');
 check(/biometricsSecurityLevel:\s*'strong'/.test(nativeBiometricRuntime), 'Android biometric security remains strong');
 check(/fallbackLabel:\s*'Use Passcode'/.test(nativeBiometricRuntime), 'iOS system passcode fallback remains visible');

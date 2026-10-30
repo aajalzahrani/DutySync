@@ -1,0 +1,46 @@
+'use strict';
+// Independent historical-to-current proof; no privilege grants, no data or Production writes.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const root = path.resolve(__dirname, '..');
+const read = name => fs.readFileSync(path.join(root, name));
+const sha = x => crypto.createHash('sha256').update(x).digest('hex').toUpperCase();
+const bridge = require('./helpers/reviewed-events-global-read-rules.cjs');
+const current = read('firestore.rules');
+const previous = bridge.originalRules(current);
+assert.equal(sha(current), '48D859D46A977978244C004631B03FC432DAE0F370E64FAE9B601EBEFD5C395D');
+assert.equal(sha(bridge.beforeAdministrativeClosureRules(current)),'3882B5E05F4A7133A31BDFB8CA50A4EDDE7CC52696D09F95320A81508F76425E');
+assert.equal(sha(previous), 'DC8DBF7EF7DCD844BB4C5E3890F2E5A37ADABE3C778DB0513ADF8C0022B6DB81');
+console.log('PASS GlobalRead exact reviewed bytes and inverse of original 28 Oct Rules');
+const text = current.toString('utf8');
+assert.match(text, /currentAccessPrincipal\(\)\.data\.role in \['owner', 'operation', 'line_manager', 'supervisor'\]/);
+assert.match(text, /\|\| rehearsalManagedOrSelf\(resource\.data\.get\('employeeIdNormalized'/);
+assert.match(text, /match \/shiftEvents\/\{eventId\} \{/);
+assert.match(text, /allow write: if false;/);
+assert.match(text, /match \/\{document=\*\*\} \{[\s\S]*?allow read, write: if false;/);
+console.log('PASS GlobalRead role list, employee-self access, direct-write denial and deny-all fallback');
+const r3 = require('./helpers/reviewed-dashboard-coverage-r3.cjs');
+assert.equal(r3.verify().sourcePins['firestore.rules'],sha(previous));
+assert.equal(sha(r3.canonicalRules(current)),'E3F0354C33409C2FD4AAFDC69421AF8425D51A8B1B9750FF802F725506C48F25');
+console.log('PASS Dashboard R3 exact historical canonicalization');
+assert.equal(require('./helpers/current-dashboard-rules-contract.cjs')(),true);
+console.log('PASS Current dashboard Rules contract still proves original R3 history');
+const changed = Buffer.from(current); changed[200] ^= 1;
+assert.throws(() => bridge.originalRules(changed));
+assert.throws(() => bridge.originalRules(Buffer.concat([current, Buffer.from('\n// forged')])));
+const helperSource=read('scripts/helpers/reviewed-dashboard-coverage-r3.cjs');
+assert.equal(sha(bridge.originalR3Helper(helperSource)), 'D78716BD240A763B12E8F4CFD6A43784CD75FE6928DAA5AF8999EDE861742856');
+const changedHelper=Buffer.from(helperSource);changedHelper[150]^=1;
+assert.throws(()=>bridge.originalR3Helper(changedHelper));
+console.log('PASS SHA pin alteration and helper forgery are rejected');
+const release=JSON.parse(read('scripts/firebase-production-release-gate.contract.json'));
+assert.equal(release.protectedFiles['firestore.rules'],sha(current));
+for (const name of ['scripts/helpers/reviewed-events-global-read-rules.cjs','scripts/helpers/reviewed-dashboard-coverage-r3.cjs','scripts/helpers/current-dashboard-rules-contract.cjs','scripts/events-globalread-release-compat-smoke.cjs']) {
+ assert.equal(release.protectedFiles[name], sha(read(name)), 'Unpinned release proof '+name);
+}
+const legacy = require('./helpers/v7-release-compat.cjs').historicalContract(release);
+assert.equal(legacy.expectedFunctions.length,167);
+assert.ok(release.querySurface.fileCount>=75 && release.querySurface.fileCount<=80);
+console.log('PASS Release contract keeps 167 functions, 75 query files and independently pins source proofs');

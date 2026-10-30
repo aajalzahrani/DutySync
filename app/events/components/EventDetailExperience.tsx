@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import { StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -47,6 +49,11 @@ type WorkflowStageKey =
 type WorkflowStage = Readonly<{ key: WorkflowStageKey; label: string }>;
 
 function workflowDefinition(item: ShiftEvent): WorkflowStage[] {
+  // An administrative closure never certifies a prior clinical/manager approval.
+  if (item.administrativeClosureState === 'closed') return [
+    { key: 'created', label: 'Created' },
+    { key: 'closed', label: 'Closed' },
+  ];
   const type = String(item.eventType || '').trim().toLowerCase();
   const status = String(item.status || '').trim().toLowerCase();
   const presentation = presentationStatusFor(status);
@@ -94,6 +101,8 @@ function workflowDefinition(item: ShiftEvent): WorkflowStage[] {
       { key: 'created', label: 'Created' },
       { key: 'applied', label: 'Coverage Approved' },
       { key: 'schedule_update', label: 'Schedule Linked' },
+      { key: 'operation_closure', label: 'Operation Closure' },
+      { key: 'closed', label: 'Closed' },
     ];
   }
 
@@ -155,6 +164,7 @@ function workflowDefinition(item: ShiftEvent): WorkflowStage[] {
 }
 
 function currentWorkflowStage(item: ShiftEvent, stages: WorkflowStage[]): { index: number; complete: boolean } {
+  if (item.administrativeClosureState === 'closed') return { index: stages.length, complete: true };
   const type = String(item.eventType || '').trim().toLowerCase();
   const status = String(item.status || '').trim().toLowerCase();
   const presentation = presentationStatusFor(status);
@@ -162,8 +172,10 @@ function currentWorkflowStage(item: ShiftEvent, stages: WorkflowStage[]): { inde
   const linkedCoverage = (type === 'overtime' || type === 'time_owing')
     && String(item.source || '').trim().toLowerCase() === 'time_balance_coverage'
     && String(item.coverageLinkMode || '').trim().toLowerCase() === 'atomic_event';
-  if (linkedCoverage && status === 'schedule_updated_pending_operation_closure') return { index: stages.length, complete: true };
-  if (['operation_closed', 'line_manager_closed', 'completed', 'closed'].includes(status)) {
+  if (linkedCoverage && status === 'schedule_updated_pending_operation_closure') {
+    return { index: Math.max(0, stages.findIndex((stage) => stage.key === 'operation_closure')), complete: false };
+  }
+  if (['operation_closed', 'line_manager_closed', 'line_manager_followup_completed', 'completed', 'closed'].includes(status)) {
     return { index: stages.length, complete: true };
   }
 
@@ -193,6 +205,8 @@ function workflowSteps(item: ShiftEvent) {
 }
 
 export function EventDetailHero({ item, actionRequired = false }: { item: ShiftEvent; actionRequired?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventExperience);
+  const styles = appearance.styles;
   const endDate = resolveEventEndDate(item);
   const dateLabel = item.startDate === endDate
     ? formatHumanDate(item.startDate)
@@ -226,7 +240,7 @@ export function EventDetailHero({ item, actionRequired = false }: { item: ShiftE
         />
         {String(item.eventType || '').toLowerCase() !== 'code_change' && <HeroMeta icon="time-outline" text={`${resolveEventDurationDays(item)} day${resolveEventDurationDays(item) === 1 ? '' : 's'}`} />}
         {(Math.max(0, Number(item.amendmentCount) || 0) > 0 || Math.max(1, Number(item.operationalRevision) || 1) > 1) && (
-          <HeroMeta icon="create-outline" text={`Amended · Revision ${Math.max(1, Number(item.operationalRevision) || 1)}`} tone="revision" />
+          <HeroMeta icon="create-outline" text="Updated" tone="revision" />
         )}
       </View>
     </LinearGradient>
@@ -234,6 +248,8 @@ export function EventDetailHero({ item, actionRequired = false }: { item: ShiftE
 }
 
 function HeroMeta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' | 'night' | 'revision' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventExperience);
+  const styles = appearance.styles;
   const day = tone === 'day';
   const night = tone === 'night';
   const revision = tone === 'revision';
@@ -247,13 +263,15 @@ function HeroMeta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' 
 }
 
 export function EventWorkflowJourney({ item }: { item: ShiftEvent }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventExperience);
+  const styles = appearance.styles;
   const steps = workflowSteps(item);
   const { width } = useWindowDimensions();
   const vertical = width < 520;
 
   return (
     <View style={styles.journeyCard}>
-      <Text style={styles.sectionKicker}>WORKFLOW</Text>
+      <Text style={styles.sectionKicker}>PROGRESS</Text>
       {vertical ? (
         <View style={styles.journeyVertical}>
           {steps.map((step, index) => (
@@ -269,7 +287,7 @@ export function EventWorkflowJourney({ item }: { item: ShiftEvent }) {
                   <Ionicons
                     name={step.done ? 'checkmark' : step.negative ? 'close' : step.current ? 'ellipse' : 'ellipse-outline'}
                     size={step.current ? 9 : 13}
-                    color={step.done || step.current || step.negative ? colors.white : colors.mutedText}
+                    color={step.done || step.current || step.negative ? colors.white : appearance.color(colors.mutedText, 'secondary')}
                   />
                 </View>
                 {index < steps.length - 1 && <View style={[styles.journeyVerticalLine, step.done && styles.journeyLineDone]} />}
@@ -292,7 +310,7 @@ export function EventWorkflowJourney({ item }: { item: ShiftEvent }) {
                   <Ionicons
                     name={step.done ? 'checkmark' : step.negative ? 'close' : step.current ? 'ellipse' : 'ellipse-outline'}
                     size={step.current ? 11 : 15}
-                    color={step.done || step.current || step.negative ? colors.white : colors.mutedText}
+                    color={step.done || step.current || step.negative ? colors.white : appearance.color(colors.mutedText, 'secondary')}
                   />
                 </View>
                 <Text numberOfLines={2} style={[styles.journeyLabel, (step.done || step.current) && styles.journeyLabelActive]}>{step.label}</Text>
@@ -307,6 +325,8 @@ export function EventWorkflowJourney({ item }: { item: ShiftEvent }) {
 }
 
 export function EventDetailSections({ item }: { item: ShiftEvent }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventExperience);
+  const styles = appearance.styles;
   const linkedCoverage = String(item.source || '').trim().toLowerCase() === 'time_balance_coverage'
     && String(item.coverageLinkMode || '').trim().toLowerCase() === 'atomic_event';
   const rows = [
@@ -330,7 +350,7 @@ export function EventDetailSections({ item }: { item: ShiftEvent }) {
         {rows.map((row, index) => (
           <View key={`${row.label}-${index}`} style={[styles.detailRow, index === rows.length - 1 && styles.detailRowLast]}>
             <View style={styles.detailIcon}>
-              <Ionicons name={row.icon as any} size={17} color={colors.navy} />
+              <Ionicons name={row.icon as any} size={17} color={appearance.color(colors.navy, 'text')} />
             </View>
             <Text style={styles.detailLabel}>{row.label}</Text>
             <Text style={styles.detailValue}>{row.value}</Text>
@@ -351,6 +371,7 @@ export function EventDetailSections({ item }: { item: ShiftEvent }) {
         {item.lastAutomatedAction === 'line_manager_closure_due' && !!item.lastAutomatedAt && <TimelineRow tone="system" label="Ready for closure" value={`${formatDateTime(item.lastAutomatedAt)} · ${item.lastAutomatedByName || 'DutySync'}`} />}
         {item.lastAutomatedAction === 'code_change_closed' && !!item.lastAutomatedAt && <TimelineRow tone="system" label="Completed" value={`${formatDateTime(item.lastAutomatedAt)} · ${item.lastAutomatedByName || 'DutySync'}`} />}
         {!!item.followUpCompletedAt && <TimelineRow tone="complete" label="Follow-up complete" value={`${formatDateTime(item.followUpCompletedAt)}${item.followUpCompletedByName ? ` by ${item.followUpCompletedByName}` : ''}`} />}
+        {!!item.operationClosedAt && <TimelineRow tone="complete" label="Closed" value={`${formatDateTime(item.operationClosedAt)}${item.operationClosedByName ? ` by ${item.operationClosedByName}` : ''}`} />}
         {!!item.lineManagerClosedAt && <TimelineRow tone="complete" label="Closed" value={`${formatDateTime(item.lineManagerClosedAt)}${item.lineManagerClosedByName ? ` by ${item.lineManagerClosedByName}` : ''}`} />}
         {!!item.rejectedAt && <TimelineRow label="Rejected" value={`${formatDateTime(item.rejectedAt)}${item.rejectedByName ? ` by ${item.rejectedByName}` : ''}`} />}
         {!!item.cancelledAt && <TimelineRow label="Cancelled" value={`${formatDateTime(item.cancelledAt)}${item.cancelledByName ? ` by ${item.cancelledByName}` : ''}`} />}
@@ -360,6 +381,8 @@ export function EventDetailSections({ item }: { item: ShiftEvent }) {
 }
 
 function TraineeCoverageSummary({ item }: { item: ShiftEvent }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventExperience);
+  const styles = appearance.styles;
   const assignments = Array.isArray(item.traineeCoverageAssignments) ? item.traineeCoverageAssignments : [];
   if (!assignments.length) return null;
 
@@ -372,7 +395,7 @@ function TraineeCoverageSummary({ item }: { item: ShiftEvent }) {
       <View pointerEvents="none" style={styles.coverageOrbSmall} />
       <View style={styles.coverageHeader}>
         <View style={styles.coverageIcon}>
-          <Ionicons name="people" size={20} color={colors.purple} />
+          <Ionicons name="people" size={20} color={appearance.color(colors.purple, 'info')} />
         </View>
         <View style={styles.coverageHeaderCopy}>
           <Text style={styles.coverageKicker}>ORIENTEE COVERAGE</Text>
@@ -382,7 +405,7 @@ function TraineeCoverageSummary({ item }: { item: ShiftEvent }) {
           </Text>
         </View>
         <View style={styles.coverageReady}>
-          <Ionicons name="checkmark" size={14} color={colors.sage} />
+          <Ionicons name="checkmark" size={14} color={appearance.color(colors.sage, 'success')} />
           <Text style={styles.coverageReadyText}>Covered</Text>
         </View>
       </View>
@@ -394,7 +417,7 @@ function TraineeCoverageSummary({ item }: { item: ShiftEvent }) {
             style={[styles.coverageRow, index === assignments.length - 1 && styles.coverageRowLast]}
           >
             <View style={styles.coverageDateBadge}>
-              <Ionicons name="calendar-outline" size={14} color={colors.navy} />
+              <Ionicons name="calendar-outline" size={14} color={appearance.color(colors.navy, 'text')} />
             </View>
             <View style={styles.coverageRowCopy}>
               <Text style={styles.coverageTrainee} numberOfLines={1}>{assignment.traineeName || 'Orientee'}</Text>
@@ -412,6 +435,8 @@ function TraineeCoverageSummary({ item }: { item: ShiftEvent }) {
 }
 
 function TimelineRow({ label, value, tone = 'default' }: { label: string; value: string; tone?: 'default' | 'system' | 'complete' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventExperience);
+  const styles = appearance.styles;
   return (
     <View style={styles.timelineRow}>
       <View style={[styles.timelineDot, tone === 'system' && styles.timelineDotSystem, tone === 'complete' && styles.timelineDotComplete]} />
@@ -423,7 +448,7 @@ function TimelineRow({ label, value, tone = 'default' }: { label: string; value:
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   hero: { borderRadius: 24, padding: 14, overflow: 'hidden', marginBottom: 12, ...shadow.soft },
   heroOrbLarge: { position: 'absolute', width: 140, height: 140, borderRadius: 70, right: -52, top: -70 },
   heroOrbLargeDay: { backgroundColor: 'rgba(245,166,35,0.12)' },

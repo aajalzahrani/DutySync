@@ -302,9 +302,25 @@ check("Education forms retain unsaved-change protection", () => {
   assert(read("app/MyEvaluationDetailsScreen.tsx").includes("useUnsavedChangesGuard"));
 });
 
-check("Navigation core and root wiring are intentionally untouched by this patch", () => {
-  assert.strictEqual(sha256(app), "237598C32B6807154E320B0F4053811AA771661F3383C28EE02A366BD270DA9B");
-  assert.strictEqual(sha256(index), "1E665634B4EA72DAB8FA19444C67AD632F96157A12C34D10E1D5A78C053F65D1");
+check("root wiring permits only appearance wrapping and native notification registration; navigation remains byte-identical", () => {
+  function withoutApprovedLines(source, lines) {
+    const rows = source.split('\n');
+    for (const line of lines) assert.equal(rows.filter(row => row === line).length, 1, `Expected exactly one approved wiring line: ${line}`);
+    return rows.filter(row => !lines.includes(row)).join('\n');
+  }
+  const originalApp = withoutApprovedLines(require('./helpers/appearance-root-contract.cjs')(app), [
+    "import { PremiumAppearanceProvider } from './app/appearance/PremiumAppearanceContext';",
+    '    <PremiumAppearanceProvider>', '    </PremiumAppearanceProvider>',
+  ]);
+  const originalIndex = withoutApprovedLines(index, [
+    "import './app/notifications/manpowerNativeBackgroundTask';",
+    "import { registerManpowerNativeActions } from './app/notifications/manpowerNativeActions';",
+    "import { registerManpowerBackgroundTask } from './app/notifications/manpowerNativeBackgroundTask';",
+    'void registerManpowerNativeActions();',
+    'void registerManpowerBackgroundTask().catch(() => undefined);',
+  ]);
+  assert.strictEqual(sha256(originalApp), "237598C32B6807154E320B0F4053811AA771661F3383C28EE02A366BD270DA9B");
+  assert.strictEqual(sha256(originalIndex.replace(/\r?\n/g, '\r\n')), "1E665634B4EA72DAB8FA19444C67AD632F96157A12C34D10E1D5A78C053F65D1");
   assert.strictEqual(sha256(backCore), "E350DB44C619F7F3A936EB382B8A872F9C2EC07576906A01ECABD16B874D7B71");
   assert.strictEqual(sha256(backPolicy), "FAB0954C970644D1A4340BBC6279EB65D379150E46E21A5A40935DF4D957C1CF");
 });

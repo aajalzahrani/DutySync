@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../../appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -18,15 +20,18 @@ import {
   runEventDetailsRouteAmend,
   runEventDetailsRouteDecision,
   runEventDetailsRouteFollowUp,
+  runEventDetailsRouteOperationClose,
   subscribeEventDetailsRoute,
 } from '../eventDetailsRouteStore';
 import { EventDetailHero, EventDetailSections, EventWorkflowJourney } from './EventDetailExperience';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
 const EVENTS_FALLBACK = { name: 'MainTabs', params: { screen: 'EventsTab' } };
-type PendingAction = 'approve' | 'reject' | 'cancel' | 'follow_up';
+type PendingAction = 'approve' | 'reject' | 'cancel' | 'follow_up' | 'operation_close';
 
 export default function IosEventDetailsScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.iosEvent);
+  const styles = appearance.styles;
   const eventId = String(route?.params?.eventId || '').trim();
   const snapshot = useSyncExternalStore(
     (listener) => subscribeEventDetailsRoute(eventId, listener),
@@ -54,7 +59,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
       ? rejectLabel
       : pendingAction === 'follow_up'
         ? attendanceClosureAction ? 'Close Event' : 'Complete follow-up'
-        : 'Cancel Event';
+        : pendingAction === 'operation_close' ? 'Close Event' : 'Cancel Event';
 
   function requestAction(action: PendingAction, allowed: boolean) {
     if (!allowed || actionInProgress) return;
@@ -67,6 +72,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
     setPendingAction(null);
     const succeeded = action === 'follow_up'
       ? await runEventDetailsRouteFollowUp(eventId)
+      : action === 'operation_close' ? await runEventDetailsRouteOperationClose(eventId)
       : await runEventDetailsRouteDecision(eventId, action);
     if (succeeded) goBackOrFallback(navigation, EVENTS_FALLBACK);
   }
@@ -138,7 +144,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
           keyboardShouldPersistTaps="handled"
           testID="ios-event-details-scroll"
         >
-          <EventDetailHero item={item} actionRequired={snapshot.canReview || snapshot.canCompleteFollowUp} />
+          <EventDetailHero item={item} actionRequired={snapshot.canReview || snapshot.canCompleteFollowUp || snapshot.canOperationClose} />
           <EventWorkflowJourney item={item} />
           <EventDetailSections item={item} />
         </ScrollView>
@@ -191,7 +197,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                   style={({ pressed }) => [
                     styles.primaryButton,
                     (pendingAction === 'reject' || pendingAction === 'cancel') && styles.rejectButton,
-                    pendingAction === 'follow_up' && styles.followUpButton,
+                    (pendingAction === 'follow_up' || pendingAction === 'operation_close') && styles.followUpButton,
                     pressed && styles.buttonPressed,
                   ]}
                   onPress={confirmAction}
@@ -202,8 +208,8 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                   testID={`ios-event-action-confirm-${pendingAction}`}
                 >
                   {actionInProgress
-                    ? <ActivityIndicator color={(pendingAction === 'approve' || pendingAction === 'follow_up') ? colors.white : colors.red} />
-                    : <Text style={(pendingAction === 'approve' || pendingAction === 'follow_up') ? styles.primaryText : styles.rejectText}>Confirm</Text>}
+                    ? <ActivityIndicator color={(pendingAction === 'follow_up' || pendingAction === 'operation_close') ? colors.white : pendingAction === 'approve' ? appearance.color(colors.navy, 'onAction') : colors.red} />
+                    : <Text style={(pendingAction === 'approve' || pendingAction === 'follow_up' || pendingAction === 'operation_close') ? [styles.primaryText, (pendingAction === 'follow_up' || pendingAction === 'operation_close') && { color: colors.white }] : styles.rejectText}>Confirm</Text>}
                 </Pressable>
               </View>
             </View>
@@ -233,9 +239,23 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                     accessibilityLabel={approveLabel}
                     testID="ios-event-action-approve"
                   >
-                    {actionInProgress ? <ActivityIndicator color={colors.white} /> : <Text style={styles.primaryText}>{approveLabel}</Text>}
+                    {actionInProgress ? <ActivityIndicator color={appearance.color(colors.navy, 'onAction')} /> : <Text style={styles.primaryText}>{approveLabel}</Text>}
                   </Pressable>
                 </View>
+              )}
+              {snapshot.canOperationClose && (
+                <Pressable
+                  style={({ pressed }) => [styles.followUpAction, pressed && styles.buttonPressed]}
+                  onPress={() => requestAction('operation_close', snapshot.canOperationClose)}
+                  disabled={actionInProgress}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: actionInProgress }}
+                  accessibilityLabel="Close Event"
+                  testID="ios-event-action-operation-close"
+                >
+                  <Text style={styles.followUpTitle}>Close Event</Text>
+                </Pressable>
               )}
               {snapshot.canCompleteFollowUp && (
                 <Pressable
@@ -301,7 +321,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   container: { flex: 1, paddingHorizontal: 14, paddingTop: 7 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 9 },
@@ -315,7 +335,7 @@ const styles = StyleSheet.create({
   footer: { flexShrink: 0, paddingTop: 8, paddingBottom: 2 },
   actionRow: { flexDirection: 'row', gap: 10 },
   primaryButton: { flex: 1, minHeight: 54, borderRadius: 20, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
-  primaryText: { color: colors.white, fontSize: 15, fontWeight: '900' },
+  primaryText: { color: colors.navy, fontSize: 15, fontWeight: '900' },
   secondaryButton: { flex: 1, minHeight: 54, borderRadius: 20, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
   secondaryText: { color: colors.text, fontSize: 15, fontWeight: '900' },
   rejectButton: { borderColor: 'rgba(228,82,74,0.4)' },

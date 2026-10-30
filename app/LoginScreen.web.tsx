@@ -5,9 +5,10 @@ import Ionicons from './icons/DutySyncIonicons';
 import SemanticTextInput from './components/SemanticTextInput';
 
 import { useLoginController } from './auth/useLoginController';
-import { portalTheme } from './portal/ui/portalTheme';
+import { portalTheme, usePortalStyles, type PortalTheme } from './portal/ui/portalTheme';
 
 export default function LoginScreen({ navigation }: any) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   const { width } = useWindowDimensions();
   const compact = width < 860;
   const narrow = width < 600;
@@ -88,7 +89,7 @@ export default function LoginScreen({ navigation }: any) {
               <TextLink label="Request access" onPress={() => navigation.navigate('RequestAccess')} />
             </View>
             <Pressable accessibilityRole="button" onPress={() => void handleDemo()} style={styles.demoButton}>
-              <Ionicons name="sparkles-outline" size={16} color={portalTheme.colors.navy} />
+              <Ionicons name="sparkles-outline" size={16} color={portalTheme.colors.iconPrimary} />
               <Text style={styles.demoText}>Explore Demo</Text>
             </Pressable>
             <Text style={styles.version}>Version {version}</Text>
@@ -100,14 +101,16 @@ export default function LoginScreen({ navigation }: any) {
 }
 
 function Signal({ icon, label }: { icon: string; label: string }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return <View style={styles.signal}><View style={styles.signalIcon}><Ionicons name={icon as any} size={17} color={portalTheme.colors.coral} /></View><Text style={styles.signalText}>{label}</Text></View>;
 }
 
 function TextLink({ label, onPress }: { label: string; onPress: () => void }) {
+  const {portalTheme,styles} = usePortalStyles(createPortalStyles);
   return <Pressable accessibilityRole="link" onPress={onPress} style={({ focused }: any) => [styles.textLink, focused && styles.focused]}><Text style={styles.textLinkText}>{label}</Text></Pressable>;
 }
 
-const styles = StyleSheet.create({
+const createPortalStyles = (portalTheme:PortalTheme) => StyleSheet.create({
   screen: { flex: 1, minHeight: '100vh' as any, backgroundColor: portalTheme.colors.canvas, padding: 24 },
   screenNarrow: { padding: 12 },
   shell: { flex: 1, width: '100%', maxWidth: 1180, minHeight: 650, alignSelf: 'center', flexDirection: 'row', overflow: 'hidden', backgroundColor: portalTheme.colors.surface, borderWidth: 1, borderColor: portalTheme.colors.border, borderRadius: portalTheme.radius.lg, shadowColor: '#061B35', shadowOpacity: 0.12, shadowRadius: 28, shadowOffset: { width: 0, height: 14 } },
@@ -129,7 +132,7 @@ const styles = StyleSheet.create({
   compactBrand: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 28 },
   compactMark: { width: 38, height: 38, borderRadius: portalTheme.radius.md, alignItems: 'center', justifyContent: 'center', backgroundColor: portalTheme.colors.coral },
   compactMarkText: { color: '#FFFFFF', fontSize: 13, fontWeight: '900' },
-  compactBrandText: { color: portalTheme.colors.navy, fontSize: 18, fontWeight: '900' },
+  compactBrandText: { color: portalTheme.colors.iconPrimary, fontSize: 18, fontWeight: '900' },
   title: { color: portalTheme.colors.text, fontSize: 28, fontWeight: '900' },
   subtitle: { color: portalTheme.colors.muted, fontSize: 14, lineHeight: 20, marginTop: 7 },
   form: { gap: 16, marginTop: 28 },
@@ -144,11 +147,12 @@ const styles = StyleSheet.create({
   submitText: { color: '#FFFFFF', fontSize: 14, fontWeight: '900' },
   links: { flexDirection: 'row', flexWrap: 'wrap', gap: 16, marginTop: 20 },
   textLink: { paddingVertical: 3 },
-  textLinkText: { color: portalTheme.colors.coral, fontSize: 12, fontWeight: '800' },
+  textLinkText: { color: portalTheme.colors.coralText, fontSize: 12, fontWeight: '800' },
   demoButton: { minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, borderWidth: 1, borderColor: portalTheme.colors.border, borderRadius: portalTheme.radius.md, marginTop: 22 },
-  demoText: { color: portalTheme.colors.navy, fontSize: 12, fontWeight: '900' },
+  demoText: { color: portalTheme.colors.iconPrimary, fontSize: 12, fontWeight: '900' },
   version: { color: portalTheme.colors.muted, fontSize: 10, fontWeight: '700', textAlign: 'center', marginTop: 18 },
   focused: { outlineStyle: 'solid', outlineColor: portalTheme.colors.focus, outlineWidth: 2, outlineOffset: 2 } as any,
   pressed: { opacity: 0.82 },
   disabled: { opacity: 0.56 },
 });
+const styles = createPortalStyles(portalTheme);

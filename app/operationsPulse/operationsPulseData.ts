@@ -1,6 +1,7 @@
 import { getPeriodForDate } from '../usePeriodCalculation';
-import { cloudFunctions } from '../firebaseConfig';
+import { auth, cloudFunctions } from '../firebaseConfig';
 import { httpsCallable } from '../viewAs/guardedFunctions';
+import { educationalViewAsRequest } from '../viewAs/viewAsRuntime';
 
 export type PulseGroup = 'cc' | 'gc' | 'er';
 export type PulseShift = 'day' | 'night';
@@ -32,6 +33,9 @@ export type PulseCoveragePoint = Readonly<{
   loadStatus: 'submitted' | 'not_submitted';
   rosterDocuments: number;
   rosterStatus: 'complete' | 'partial' | 'missing';
+  /** Additive read projection only; old stored need/gap remain planning data. */
+  operational?: Readonly<{version:1; need:number|null; hours:number|null; chair:number|null;
+    scheduled:number|null; source:string; provisional:boolean}>;
 }>;
 
 export type PulseEventDriver = Readonly<{
@@ -260,6 +264,14 @@ type PulseReadModelBundle = Readonly<{
 const READ_MODEL_SCHEMA_VERSION = 5;
 const periodCache = new Map<string, { loadedAt: number; bundle: PulseReadModelBundle }>();
 const inFlightPeriodLoads = new Map<string, Promise<PulseReadModelBundle>>();
+let observedAuthSession: object | null = null;
+let authSessionEpoch = 0;
+function pulseCacheScope() {
+  if (auth.currentUser !== observedAuthSession) { observedAuthSession=auth.currentUser; authSessionEpoch++;
+    periodCache.clear(); inFlightPeriodLoads.clear(); }
+  if (!auth.currentUser) throw new Error('Please sign in again.');
+  return `${authSessionEpoch}:${auth.currentUser.uid}:${JSON.stringify(educationalViewAsRequest() || null)}`;
+}
 
 function pad2(value: number) { return String(value).padStart(2, '0'); }
 export function toIsoDate(date: Date) { return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`; }
@@ -326,16 +338,19 @@ function validateBundle(value: any): PulseReadModelBundle {
 }
 async function fetchPeriodBundle(anchorDate: string, options: Readonly<{ bypassCache?: boolean; retrySources?: boolean }> = {}) {
   const identity = periodIdentity(anchorDate);
-  const cached = periodCache.get(identity.key);
+  const scope = pulseCacheScope();
+  const cacheKey = `${scope}:${identity.key}`;
+  const cached = periodCache.get(cacheKey);
   if (!options.bypassCache && cached) return cached.bundle;
-  const requestKey = `${identity.key}:${options.retrySources ? 'retry' : 'read'}`;
+  const requestKey = `${cacheKey}:${options.retrySources ? 'retry' : 'read'}`;
   const existing = inFlightPeriodLoads.get(requestKey);
   if (existing) return existing;
   const pending = (async () => {
     const loadPulseReadModel = httpsCallable(cloudFunctions, 'loadOperationsPulseReadModel');
     const result = await loadPulseReadModel({ anchorDate: identity.anchorDate, retrySources: options.retrySources === true, clientSchemaVersion: READ_MODEL_SCHEMA_VERSION });
     const bundle = validateBundle((result as any)?.data);
-    periodCache.set(identity.key, { loadedAt: Date.now(), bundle });
+    if (pulseCacheScope() !== scope) throw new Error('Your session changed. Please try again.');
+    periodCache.set(cacheKey, { loadedAt: Date.now(), bundle });
     return bundle;
   })();
   inFlightPeriodLoads.set(requestKey, pending);
@@ -521,8 +536,9 @@ function summarizeLeaveBundles(bundles: readonly PulseReadModelBundle[]): PulseL
 }
 
 export function isPulseRangeCached(range: PulseRange) {
+  let scope: string; try { scope=pulseCacheScope(); } catch { return false; }
   const keys = new Set<string>(); range.dates.forEach((date) => keys.add(periodIdentity(date).key));
-  return [...keys].every((key) => periodCache.has(key));
+  return [...keys].every((key) => periodCache.has(`${scope}:${key}`));
 }
 
 export async function loadOperationsPulse(input: { user: any; range: PulseRange; refresh?: boolean; retrySources?: boolean }): Promise<OperationsPulseData> {
@@ -602,5 +618,5 @@ export {
   selectPulseGroupRangePoints,
 } from './operationsPulseSelectors';
 export function average(values: readonly number[]) { return values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : 0; }
-export function formatMetric(value: number, digits = 0) { return Number.isFinite(value) ? value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits }) : '0'; }
+export function formatMetric(value: number | null | undefined, digits = 0) { return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits }) : '—'; }
 export function latestDataTimestamp(data: OperationsPulseData | null) { return data?.latestLoadStatsUpdatedAtMillis || 0; }

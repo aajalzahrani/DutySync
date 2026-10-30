@@ -1,9 +1,11 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import DutySyncDateRangeCalendar from '../components/DutySyncDateRangeCalendar';
-import { EmptyBox, PremiumCard, ui } from '../DutySyncUI';
+import { EmptyBox, PremiumCard, useDutySyncUI } from '../DutySyncUI';
 import { colors } from '../theme';
 import Ionicons from '../icons/DutySyncIonicons';
 import { keyboardAwareScrollProps } from '../layout/keyboardAwareScroll';
@@ -38,8 +40,11 @@ function dateFromKey(value: string) {
 }
 
 export default function EducationQualityReportsWorkspace({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationQualityReport);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const blocked = session.isViewAsActive || (session as any).isShowcaseActive === true;
   const todayKey = riyadhDateKey();
   const [startDate, setStartDate] = useState(shiftDays(todayKey, -29));
@@ -122,7 +127,7 @@ export default function EducationQualityReportsWorkspace({ navigation, route }: 
               <View style={s.options}>{GROUPS.map((item) => <TouchableOpacity key={item.key} style={[s.option, group === item.key && s.selectedOption]} onPress={() => {setGroup(item.key);setSelected('');}} accessibilityRole="button" accessibilityState={{selected:group===item.key}}><Text style={[s.optionText,group === item.key && s.selectedText]}>{item.label}</Text></TouchableOpacity>)}</View>
               {!rows.length ? <Text style={s.meta}>No records for this selection.</Text> : rows.map((item: EducationQualityRow) => <View key={item.id} style={s.personWrap}>
                 <TouchableOpacity accessibilityRole="button" style={[s.personRow, selected === item.id && s.personSelected]} onPress={() => setSelected((current)=>current===item.id?'':item.id)}>
-                  <View style={{ flex: 1, minWidth: 0 }}><Text style={s.personName} numberOfLines={2}>{item.name}</Text><Text style={s.meta}>{item.spotChecks} Spot Checks · {item.dailyStatistics} Daily Statistics · {item.qualityReviews} quality reviews</Text></View><Ionicons name={selected === item.id ? 'chevron-up' : 'chevron-down'} color={colors.navy} size={18} />
+                  <View style={{ flex: 1, minWidth: 0 }}><Text style={s.personName} numberOfLines={2}>{item.name}</Text><Text style={s.meta}>{item.spotChecks} Spot Checks · {item.dailyStatistics} Daily Statistics · {item.qualityReviews} quality reviews</Text></View><Ionicons name={selected === item.id ? 'chevron-up' : 'chevron-down'} color={appearance.color(colors.navy, 'text')} size={18} />
                 </TouchableOpacity>
                 {selected === item.id ? <View style={s.personDetail}>
                   <Text style={s.meta}>{item.orienteeCount} orientees · {item.educatorCount} educators · {item.preceptorCount} preceptors</Text>
@@ -138,7 +143,7 @@ export default function EducationQualityReportsWorkspace({ navigation, route }: 
                   })}
                   <Text style={[s.title,{marginTop:10}]}>Review History</Text>
                   <View style={s.options}>{([['all','All'],['spot_check','Spot Check'],['daily_statistics','Daily Statistics']] as const).map(([key,label]) => <TouchableOpacity key={key} style={[s.option,source===key&&s.selectedOption]} onPress={()=>setSource(key)}><Text style={[s.optionText,source===key&&s.selectedText]}>{label}</Text></TouchableOpacity>)}</View>
-                  {evidence.slice(0, 40).map((entry) => <TouchableOpacity key={`${entry.type}:${entry.directoryId}:${entry.recordId}`} style={s.sourceRow} onPress={()=>openSource(entry)} accessibilityRole="button"><View style={{flex:1,minWidth:0}}><Text style={s.personName}>{entry.type === 'spot_check' ? 'Spot Check' : 'Daily Statistics'} · {entry.dateKey}</Text><Text style={s.meta}>{entry.orienteeName} · {educationQualityEvidenceStatusLabel(entry.type, entry.status)}</Text>{entry.quality ? <Text style={s.meta}>Quality review recorded</Text> : null}{entry.preceptorAutoProcessed ? <Text style={s.meta}>Late Preceptor Processing · {entry.latePreceptorProcessing?.decision === 'justified' ? 'Justified' : entry.latePreceptorProcessing?.decision === 'unjustified' ? 'Unjustified' : 'Without review'}</Text> : null}{entry.preceptorAutoProcessed && entry.latePreceptorProcessing?.comment ? <Text style={s.meta}>{entry.latePreceptorProcessing.comment}</Text> : null}</View><Ionicons name="chevron-forward" color={colors.mutedText} size={17}/></TouchableOpacity>)}
+                  {evidence.slice(0, 40).map((entry) => <TouchableOpacity key={`${entry.type}:${entry.directoryId}:${entry.recordId}`} style={s.sourceRow} onPress={()=>openSource(entry)} accessibilityRole="button"><View style={{flex:1,minWidth:0}}><Text style={s.personName}>{entry.type === 'spot_check' ? 'Spot Check' : 'Daily Statistics'} · {entry.dateKey}</Text><Text style={s.meta}>{entry.orienteeName} · {educationQualityEvidenceStatusLabel(entry.type, entry.status)}</Text>{entry.quality ? <Text style={s.meta}>Quality review recorded</Text> : null}{entry.preceptorAutoProcessed ? <Text style={s.meta}>Late Preceptor Processing · {entry.latePreceptorProcessing?.decision === 'justified' ? 'Justified' : entry.latePreceptorProcessing?.decision === 'unjustified' ? 'Unjustified' : 'Without review'}</Text> : null}{entry.preceptorAutoProcessed && entry.latePreceptorProcessing?.comment ? <Text style={s.meta}>{entry.latePreceptorProcessing.comment}</Text> : null}</View><Ionicons name="chevron-forward" color={appearance.color(colors.mutedText, 'secondary')} size={17}/></TouchableOpacity>)}
                   {evidence.length > 40 ? <Text style={s.meta}>Showing 40 of {evidence.length} records. Narrow the date range for a shorter list.</Text> : null}
                 </View> : null}
               </View>)}
@@ -151,9 +156,11 @@ export default function EducationQualityReportsWorkspace({ navigation, route }: 
 }
 
 function SummaryMetric({label,value}:{label:string;value:number}) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationQualityReport);
+  const s = appearance.styles;
   return <View style={s.metric}><Text style={s.metricValue}>{value}</Text><Text style={s.metricLabel}>{label}</Text></View>;
 }
-const s=StyleSheet.create({
+const baseReviewedStyles=StyleSheet.create({
   scroll:{paddingHorizontal:16,paddingBottom:40,gap:10},
   title:{color:colors.text,fontSize:15,fontWeight:'900',marginBottom:4},
   meta:{color:colors.mutedText,fontSize:10.5,lineHeight:16,marginTop:3},

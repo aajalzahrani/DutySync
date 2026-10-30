@@ -1,8 +1,12 @@
 "use strict";
+const {FieldValue} = require('firebase-admin/firestore');
+const {createHash} = require('node:crypto');
+const {assertNoAdministrativeClosure} = require('./historicalAdministrativeClosure');
 
 const { classifyScheduleCode, getAmbulatoryOperationalAssignments, normalizeScheduleCode } = require("./shared/domain/scheduleCodes");
 const { resolveActingSupervisorEffectiveAccess, slotAllowed } = require("./actingSupervisorAccess");
 const { effectiveTrainerPool, resolveRelationships } = require("./traineeAttendance");
+const { prepareEventActingMutation } = require("./shared/domain/manpowerEventActingMutation");
 const {
   TRAINEE_EVENT_COVERAGE_COLLECTION,
   buildCoverageLayer,
@@ -65,6 +69,12 @@ const SUPERVISOR_TARGETS_BY_GROUP = Object.freeze({
 });
 const CREATE_ROLES = new Set(["owner", "operation", "line_manager", "supervisor"]);
 const AMEND_ROLES = new Set(["owner", "operation"]);
+// Bulk remains a single authenticated callable request. Every selected Event
+// receives its own server-authoritative transaction, revision and audit record.
+const BULK_ACTIONS = new Set(["approve", "reject", "complete_follow_up", "close_early_late", "operation_close"]);
+const BULK_MAX_EVENTS = 25;
+const BULK_CONCURRENCY = 2;
+const BULK_ACTOR_ROLES = new Set(["owner", "operation", "line_manager"]);
 const MANAGER_REFERENCE_FIELDS = ["lineManagerId", "lineManagerEmployeeId", "lineManager"];
 const LOCK_COLLECTION = "shiftEventOperationalLocks";
 const COVERAGE_CLAIM_COLLECTION = "coverageClaims";
@@ -223,6 +233,30 @@ function operationalShiftEndDueAt(event) {
   if (!isIsoDate(endDate) || !shift) return "";
   if (shift === "night") return isoDateTimeAtRiyadhHour(addDaysIso(endDate, 1), 7);
   return isoDateTimeAtRiyadhHour(endDate, 19);
+}
+
+// Server-authoritative operation closure. Time Balance/Coverage uses its exact
+// approved coverage endpoint; ordinary support Events use the Riyadh shift end.
+function operationCloseDueAt(event) {
+  if (!ADD_EVENT_TYPES.has(normalizeEventType(event?.eventType))) return null;
+  const linkedCoverage = cleanText(event?.source).toLowerCase() === TIME_BALANCE_COVERAGE_SOURCE
+    && cleanText(event?.coverageLinkMode).toLowerCase() === COVERAGE_LINK_MODE;
+  const dueIso = linkedCoverage ? cleanText(event?.coverageEndAt) : operationalShiftEndDueAt(event);
+  const due = Date.parse(dueIso);
+  return dueIso && Number.isFinite(due) ? due : null;
+}
+
+function assertOperationCloseAllowed(event, role, nowMs) {
+  const status = normalizeStatus(event?.status);
+  if (role !== 'operation' || !ADD_EVENT_TYPES.has(normalizeEventType(event?.eventType))
+    || !['approved_schedule_pending_update', 'schedule_updated_pending_operation_closure'].includes(status)) {
+    throw new ShiftEventMutationError('not_allowed', 'You cannot close this Event.');
+  }
+  const dueAt = operationCloseDueAt(event);
+  if (dueAt === null || !Number.isFinite(nowMs) || nowMs < dueAt) {
+    throw new ShiftEventMutationError('not_ready', 'This Event is not ready to close.');
+  }
+  return dueAt;
 }
 
 function codeChangeLifecycleDueAt(event) {
@@ -1160,10 +1194,22 @@ function mutationDetails(error) {
 
 async function resolveManagerScope(db, actorEmployeeId, canonicalEmployeeId) {
   const managerId = cleanText(actorEmployeeId);
+  const maxScope = 2000;
+  let returned = 0;
+  async function bounded(query) {
+    const remaining = 12000 - returned;
+    const snapshot = await query.limit(Math.min(maxScope + 1, remaining + 1)).get();
+    returned += snapshot.size;
+    if (snapshot.size > maxScope || returned > 12000) {
+      throw new ShiftEventMutationError("scope_denied", "Your managed staff scope could not be verified. Please contact support.");
+    }
+    return snapshot;
+  }
   const directByDoc = new Map();
   for (const field of MANAGER_REFERENCE_FIELDS) {
-    const snap = await db.collection("employees").where(field, "==", managerId).get();
+    const snap = await bounded(db.collection("employees").where(field, "==", managerId));
     snap.docs.forEach((doc) => directByDoc.set(doc.id, { id: doc.id, ...(doc.data() || {}) }));
+    if (directByDoc.size > maxScope) throw new ShiftEventMutationError("scope_denied", "Your managed staff scope could not be verified. Please contact support.");
   }
 
   const direct = Array.from(directByDoc.values()).filter((row) => row.isActive === true);
@@ -1177,10 +1223,11 @@ async function resolveManagerScope(db, actorEmployeeId, canonicalEmployeeId) {
   for (let offset = 0; offset < directIds.length; offset += 30) {
     const chunk = directIds.slice(offset, offset + 30);
     for (const field of MANAGER_REFERENCE_FIELDS) {
-      const snap = await db.collection("employees").where(field, "in", chunk).get();
+      const snap = await bounded(db.collection("employees").where(field, "in", chunk));
       snap.docs.forEach((doc) => {
         if (!directDocumentIds.has(doc.id)) secondByDoc.set(doc.id, { id: doc.id, ...(doc.data() || {}) });
       });
+      if (directByDoc.size + secondByDoc.size > maxScope) throw new ShiftEventMutationError("scope_denied", "Your managed staff scope could not be verified. Please contact support.");
     }
   }
 
@@ -1199,7 +1246,7 @@ async function resolveManagerScope(db, actorEmployeeId, canonicalEmployeeId) {
 }
 
 
-async function assertActorCanCreate({ db, actor, role, event, actingSupervisor, canonicalEmployeeId }) {
+async function assertActorCanCreate({ db, actor, role, event, actingSupervisor }) {
   if (CREATE_ROLES.has(role)) {
     return null;
   }
@@ -1725,15 +1772,36 @@ function applyEmployeeSlotLockPlan({ transaction, db, plan, actor, serverTimesta
 
 async function processDueEventLifecycle({ admin, db, now = new Date(), limit = 200 }) {
   const nowIso = now instanceof Date ? now.toISOString() : new Date(now).toISOString();
-  const snapshot = await db.collection("shiftEvents")
-    .where("lifecycleDueAt", "<=", nowIso)
-    .limit(Math.max(1, Math.min(Number(limit) || 200, 500)))
-    .get();
+  const maxTransitions = Math.max(1, Math.min(Number(limit) || 200, 500));
+  // Sidecars do not modify canonical lifecycleDueAt. Paginate past sealed A
+  // rather than repeatedly returning the same oldest 200 historical Events
+  // and starving newer B follow-ups. Bound total scans and log exhaustion.
+  const maxScanned = 2500;
+  const pageSize = Math.min(200, Math.max(20, maxTransitions));
   const transitions = [];
-  for (const candidate of snapshot.docs) {
+  let scanned = 0;
+  let cursor = null;
+  let complete = false;
+  while (scanned < maxScanned && transitions.length < maxTransitions) {
+    let query = db.collection('shiftEvents')
+      .where('lifecycleDueAt', '<=', nowIso)
+      .orderBy('lifecycleDueAt', 'asc')
+      .orderBy(admin.firestore.FieldPath.documentId(), 'asc')
+      .limit(Math.min(pageSize, maxScanned - scanned));
+    if (cursor) query = query.startAfter(cursor);
+    const snapshot = await query.get();
+    if (snapshot.empty) {complete = true; break;}
+    for (const candidate of snapshot.docs) {
+      scanned += 1;
+      cursor = candidate;
     const result = await db.runTransaction(async (transaction) => {
       const latest = await transaction.get(candidate.ref);
       if (!latest.exists) return null;
+      // Phase 4A: historical closure proof is a separate immutable server document.
+      // Guard inside the SAME transaction. A sealed historical Event must never
+      // re-enter lifecycle automation or generate a due notification.
+      const administrativeProof = await transaction.get(db.collection('shiftEventAdministrativeClosures').doc(latest.id));
+      if (administrativeProof.exists) return null;
       const current = { id: latest.id, ...(latest.data() || {}) };
       const transition = dueLifecycleTransition(current, nowIso);
       if (!transition) return null;
@@ -1775,7 +1843,13 @@ async function processDueEventLifecycle({ admin, db, now = new Date(), limit = 2
       }, { merge: false });
       return { eventId: latest.id, kind: transition.kind, event: { ...current, ...patch } };
     });
-    if (result) transitions.push(result);
+      if (result) transitions.push(result);
+      if (transitions.length >= maxTransitions) break;
+    }
+    if (snapshot.size < pageSize) {complete = true; break;}
+  }
+  if (!complete && scanned >= maxScanned) {
+    console.error('Event lifecycle scan bound exceeded; historical closures may require inbox-index migration.', {scanned, maxScanned});
   }
   return transitions;
 }
@@ -2101,6 +2175,7 @@ function mapMutationError(functions, error) {
       "trainee_coverage_required",
       "replacement_trainer_unavailable",
       "trainee_coverage_scope_too_large",
+      "historical_admin_closed",
     ]);
     const code = error.code === "not_allowed" || error.code === "scope_denied" ? "permission-denied"
       : error.code === "not_found" ? "not-found"
@@ -2124,13 +2199,75 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
         name: cleanText(employee?.data?.fullName || employee?.data?.employeeName || employee?.data?.name || actorEmployeeIdRaw),
       };
       const action = cleanText(payload.action).toLowerCase();
-      if (!["create", "amend", "decision", "follow_up_complete", "trainer_coverage_preview"].includes(action)) {
+      if (!["create", "amend", "decision", "follow_up_complete", "operation_close", "trainer_coverage_preview", "bulk"].includes(action)) {
         throw new ShiftEventMutationError("invalid_action", "Unsupported Shift Event mutation action.");
       }
-      const managerScope = role === "line_manager" && action !== "create" && action !== "trainer_coverage_preview"
-        ? await resolveManagerScope(db, actor.employeeId, canonicalEmployeeId)
-        : null;
-
+      if (action === "bulk") {
+        // Reject malformed/oversized/duplicate requests before the first write.
+        // This is NOT a client-side loop of callable requests.
+        if (!BULK_ACTOR_ROLES.has(role)) {
+          throw new ShiftEventMutationError("not_allowed", "This action is not available.");
+        }
+        const batchId = cleanText(payload.batchId);
+        const bulkAction = cleanText(payload.bulkAction).toLowerCase();
+        const items = payload.items;
+        if (!/^[a-zA-Z0-9_-]{16,96}$/.test(batchId) || !BULK_ACTIONS.has(bulkAction)
+          || !Array.isArray(items) || items.length < 1 || items.length > BULK_MAX_EVENTS) {
+          throw new ShiftEventMutationError("invalid_bulk_request", "Select up to 25 Events for one action.");
+        }
+        const ids = new Set();
+        const validated = items.map((item) => {
+          const id = cleanText(item?.eventId);
+          const status = normalizeStatus(item?.expectedStatus);
+          const revision = Number(item?.expectedRevision);
+          if (!/^[a-zA-Z0-9_-]{1,180}$/.test(id) || ids.has(id)
+            || !/^[a-z_]{3,90}$/.test(status)
+            || !Number.isSafeInteger(revision) || revision < 1 || revision > 1000000000) {
+            throw new ShiftEventMutationError("invalid_bulk_request", "Review your selection and try again.");
+          }
+          ids.add(id);
+          return {eventId: id, expectedStatus: status, expectedRevision: revision};
+        });
+        // Preserve legacy signed-in token transport, if any. Authentication is
+        // resolved and checked independently by the authoritative item handler.
+        const singleAction = bulkAction === "approve" || bulkAction === "reject" ? "decision"
+          : bulkAction === "operation_close" ? "operation_close" : "follow_up_complete";
+        const outputs = new Array(validated.length);
+        let nextIndex = 0;
+        const worker = async () => {
+          while (nextIndex < validated.length) {
+            const index = nextIndex++;
+            const item = validated[index];
+            try {
+              const committed = await mutateShiftEventOperational({
+                action: singleAction,
+                ...(singleAction === "decision" ? { decision: bulkAction } : {}),
+                ...item,
+                bulkRequestId: batchId,
+                bulkAction,
+                ...(payload.idToken ? {idToken: payload.idToken} : {}),
+                ...(payload.authToken ? {authToken: payload.authToken} : {}),
+              }, context);
+              outputs[index] = {
+                eventId: item.eventId, ok: true, revision: committed.revision,
+                replayed: committed.replayed === true, event: committed.event,
+              };
+            } catch (error) {
+              const rawCode = cleanText(error?.details?.mutationCode || "needs_attention");
+              const publicCode = ["not_found", "not_allowed", "scope_denied", "not_ready", "stale_revision"].includes(rawCode)
+                ? rawCode : "needs_attention";
+              outputs[index] = {eventId: item.eventId, ok: false, reason: publicCode};
+            }
+          }
+        };
+        await Promise.all(Array.from({length: Math.min(BULK_CONCURRENCY, validated.length)}, () => worker()));
+        return {
+          ok: true,
+          completed: outputs.filter((entry) => entry.ok).length,
+          needsAttention: outputs.filter((entry) => !entry.ok).length,
+          results: outputs,
+        };
+      }
       if (action === "trainer_coverage_preview") {
         const previewEvent = coveragePreviewEvent(payload.event || {}, canonicalEmployeeId);
         await assertActorCanCreate({
@@ -2174,8 +2311,50 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
         throw new ShiftEventMutationError("not_allowed", "Only Owner or Operation can amend an applied Event.");
       }
 
-      const serverTimestamp = admin.firestore.FieldValue.serverTimestamp();
+      // A bulk retry is proven against the immutable revision audit document,
+      // not a separate receipt written after commit (which could be lost).
+      const bulkRequestId = cleanText(payload.bulkRequestId);
+      const bulkAction = cleanText(payload.bulkAction).toLowerCase();
+      if (bulkRequestId && (!/^[a-zA-Z0-9_-]{16,96}$/.test(bulkRequestId)
+        || !BULK_ACTIONS.has(bulkAction)
+        || (action === "decision" && bulkAction !== cleanText(payload.decision).toLowerCase())
+        || (action === "operation_close" && bulkAction !== "operation_close")
+        || (action === "follow_up_complete" && !["complete_follow_up", "close_early_late"].includes(bulkAction))
+        || !["decision", "follow_up_complete", "operation_close"].includes(action))) {
+        throw new ShiftEventMutationError("invalid_bulk_request", "This action is not available.");
+      }
+      const bulkProof = bulkRequestId ? {
+        bulkRequestId,
+        bulkAction,
+        bulkActorEmployeeId: actor.employeeIdNormalized,
+        bulkActorRole: role,
+        bulkActorKey: cleanText(employee.callerUid || context?.auth?.uid)
+          ? createHash('sha256').update(cleanText(employee.callerUid || context?.auth?.uid)).digest('hex') : '', 
+        bulkExpectedStatus: normalizeStatus(payload.expectedStatus),
+        bulkExpectedRevision: Number(payload.expectedRevision),
+      } : null;
+      const serverTimestamp = (admin?.firestore?.FieldValue || FieldValue).serverTimestamp();
       const result = await db.runTransaction(async (transaction) => {
+        // Global creation/preview is the established Education Hub initiation
+        // contract. Manager decisions/follow-up remain scope-restricted.
+        const managerScope = role === "line_manager" && action !== "create" && action !== "trainer_coverage_preview"
+          ? await (async () => {
+          // Pin both the actor and the directory hierarchy to the same commit.
+          // A preflight role/scope check alone can race revocation or reassignment.
+          const latestActor = await transaction.get(db.collection("employees").doc(employee.id));
+          const latest = latestActor.exists ? latestActor.data() : null;
+          const identity = require("./employeeIdentity");
+          // callerUid comes only from the verified server resolver, including
+          // the supported legacy idToken/authToken request body contract.
+          const authenticatedUid = cleanText(employee.callerUid || context?.auth?.uid);
+          if (!authenticatedUid || !latest || latest.authUid !== authenticatedUid || (normalizeRole ? normalizeRole(latest.role) : cleanText(latest.role).toLowerCase()) !== role
+            || !identity.evaluateEmployeeAccess(latest, identity.todayIsoRiyadh(new Date())).allowed
+            || cleanText(canonicalEmployeeId ? canonicalEmployeeId(latest.employeeIdNormalized || latest.employeeId) : (latest.employeeIdNormalized || latest.employeeId)) !== actor.employeeIdNormalized) {
+            throw new ShiftEventMutationError("not_allowed", "Your Event access could not be verified.");
+          }
+          const wrap = (query) => ({where:(...args)=>wrap(query.where(...args)),limit:(n)=>wrap(query.limit(n)),get:()=>transaction.get(query)});
+          return resolveManagerScope({collection:name=>wrap(db.collection(name))},actor.employeeId,canonicalEmployeeId);
+        })() : null;
         let current = null;
         let nextEvent = null;
         let revision = 1;
@@ -2187,6 +2366,10 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           const snap = await transaction.get(eventRef);
           if (!snap.exists) throw new ShiftEventMutationError("not_found", "This Event is no longer available.");
           current = { id: snap.id, ...(snap.data() || {}) };
+          // Guard all individual, bulk, retry and old-client mutations before
+          // the revision replay path and before ANY write can be planned.
+          // Any marker (even stale/corrupt) is a HOLD, never implicit reopening.
+          await assertNoAdministrativeClosure(transaction, db, eventRef.id, ShiftEventMutationError);
           if (role === "line_manager") {
             const targetEmployee = cleanText(canonicalEmployeeId
               ? canonicalEmployeeId(current.employeeIdNormalized || current.employeeId)
@@ -2197,6 +2380,35 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           }
           const currentRevision = Math.max(1, Number(current.operationalRevision) || 1);
           const expectedRevision = Math.max(1, Number(payload.expectedRevision) || currentRevision);
+          if (bulkProof) {
+            if (!bulkProof.bulkActorKey || !Number.isSafeInteger(bulkProof.bulkExpectedRevision)
+              || bulkProof.bulkExpectedRevision < 1 || !bulkProof.bulkExpectedStatus) {
+              throw new ShiftEventMutationError("invalid_bulk_request", "Review your selection and try again.");
+            }
+            if (expectedRevision !== currentRevision) {
+              // Even if the Event has subsequently advanced, the immutable
+              // revision at expected+1 proves that THIS item committed before.
+              const auditSnapshot = await transaction.get(eventRef.collection("revisions").doc(revisionDocId(expectedRevision + 1)));
+              const audit = auditSnapshot.exists ? auditSnapshot.data() : null;
+              if (audit && Object.keys(bulkProof).every((key) => audit[key] === bulkProof[key])) {
+                return {eventId: eventRef.id, event: current, revision: expectedRevision + 1,
+                  mutationType: audit.mutationType, replayed: true};
+              }
+              throw new ShiftEventMutationError("stale_revision", "This Event has changed. Please refresh.");
+            }
+            // Follow-up and Early/Late closure share an internal action, but
+            // must never be silently mixed under one user-visible bulk choice.
+            if (action === "follow_up_complete") {
+              const kind = normalizeEventType(current.eventType);
+              const isAttendance = ATTENDANCE_CLOSURE_EVENT_TYPES.has(kind);
+              if (isAttendance !== (bulkAction === "close_early_late")) {
+                throw new ShiftEventMutationError("not_allowed", "This action is not available for the selected Event.");
+              }
+            }
+            if (bulkProof.bulkExpectedStatus !== normalizeStatus(current.status)) {
+              throw new ShiftEventMutationError("stale_revision", "This Event has changed. Please refresh.");
+            }
+          }
           if (expectedRevision !== currentRevision) {
             throw new ShiftEventMutationError("stale_revision", "This Event was updated by someone else. Reopen it before making changes.", {
               eventId: current.id,
@@ -2205,6 +2417,50 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             });
           }
 
+          if (action === "operation_close") {
+            // Keep the closure strictly administrative: no roster/slot/claim/acting
+            // recalculation. In particular, do NOT mutate updatedAt: eventSortTime
+            // uses it to order overlapping operational Event effects.
+            if (!Number.isSafeInteger(Number(payload.expectedRevision)) || Number(payload.expectedRevision) < 1) {
+              throw new ShiftEventMutationError("stale_revision", "This Event has changed. Please refresh.");
+            }
+            if (normalizeStatus(payload.expectedStatus) !== normalizeStatus(current.status)) {
+              throw new ShiftEventMutationError("stale_revision", "This Event has changed. Please refresh.");
+            }
+            assertOperationCloseAllowed(current, role, Date.now());
+            revision = currentRevision + 1;
+            const patch = {
+              status: "operation_closed",
+              operationClosedAt: serverTimestamp,
+              operationClosedBy: actor.employeeId,
+              operationClosedByName: actor.name,
+              operationalRevision: revision,
+              lifecycleStage: "complete",
+              lifecycleDueAt: null,
+            };
+            transaction.update(eventRef, patch);
+            transaction.set(eventRef.collection("revisions").doc(revisionDocId(revision)), {
+              revision,
+              mutationType: "operation_close",
+              eventId: eventRef.id,
+              ...(bulkProof || {}),
+              changedFields: Object.keys(patch),
+              before: {
+                status: cleanText(current.status),
+                operationalRevision: currentRevision,
+                operationClosedAt: current.operationClosedAt || null,
+              },
+              after: {
+                status: patch.status,
+                operationalRevision: revision,
+                operationClosedAt: serverTimestamp,
+              },
+              actorEmployeeId: actor.employeeId,
+              actorName: actor.name,
+              createdAt: serverTimestamp,
+            }, { merge: false });
+            return { eventId: eventRef.id, event: { ...current, ...patch }, revision, mutationType: "operation_close" };
+          }
           if (action === "follow_up_complete") {
             const currentType = normalizeEventType(current.eventType);
             const currentStatus = normalizeStatus(current.status);
@@ -2392,6 +2648,15 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           }
         }
 
+        // Server-authorized Acting is embedded in the SAME Event transaction.
+        // Ordinary Events with no Acting have zero extra Firestore reads/writes.
+        const manpowerActingMutation = await prepareEventActingMutation({
+          transaction, db, action, role, context, payload,
+          current, nextEvent, eventId: eventRef.id, revision,
+          fail: (code, message) => { throw new ShiftEventMutationError(code, message); },
+        });
+        nextEvent = manpowerActingMutation.nextEvent;
+
         const traineeCoverageMutation = await prepareTraineeCoverageMutation({
           transaction,
           db,
@@ -2437,7 +2702,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
         }
 
         const plannedTransactionWrites = lockPlans.reduce((total, plan) => total + estimatedLockPlanWrites(plan), 0)
-          + traineeCoverageMutation.writeCount + 6 + (coverageLinkContext ? 1 : 0);
+          + traineeCoverageMutation.writeCount + manpowerActingMutation.writeCount + 6 + (coverageLinkContext ? 1 : 0);
         if (plannedTransactionWrites > MAX_TRANSACTION_WRITES) {
           throw new ShiftEventMutationError(
             "mutation_too_large",
@@ -2454,6 +2719,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           serverTimestamp,
         }));
         applyTraineeCoverageWritePlans(transaction, traineeCoverageMutation.writePlans);
+        manpowerActingMutation.apply(transaction);
 
         if (action === "create") {
           transaction.create(eventRef, nextEvent);
@@ -2510,6 +2776,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           revision,
           mutationType,
           eventId: eventRef.id,
+          ...(bulkProof || {}),
           changedFields: current ? changedEventFields(current, nextEvent) : Object.keys(nextEvent),
           before: current ? {
             eventType: normalizeEventType(current.eventType),
@@ -2583,6 +2850,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
         revision: result.revision,
         mutationType: result.mutationType,
         event: serializeEvent(result.eventId, persistedEvent),
+        ...(result.replayed ? {replayed: true} : {}),
       };
     } catch (error) {
       throw mapMutationError(functions, error);
@@ -2599,6 +2867,8 @@ module.exports = {
   codeLockId,
   createShiftEventMutationHandler,
   dueLifecycleTransition,
+  operationCloseDueAt,
+  assertOperationCloseAllowed,
   eventLifecycleSchedule,
   processDueEventLifecycle,
   employeeLockId,

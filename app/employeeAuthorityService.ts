@@ -90,3 +90,33 @@ export async function loadViewAsEmployeeDirectory() {
   const data = await readEmployeeDirectory('view_as_directory');
   return Array.isArray(data.records) ? data.records as EmployeeAuthorityReadRecord[] : [];
 }
+
+
+export type ManpowerChairpersonDepartment = 'critical_care' | 'general_care' | 'ambulatory';
+export type ManpowerChairperson = { employeeId: string; employeeDocumentId: string; fullName: string };
+export type ManpowerChairpersonConfiguration = {
+  revision: number;
+  assignments: Record<ManpowerChairpersonDepartment, ManpowerChairperson | null>;
+};
+
+export async function loadManpowerChairpersons(): Promise<ManpowerChairpersonConfiguration> {
+  const data = await readEmployeeDirectory('manpower_chairpersons');
+  if (data?.ok !== true || !Number.isSafeInteger(data.revision) || !data.assignments) {
+    throw new Error('Could not load department assignments.');
+  }
+  return {revision:data.revision, assignments:data.assignments};
+}
+
+export async function saveManpowerChairperson(input: {
+  department: ManpowerChairpersonDepartment;
+  targetDocumentId: string;
+  expectedRevision: number;
+}): Promise<ManpowerChairpersonConfiguration> {
+  const callable = httpsCallable(cloudFunctions, 'mutateEmployeeDirectory');
+  const response = await callable({action:'set_manpower_chairperson', ...input});
+  const data = response.data as any;
+  if (data?.ok !== true || !Number.isSafeInteger(data.revision) || !data.assignments) {
+    throw new Error('Could not save department assignment.');
+  }
+  return {revision:data.revision, assignments:data.assignments};
+}

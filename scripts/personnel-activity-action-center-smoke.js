@@ -34,7 +34,7 @@ test('History pagination and legacy hydration stay bounded and batch-based', () 
   assert.match(platform, /employeeIds[\s\S]*\.slice\(0, CONTROL_AUDIT_LIMIT \* 2\)/);
   assert.match(platform, /customRequirementKeys[\s\S]*\.slice\(0, CONTROL_AUDIT_LIMIT\)/);
   assert.match(platform, /await db\.getAll\(\.\.\.hydrationRefs\)/);
-  const listBody = platform.match(/async function listRecentAudit\(payload = \{\}\) \{([\s\S]*?)\n  \}\n\n  async function upsertRequirement/)?.[1] || '';
+  const listBody = platform.match(/async function listRecentAudit\(payload = \{\}\) \{([\s\S]*?)\n {2}\}\n\n {2}async function upsertRequirement/)?.[1] || '';
   assert.doesNotMatch(listBody, /forEach\([\s\S]{0,300}\.get\(\)/, 'must not issue per-event reads');
 });
 

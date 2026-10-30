@@ -1,3 +1,6 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
+import { resolveReviewedNoticeTone } from '../appearance/reviewedNoticeAppearance';
 import React from 'react';
 import {
   ActivityIndicator,
@@ -32,6 +35,8 @@ export function EducationalTabs({
   active: string;
   onChange: (key: string) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationalUI);
+  const styles = appearance.styles;
   return (
     <View style={styles.tabs} accessibilityRole="tablist">
       {tabs.map((tab) => (
@@ -66,6 +71,8 @@ export function EducationalActivityCard({
   onPress: () => void;
   footer?: React.ReactNode;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationalUI);
+  const styles = appearance.styles;
   const title = activity?.title || availableActivity?.title || session?.activityTitle || booking?.activityTitle || 'Educational Activity';
   const type = activity?.activityType || availableActivity?.activityType || session?.activityType || booking?.activityType || 'optional';
   const startsAt = availableActivity?.nextSession.startsAt || session?.startsAt || booking?.startsAt;
@@ -157,30 +164,30 @@ export function EducationalActivityCard({
       <View style={styles.metaRow}>
         {!!delivery && (
           <View style={styles.metaItem}>
-            <Ionicons name={delivery === 'online' ? 'videocam-outline' : delivery === 'blended' ? 'git-merge-outline' : 'location-outline'} size={16} color={colors.mutedText} />
+            <Ionicons name={delivery === 'online' ? 'videocam-outline' : delivery === 'blended' ? 'git-merge-outline' : 'location-outline'} size={16} color={appearance.color(colors.mutedText, 'secondary')} />
             <Text style={styles.metaText}>{delivery === 'blended' ? 'Blended' : delivery === 'online' ? 'Online' : 'Physical'}</Text>
           </View>
         )}
         {typeof capacity === 'number' && typeof booked === 'number' && (
           <View style={styles.metaItem}>
-            <Ionicons name="people-outline" size={16} color={colors.mutedText} />
+            <Ionicons name="people-outline" size={16} color={appearance.color(colors.mutedText, 'secondary')} />
             <Text style={styles.metaText}>{Math.max(capacity - booked, 0)} seats available</Text>
           </View>
         )}
         {!!availableActivity && (
           <>
             <View style={styles.metaItem}>
-              <Ionicons name="calendar-outline" size={16} color={colors.mutedText} />
+              <Ionicons name="calendar-outline" size={16} color={appearance.color(colors.mutedText, 'secondary')} />
               <Text style={styles.metaText}>{availableActivity.startDateKey} to {availableActivity.endDateKey}</Text>
             </View>
             {!!availableActivity.speakers.length && (
               <View style={styles.metaItem}>
-                <Ionicons name="person-outline" size={16} color={colors.mutedText} />
+                <Ionicons name="person-outline" size={16} color={appearance.color(colors.mutedText, 'secondary')} />
                 <Text style={styles.metaText}>{availableActivity.speakers.join(', ')}</Text>
               </View>
             )}
             <View style={styles.metaItem}>
-              <Ionicons name="school-outline" size={16} color={colors.mutedText} />
+              <Ionicons name="school-outline" size={16} color={appearance.color(colors.mutedText, 'secondary')} />
               <Text style={styles.metaText}>
                 {availableActivity.structureMode === 'multi_session_course'
                   ? `Multi-session Course · ${availableActivity.registrationMode === 'auto_enroll' ? 'Auto Enroll' : availableActivity.registrationMode === 'manager_assignment' ? 'Manager Assignment' : 'Self Booking'}`
@@ -191,7 +198,7 @@ export function EducationalActivityCard({
               <Ionicons
                 name={availableActivity.deliveryMode === 'online' ? 'videocam-outline' : 'location-outline'}
                 size={16}
-                color={colors.mutedText}
+                color={appearance.color(colors.mutedText, 'secondary')}
               />
               <Text style={styles.metaText}>
                 {availableActivity.deliveryMode === 'online'
@@ -201,7 +208,7 @@ export function EducationalActivityCard({
             </View>
             {!!availableActivity.nextSession.bookingDeadlineAt && (
               <View style={styles.metaItem}>
-                <Ionicons name="time-outline" size={16} color={colors.mutedText} />
+                <Ionicons name="time-outline" size={16} color={appearance.color(colors.mutedText, 'secondary')} />
                 <Text style={styles.metaText}>
                   Booking deadline {formatEducationalDateTime(availableActivity.nextSession.bookingDeadlineAt)}
                 </Text>
@@ -211,7 +218,7 @@ export function EducationalActivityCard({
         )}
         {!!booking && (
           <View style={styles.metaItem}>
-            <Ionicons name="checkmark-circle-outline" size={16} color={colors.sage} />
+            <Ionicons name="checkmark-circle-outline" size={16} color={appearance.color(colors.sage, 'success')} />
             <Text style={styles.metaText}>
               {booking.status === 'cancelled'
                 ? 'Cancelled'
@@ -223,7 +230,7 @@ export function EducationalActivityCard({
         )}
         {!!booking && (
           <View style={styles.metaItem}>
-            <Ionicons name="clipboard-outline" size={16} color={colors.mutedText} />
+            <Ionicons name="clipboard-outline" size={16} color={appearance.color(colors.mutedText, 'secondary')} />
             <Text style={styles.metaText}>{EDUCATIONAL_ATTENDANCE_LABELS[booking.attendanceStatus]}</Text>
           </View>
         )}
@@ -245,6 +252,8 @@ export function EducationalActivityCard({
 }
 
 export function EducationalStudioEntryCard({ onPress }: { onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationalUI);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity activeOpacity={0.88} onPress={onPress} style={styles.studioShell}>
       <LinearGradient
@@ -270,9 +279,11 @@ export function EducationalStudioEntryCard({ onPress }: { onPress: () => void })
 }
 
 export function EducationalEmpty({ title, action, onAction }: { title: string; action?: string; onAction?: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationalUI);
+  const styles = appearance.styles;
   return (
     <View style={styles.empty}>
-      <Ionicons name="school-outline" size={30} color={colors.coral} />
+      <Ionicons name="school-outline" size={30} color={appearance.color(colors.coral, 'accent')} />
       <Text style={styles.emptyTitle}>{title}</Text>
       {!!action && !!onAction && (
         <TouchableOpacity style={styles.secondaryButton} onPress={onAction}>
@@ -284,7 +295,9 @@ export function EducationalEmpty({ title, action, onAction }: { title: string; a
 }
 
 export function EducationalLoading() {
-  return <View style={styles.loading}><ActivityIndicator color={colors.coral} /></View>;
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationalUI);
+  const styles = appearance.styles;
+  return <View style={styles.loading}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} /></View>;
 }
 
 export function EducationalErrorState({
@@ -294,9 +307,11 @@ export function EducationalErrorState({
   message: string;
   onRetry: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationalUI);
+  const styles = appearance.styles;
   return (
     <View style={styles.errorState}>
-      <Ionicons name="alert-circle-outline" size={30} color={colors.red} />
+      <Ionicons name="alert-circle-outline" size={30} color={appearance.color(colors.red, 'danger')} />
       <Text style={styles.errorStateTitle}>{message}</Text>
       <EducationalButton title="Retry" icon="refresh-outline" onPress={onRetry} secondary />
     </View>
@@ -342,7 +357,9 @@ export function EducationalAlertModal({
   secondaryLabel?: string;
   onSecondary?: () => void;
 }) {
-  const tone = educationalNoticeTone(title, message);
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationalUI);
+  const styles = appearance.styles;
+  const tone = resolveReviewedNoticeTone(educationalNoticeTone(title, message), appearance.palette, appearance.resolved);
   return (
     <Modal
       visible={visible}
@@ -396,6 +413,8 @@ export function EducationalAlertModal({
 }
 
 export function EducationalHubSkeleton({ count = 3 }: { count?: number }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationalUI);
+  const styles = appearance.styles;
   return (
     <View accessibilityLabel="Loading Educational Activities">
       {Array.from({ length: Math.max(count, 1) }).map((_, index) => (
@@ -435,6 +454,8 @@ export function EducationalButton({
   style?: ViewStyle;
   accessibilityLabel?: string;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.educationalUI);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity
       style={[
@@ -451,11 +472,15 @@ export function EducationalButton({
       accessibilityLabel={accessibilityLabel || title}
     >
       {loading
-        ? <ActivityIndicator size="small" color={secondary ? colors.text : colors.white} />
-        : !!icon && <Ionicons name={icon} size={18} color={secondary ? colors.text : colors.white} />}
+        ? <ActivityIndicator size="small" color={secondary ? appearance.color(colors.text, 'text') : colors.white} />
+        : !!icon && <Ionicons name={icon} size={18} color={secondary ? appearance.color(colors.text, 'text') : colors.white} />}
       <Text style={[styles.buttonText, secondary && styles.secondaryButtonText]}>{title}</Text>
     </TouchableOpacity>
   );
+}
+
+export function useEducationalStyles() {
+  return useReviewedSurface(educationalStyles, reviewedSurfaceSpecs.educationalShared).styles;
 }
 
 export const educationalStyles = StyleSheet.create({
@@ -495,7 +520,7 @@ export const educationalStyles = StyleSheet.create({
   attendanceConfirmedTitle: { color: colors.text, fontSize: 14, fontWeight: '900' },
 });
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   tabs: { flexDirection: 'row', gap: 5, padding: 4, borderRadius: 8, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, marginBottom: 16 },
   tab: { flex: 1, minHeight: 46, paddingHorizontal: 5, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   tabActive: { backgroundColor: colors.navy },

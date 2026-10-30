@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../../appearance/reviewedSurfaceSpecs';
 import React, { useMemo, useState } from 'react';
 import { Alert, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Ionicons from '../../icons/DutySyncIonicons';
@@ -19,6 +21,8 @@ export default function OnDutySupervisorsCard({
   next: SupervisorCoverageSlot;
   allowedArea?: 'cc' | 'gc';
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.supervisors);
+  const styles = appearance.styles;
   const [selectedSlot, setSelectedSlot] = useState<SlotChoice>('current');
   const slot = selectedSlot === 'current' ? current : next;
   const supervisors = useMemo(
@@ -36,7 +40,7 @@ export default function OnDutySupervisorsCard({
 
       <View style={styles.slotHeader}>
         <View style={styles.slotIcon}>
-          <Ionicons name={isNight ? 'moon-outline' : 'sunny-outline'} size={20} color={colors.coral} />
+          <Ionicons name={isNight ? 'moon-outline' : 'sunny-outline'} size={20} color={appearance.color(colors.coral, 'accent')} />
         </View>
         <View style={styles.slotText}>
           <Text style={styles.slotTitle}>{isNight ? 'Night Shift' : 'Day Shift'}</Text>
@@ -49,6 +53,7 @@ export default function OnDutySupervisorsCard({
           <SupervisorGroup
             title="CC"
             projection={supervisors.cc}
+            namesLimited={slot.coverageDay.detailsScope === 'managed'}
             contacts={[SUPERVISOR_CONTACTS.adultCc, SUPERVISOR_CONTACTS.pediatricCc]}
           />
         )}
@@ -57,6 +62,7 @@ export default function OnDutySupervisorsCard({
           <SupervisorGroup
             title="GC"
             projection={supervisors.gc}
+            namesLimited={slot.coverageDay.detailsScope === 'managed'}
             contacts={[SUPERVISOR_CONTACTS.generalCare]}
           />
         )}
@@ -66,6 +72,8 @@ export default function OnDutySupervisorsCard({
 }
 
 function SlotButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.supervisors);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity
       style={[styles.segmentButton, selected && styles.segmentButtonSelected]}
@@ -84,16 +92,20 @@ function SupervisorGroup({
   title,
   projection,
   contacts,
+  namesLimited,
 }: {
   title: string;
   projection: SupervisorGroupProjection;
   contacts: readonly SupervisorContact[];
+  namesLimited?: boolean;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.supervisors);
+  const styles = appearance.styles;
   return (
     <View style={styles.group}>
       <Text style={styles.groupTitle}>{title}</Text>
       <View style={styles.rows}>
-        {projection.rows.map((row) => <SupervisorRows key={row.code} row={row} />)}
+        {projection.rows.map((row) => <SupervisorRows key={row.code} row={row} namesLimited={namesLimited} />)}
       </View>
       <View style={styles.actions}>
         {contacts.map((contact) => (
@@ -106,7 +118,7 @@ function SupervisorGroup({
             activeOpacity={0.85}
           >
             <View style={styles.callIcon}>
-              <Ionicons name="call" size={16} color={colors.navy} />
+              <Ionicons name="call" size={16} color={appearance.color(colors.navy, 'text')} />
             </View>
             <View style={styles.callCopy}>
               <Text style={styles.callText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
@@ -123,7 +135,9 @@ function SupervisorGroup({
   );
 }
 
-function SupervisorRows({ row }: { row: SupervisorCodeRow }) {
+function SupervisorRows({ row, namesLimited }: { row: SupervisorCodeRow; namesLimited?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.supervisors);
+  const styles = appearance.styles;
   const names = row.employees.length ? row.employees : [null];
   return (
     <>
@@ -131,7 +145,7 @@ function SupervisorRows({ row }: { row: SupervisorCodeRow }) {
         <View key={employee ? `${employee.employeeId || employee.employeeName}-${index}` : `${row.code}-missing`} style={styles.personRow}>
           <View style={styles.codeBadge}><Text style={styles.codeText}>{row.code}</Text></View>
           <Text style={[styles.personName, !employee && styles.missingName]}>
-            {employee?.employeeName || 'Not assigned'}
+            {employee?.employeeName || (namesLimited ? 'Names unavailable' : 'Not assigned')}
           </Text>
         </View>
       ))}
@@ -160,7 +174,7 @@ async function openDialer(phoneNumber: string) {
   }
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   card: {
     marginBottom: 14,
     borderRadius: 22,

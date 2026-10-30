@@ -231,7 +231,7 @@ function validDateParts(year, month, day) {
 function normalizeDateCandidate(value) {
   return cleanText(value, 120)
     .replace(/^[\s([{]+|[\s)\]}]+$/g, "")
-    .replace(/\s*([-\/.])\s*/g, "$1")
+    .replace(/\s*([-/.])\s*/g, "$1")
     .replace(/\s*,\s*/g, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -274,9 +274,9 @@ function monthNumber(value) {
 function parseDocumentDate(value) {
   const raw = normalizeDateCandidate(value).replace(/^(\d{1,2})(?:st|nd|rd|th)\b/i, "$1");
   if (!raw) return "";
-  let match = raw.match(/^(\d{4})[-\/.]([01]?\d)[-\/.]([0-3]?\d)$/);
+  let match = raw.match(/^(\d{4})[-/.]([01]?\d)[-/.]([0-3]?\d)$/);
   if (match) return validDateParts(match[1], match[2], match[3]);
-  match = raw.match(/^([0-3]?\d)[-\/.]([0-3]?\d)[-\/.](\d{4})$/);
+  match = raw.match(/^([0-3]?\d)[-/.]([0-3]?\d)[-/.](\d{4})$/);
   if (match) {
     const dayFirst = validDateParts(match[3], match[2], match[1]);
     if (dayFirst) return dayFirst;
@@ -291,7 +291,7 @@ function parseDocumentDate(value) {
     const month = monthNumber(match[1]);
     if (month) return validDateParts(match[2], month, lastDayOfMonth(Number(match[2]), month));
   }
-  match = raw.match(/^([01]?\d)[-\/.\s]+(\d{4})$/);
+  match = raw.match(/^([01]?\d)[-/.\s]+(\d{4})$/);
   if (match) {
     const month = Number(match[1]);
     if (month >= 1 && month <= 12) return validDateParts(match[2], month, lastDayOfMonth(Number(match[2]), month));
@@ -403,7 +403,7 @@ function extractContextualCompletionDate(text, { excludeDates = [], allowSingleC
       if (blockers.test(between)) continue;
       let score = 10;
       if (distance >= 0) score += 4;
-      if (/\bon\s*[\(\[]?\s*$/iu.test(between.slice(-30))) score += 5;
+      if (/\bon\s*[([]?\s*$/iu.test(between.slice(-30))) score += 5;
       if (/\b(?:date|dated)\s*[:#-]?\s*$/iu.test(between.slice(-40))) score += 3;
       score -= Math.min(6, Math.floor(Math.abs(distance) / 90));
       if (!best || score > best.score || (score === best.score && Math.abs(distance) < Math.abs(best.distance))) {
@@ -704,7 +704,7 @@ function issuerEvidenceCompatible(left, right) {
 }
 
 function criticalEvidenceConflicts(primaryFacts, secondaryFacts) {
-  const normalize = (value) => cleanText(value, 240).toUpperCase();
+
   const dateFields = ["issueDate", "completionDate", "effectiveDate", "printedExpiryDate"];
   const dateConflictFields = dateFields.filter((field) => primaryFacts?.[field] && secondaryFacts?.[field] && primaryFacts[field] !== secondaryFacts[field]);
   const primaryRef = normalizeEmployeeReference(primaryFacts?.employeeReference);
@@ -789,7 +789,7 @@ async function defaultVisionOcr(images) {
       text: cleanText(responses.map((entry) => entry?.fullTextAnnotation?.text || entry?.textAnnotations?.[0]?.description || "").join(" ")),
       confidence: confidences.length ? confidences.reduce((sum, value) => sum + value, 0) / confidences.length : null,
     };
-  } catch (error) {
+  } catch  {
     return { text: "", confidence: null };
   }
 }

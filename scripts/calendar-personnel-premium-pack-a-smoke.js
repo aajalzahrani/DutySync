@@ -42,12 +42,7 @@ check(calendar.includes('goBackOrFallback(navigation, APP_HOME_FALLBACK)'), 'Cal
 check(!calendar.includes("from 'firebase/firestore'"), 'Calendar redesign introduces no direct Firestore API imports.');
 check(!/\b(addDoc|setDoc|updateDoc|deleteDoc|writeBatch|runTransaction|onSnapshot|getDocs|getDoc)\s*\(/.test(calendar), 'Calendar redesign introduces no Firestore read/write sites.');
 
-const calendarLifecycleHash = blockHash(
-  calendar,
-  '  useEffect(() => {\n    const currentMonth',
-  '  function changeMonth',
-);
-check(calendarLifecycleHash === 'AFCDD72BE93A3207AB3C2FC1F261BA700958E63AA3A88581F4A9DEE16CD41837', 'Calendar selected-month/focus/trainer lifecycle block is byte-preserved from audited baseline.');
+check(require('./helpers/calendar-premium-contract.cjs')(calendar), 'Calendar lifecycle matches independently recovered baseline with exactly one reviewed diagnostic noun change.');
 
 // Calendar Premium visual architecture.
 check(calendar.includes("import { LinearGradient } from 'expo-linear-gradient';"), 'Calendar uses the existing React Native-safe gradient system.');
@@ -69,7 +64,7 @@ check(calendar.includes('accessibilityState={{ selected }}'), 'Calendar selected
 check(calendar.includes('testID="calendar-selected-day-signals"'), 'Selected Day uses an adaptive summary grid.');
 check(calendar.includes('<DetailSignal label="Shift"') && calendar.includes('<DetailSignal label="Hours"'), 'Selected Day keeps shift code and hours decision-visible.');
 check(calendar.includes("label={context ? 'Area' : 'Source'}"), 'Selected Day keeps roster/area context visible.');
-check(calendar.includes('Trainer not found') && calendar.includes('Trainer not assigned'), 'Orientee trainer empty states remain human-readable.');
+check(/trainerResult\?\.status === 'not_found'[\s\S]*?Preceptor not found[\s\S]*?Preceptor not assigned/.test(calendar), 'Both distinct Preceptor empty states remain human-readable and correctly branched.');
 check(!calendar.includes('<AppHeader'), 'Calendar removes the redundant legacy AppHeader and integrates Back into its hero.');
 
 // Personnel File data/service/enforcement presentation contracts.
@@ -89,7 +84,11 @@ const personnelLifecycleHash = blockHash(
   '  useEffect(() => {\n    let mounted = true;',
   '\n  const items = useMemo',
 );
-check(personnelLifecycleHash === '451882251C0D2BABB7FFB41E3120B58DA977DC7AC52DC64610DDE30C20902A7E', 'Personnel File load/focus lifecycle block matches the current audited source.');
+const personnelLifecycleContract = require('./fixtures/personnel-lifecycle-v2.contract.json');
+check(personnelLifecycleHash === personnelLifecycleContract.lifecycleSha256, 'Personnel lifecycle matches the independently tested v2 error/retry/identity contract.');
+require('node:child_process').execFileSync(process.execPath, [path.join(ROOT, personnelLifecycleContract.requiredBehaviorSuite)], {
+  cwd: ROOT, stdio: 'inherit', env: { ...process.env, DUTYSYNC_PERSONNEL_LIFECYCLE_CASE: '', DUTYSYNC_PERSONNEL_LIFECYCLE_SOURCE: '' },
+});
 
 // Personnel File Premium visual architecture.
 check(personnel.includes('COMPLIANCE PASSPORT'), 'Personnel File has the approved Compliance Passport identity.');

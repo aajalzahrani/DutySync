@@ -1,4 +1,8 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from '../components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -7,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -40,6 +43,9 @@ export default function RcaChallengeExperience({
   onChanged?: () => void;
   readOnly?: boolean;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaExperience);
+  const s = appearance.styles;
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 390 || fontScale > 1.12;
   const [detail, setDetail] = useState(initial);
@@ -215,15 +221,15 @@ export default function RcaChallengeExperience({
               { text: 'Leave', style: 'destructive', onPress: () => { setQuestions([]); setAnswers({}); } },
             ]);
           }} style={s.roundButton} accessibilityRole="button">
-            <Ionicons name="close" size={20} color={colors.navy} />
+            <Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} />
           </TouchableOpacity>
           <View style={s.quizTopCopy}>
             <Text style={s.quizProgress}>QUESTION {questionIndex + 1} OF {questions.length}</Text>
             <View style={s.progressTrack}><View style={[s.progressFill, { width: `${((questionIndex + 1) / questions.length) * 100}%` }]} /></View>
           </View>
           <View style={[s.timerPill, timeLimitSeconds > 0 && remainingSeconds <= 30 && s.timerPillHot]}>
-            <Ionicons name="time-outline" size={14} color={timeLimitSeconds > 0 && remainingSeconds <= 30 ? colors.coral : colors.navy} />
-            <Text style={[s.timerText, timeLimitSeconds > 0 && remainingSeconds <= 30 && { color: colors.coral }]}>
+            <Ionicons name="time-outline" size={14} color={timeLimitSeconds > 0 && remainingSeconds <= 30 ? appearanceColor(colors.coral, 'accent') : appearanceColor(colors.navy, 'text')} />
+            <Text style={[s.timerText, timeLimitSeconds > 0 && remainingSeconds <= 30 && { color: appearanceColor(colors.coral, 'accent') }]}>
               {timeLimitSeconds > 0 ? formatDuration(remainingSeconds * 1000) : formatDuration(elapsedSeconds * 1000)}
             </Text>
           </View>
@@ -231,7 +237,7 @@ export default function RcaChallengeExperience({
 
         <ScrollView contentContainerStyle={s.quizContent} showsVerticalScrollIndicator={false}>
           <View style={s.quizTypeRow}>
-            <View style={s.quizTypePill}><Ionicons name={meta.icon as any} size={14} color={colors.blue} /><Text style={s.quizTypeText}>{meta.short.toUpperCase()}</Text></View>
+            <View style={s.quizTypePill}><Ionicons name={meta.icon as any} size={14} color={appearanceColor(colors.blue, 'info')} /><Text style={s.quizTypeText}>{meta.short.toUpperCase()}</Text></View>
             {activeQuestion.type === 'multiple' && <Text style={s.multiHint}>Select all that apply</Text>}
           </View>
           <Text style={[s.questionText, compact && s.questionTextCompact]}>{activeQuestion.prompt}</Text>
@@ -251,10 +257,10 @@ export default function RcaChallengeExperience({
 
         <View style={s.quizFooter}>
           <TouchableOpacity disabled={questionIndex === 0 || busy} onPress={() => setQuestionIndex((value) => Math.max(0, value - 1))} style={[s.secondaryWide, questionIndex === 0 && s.disabled]}>
-            <Ionicons name="arrow-back" size={17} color={colors.navy} /><Text style={s.secondaryWideText}>Back</Text>
+            <Ionicons name="arrow-back" size={17} color={appearanceColor(colors.navy, 'text')} /><Text style={s.secondaryWideText}>Back</Text>
           </TouchableOpacity>
           <TouchableOpacity disabled={!selected.length || busy} onPress={last ? submitAnswers : () => setQuestionIndex((value) => Math.min(questions.length - 1, value + 1))} style={[s.primaryWide, (!selected.length || busy) && s.disabled]}>
-            {busy ? <ActivityIndicator color="#fff" /> : <><Text style={s.primaryWideText}>{last ? 'Submit' : 'Next'}</Text><Ionicons name={last ? 'checkmark-circle-outline' : 'arrow-forward'} size={18} color="#fff" /></>}
+            {busy ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <><Text style={s.primaryWideText}>{last ? 'Submit' : 'Next'}</Text><Ionicons name={last ? 'checkmark-circle-outline' : 'arrow-forward'} size={18} color={appearanceColor(colors.navy, 'onFilledAction')} /></>}
           </TouchableOpacity>
         </View>
       </View>
@@ -280,7 +286,7 @@ export default function RcaChallengeExperience({
 
         {challenge.isMystery && challenge.state === 'upcoming' ? (
           <View style={s.mysteryCard}>
-            <View style={s.mysteryIcon}><Ionicons name="lock-closed" size={24} color={colors.purple} /></View>
+            <View style={s.mysteryIcon}><Ionicons name="lock-closed" size={24} color={appearanceColor(colors.purple, 'violet')} /></View>
             <Text style={s.cardTitle}>Mystery challenge</Text>
             <Text style={s.cardBody}>The details unlock when the challenge opens.</Text>
           </View>
@@ -307,7 +313,7 @@ export default function RcaChallengeExperience({
                   </>
                 ) : readOnly ? (
                   <View style={s.previewNotice}>
-                    <View style={s.previewNoticeIcon}><Ionicons name="eye-outline" size={18} color={colors.blue} /></View>
+                    <View style={s.previewNoticeIcon}><Ionicons name="eye-outline" size={18} color={appearanceColor(colors.blue, 'info')} /></View>
                     <View style={s.flex}><Text style={s.previewNoticeTitle}>View As preview</Text><Text style={s.previewNoticeBody}>You can review this employee’s challenge experience, but attempts cannot be started or submitted here.</Text></View>
                   </View>
                 ) : (
@@ -316,7 +322,7 @@ export default function RcaChallengeExperience({
                     <Text style={s.cardTitle}>One focused run. Your best thinking.</Text>
                     <Text style={s.cardBody}>Questions open only after you start.</Text>
                     <TouchableOpacity onPress={start} disabled={busy || !['active', 'live'].includes(challenge.state)} style={[s.startButton, (busy || !['active', 'live'].includes(challenge.state)) && s.disabled]}>
-                      {busy ? <ActivityIndicator color="#fff" /> : <><Text style={s.startButtonText}>{detail.myResult?.status === 'started' ? 'Continue Challenge' : 'Start Challenge'}</Text><Ionicons name="arrow-forward" size={18} color="#fff" /></>}
+                      {busy ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <><Text style={s.startButtonText}>{detail.myResult?.status === 'started' ? 'Continue Challenge' : 'Start Challenge'}</Text><Ionicons name="arrow-forward" size={18} color={appearanceColor(colors.navy, 'onFilledAction')} /></>}
                     </TouchableOpacity>
                   </>
                 )}
@@ -329,19 +335,19 @@ export default function RcaChallengeExperience({
                 <Text style={s.cardTitle}>{challenge.entryPrompt || 'Share your result'}</Text>
                 {!!detail.myResult?.status ? (
                   <View style={s.pendingCard}>
-                    <Ionicons name={detail.myResult.status === 'scored' ? 'checkmark-circle' : 'hourglass-outline'} size={22} color={detail.myResult.status === 'scored' ? colors.green : colors.amber} />
+                    <Ionicons name={detail.myResult.status === 'scored' ? 'checkmark-circle' : 'hourglass-outline'} size={22} color={detail.myResult.status === 'scored' ? appearanceColor(colors.green, 'success') : appearanceColor(colors.amber, 'warning')} />
                     <View style={s.flex}><Text style={s.pendingTitle}>{detail.myResult.status === 'scored' ? `${Math.round(detail.myResult.scorePercent)}% · Review complete` : 'Entry received'}</Text><Text style={s.pendingBody}>{detail.myResult.reviewerNote || 'Your entry is in the review queue.'}</Text></View>
                   </View>
                 ) : readOnly ? (
                   <View style={s.previewNotice}>
-                    <View style={s.previewNoticeIcon}><Ionicons name="eye-outline" size={18} color={colors.blue} /></View>
+                    <View style={s.previewNoticeIcon}><Ionicons name="eye-outline" size={18} color={appearanceColor(colors.blue, 'info')} /></View>
                     <View style={s.flex}><Text style={s.previewNoticeTitle}>View As preview</Text><Text style={s.previewNoticeBody}>This submission is visible for review only. Entry actions remain with the employee.</Text></View>
                   </View>
                 ) : (
                   <>
-                    <TextInput value={entryText} onChangeText={setEntryText} multiline textAlignVertical="top" placeholder="Write your entry here" placeholderTextColor="#9AA4B2" style={s.entryInput} />
+                    <TextInput value={entryText} onChangeText={setEntryText} multiline textAlignVertical="top" placeholder="Write your entry here" placeholderTextColor={appearanceColor("#9AA4B2", 'placeholder')} style={s.entryInput} />
                     <TouchableOpacity onPress={submitEntry} disabled={busy || !entryText.trim()} style={[s.startButton, (busy || !entryText.trim()) && s.disabled]}>
-                      {busy ? <ActivityIndicator color="#fff" /> : <><Text style={s.startButtonText}>Submit Entry</Text><Ionicons name="paper-plane-outline" size={18} color="#fff" /></>}
+                      {busy ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <><Text style={s.startButtonText}>Submit Entry</Text><Ionicons name="paper-plane-outline" size={18} color={appearanceColor(colors.navy, 'onFilledAction')} /></>}
                     </TouchableOpacity>
                   </>
                 )}
@@ -350,7 +356,7 @@ export default function RcaChallengeExperience({
 
             {liveBowl && (
               <View style={s.whiteCard}>
-                <View style={s.cardHeaderRow}><View><Text style={s.cardKicker}>LIVE SCOREBOARD</Text><Text style={s.cardTitle}>Clinical Bowl</Text></View><TouchableOpacity onPress={refresh} disabled={refreshing} style={s.refreshButton}>{refreshing ? <ActivityIndicator size="small" color={colors.blue} /> : <Ionicons name="refresh" size={18} color={colors.blue} />}</TouchableOpacity></View>
+                <View style={s.cardHeaderRow}><View><Text style={s.cardKicker}>LIVE SCOREBOARD</Text><Text style={s.cardTitle}>Clinical Bowl</Text></View><TouchableOpacity onPress={refresh} disabled={refreshing} style={s.refreshButton}>{refreshing ? <ActivityIndicator size="small" color={appearanceColor(colors.blue, 'info')} /> : <Ionicons name="refresh" size={18} color={appearanceColor(colors.blue, 'info')} />}</TouchableOpacity></View>
                 <LiveScores scores={challenge.liveScores} />
               </View>
             )}
@@ -363,22 +369,34 @@ export default function RcaChallengeExperience({
 }
 
 function TopBack({ title, onBack }: { title: string; onBack: () => void }) {
-  return <View style={s.topBar}><TouchableOpacity onPress={onBack} style={s.roundButton} accessibilityRole="button"><Ionicons name="arrow-back" size={20} color={colors.navy} /></TouchableOpacity><Text style={s.topTitle}>{title}</Text><View style={s.roundButtonGhost} /></View>;
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaExperience);
+  const s = appearance.styles;
+  return <View style={s.topBar}><TouchableOpacity onPress={onBack} style={s.roundButton} accessibilityRole="button"><Ionicons name="arrow-back" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity><Text style={s.topTitle}>{title}</Text><View style={s.roundButtonGhost} /></View>;
 }
 
 function MetaPill({ icon, text }: { icon: string; text: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaExperience);
+  const s = appearance.styles;
   return <View style={s.metaPill}><Ionicons name={icon as any} size={13} color="#DDEAF7" /><Text style={s.metaPillText}>{text}</Text></View>;
 }
 
 function Rule({ icon, label, value }: { icon: string; label: string; value: string }) {
-  return <View style={s.ruleCard}><Ionicons name={icon as any} size={18} color={colors.blue} /><Text style={s.ruleValue}>{value}</Text><Text style={s.ruleLabel}>{label}</Text></View>;
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaExperience);
+  const s = appearance.styles;
+  return <View style={s.ruleCard}><Ionicons name={icon as any} size={18} color={appearanceColor(colors.blue, 'info')} /><Text style={s.ruleValue}>{value}</Text><Text style={s.ruleLabel}>{label}</Text></View>;
 }
 
 function ResultMetric({ label, value }: { label: string; value: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaExperience);
+  const s = appearance.styles;
   return <View style={s.resultMetric}><Text style={s.resultMetricValue}>{value}</Text><Text style={s.resultMetricLabel}>{label}</Text></View>;
 }
 
 function LeaderboardPreview({ detail }: { detail: RcaChallengeDetail }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaExperience);
+  const s = appearance.styles;
   const rows = detail.challenge.format === 'team_quiz' ? detail.teamLeaderboard : detail.leaderboard;
   if (!rows?.length) return null;
   return (
@@ -396,11 +414,13 @@ function LeaderboardPreview({ detail }: { detail: RcaChallengeDetail }) {
 }
 
 function LiveScores({ scores }: { scores: Record<string, number> }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rcaExperience);
+  const s = appearance.styles;
   const rows = Object.entries(scores || {}).sort((a, b) => b[1] - a[1]);
   return <View style={s.liveList}>{rows.map(([team, score], index) => <View key={team} style={s.liveRow}><View style={[s.rankBadge, index === 0 && s.rankBadgeTop]}><Text style={[s.rankText, index === 0 && s.rankTextTop]}>#{index + 1}</Text></View><Text style={s.liveTeam}>{team}</Text><Text style={s.liveScore}>{score}</Text></View>)}</View>;
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   flex: { flex: 1 },
   flexPage: { flex: 1, backgroundColor: colors.cream },
   page: { paddingHorizontal: 16, paddingBottom: 44 },
@@ -430,7 +450,7 @@ const s = StyleSheet.create({
   ruleLabel: { color: colors.mutedText, fontSize: 9, fontWeight: '700', marginTop: 2 },
   actionCard: { marginTop: 14, borderRadius: 24, padding: 17, backgroundColor: '#FFF8F4', borderWidth: 1, borderColor: '#FCE5DB' },
   startButton: { minHeight: 54, borderRadius: 17, marginTop: 14, paddingHorizontal: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, backgroundColor: colors.coral },
-  startButtonText: { color: '#fff', fontSize: 13, fontWeight: '900' },
+  startButtonText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
   disabled: { opacity: 0.45 },
   bigResult: { color: colors.navy, fontSize: 38, lineHeight: 42, fontWeight: '900', marginTop: 8 },
   entryInput: { minHeight: 150, borderRadius: 18, marginTop: 12, padding: 14, backgroundColor: '#F8FAFC', borderWidth: 1, borderColor: '#E2E8F0', color: colors.text, fontSize: 13, lineHeight: 19, fontWeight: '600' },
@@ -484,7 +504,7 @@ const s = StyleSheet.create({
   secondaryWide: { flex: 0.72, minHeight: 52, borderRadius: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: '#fff', borderWidth: 1, borderColor: '#DEE4EA' },
   secondaryWideText: { color: colors.navy, fontSize: 12, fontWeight: '900' },
   primaryWide: { flex: 1, minHeight: 52, borderRadius: 16, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, backgroundColor: colors.coral },
-  primaryWideText: { color: '#fff', fontSize: 12, fontWeight: '900' },
+  primaryWideText: { color: colors.navy, fontSize: 12, fontWeight: '900' },
   resultHero: { minHeight: 330, borderRadius: 30, padding: 22, alignItems: 'center', overflow: 'hidden', ...shadow.soft },
   resultOrbA: { position: 'absolute', width: 250, height: 250, borderRadius: 125, right: -120, top: -130, backgroundColor: 'rgba(255,111,97,0.13)' },
   resultOrbB: { position: 'absolute', width: 180, height: 180, borderRadius: 90, left: -100, bottom: -100, backgroundColor: 'rgba(102,81,199,0.12)' },

@@ -30,7 +30,7 @@ import {
   EducationalErrorState,
   EducationalHubSkeleton,
   EducationalTabs,
-  educationalStyles,
+  useEducationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
 import { startPerformancePhase } from './performance/performanceLogger';
 
@@ -44,6 +44,7 @@ function educationalInitialTab(value: any): EducationalTab {
 }
 
 export default function EducationalActivitiesScreen({ navigation, route }: any) {
+  const educationalStyles = useEducationalStyles();
   const session = useAppSession();
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const initialCacheRef = useRef<ReturnType<typeof peekEducationalActivitiesCache> | null>(null);

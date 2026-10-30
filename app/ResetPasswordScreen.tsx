@@ -1,3 +1,5 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -15,7 +17,7 @@ import Ionicons from './icons/DutySyncIonicons';
 import SemanticTextInput from './components/SemanticTextInput';
 import { sendPasswordResetEmail } from 'firebase/auth';
 import { colors, shadow } from './theme';
-import { PremiumCard, ui } from './DutySyncUI';
+import { PremiumCard, useDutySyncUI } from './DutySyncUI';
 import { auth } from './firebaseConfig';
 import { LOGIN_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
@@ -28,6 +30,9 @@ function normalizeLoginEmail(value: string) {
 }
 
 export default function ResetPasswordScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.resetPassword);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const initialValue = useMemo(() => String(route?.params?.email || ''), [route?.params?.email]);
   const [email, setEmail] = useState(initialValue);
   const [sending, setSending] = useState(false);
@@ -60,7 +65,7 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
         <ScrollView contentContainerStyle={ui.scroll} keyboardShouldPersistTaps="handled">
           <View style={s.header}>
             <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, LOGIN_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
+              <Ionicons name="arrow-back" size={22} color={appearance.color(colors.text, 'text')} />
             </TouchableOpacity>
             <View>
               <Text style={s.title}>Reset Password</Text>
@@ -78,7 +83,7 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
               value={email}
               onChangeText={setEmail}
               placeholder="Username or Work Email"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
               style={s.input}
               autoCapitalize="none"
               autoCorrect={false}
@@ -89,7 +94,7 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
             />
 
             <TouchableOpacity style={[s.button, sending && { opacity: 0.7 }]} onPress={handleReset} disabled={sending} activeOpacity={0.88}>
-              {sending ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Send Reset Email</Text>}
+              {sending ? <ActivityIndicator color={appearance.palette.onCoralAction} /> : <Text style={s.buttonText}>Send Reset Email</Text>}
             </TouchableOpacity>
 
             <Text style={s.note}>
@@ -110,7 +115,7 @@ function getFriendlyResetError(error: any) {
   return 'Could not send the reset email right now.';
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },
@@ -129,6 +134,6 @@ const s = StyleSheet.create({
     fontSize: 15,
   },
   button: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 14, ...shadow.soft },
-  buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
+  buttonText: { color: colors.navy, fontWeight: '900', fontSize: 15 },
   note: { color: colors.mutedText, fontSize: 12, fontWeight: '700', lineHeight: 18, marginTop: 12 },
 });

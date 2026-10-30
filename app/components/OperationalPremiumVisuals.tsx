@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -10,6 +12,8 @@ const TAP_HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 } as const;
 type IoniconName = React.ComponentProps<typeof Ionicons>['name'];
 
 export function EquipmentHero({ navigation, mode, setMode }: { navigation: any; mode: string; setMode: (mode: any) => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationalVisuals);
+  const s = appearance.styles;
   const menu = mode === 'menu';
   const goBack = () => (menu ? goBackOrFallback(navigation, APP_HOME_FALLBACK) : setMode('menu'));
   return (
@@ -64,20 +68,22 @@ export function EquipmentMenuCard({ icon, title, subtitle, tone, onPress, loadin
   onPress: () => void;
   loading?: boolean;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationalVisuals);
+  const s = appearance.styles;
   const palette = equipmentTone(tone);
   return (
     <TouchableOpacity
-      style={[s.menuCard, { backgroundColor: palette.bg, borderColor: palette.border }]}
+      style={[s.menuCard, { backgroundColor: appearance.color(palette.bg, 'surface'), borderColor: appearance.color(palette.border, 'border') }]}
       onPress={onPress}
       activeOpacity={0.84}
       accessibilityRole="button"
       accessibilityLabel={`${title}. ${subtitle}`}
     >
       <View style={s.menuCardTop}>
-        <View style={[s.menuIcon, { backgroundColor: palette.iconBg }]}>
-          <Ionicons name={icon} size={22} color={palette.fg} />
+        <View style={[s.menuIcon, { backgroundColor: appearance.color(palette.iconBg, 'elevated') }]}>
+          <Ionicons name={icon} size={22} color={appearance.color(palette.fg, tone === 'sage' ? 'success' : tone === 'coral' ? 'accent' : 'info')} />
         </View>
-        <Ionicons name="arrow-forward" size={17} color={palette.fg} />
+        <Ionicons name="arrow-forward" size={17} color={appearance.color(palette.fg, tone === 'sage' ? 'success' : tone === 'coral' ? 'accent' : 'info')} />
       </View>
       <View style={s.menuMiniGraphic} pointerEvents="none">
         <View style={[s.menuMiniBar, { width: '62%', backgroundColor: palette.graphic }]} />
@@ -86,7 +92,7 @@ export function EquipmentMenuCard({ icon, title, subtitle, tone, onPress, loadin
       </View>
       <Text style={s.menuTitle}>{title}</Text>
       <Text style={s.menuSubtitle}>{subtitle}</Text>
-      {loading ? <View style={s.menuLoading}><View style={[s.menuLoadingDot, { backgroundColor: palette.fg }]} /><Text style={[s.menuLoadingText, { color: palette.fg }]}>Loading</Text></View> : null}
+      {loading ? <View style={s.menuLoading}><View style={[s.menuLoadingDot, { backgroundColor: appearance.color(palette.fg, 'accent') }]} /><Text style={[s.menuLoadingText, { color: appearance.color(palette.fg, 'secondary') }]}>Loading</Text></View> : null}
     </TouchableOpacity>
   );
 }
@@ -112,6 +118,8 @@ export function LoadStatsHero({
   loading?: boolean;
   error?: boolean;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationalVisuals);
+  const s = appearance.styles;
   const progress = totalCount > 0 ? Math.max(0, Math.min(1, readyCount / totalCount)) : 0;
   const progressWidth = `${Math.max(8, progress * 100)}%` as `${number}%`;
   const markerLeft = `${Math.max(4, Math.min(94, progress * 100))}%` as `${number}%`;
@@ -164,11 +172,13 @@ export function LoadStatsHero({
 }
 
 export function LoadSignalTile({ label, value, icon, tone }: { label: string; value: string | number; icon: IoniconName; tone: 'navy' | 'sage' | 'coral' | 'blue' | 'purple' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationalVisuals);
+  const s = appearance.styles;
   const palette = signalTone(tone);
   return (
-    <View style={[s.signalTile, { backgroundColor: palette.bg, borderColor: palette.border }]}>
-      <View style={[s.signalIcon, { backgroundColor: palette.iconBg }]}><Ionicons name={icon} size={17} color={palette.fg} /></View>
-      <Text style={[s.signalValue, { color: palette.fg }]} numberOfLines={1}>{value}</Text>
+    <View style={[s.signalTile, { backgroundColor: appearance.color(palette.bg, 'surface'), borderColor: appearance.color(palette.border, 'border') }]}>
+      <View style={[s.signalIcon, { backgroundColor: appearance.color(palette.iconBg, 'elevated') }]}><Ionicons name={icon} size={17} color={appearance.color(palette.fg, tone === 'navy' ? 'text' : tone === 'sage' ? 'success' : tone === 'coral' ? 'accent' : 'info')} /></View>
+      <Text style={[s.signalValue, { color: appearance.color(palette.fg, tone === 'navy' ? 'text' : tone === 'sage' ? 'success' : tone === 'coral' ? 'accent' : 'info') }]} numberOfLines={1}>{value}</Text>
       <Text style={s.signalLabel} numberOfLines={2}>{label}</Text>
     </View>
   );
@@ -205,7 +215,7 @@ function signalTone(tone: 'navy' | 'sage' | 'coral' | 'blue' | 'purple') {
   return { bg: '#EEF2F8', border: 'rgba(7,28,56,0.12)', fg: colors.navy, iconBg: '#DEE7F1' };
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   hero: { borderRadius: 28, padding: 16, marginBottom: 14, overflow: 'hidden', ...shadow.soft },
   heroCompact: { paddingBottom: 14 },
   heroTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 11 },

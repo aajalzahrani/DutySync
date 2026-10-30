@@ -22,6 +22,7 @@ const INACTIVE_STATE: ViewAsRuntimeState = Object.freeze({
 });
 
 let runtimeState: ViewAsRuntimeState = INACTIVE_STATE;
+let generation = 0;
 
 export const VIEW_AS_OWNER_EMAIL = String(config.ownerEmail || '').trim().toLowerCase();
 export const VIEW_AS_READ_ONLY_MESSAGE = "This action isn't available in View As.";
@@ -44,8 +45,11 @@ export function isViewAsOwnerEmail(value: unknown) {
 }
 
 export function setViewAsRuntimeState(next: ViewAsRuntimeState | null) {
+  generation += 1;
   runtimeState = next?.active ? Object.freeze({ ...next }) : INACTIVE_STATE;
 }
+
+export function viewAsGeneration() { return generation; }
 
 export function getViewAsRuntimeState() {
   return runtimeState;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { execFileSync } from 'node:child_process';
 
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import { connectAuthEmulator, createUserWithEmailAndPassword, getAuth } from 'firebase/auth';
@@ -15,6 +16,7 @@ import {
   getFirestore,
   limit,
   query,
+  serverTimestamp,
   setDoc,
   updateDoc,
   where,
@@ -39,6 +41,7 @@ async function allowed(operation: Promise<unknown>, message: string) {
   await operation;
   assertions += 1;
   assert.ok(true, message);
+  console.log(`PASS ${String(assertions).padStart(3, '0')} ${message}`);
 }
 
 async function denied(operation: Promise<unknown>, message: string) {
@@ -48,6 +51,7 @@ async function denied(operation: Promise<unknown>, message: string) {
   } catch (error: any) {
     assert.match(String(error?.code || error?.message || error), /permission-denied|PERMISSION_DENIED/i, message);
     assertions += 1;
+    console.log(`PASS ${String(assertions).padStart(3, '0')} ${message}`);
   }
 }
 
@@ -151,6 +155,7 @@ async function main() {
       adminDb.collection('summaries').doc('dashboard_current').set({ todayCoverage: {} }),
       adminDb.collection('settings').doc('coverage').set({ minimum: 1 }),
       adminDb.collection('resources').doc('codes').set({ rows: [] }),
+      adminDb.collection('resources').doc('rcaDirectory').set({ rows: [] }),
       adminDb.collection('rosterDailyCoverage').doc('2026-08-03_CC').set({ date: '2026-08-03', rosterType: 'CC' }),
       adminDb.collection('educationalActivityBookings').doc('education-own').set({ employeeAuthUid: employee.uid }),
       adminDb.collection('educationalActivityBookings').doc('education-other').set({ employeeAuthUid: owner.uid }),
@@ -160,6 +165,7 @@ async function main() {
       adminDb.collection('appControlAdvertisements').doc('employee-ad').set({ status: 'published', allowedRoles: ['employee'], priority: 1 }),
       adminDb.collection('appControlAdvertisements').doc('owner-ad').set({ status: 'published', allowedRoles: ['owner'], priority: 2 }),
       adminDb.collection('respiratoryDevices').doc('device-1').set({ assetTag: 'DEVICE-1', statusId: 'available' }),
+      adminDb.collection('respiratoryDeviceLogs').doc('missing-log').set({ assetTag: 'DEVICE-1', action: 'status_change' }),
     ]);
 
     await denied(getDoc(doc(unauthenticated.db, 'settings', 'coverage')), 'Unauthenticated users cannot read protected settings.');
@@ -177,7 +183,8 @@ async function main() {
 
     for (const client of [employee, orientee, supervisor, manager, operation, owner]) {
       await allowed(getDoc(doc(client.db, 'settings', 'coverage')), `${client.role} retains settings read access.`);
-      await allowed(getDoc(doc(client.db, 'resources', 'codes')), `${client.role} retains resource read access.`);
+      await denied(getDoc(doc(client.db, 'resources', 'codes')), `${client.role} cannot read an unreviewed legacy resource document.`);
+      await allowed(getDoc(doc(client.db, 'resources', 'rcaDirectory')), `${client.role} retains reviewed resource read access.`);
       await allowed(getDoc(doc(client.db, 'rosterDailyCoverage', '2026-08-03_CC')), `${client.role} retains coverage read access.`);
       await allowed(getDoc(doc(client.db, 'appControlRuntime', 'current')), `${client.role} can read safe published runtime policy.`);
       await denied(setDoc(doc(client.db, 'appControlDrafts', `direct-${client.role}`), { mode: 'off' }), `${client.role} cannot directly create App Control drafts.`);
@@ -207,15 +214,15 @@ async function main() {
     await denied(getDoc(doc(orientee.db, 'swaps', 'swap-own')), 'Uninvolved Orientee cannot read swap.');
     await allowed(getDoc(doc(supervisor.db, 'swaps', 'swap-in')), 'Supervisor retains approval queue read access.');
     await allowed(getDoc(doc(manager.db, 'swaps', 'swap-in')), 'Line Manager reads swap involving managed employee.');
-    await allowed(addDoc(collection(employee.db, 'swaps'), { fromUserId: 'EEMP', toUserId: 'EOUT', status: 'pending_b' }), 'Employee creates own swap.');
+    await denied(addDoc(collection(employee.db, 'swaps'), { fromUserId: 'EEMP', toUserId: 'EOUT', status: 'pending_b' }), 'Direct Swap creation cannot bypass server roster and coverage validation.');
     await denied(addDoc(collection(employee.db, 'swaps'), { fromUserId: 'EOUT', toUserId: 'EEMP', status: 'pending_b' }), 'Employee cannot impersonate swap requester.');
-    await allowed(updateDoc(doc(employee.db, 'swaps', 'swap-own'), { status: 'pending_supervisor' }), 'Involved employee advances swap to supervisor.');
+    await denied(updateDoc(doc(employee.db, 'swaps', 'swap-own'), { status: 'pending_supervisor' }), 'Direct Swap status mutation cannot bypass the decision transaction.');
 
     await allowed(getDoc(doc(manager.db, 'shiftEvents', 'event-in')), 'Line Manager reads in-scope event.');
     await denied(getDoc(doc(manager.db, 'shiftEvents', 'event-out')), 'Line Manager cannot read out-of-scope event.');
-    await allowed(addDoc(collection(manager.db, 'shiftEvents'), { employeeId: 'EIN', status: 'pending_operation_review' }), 'Line Manager creates in-scope event.');
+    await denied(addDoc(collection(manager.db, 'shiftEvents'), { employeeId: 'EIN', status: 'pending_operation_review' }), 'Direct Event creation cannot bypass server validation.');
     await denied(addDoc(collection(manager.db, 'shiftEvents'), { employeeId: 'EOUT', status: 'pending_operation_review' }), 'Line Manager cannot create out-of-scope event.');
-    await allowed(updateDoc(doc(manager.db, 'shiftEvents', 'event-in'), { status: 'line_manager_closed' }), 'Line Manager updates in-scope event.');
+    await denied(updateDoc(doc(manager.db, 'shiftEvents', 'event-in'), { status: 'line_manager_closed' }), 'Direct Event closure cannot bypass the server transaction.');
     await denied(updateDoc(doc(manager.db, 'shiftEvents', 'event-out'), { status: 'line_manager_closed' }), 'Line Manager cannot update out-of-scope event.');
 
     await allowed(getDoc(doc(employee.db, 'employeeRosters', 'roster-own')), 'Employee reads own roster.');
@@ -254,18 +261,32 @@ async function main() {
     await allowed(getDoc(doc(owner.db, 'appControlAdvertisements', 'owner-ad')), 'Owner-targeted announcement is readable by Owner.');
     await denied(setDoc(doc(owner.db, 'appControlRuntime', 'direct-write'), { mode: 'maintenance' }), 'Owner cannot bypass App Control callable publishing.');
 
-    await allowed(getDoc(doc(employee.db, 'employees', 'EOUT-DOC')), 'Existing global staff-directory read behavior is preserved.');
-    await allowed(updateDoc(doc(employee.db, 'employees', 'EEMP-DOC'), { policyAccepted: true }), 'Employee may update an approved self-profile field.');
+    await denied(getDoc(doc(employee.db, 'employees', 'EOUT-DOC')), 'Private employee documents are not a public staff directory.');
+    await adminDb.collection('employeeDirectory').doc('EOUT-DOC').set({employeeId:'EOUT',fullName:'Synthetic directory name'});
+    await allowed(getDoc(doc(employee.db, 'employeeDirectory', 'EOUT-DOC')), 'Sanitized employee directory remains available.');
+    await allowed(updateDoc(doc(employee.db, 'employees', 'EEMP-DOC'), { policyAcceptedVersion: 'synthetic-policy', policyAcceptedAt: serverTimestamp() }), 'Actual versioned Privacy acceptance remains allowed.');
+    await denied(updateDoc(doc(employee.db, 'employees', 'EEMP-DOC'), { policyAccepted: true }), 'Uncontracted self-profile fields are rejected.');
     await denied(updateDoc(doc(employee.db, 'employees', 'EEMP-DOC'), { role: 'owner' }), 'Employee cannot elevate own role.');
-    await allowed(updateDoc(doc(operation.db, 'employees', 'EOUT-DOC'), { fullName: 'Updated Employee' }), 'Operation employee-management update is preserved.');
+    await denied(updateDoc(doc(operation.db, 'employees', 'EOUT-DOC'), { fullName: 'Updated Employee' }), 'Employee management requires the server authority.');
     await denied(updateDoc(doc(operation.db, 'employees', 'OWNER-TARGET'), { fullName: 'Changed Owner' }), 'Operation cannot modify an Owner account.');
-    await allowed(updateDoc(doc(owner.db, 'employees', 'OWNER-TARGET'), { fullName: 'Owner Managed' }), 'Owner retains protected employee management.');
+    await denied(updateDoc(doc(owner.db, 'employees', 'OWNER-TARGET'), { fullName: 'Owner Managed' }), 'Owner cannot bypass protected employee mutation authority.');
 
     await allowed(updateDoc(doc(employee.db, 'respiratoryDevices', 'device-1'), { statusId: 'in-use' }), 'Employee respiratory equipment update behavior is preserved.');
     await allowed(updateDoc(doc(supervisor.db, 'respiratoryDevices', 'device-1'), { statusId: 'available' }), 'Supervisor respiratory equipment update behavior is preserved.');
     await allowed(updateDoc(doc(manager.db, 'respiratoryDevices', 'device-1'), { statusId: 'maintenance' }), 'Line Manager respiratory equipment update behavior is preserved.');
     await denied(updateDoc(doc(orientee.db, 'respiratoryDevices', 'device-1'), { statusId: 'in-use' }), 'Orientee remains read-only for respiratory equipment.');
-    await allowed(addDoc(collection(employee.db, 'respiratoryDeviceLogs'), { assetTag: 'DEVICE-1', action: 'status_change' }), 'Employee equipment audit event creation is preserved.');
+    await denied(addDoc(collection(employee.db, 'respiratoryDeviceLogs'), { assetTag: 'DEVICE-1', action: 'status_change' }), 'A standalone fabricated equipment audit cannot impersonate an actual device transition.');
+
+    // Positive end-to-end counterproof is mandatory for each tightened direct
+    // path: actual server Swap/Event/Personnel transactions and actual client
+    // equipment+audit/Privacy functions, not a reimplementation of the contract.
+    for (const script of ['operational-business-real-emulator.cjs','readiness-current-workflows-emulator.cjs']) {
+      const output=execFileSync(process.execPath,[path.join(__dirname,script)],{
+        env:{...process.env,GCLOUD_PROJECT:'demo-portal-positive-'+Date.now()},encoding:'utf8',timeout:180000,
+      });
+      console.log(output);
+      assertions += 1;
+    }
     await denied(updateDoc(doc(employee.db, 'respiratoryDeviceLogs', 'missing-log'), { action: 'tampered' }), 'Equipment audit events are immutable from clients.');
 
     const backendOnlyCollections = [

@@ -21,7 +21,11 @@ const visuals = read('app/components/OperationalPremiumVisuals.tsx');
 const home = read('app/HomeScreen.tsx');
 
 // Device identity handoff: loaded rows must not be converted back into user-facing identifiers.
-assert(screen.includes('void openLoadedDevice(item, { syncIdentifier: true })'), 'Readiness row opens the already-loaded device directly');
+// The current handler carries the canonical category from the readiness bucket.
+// Execute it to prove identity preservation instead of demanding the old local
+// variable name, which would discard that category correction.
+require('./equipment-readiness-identity-behavior-smoke.cjs');
+assert(screen.includes('onPress={() => openReadinessDevice(item)}'), 'Readiness row uses the tested identity-preserving handoff');
 assert(screen.includes('void openLoadedDevice(row, { syncIdentifier: true })'), 'Search row opens the already-loaded device directly');
 assert(!screen.includes('loadDevice(getRespiratoryDocumentId('), 'documentId is never passed into the universal identifier lookup');
 assert(screen.includes('getRespiratoryDeviceByDocumentId(documentId)'), 'post-save refresh uses direct document identity');

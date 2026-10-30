@@ -1,5 +1,8 @@
 import { LinearGradient } from 'expo-linear-gradient';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { TextInput } from '../components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -8,7 +11,6 @@ import {
   Modal,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
@@ -65,11 +67,13 @@ function friendlyError(error: any, fallback: string) {
 }
 
 function SupportStatusPill({ status }: { status: TechnicalSupportStatus }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.technicalSupport);
+  const s = appearance.styles;
   const meta = statusMeta(status);
   return (
-    <View style={[s.statusPill, { backgroundColor: meta.bg, borderColor: meta.border }]}>
-      <Ionicons name={meta.icon} size={14} color={meta.fg} />
-      <Text style={[s.statusPillText, { color: meta.fg }]}>{meta.label}</Text>
+    <View style={[s.statusPill, { backgroundColor: appearance.color(meta.bg, status === 'solved' ? 'successSoft' : 'warningSoft'), borderColor: appearance.color(meta.border, status === 'solved' ? 'success' : 'warning') }]}>
+      <Ionicons name={meta.icon} size={14} color={appearance.color(meta.fg, status === 'solved' ? 'success' : 'warning')} />
+      <Text style={[s.statusPillText, { color: appearance.color(meta.fg, status === 'solved' ? 'success' : 'warning') }]}>{meta.label}</Text>
     </View>
   );
 }
@@ -83,6 +87,8 @@ function AttachmentModal({
   visible: boolean;
   onClose: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.technicalSupport);
+  const s = appearance.styles;
   const uri = attachment?.base64
     ? `data:${attachment.contentType || 'image/jpeg'};base64,${attachment.base64}`
     : '';
@@ -109,6 +115,8 @@ function AttachmentModal({
 }
 
 export default function TechnicalSupportPanel({ mode, initialRequestId = '' }: Props) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.technicalSupport);
+  const s = appearance.styles;
   const { width, fontScale } = useWindowDimensions();
   const compact = width < 390 || fontScale > 1.18;
   const [requests, setRequests] = useState<TechnicalSupportRequest[]>([]);
@@ -227,7 +235,7 @@ export default function TechnicalSupportPanel({ mode, initialRequestId = '' }: P
         <Text style={s.requestDescription}>{item.description}</Text>
         <View style={s.requestMetaRow}>
           <View style={s.requestMetaItem}>
-            <Ionicons name="calendar-outline" size={14} color={colors.mutedText} />
+            <Ionicons name="calendar-outline" size={14} color={appearance.color(colors.mutedText, 'secondary')} />
             <Text style={s.requestMetaText}>{formatDate(item.createdAtMs)}</Text>
           </View>
           {item.hasAttachment ? (
@@ -239,8 +247,8 @@ export default function TechnicalSupportPanel({ mode, initialRequestId = '' }: P
               accessibilityLabel="Open attached image"
             >
               {loadingAttachmentId === item.id
-                ? <ActivityIndicator size="small" color={colors.navy} />
-                : <Ionicons name="image-outline" size={15} color={colors.navy} />}
+                ? <ActivityIndicator size="small" color={appearance.color(colors.navy, 'text')} />
+                : <Ionicons name="image-outline" size={15} color={appearance.color(colors.navy, 'text')} />}
               <Text style={s.attachmentButtonText}>Image</Text>
             </TouchableOpacity>
           ) : null}
@@ -266,7 +274,7 @@ export default function TechnicalSupportPanel({ mode, initialRequestId = '' }: P
                 accessibilityRole="button"
                 accessibilityLabel="Reopen request"
               >
-                {changingId === item.id ? <ActivityIndicator size="small" color={colors.navy} /> : <Ionicons name="refresh" size={17} color={colors.navy} />}
+                {changingId === item.id ? <ActivityIndicator size="small" color={appearance.color(colors.navy, 'text')} /> : <Ionicons name="refresh" size={17} color={appearance.color(colors.navy, 'text')} />}
                 <Text style={s.secondaryMiniButtonText}>Reopen</Text>
               </TouchableOpacity>
             )}
@@ -279,7 +287,7 @@ export default function TechnicalSupportPanel({ mode, initialRequestId = '' }: P
   if (loading) {
     return (
       <View style={s.loadingCard}>
-        <ActivityIndicator color={colors.coral} />
+        <ActivityIndicator color={appearance.color(colors.coral, 'accent')} />
         <Text style={s.loadingText}>Loading support requests…</Text>
       </View>
     );
@@ -309,7 +317,7 @@ export default function TechnicalSupportPanel({ mode, initialRequestId = '' }: P
               value={title}
               onChangeText={(value) => setTitle(value.slice(0, TITLE_MAX))}
               placeholder="Example: I cannot open my schedule"
-              placeholderTextColor="#8794A7"
+              placeholderTextColor={appearance.color('#8794A7', 'placeholder')}
               style={s.titleInput}
               returnKeyType="next"
               autoCapitalize="sentences"
@@ -322,7 +330,7 @@ export default function TechnicalSupportPanel({ mode, initialRequestId = '' }: P
               value={description}
               onChangeText={(value) => setDescription(value.slice(0, DESCRIPTION_MAX))}
               placeholder="Describe what you were trying to do and what happened."
-              placeholderTextColor="#8794A7"
+              placeholderTextColor={appearance.color('#8794A7', 'placeholder')}
               style={s.descriptionInput}
               multiline
               textAlignVertical="top"
@@ -338,17 +346,17 @@ export default function TechnicalSupportPanel({ mode, initialRequestId = '' }: P
                   <Text style={s.imagePreviewMeta}>{Math.max(1, Math.ceil(image.byteSize / 1024))} KB · max 2 MB</Text>
                 </View>
                 <TouchableOpacity style={s.removeImageButton} onPress={() => setImage(null)} accessibilityRole="button" accessibilityLabel="Remove attached image">
-                  <Ionicons name="close" size={18} color={colors.coral} />
+                  <Ionicons name="close" size={18} color={appearance.color(colors.coral, 'accent')} />
                 </TouchableOpacity>
               </View>
             ) : (
               <TouchableOpacity style={s.imagePickerButton} onPress={() => void chooseImage()} accessibilityRole="button" accessibilityLabel="Attach one image">
-                <View style={s.imagePickerIcon}><Ionicons name="image-outline" size={20} color={colors.navy} /></View>
+                <View style={s.imagePickerIcon}><Ionicons name="image-outline" size={20} color={appearance.color(colors.navy, 'text')} /></View>
                 <View style={s.imagePickerCopy}>
                   <Text style={s.imagePickerTitle}>Attach an image</Text>
                   <Text style={s.imagePickerSubtitle}>Optional · one image up to 2 MB</Text>
                 </View>
-                <Ionicons name="add" size={20} color={colors.navy} />
+                <Ionicons name="add" size={20} color={appearance.color(colors.navy, 'text')} />
               </TouchableOpacity>
             )}
 
@@ -405,14 +413,14 @@ export default function TechnicalSupportPanel({ mode, initialRequestId = '' }: P
         </View>
         {mode === 'requester' ? (
           <TouchableOpacity style={s.refreshInline} onPress={() => void load(true)} disabled={refreshing} accessibilityRole="button" accessibilityLabel="Refresh my requests">
-            {refreshing ? <ActivityIndicator size="small" color={colors.navy} /> : <Ionicons name="refresh" size={18} color={colors.navy} />}
+            {refreshing ? <ActivityIndicator size="small" color={appearance.color(colors.navy, 'text')} /> : <Ionicons name="refresh" size={18} color={appearance.color(colors.navy, 'text')} />}
           </TouchableOpacity>
         ) : null}
       </View>
 
       {visibleRequests.length ? visibleRequests.map(renderRequestCard) : (
         <View style={s.emptyCard}>
-          <View style={s.emptyIcon}><Ionicons name="chatbubble-outline" size={24} color={colors.mutedText} /></View>
+          <View style={s.emptyIcon}><Ionicons name="chatbubble-outline" size={24} color={appearance.color(colors.mutedText, 'secondary')} /></View>
           <Text style={s.emptyTitle}>{mode === 'owner' ? 'No requests in this view' : 'No support requests yet'}</Text>
           <Text style={s.emptyText}>{mode === 'owner' ? 'Try another status filter.' : 'New requests will appear here after you send them.'}</Text>
         </View>
@@ -427,7 +435,7 @@ export default function TechnicalSupportPanel({ mode, initialRequestId = '' }: P
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   root: { gap: 12 },
   loadingCard: { minHeight: 180, borderRadius: 24, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', gap: 10, ...shadow.soft },
   loadingText: { color: colors.mutedText, fontSize: 13, fontWeight: '700' },

@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 // Functions module exports pure contract helpers even though the callable itself is injected at runtime.
-// eslint-disable-next-line @typescript-eslint/no-var-requires
 const mutation = require('../functions/shiftEventMutation.js');
 
 let checks = 0;

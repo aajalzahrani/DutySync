@@ -25,6 +25,8 @@ google-services.json
 GoogleService-Info.plist
 .env
 .env.*
+.secret.local
+.secret.*.local
 
 backup-before-*/
 *.zip
@@ -54,4 +56,30 @@ DutySync-*.zip
 /scripts/dashboard-live-audit.cjs
 /scripts/diagnose-android-expo-updates.ps1
 /scripts/extract-jul14-roster-audit.js
+
+# Unreferenced legacy workbooks contain staff rows; the UI generates a blank
+# employee template at runtime. Keep originals local, never upload them.
+/assets/employees_template.xlsx
+/app/components/employees_template.xlsx
+/audit-*.txt
+/swap-*-audit.txt
+/swap-index-diagnostic-*.json
+/swap-day-night-git-diff.txt
+/expo-export-debug.log
+/STAGED-COMMIT-INVENTORY.txt
+/DUTYSYNC_*.md
+
+# Backend-only historical balance seed contains real staff data, not native input.
+/functions/timeBalanceLegacySeed.json
+
+# Never upload local code-recovery snapshots, generated bundles, or tool logs.
+/_patch-backups/
+/DutySync-patch-backups/
+/.portal-web-dist/
+/.agents/
+*.log
+
+# Required Android Firebase client configuration, not a service-account key.
+# Keep it untracked in Git; include only this exact root file for native builds.
+!/google-services.json
 

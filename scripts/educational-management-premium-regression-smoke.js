@@ -27,11 +27,24 @@ function unchanged(rel, expected) {
 
 const protectedHashes = {
   'functions/educationalActivityV2.js': '1db40f541b1e3551dcdcdc6a974130e0681b5706aacecfb0d5cf61e0a9824676',
-  'firestore.rules': 'a47a40031b899addeb704cf6db69dd669dd17b13072168253fdae92135443b4a',
-  'firestore.indexes.json': 'ee26b4a2cbaa61998f9861112599c15ec5f4c9e87b4def54ac2d07ef22bcd939',
-  'App.tsx': 'f25a6d62e2dadcf86816227e196295e056389188b14c88f9366e86524827fd28',
 };
 Object.entries(protectedHashes).forEach(([rel, expected]) => unchanged(rel, expected));
+// The obsolete full-file freezes predate the independently tested scoped Rules
+// repair, sole protected Booking index addition and opt-out appearance provider.
+check(require('./helpers/current-dashboard-rules-contract.cjs')(), 'Active R3 Rules bytes and their pre-R3 policy are unchanged; historical UID-bridge review remains separate.');
+require('./helpers/index-evolution-contract.cjs')(JSON.parse(read('firestore.indexes.json')));
+assertions += 1;
+const appBeforeAppearance=require('./helpers/appearance-root-contract.cjs')(read('App.tsx'))
+  .replace("import { PremiumAppearanceProvider } from './app/appearance/PremiumAppearanceContext';\n",'')
+  .replace('    <PremiumAppearanceProvider>\n','')
+  .replace('    </PremiumAppearanceProvider>\n','')
+  .replace("import DailyClinicalProgressScreen from './app/dailyClinicalProgress/DailyClinicalProgressScreen';\n",'')
+  .replace('        <Stack.Screen name="DailyClinicalProgress" component={DailyClinicalProgressScreen} />\n','');
+// Baseline recovered exactly from d3cb1504644e5e7b63a73a3627be4a1919e75f7d.
+// The only five added lines are appearance wiring and the tested Daily Clinical
+// Progress route. Every other byte retains the original immutable fingerprint.
+check(crypto.createHash('sha256').update(appBeforeAppearance).digest('hex') === 'f25a6d62e2dadcf86816227e196295e056389188b14c88f9366e86524827fd28', 'Original App bytes remain protected except five independently reviewed route/provider additions.');
+check(read('App.tsx').includes('<Stack.Screen name="DailyClinicalProgress" component={DailyClinicalProgressScreen} />'), 'Daily Clinical Progress route remains registered.');
 
 const profile = read('app/ProfileScreen.tsx');
 const profileGroup = read('app/ProfileGroupDetailScreen.tsx');

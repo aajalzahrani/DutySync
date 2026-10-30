@@ -61,6 +61,19 @@ function createHarness() {
   }
   const db = {
     collection,
+    async runTransaction(work) {
+      const staged = [];
+      const tx = {
+        get: ref => ref.get(),
+        set(ref, value, options) { staged.push(() => ref.set(value, options)); return tx; },
+      };
+      // Commit only after a successful callback. A failed notification or
+      // revision check must not leak a partial Personnel review write.
+      const result = await work(tx);
+      for (const commit of staged) await commit();
+      operations.push('transaction-commit');
+      return result;
+    },
     batch() {
       const refs = [];
       return {
@@ -96,7 +109,10 @@ function createHarness() {
     resolvePersonnelCredentialStatus() { return { status: "Active" }; },
     builtinRequirements: {},
     async loadSettings() { return { enforcement: {}, rules: {}, blockingCertificateKeys: {} }; },
-    async listRequirementCatalog() { return []; },
+    async listRequirementCatalog() { return [
+      { key: 'fire_response_certificate', displayName: 'Fire Response Certificate', bookingPolicy: 'bookable', bookable: true, expiryRequired: true },
+      { key: 'bls_certificate', displayName: 'BLS Certificate', bookingPolicy: 'bookable', bookable: true, expiryRequired: true },
+    ]; },
     async audit(actor, action, details) { audits.push({ actor, action, details }); },
   });
   return {
@@ -164,6 +180,23 @@ function createHarness() {
   const commitIndex = purge.operations.lastIndexOf("batch-commit");
   check(prefixIndex >= 0 && commitIndex > prefixIndex, "Inactive purge deletes the storage prefix before committing metadata deletion");
   check(!purge.get("personnelCredentialSubmissions", "old1"), "Successful inactive purge removes submission metadata after storage cleanup");
+
+  const booking = createHarness();
+  booking.setStorageDeleteFailure(false);
+  booking.set('personnelBookingSubmissions', 'date-only', {
+    submissionKind: 'booking', employeeId: '1004', requirementKey: 'fire_response_certificate',
+    requirementName: 'Fire Response Certificate', status: 'needs_review', bookingDate: '2027-01-01', storagePath: '',
+  });
+  await booking.service.handleControl('review_submission', { submissionId: 'date-only', submissionKind: 'booking', decision: 'approve' }, actor);
+  check(booking.get('personnelBookingSubmissions', 'date-only').status === 'approved', 'Fire date-only booking is approved without a storage object');
+  check(!booking.operations.some(op => op.startsWith('storage-exists:')), 'Date-only Fire booking does not probe nonexistent evidence');
+  const lifeSupport = createHarness();
+  lifeSupport.set('personnelBookingSubmissions', 'required-evidence', {
+    submissionKind: 'booking', employeeId: '1005', requirementKey: 'bls_certificate', status: 'needs_review',
+    bookingDate: '2027-01-01', storagePath: '', bookingPolicyContext: { attachmentRequired: true },
+  });
+  await assert.rejects(() => lifeSupport.service.handleControl('review_submission', { submissionId: 'required-evidence', submissionKind: 'booking', decision: 'approve' }, actor), error => error.code === 'failed-precondition');
+  check(lifeSupport.get('personnelBookingSubmissions', 'required-evidence').status === 'needs_review', 'Life Support missing evidence fails closed with no approval write');
 
   console.log(`DUTYSYNC PERSONNEL PLATFORM PATCH 3 BEHAVIOR: ${checks} checks passed`);
 })().catch((error) => { console.error(error); process.exit(1); });

@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "policyId": "dutysync-swap-work-rest-delta-v1",
+  "status": "LOCKED",
+  "scope": [
+    "manual_single",
+    "smart_single",
+    "smart_linked"
+  ],
+  "dayClassification": {
+    "WORK": "recognized working duty only",
+    "OFF": "empty roster schedule cell or explicit OFF only",
+    "LEAVE": "recognized leave code; boundary only; never extends OFF",
+    "NEUTRAL": "non-working non-OFF non-leave state; boundary only"
+  },
+  "consecutiveRule": "Only calendar-adjacent WORK or OFF days form a run. LEAVE, NEUTRAL, and missing calendar dates break a run.",
+  "validationMode": "baseline_to_simulated_delta",
+  "preExistingInvalidRun": "does_not_independently_block_swap",
+  "newInvalidRun": "blocks_swap",
+  "settingsSource": "systemSettings/swapAutoApproval",
+  "defaultBounds": {
+    "minConsecutiveWorkDays": 2,
+    "maxConsecutiveWorkDays": 4,
+    "minConsecutiveRestDays": 2,
+    "maxConsecutiveRestDays": 5
+  },
+  "regressionEvidence": {
+    "requestCode": "MS-261001-QIBF",
+    "requester": "20096",
+    "receiver": "17250",
+    "requesterDate": "2026-10-25",
+    "receiverDate": "2026-10-29",
+    "expectedWorkRestDeltaResult": "PASS"
+  },
+  "changeControl": "Intentional changes require updating this contract, the protected semantic smoke, the protected swapAutoApproval SHA256, and passing the full Firebase production release gate before deployment."
+}

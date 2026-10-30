@@ -5,16 +5,21 @@ import {
   educationalViewAsRequest,
   isViewAsActive,
   isViewAsEmployeePreview,
+  viewAsGeneration,
+  ViewAsReadOnlyError,
 } from './viewAsRuntime';
 import { assertExecutiveShowcaseProductionAllowed, isExecutiveShowcaseRuntimeActive } from '../showcase/executiveShowcaseRuntime';
 
 const VIEW_AS_READ_ONLY_CALLABLES = new Set([
+  'readDashboardEventCoverage',
+  'readShiftEventAdministrativeClosures',
+  'readEducation9DCoverage',
   'loadOperationsPulseReadModel',
   'readEmployeeDirectory',
+  'readPublishedSchedulingCalendar',
   'getSwapAutoApprovalSettings',
   'loadAppControl',
   'previewAppControlImpact',
-  'previewBroadcastRecipients',
   'validateAppControlDraft',
   'loadAvailableEducationalSessions',
   'loadMyEducationalBookings',
@@ -32,6 +37,7 @@ const VIEW_AS_READ_ONLY_CALLABLES = new Set([
 ]);
 
 const EDUCATOR_HUB_VIEW_AS_READ_ACTIONS = new Set([
+  'education_coverage',
   'access', 'home', 'recent', 'search_orientee', 'duty_context', 'trainee', 'history', 'details', 'my_spot_list', 'my_spot_details',
   'trainer_reviews_home', 'trainer_reviews_list', 'trainer_review_details', 'trainer_review_history',
   'trainee_event_home', 'trainee_event_list', 'trainee_event_day_status', 'trainee_event_form_context', 'trainee_event_report',
@@ -89,6 +95,9 @@ function isRcaChallengesViewAsRead(name: string, data: any) {
 
 
 const VIEW_AS_CONTEXT_CALLABLES = new Set([
+  'readDashboardEventCoverage',
+  'readShiftEventAdministrativeClosures',
+  'readEducation9DCoverage',
   'loadOperationsPulseReadModel',
   'loadAvailableEducationalSessions',
   'loadMyEducationalBookings',
@@ -135,28 +144,21 @@ function previewPayload(name: string, data: any) {
 
 export const httpsCallable: typeof firebaseHttpsCallable = ((functionsInstance: any, name: string, options?: any) => {
   const callable: any = (firebaseHttpsCallable as any)(functionsInstance, name, options);
-  if (isExecutiveShowcaseRuntimeActive()) {
-    const showcaseGuarded: any = (data?: any) => {
-      assertCallableAllowed(name, data);
-      return callable(data);
-    };
-    if (typeof callable.stream === 'function') {
-      showcaseGuarded.stream = (data?: any) => {
-        assertCallableAllowed(name, data);
-        return callable.stream(data);
-      };
-    }
-    return showcaseGuarded;
-  }
-  if (!isViewAsActive()) return callable;
+  // Callables may be cached across session/preview transitions. Always check
+  // the current mode at invocation, never only when constructing the client.
   const guarded: any = (data?: any) => {
     assertCallableAllowed(name, data);
-    return callable(previewPayload(name, data));
+    const generation = viewAsGeneration();
+    return Promise.resolve(callable(previewPayload(name, data))).then((result: any) => {
+      if (generation !== viewAsGeneration()) throw new ViewAsReadOnlyError();
+      return result;
+    });
   };
   if (typeof callable.stream === 'function') {
-    guarded.stream = (data?: any) => {
+    guarded.stream = (data?: any, streamOptions?: any) => {
       assertCallableAllowed(name, data);
-      return callable.stream(previewPayload(name, data));
+      if (isViewAsActive()) throw new ViewAsReadOnlyError();
+      return callable.stream(previewPayload(name, data), streamOptions);
     };
   }
   return guarded;

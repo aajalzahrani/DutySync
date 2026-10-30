@@ -35,6 +35,10 @@ function transaction(input,recordChanges={},action=V3,decision='approve'){
  const ops=[];
  const ref=id=>({id});
  const deps={
+  DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION:V3,DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION:V2,
+  // These unit fixtures are trusted historical records; the Emulator floor
+  // suite independently verifies missing, forged and current provenance.
+  readDailyProgressApprovalContract:async()=>({ref:ref('contract'),policy:{minimumVersion:1,revision:1}}),
   clean:(x,n=200)=>String(x??'').trim().slice(0,n),
   DAILY_PROGRESS_STATUS:{PENDING_EDUCATOR:'pending_educator',RETURNED_TRAINER:'returned_to_trainer',RETURNED_TRAINEE:'returned_to_trainee',FINALIZED:'finalized'},
   DAILY_PROGRESS_EVALUATION_DOMAINS:[{id:'communication',label:'Communication'}],
@@ -46,7 +50,7 @@ function transaction(input,recordChanges={},action=V3,decision='approve'){
   wasPreceptorAutoForwarded:core.wasPreceptorAutoForwarded,
   resolveEducationQualityApprovalContract:core.resolveEducationQualityApprovalContract,
   HttpsError,
-  db:{runTransaction:fn=>fn({get:async()=>({exists:true,id:'RECORD',data:()=>record}),set:(x,p)=>ops.push({type:'set',ref:x.id,patch:p}),create:(x,p)=>ops.push({type:'create',ref:x.id,patch:p}),delete:x=>ops.push({type:'delete',ref:x.id})})},
+  db:{runTransaction:fn=>fn({get:async()=>({exists:true,id:'RECORD',data:()=>record}),set:(x,p)=>ops.push({type:'set',ref:x.id,patch:p}),update:(x,p)=>ops.push({type:'update',ref:x.id,patch:p}),create:(x,p)=>ops.push({type:'create',ref:x.id,patch:p}),delete:x=>ops.push({type:'delete',ref:x.id})})},
   applyDailyProgressTimeout:()=>0,appendDailyProgressTimeline:()=>({lastWorkflowSnapshot:{verified:true}}),
   admin:{firestore:{FieldValue:{serverTimestamp:()=> 'server_timestamp'}}},
   educationQualityReviewRef:()=>ref('privateQuality'),dailyProgressTraineeRoot:()=>ref('trainee'),dailyProgressTrainerQueue:()=>({doc:()=>ref('trainer')}),

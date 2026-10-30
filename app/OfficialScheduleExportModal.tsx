@@ -1,4 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -8,7 +12,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -73,6 +76,9 @@ const FORMAT_OPTIONS: Array<{ label: string; value: OfficialExportFormat }> = [
 ];
 
 export default function OfficialScheduleExportModal({ visible, onClose, user, defaultArea = 'all', defaultShift = 'both' }: Props) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   const canExportOfficialSchedule = ['owner', 'operation'].includes(roleKey(user?.role));
   const today = useMemo(() => toIsoDate(new Date()), []);
   const [startDate, setStartDate] = useState(today);
@@ -286,7 +292,7 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
           <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.card}>
               <View style={styles.sectionHeadingRow}>
-                <View style={styles.sectionIcon}><Ionicons name="calendar-outline" size={16} color={colors.coral} /></View>
+                <View style={styles.sectionIcon}><Ionicons name="calendar-outline" size={16} color={appearanceColor(colors.coral, 'accent')} /></View>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.sectionTitle}>Schedule Period</Text>
                   <Text style={styles.sectionSub}>Choose the full export window in the DutySync calendar.</Text>
@@ -334,10 +340,10 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
                     activeOpacity={0.82}
                     hitSlop={HIT_SLOP_10}
                   >
-                    <Ionicons name="close" size={16} color={colors.coral} />
+                    <Ionicons name="close" size={16} color={appearanceColor(colors.coral, 'accent')} />
                   </TouchableOpacity>
                 )}
-                <Ionicons name="image-outline" size={20} color={colors.coral} />
+                <Ionicons name="image-outline" size={20} color={appearanceColor(colors.coral, 'accent')} />
               </TouchableOpacity>
               <ToggleRow label="Include Summary" value={includeSummary} onPress={() => setIncludeSummary((value) => !value)} />
               <ToggleRow label="Include Event Appendix" value={includeEventAppendix} onPress={() => setIncludeEventAppendix((value) => !value)} />
@@ -352,7 +358,7 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
               <View style={styles.resultCard}>
                 <View style={styles.resultTop}>
                   <View style={styles.resultIcon}>
-                    <Ionicons name="checkmark-circle-outline" size={26} color={colors.sage} />
+                    <Ionicons name="checkmark-circle-outline" size={26} color={appearanceColor(colors.sage, 'success')} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.resultTitle}>Export ready</Text>
@@ -407,11 +413,13 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
 }
 
 function DateButton({ label, value, onPress, tone }: { label: string; value: string; onPress: () => void; tone: 'blue' | 'coral' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity style={[styles.dateButton, tone === 'blue' ? styles.dateButtonBlue : styles.dateButtonCoral]} onPress={onPress} activeOpacity={0.84} hitSlop={HIT_SLOP_8}>
       <View style={styles.dateButtonTop}>
         <Text style={styles.fieldLabel}>{label}</Text>
-        <Ionicons name="calendar-outline" size={16} color={tone === 'blue' ? colors.blue : colors.coral} />
+        <Ionicons name="calendar-outline" size={16} color={appearance.color(tone === 'blue' ? colors.blue : colors.coral, tone === 'blue' ? 'info' : 'accent')} />
       </View>
       <Text style={styles.dateValue}>{value}</Text>
     </TouchableOpacity>
@@ -419,6 +427,9 @@ function DateButton({ label, value, onPress, tone }: { label: string; value: str
 }
 
 function PersonButton({ label, person, onPress }: { label: string; person: OfficialExportPerson; onPress: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity style={styles.personButton} onPress={onPress} activeOpacity={0.84} hitSlop={HIT_SLOP_8}>
       <View style={{ flex: 1 }}>
@@ -426,12 +437,14 @@ function PersonButton({ label, person, onPress }: { label: string; person: Offic
         <Text style={styles.fieldValue} numberOfLines={1}>{person.employeeName || 'Select employee'}</Text>
         {!!person.employeeId && <Text style={styles.personMeta}>{person.employeeId}</Text>}
       </View>
-      <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+      <Ionicons name="chevron-forward" size={20} color={appearanceColor(colors.mutedText, 'secondary')} />
     </TouchableOpacity>
   );
 }
 
 function ToggleRow({ label, value, onPress }: { label: string; value: boolean; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity style={styles.toggleRow} onPress={onPress} activeOpacity={0.84} hitSlop={HIT_SLOP_8}>
       <Text style={styles.toggleLabel}>{label}</Text>
@@ -443,6 +456,8 @@ function ToggleRow({ label, value, onPress }: { label: string; value: boolean; o
 }
 
 function SegmentedRow({ items, value, onChange }: { items: Array<{ label: string; value: string }>; value: string; onChange: (value: string) => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   return (
     <View style={styles.segmentWrap}>
       {items.map((item) => {
@@ -458,9 +473,12 @@ function SegmentedRow({ items, value, onChange }: { items: Array<{ label: string
 }
 
 function ActionButton({ icon, label, onPress }: { icon: any; label: string; onPress: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity style={styles.actionButton} onPress={onPress} activeOpacity={0.84} hitSlop={HIT_SLOP_8}>
-      <Ionicons name={icon} size={18} color={colors.navy} />
+      <Ionicons name={icon} size={18} color={appearanceColor(colors.navy, 'text')} />
       <Text style={styles.actionText}>{label}</Text>
     </TouchableOpacity>
   );
@@ -485,6 +503,9 @@ function EmployeePicker({
   onSelect: (employee: OfficialExportPerson) => void;
   onClose: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   const insets = useSafeAreaInsets();
 
   if (!visible) return null;
@@ -496,22 +517,22 @@ function EmployeePicker({
           <View style={styles.pickerHeader}>
             <Text style={styles.pickerTitle}>{title}</Text>
             <TouchableOpacity style={styles.smallClose} onPress={onClose} activeOpacity={0.82} hitSlop={HIT_SLOP_10}>
-              <Ionicons name="close" size={22} color={colors.text} />
+              <Ionicons name="close" size={22} color={appearanceColor(colors.text, 'text')} />
             </TouchableOpacity>
           </View>
           <View style={styles.searchBox}>
-            <Ionicons name="search" size={18} color={colors.mutedText} />
+            <Ionicons name="search" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
             <TextInput
               value={search}
               onChangeText={onChangeSearch}
               placeholder="Search by name or ID"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
               style={styles.searchInput}
               autoCapitalize="none"
             />
           </View>
           {loading ? (
-            <ActivityIndicator color={colors.coral} style={{ marginTop: 24 }} />
+            <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginTop: 24 }} />
           ) : (
             <ScrollView contentContainerStyle={styles.employeeList} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               {employees.map((employee) => (
@@ -579,7 +600,7 @@ function initials(name: string) {
   return (parts.slice(0, 2).map((part) => part[0]).join('') || '?').toUpperCase();
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   headerWrap: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 12 },
   hero: { minHeight: 112, borderRadius: 26, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12, ...shadow.soft },

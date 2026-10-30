@@ -1,5 +1,9 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { TextInput } from '../components/AppearanceTextInput';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, useWindowDimensions, View } from 'react-native';
 import Ionicons from '../icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -63,24 +67,33 @@ function errorMessage(error: any) {
 }
 
 function Field({ label, value, onChangeText, placeholder, keyboardType }: { label: string; value: string; onChangeText: (value: string) => void; placeholder?: string; keyboardType?: 'default' | 'numeric' | 'url' }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.appControl);
+  const styles = appearance.styles;
   return (
     <View style={styles.field}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={colors.mutedText} keyboardType={keyboardType} autoCapitalize="none" style={styles.input} />
+      <TextInput accessibilityLabel={label} value={value} onChangeText={onChangeText} placeholder={placeholder} placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} keyboardType={keyboardType} autoCapitalize="none" style={styles.input} />
     </View>
   );
 }
 
 function Button({ title, icon, tone = 'primary', disabled, onPress }: { title: string; icon: any; tone?: 'primary' | 'secondary' | 'danger'; disabled?: boolean; onPress: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.appControl);
+  const styles = appearance.styles;
   return (
     <Pressable accessibilityRole="button" accessibilityState={{ disabled: !!disabled }} disabled={disabled} onPress={onPress} style={[styles.button, tone === 'secondary' && styles.buttonSecondary, tone === 'danger' && styles.buttonDanger, disabled && styles.buttonDisabled]}>
-      <Ionicons name={icon} size={17} color={tone === 'secondary' ? colors.text : '#FFFFFF'} />
+      <Ionicons name={icon} size={17} color={tone === 'secondary' ? appearanceColor(colors.text, 'text') : '#FFFFFF'} />
       <Text style={[styles.buttonText, tone === 'secondary' && styles.buttonTextSecondary]}>{title}</Text>
     </Pressable>
   );
 }
 
 export default function AppControlScreen({ navigation }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.appControl);
+  const styles = appearance.styles;
   const session = useAppSession();
   const { width } = useWindowDimensions();
   const accountKey = String(session.authUid || session.employeeId || 'owner');
@@ -191,7 +204,7 @@ export default function AppControlScreen({ navigation }: any) {
   if (!authorized) {
     return (
       <SafeAreaView style={styles.stateScreen}>
-        <Ionicons name="lock-closed-outline" size={30} color={colors.navy} />
+        <Ionicons name="lock-closed-outline" size={30} color={appearanceColor(colors.navy, 'text')} />
         <Text style={styles.stateTitle}>Access restricted</Text>
         <Text style={styles.stateText}>App Control is available to the verified Owner.</Text>
         {navigation?.canGoBack?.() ? <Button title="Go Back" icon="arrow-back" tone="secondary" onPress={() => navigation.goBack()} /> : null}
@@ -200,7 +213,7 @@ export default function AppControlScreen({ navigation }: any) {
   }
 
   if (initialLoading && !snapshot) {
-    return <SafeAreaView style={styles.stateScreen}><ActivityIndicator color={colors.coral} /><Text style={styles.stateText}>Loading App Control</Text></SafeAreaView>;
+    return <SafeAreaView style={styles.stateScreen}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /><Text style={styles.stateText}>Loading App Control</Text></SafeAreaView>;
   }
 
   const columns = width >= 980;
@@ -386,7 +399,7 @@ export default function AppControlScreen({ navigation }: any) {
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   content: { width: '100%', maxWidth: 1260, alignSelf: 'center', padding: 18, paddingTop: 10, paddingBottom: 60 },
   heroRefresh: { width: 46, height: 46, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },

@@ -1,3 +1,8 @@
+import { useMemo } from 'react';
+import { usePremiumAppearance } from '../../appearance/PremiumAppearanceContext';
+import { resolvePortalPalette } from '../../appearance/premiumPortalPalette';
+
+/** Frozen Light baseline. Runtime consumers must use usePortalTheme/Styles. */
 export const portalTheme = {
   colors: {
     navyDeep: '#031326',
@@ -6,6 +11,7 @@ export const portalTheme = {
     navySoft: '#EAF0F7',
     coral: '#FF6F61',
     coralStrong: '#E95E52',
+    coralText: '#B4382D',
     coralSoft: '#FFF0EC',
     canvas: '#F2F5F9',
     surface: '#FFFFFF',
@@ -26,6 +32,10 @@ export const portalTheme = {
     danger: '#C93F39',
     dangerSoft: '#FDEAE8',
     focus: '#2B6CB0',
+    headerSurface:'rgba(255,255,255,0.98)',iconPrimary:'#061B35',
+    dangerAction:'#C93F39',successAction:'#287A58',
+    dialogSurface:'#FFFDFC',dialogBorder:'rgba(16,33,61,0.10)',dialogText:'#5F6B7C',
+    dialogIconSurface:'rgba(255,255,255,0.90)',dialogSignalSurface:'rgba(255,255,255,0.94)',dialogSignalLine:'rgba(16,33,61,0.18)',
   },
   spacing: { xxs: 2, xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28, xxxl: 36 },
   radius: { xs: 4, sm: 8, md: 10, lg: 14, xl: 18 },
@@ -81,6 +91,19 @@ export const portalTheme = {
   zIndex: { sidebar: 20, backdrop: 10, header: 5, feedback: 50 },
   motion: { fast: 120, standard: 180 },
 } as const;
+
+export type PortalTheme = Omit<typeof portalTheme, 'colors'> & {
+  readonly colors: {readonly [K in keyof typeof portalTheme.colors]:string};
+};
+export function usePortalTheme():PortalTheme {
+  const {palette,resolved}=usePremiumAppearance();
+  return useMemo(()=>resolved==='light'?portalTheme:{...portalTheme,colors:resolvePortalPalette(portalTheme.colors,palette,resolved)},[palette,resolved]);
+}
+export function usePortalStyles<T>(factory:(theme:PortalTheme)=>T) {
+  const portalTheme=usePortalTheme();
+  const styles=useMemo(()=>factory(portalTheme),[factory,portalTheme]);
+  return {portalTheme,styles};
+}
 
 export type PortalViewport = 'narrow' | 'tablet' | 'desktop' | 'wide';
 

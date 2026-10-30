@@ -1,0 +1,11 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs');
+const eas=JSON.parse(fs.readFileSync('eas.json','utf8')),app=JSON.parse(fs.readFileSync('app.json','utf8')).expo;
+const candidate=eas.build['premium-store-candidate'];
+assert.equal(candidate.extends,'production');assert.equal(candidate.node,'22.23.3');assert.equal(candidate.distribution,'store');
+assert.equal(candidate.android.buildType,'app-bundle');assert.equal(candidate.ios.simulator,false);assert.equal(candidate.environment,'production');
+assert.equal(candidate.channel,'premium-store-candidate');assert.equal(candidate.autoIncrement,false);
+assert.equal(eas.build.production.node,'22.23.3');assert.equal(eas.build.production.channel,'production');
+assert.equal(app.version,'1.28.86');assert.deepEqual(app.runtimeVersion,{policy:'appVersion'});assert.equal(app.android.versionCode,136);assert.equal(app.ios.buildNumber,'136');
+assert.ok(app.android.package);assert.ok(app.ios.bundleIdentifier);
+console.log('Store profile static preparation: 16 assertions PASS; STORE_READINESS=HOLD; store metadata, physical QA and security approval remain required.');

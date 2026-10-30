@@ -223,7 +223,7 @@ function memberKey(member) {
 }
 function baselineEmployeeProfile(byDate) {
   const profiles = new Map();
-  Object.entries(byDate || {}).forEach(([date, rosterMap]) => {
+  Object.entries(byDate || {}).forEach(([, rosterMap]) => {
     const daily = new Map();
     Object.values(rosterMap || {}).forEach((source) => {
       const members = [
@@ -418,7 +418,7 @@ function createPlanBaselineService({ functions, functionsV1, admin, db, normaliz
       .slice(0, 8);
   }
   async function loadControl(payload, context) {
-    const actor = await assertOwner(context);
+    (await assertOwner(context));
     const anchorDate = clean(payload?.anchorDate || todayIsoRiyadh());
     if (!isIsoDate(anchorDate)) throw new functions.https.HttpsError("invalid-argument", "A valid anchor date is required.");
     const period = periodForDate(anchorDate);

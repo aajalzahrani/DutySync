@@ -5,10 +5,10 @@ const root = path.resolve(__dirname, '..');
 let ts;
 try {
   ts = require(path.join(root, 'node_modules', 'typescript'));
-} catch (firstError) {
+} catch  {
   try {
     ts = require('typescript');
-  } catch (secondError) {
+  } catch  {
     console.error('FAIL: TypeScript package is unavailable. Run npm install in the project before installing this patch.');
     process.exit(1);
   }

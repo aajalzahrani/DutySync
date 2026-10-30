@@ -261,7 +261,9 @@ export async function submitPersonnelEvidence(input: {
     verificationUrl: String(input.verificationUrl || '').trim(),
   };
   if (input.submissionKind === 'credential' && !input.evidence) throw new Error('Select a certificate document before submitting.');
-  if (input.evidence) {
+  const acceptsAttachment = input.submissionKind === 'credential'
+    || ['bls_certificate', 'acls_certificate', 'pals_certificate', 'nrp_certificate'].includes(input.requirementKey);
+  if (input.evidence && acceptsAttachment) {
     Object.assign(payload, {
       fileName: input.evidence.fileName,
       contentType: input.evidence.contentType,

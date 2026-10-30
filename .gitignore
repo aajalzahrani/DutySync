@@ -41,6 +41,11 @@ DutySync-*.zip
 
 
 # Sensitive local credentials
+# Emulator/runtime overrides can contain real secrets. Never stage them.
+.env
+.env.*
+.secret.local
+.secret.*.local
 serviceAccountKey.json
 credentials.json
 credentials/

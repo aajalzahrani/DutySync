@@ -1,4 +1,8 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { TextInput } from '../components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -7,7 +11,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
@@ -17,7 +20,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { useIsFocused } from '@react-navigation/native';
 
 import Ionicons from '../icons/DutySyncIonicons';
-import { EmptyBox, PremiumCard, ui } from '../DutySyncUI';
+import { EmptyBox, PremiumCard, useDutySyncUI } from '../DutySyncUI';
 import { colors } from '../theme';
 import { goBackOrFallback, useAndroidNoHistoryBackFallback } from '../navigation/navigationBackPolicy';
 import { useAppSession } from '../session/AppSessionContext';
@@ -47,10 +50,14 @@ const MIN_NOTE_CHARACTERS = Number(DOMAIN.MIN_NOTE_CHARACTERS || 50);
 const MAX_NOTE_CHARACTERS = Number(DOMAIN.MAX_NOTE_CHARACTERS || 500);
 
 export default function ClinicalProgressWorkspace({ navigation, route }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalWorkspace);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const focused = useIsFocused();
   const session = useAppSession();
   const viewAsPreview = session.isViewAsActive && isViewAsEmployeePreview();
-  const user = route?.params?.user || {};
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const { width } = useWindowDimensions();
   const compact = width < 430;
 
@@ -163,7 +170,7 @@ export default function ClinicalProgressWorkspace({ navigation, route }: any) {
   }
 
   if (reviewLoading && !review) {
-    return <SafeAreaView style={ui.screen}><View style={s.center}><ActivityIndicator color={colors.purple} /></View></SafeAreaView>;
+    return <SafeAreaView style={ui.screen}><View style={s.center}><ActivityIndicator color={appearanceColor(colors.purple, 'violet')} /></View></SafeAreaView>;
   }
 
   if (review) {
@@ -217,11 +224,11 @@ export default function ClinicalProgressWorkspace({ navigation, route }: any) {
             />
           ) : null}
 
-          {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={17} color="#A8473D" /><Text style={s.errorText}>{error}</Text></View>}
+          {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={17} color={appearanceColor("#A8473D", 'danger')} /><Text style={s.errorText}>{error}</Text></View>}
 
           <PremiumCard>
             <View style={s.cardTitleRow}>
-              <View style={s.cardIcon}><Ionicons name="search-outline" size={18} color="#6651C7" /></View>
+              <View style={s.cardIcon}><Ionicons name="search-outline" size={18} color={appearanceColor("#6651C7", 'violet')} /></View>
               <View style={{ flex: 1 }}>
                 <Text style={s.cardKicker}>ORIENTEE PROGRESS</Text>
                 <Text style={s.cardTitle}>Find an orientee</Text>
@@ -229,13 +236,13 @@ export default function ClinicalProgressWorkspace({ navigation, route }: any) {
             </View>
             <View style={s.searchRow}>
               <View style={s.searchBox}>
-                <Ionicons name="person-outline" size={18} color={colors.mutedText} />
+                <Ionicons name="person-outline" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
                 <TextInput
                   value={query}
                   onChangeText={setQuery}
                   onSubmitEditing={() => void search()}
                   placeholder="Name or employee number"
-                  placeholderTextColor={colors.mutedText}
+                  placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                   style={s.searchInput}
                   returnKeyType="search"
                   autoCapitalize="words"
@@ -254,7 +261,7 @@ export default function ClinicalProgressWorkspace({ navigation, route }: any) {
                       <Text numberOfLines={1} style={s.resultName}>{item.displayName}</Text>
                       <Text style={s.resultMeta}>{item.orienteeId} · {item.level || 'Orientee'}</Text>
                     </View>
-                    <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
+                    <Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
                   </TouchableOpacity>
                 ))}
                 {!results.length ? <Text style={s.emptyInline}>No orientee matched that name or employee number.</Text> : null}
@@ -263,18 +270,18 @@ export default function ClinicalProgressWorkspace({ navigation, route }: any) {
           </PremiumCard>
 
           {profileLoading ? (
-            <View style={s.loading}><ActivityIndicator color={colors.purple} /><Text style={s.loadingText}>Building orientee progress...</Text></View>
+            <View style={s.loading}><ActivityIndicator color={appearanceColor(colors.purple, 'violet')} /><Text style={s.loadingText}>Building orientee progress...</Text></View>
           ) : profile ? (
             <ProfileView compact={compact} profile={profile} onOpenRecord={(recordId) => void openReview(profile.trainee.directoryId, recordId)} />
           ) : null}
 
           <View style={s.sectionHead}>
             <View><Text style={s.sectionKicker}>FINAL APPROVAL</Text><Text style={s.sectionTitle}>Ready for Educator Review</Text></View>
-            <TouchableOpacity style={s.refresh} onPress={() => void loadDashboard()}><Ionicons name="refresh-outline" size={17} color={colors.navy} /></TouchableOpacity>
+            <TouchableOpacity style={s.refresh} onPress={() => void loadDashboard()}><Ionicons name="refresh-outline" size={17} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
           </View>
 
           {loading && !dashboard ? (
-            <View style={s.loading}><ActivityIndicator color={colors.purple} /></View>
+            <View style={s.loading}><ActivityIndicator color={appearanceColor(colors.purple, 'violet')} /></View>
           ) : dashboard?.pendingEducator?.length ? (
             <View style={s.queue}>
               {dashboard.pendingEducator.map((item, index) => (
@@ -297,14 +304,19 @@ export default function ClinicalProgressWorkspace({ navigation, route }: any) {
 }
 
 function QueuePerson({ label, value }: { label: string; value: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalWorkspace);
+  const s = appearance.styles;
   return <View style={s.queuePerson}><Text style={s.queuePersonLabel}>{label}</Text><Text style={s.queuePersonValue} numberOfLines={2}>{value}</Text></View>;
 }
 
 function ProfileView({ compact, profile, onOpenRecord }: { compact: boolean; profile: DailyClinicalProgressProfile; onOpenRecord: (id: string) => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalWorkspace);
+  const s = appearance.styles;
   const max = Math.max(5, ...profile.trends.map((point) => point.averageScore));
   return (
     <View style={s.profileBlock}>
-      <LinearGradient colors={['#F5F0FF', '#EDF7FA']} style={s.profileHero}>
+      <LinearGradient colors={[appearance.color('#F5F0FF', 'violetSoft'), appearance.color('#EDF7FA', 'infoSoft')]} style={s.profileHero}>
         <View style={s.profileAvatar}><Text style={s.profileAvatarText}>{initials(profile.trainee.displayName)}</Text></View>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Text numberOfLines={1} style={s.profileName}>{profile.trainee.displayName}</Text>
@@ -365,7 +377,7 @@ function ProfileView({ compact, profile, onOpenRecord }: { compact: boolean; pro
               <Text style={s.historyEducator}>Assigned Educator · {item.assignedEducatorName || 'Not assigned'}</Text>
             </View>
             {item.averageScore > 0 ? <Text style={s.historyScore}>{item.averageScore.toFixed(1)}</Text> : null}
-            <Ionicons name="chevron-forward" size={17} color={colors.mutedText} />
+            <Ionicons name="chevron-forward" size={17} color={appearanceColor(colors.mutedText, 'secondary')} />
           </TouchableOpacity>
         ))}
       </PremiumCard>
@@ -374,9 +386,12 @@ function ProfileView({ compact, profile, onOpenRecord }: { compact: boolean; pro
 }
 
 function InsightCard({ title, icon, items, empty }: { title: string; icon: string; items: DailyClinicalProgressEvidence[]; empty: string }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalWorkspace);
+  const s = appearance.styles;
   return (
     <View style={s.insight}>
-      <View style={s.insightIcon}><Ionicons name={icon as any} size={18} color="#6651C7" /></View>
+      <View style={s.insightIcon}><Ionicons name={icon as any} size={18} color={appearanceColor("#6651C7", 'violet')} /></View>
       <Text style={s.insightTitle}>{title}</Text>
       {items.length ? items.map((item) => (
         <View key={item.id} style={s.insightItem}>
@@ -388,6 +403,10 @@ function InsightCard({ title, icon, items, empty }: { title: string; icon: strin
 }
 
 function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { record: DailyClinicalProgressRecord; readOnly: boolean; canDelete: boolean; onBack: () => void; onDone: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalWorkspace);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const { width } = useWindowDimensions();
   const compact = width < 430;
   const [comment, setComment] = useState(record.educatorComment || '');
@@ -421,14 +440,14 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
 
   async function decide(decision: 'approve' | 'return') {
     if (readOnly || submitting) return;
-    if (commentInvalid) { Alert.alert('Educator comment', direct ? `Keep the optional Educator comment within ${MAX_NOTE_CHARACTERS} characters.` : `Enter ${MIN_NOTE_CHARACTERS}–${MAX_NOTE_CHARACTERS} characters.`); return; }
-    if (direct && !directLowCommentsComplete) { Alert.alert('Coaching comment', `Below Average and Unacceptable ratings require at least ${MIN_NOTE_CHARACTERS} characters.`); return; }
+    if (decision === 'approve' && commentInvalid) { Alert.alert('Educator comment', direct ? `Keep the optional Educator comment within ${MAX_NOTE_CHARACTERS} characters.` : `Enter ${MIN_NOTE_CHARACTERS}–${MAX_NOTE_CHARACTERS} characters.`); return; }
+    if (decision === 'approve' && direct && !directLowCommentsComplete) { Alert.alert('Coaching comment', `Below Average and Unacceptable ratings require at least ${MIN_NOTE_CHARACTERS} characters.`); return; }
     if (decision === 'approve' && !direct && !qualityComplete) { Alert.alert('Preceptor Quality Review', 'Rate each item with one or two stars. Add feedback for any one-star rating.'); return; }
     if (decision === 'approve' && requiresLateReview && !lateComplete) { Alert.alert('Late Preceptor Processing', 'Choose Justified or Unjustified and add a comment.'); return; }
     if (decision === 'return' && (reason.trim().length < MIN_NOTE_CHARACTERS || reason.trim().length > MAX_NOTE_CHARACTERS)) { Alert.alert('Return reason', `Enter ${MIN_NOTE_CHARACTERS}–${MAX_NOTE_CHARACTERS} characters.`); return; }
     setSubmitting(true);
     try {
-      await decideDailyClinicalEducatorReview({ directoryId: record.directoryId, recordId: record.id, decision, educatorComment: comment, reason, expectedRevision: record.revision, ...(direct ? { verifiedStatistics: directStatistics, ratings: directRatings, criterionComments: directCriterionComments } : {}), ...(decision === 'approve' && !direct ? { preceptorQuality: { assignmentQuality: qualityRatings.assignmentQuality, statisticsAccuracy: qualityRatings.statisticsAccuracy, preceptorComments: qualityRatings.preceptorComments, feedback: qualityFeedback.trim() }, ...(requiresLateReview ? { latePreceptorProcessing: { decision: lateDecision, comment: lateComment.trim() } } : {}) } : {}) } as any);
+      await decideDailyClinicalEducatorReview({ directoryId: record.directoryId, recordId: record.id, decision, ...(decision === 'approve' ? { educatorComment: comment } : {}), reason, expectedRevision: record.revision, ...(direct ? { verifiedStatistics: directStatistics, ratings: directRatings, criterionComments: directCriterionComments } : {}), ...(decision === 'approve' && !direct ? { preceptorQuality: { assignmentQuality: qualityRatings.assignmentQuality, statisticsAccuracy: qualityRatings.statisticsAccuracy, preceptorComments: qualityRatings.preceptorComments, feedback: qualityFeedback.trim() }, ...(requiresLateReview ? { latePreceptorProcessing: { decision: lateDecision, comment: lateComment.trim() } } : {}) } : {}) } as any);
       const returnedCopy = direct ? 'Returned to Orientee.' : 'Returned to Preceptor.';
       Alert.alert(decision === 'approve' ? 'Finalized' : 'Returned', decision === 'approve' ? 'Daily Statistics and Evaluation is finalized.' : returnedCopy, [{ text: 'OK', onPress: onDone }]);
     } catch (nextError: any) { console.log('Educator Daily Progress action error:', nextError); Alert.alert('Could not complete review', 'Please try again.'); }
@@ -455,10 +474,10 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
 
     <PremiumCard><Text style={s.cardKicker}>REVIEW TEAM</Text><Text style={s.cardTitle}>People on this entry</Text><DailyClinicalIdentityStrip orienteeName={record.traineeName||'Orientee'} preceptorName={record.trainerName||''} assignedEducatorName={record.assignedEducatorName||''} requiresTrainer={record.requiresTrainer}/></PremiumCard>
 
-    <PremiumCard><Text style={s.cardKicker}>ORIENTEE SUBMISSION</Text><Text style={s.cardTitle}>{direct ? 'Verify clinical activity' : 'Clinical Summary'}</Text>{direct?<Text style={s.identityNote}>For this placement, the Educator completes the Preceptor verification and evaluation before final approval.</Text>:null}<View style={s.snapshotGrid}>{clinicalItems.map((field:any)=>direct?<View key={field.id} style={s.directVerifyCard}><Text numberOfLines={2} style={s.snapshotLabel}>{field.label}</Text><View style={s.directVerifyRow}><TouchableOpacity style={s.stepMini} onPress={()=>setDirectStatistics((v)=>({...v,[field.id]:Math.max(0,Number(v[field.id]||0)-1)}))} disabled={readOnly}><Ionicons name="remove" size={15} color="#6651C7"/></TouchableOpacity><TextInput value={String(Number(directStatistics[field.id] ?? record.statistics?.[field.id] ?? 0))} onChangeText={(text)=>setDirectStatistics((v)=>{const cleaned=field.unit==='count'||!field.unit?text.replace(/[^0-9]/g,''):text.replace(/[^0-9.]/g,''); const parsed=Number(cleaned||0); const normalized=field.unit==='count'||!field.unit?Math.round(parsed):Math.round(parsed*10)/10; return {...v,[field.id]:Math.max(0,normalized)};})} editable={!readOnly} keyboardType={field.unit==='count'||!field.unit?'number-pad':'decimal-pad'} style={s.directVerifyInput}/><TouchableOpacity style={s.stepMini} onPress={()=>setDirectStatistics((v)=>({...v,[field.id]:Number(v[field.id] ?? record.statistics?.[field.id] ?? 0)+1}))} disabled={readOnly}><Ionicons name="add" size={15} color="#6651C7"/></TouchableOpacity></View><Text style={s.reportedHint}>Orientee reported {Number(record.statistics?.[field.id]||0)}</Text></View>:<View key={field.id} style={s.snapshot}><Text style={s.snapshotValue}>{Number(values?.[field.id]||0)}</Text><Text numberOfLines={3} style={s.snapshotLabel}>{field.label}</Text></View>)}{educationItems.map((field:any)=><View key={field.id} style={s.snapshot}><Text style={s.snapshotValue}>{Number(record.education?.[field.id]||0)}</Text><Text numberOfLines={3} style={s.snapshotLabel}>{field.label}</Text></View>)}</View>{!clinicalItems.length&&!educationItems.length?<Text style={s.emptyInline}>No clinical counters were recorded.</Text>:null}{!direct&&changedClinicalItems.length?<View style={s.adjustmentsBox}><View style={s.adjustmentsHead}><Ionicons name="git-compare-outline" size={16} color="#6651C7"/><Text style={s.adjustmentsTitle}>{changedClinicalItems.length} PRECEPTOR {changedClinicalItems.length===1?'ADJUSTMENT':'ADJUSTMENTS'}</Text></View>{changedClinicalItems.map((field:any)=><View key={field.id} style={s.adjustmentRow}><Text numberOfLines={2} style={s.adjustmentLabel}>{field.label}</Text><Text style={s.adjustmentValues}>{Number(record.statistics?.[field.id]||0)} → {Number(record.trainerVerifiedStatistics?.[field.id]||0)}</Text></View>)}</View>:null}<View style={s.satisfactionReadOnly}><Text style={s.satisfactionReadOnlyLabel}>SHIFT SATISFACTION</Text><Text style={s.satisfactionReadOnlyValue}>{record.shiftSatisfaction || '—'} / 5</Text></View></PremiumCard>
+    <PremiumCard><Text style={s.cardKicker}>ORIENTEE SUBMISSION</Text><Text style={s.cardTitle}>{direct ? 'Verify clinical activity' : 'Clinical Summary'}</Text>{direct?<Text style={s.identityNote}>For this placement, the Educator completes the Preceptor verification and evaluation before final approval.</Text>:null}<View style={s.snapshotGrid}>{clinicalItems.map((field:any)=>direct?<View key={field.id} style={s.directVerifyCard}><Text numberOfLines={2} style={s.snapshotLabel}>{field.label}</Text><View style={s.directVerifyRow}><TouchableOpacity style={s.stepMini} onPress={()=>setDirectStatistics((v)=>({...v,[field.id]:Math.max(0,Number(v[field.id]||0)-1)}))} disabled={readOnly}><Ionicons name="remove" size={15} color={appearanceColor("#6651C7", 'violet')}/></TouchableOpacity><TextInput value={String(Number(directStatistics[field.id] ?? record.statistics?.[field.id] ?? 0))} onChangeText={(text)=>setDirectStatistics((v)=>{const cleaned=field.unit==='count'||!field.unit?text.replace(/[^0-9]/g,''):text.replace(/[^0-9.]/g,''); const parsed=Number(cleaned||0); const normalized=field.unit==='count'||!field.unit?Math.round(parsed):Math.round(parsed*10)/10; return {...v,[field.id]:Math.max(0,normalized)};})} editable={!readOnly} keyboardType={field.unit==='count'||!field.unit?'number-pad':'decimal-pad'} style={s.directVerifyInput}/><TouchableOpacity style={s.stepMini} onPress={()=>setDirectStatistics((v)=>({...v,[field.id]:Number(v[field.id] ?? record.statistics?.[field.id] ?? 0)+1}))} disabled={readOnly}><Ionicons name="add" size={15} color={appearanceColor("#6651C7", 'violet')}/></TouchableOpacity></View><Text style={s.reportedHint}>Orientee reported {Number(record.statistics?.[field.id]||0)}</Text></View>:<View key={field.id} style={s.snapshot}><Text style={s.snapshotValue}>{Number(values?.[field.id]||0)}</Text><Text numberOfLines={3} style={s.snapshotLabel}>{field.label}</Text></View>)}{educationItems.map((field:any)=><View key={field.id} style={s.snapshot}><Text style={s.snapshotValue}>{Number(record.education?.[field.id]||0)}</Text><Text numberOfLines={3} style={s.snapshotLabel}>{field.label}</Text></View>)}</View>{!clinicalItems.length&&!educationItems.length?<Text style={s.emptyInline}>No clinical counters were recorded.</Text>:null}{!direct&&changedClinicalItems.length?<View style={s.adjustmentsBox}><View style={s.adjustmentsHead}><Ionicons name="git-compare-outline" size={16} color={appearanceColor("#6651C7", 'violet')}/><Text style={s.adjustmentsTitle}>{changedClinicalItems.length} PRECEPTOR {changedClinicalItems.length===1?'ADJUSTMENT':'ADJUSTMENTS'}</Text></View>{changedClinicalItems.map((field:any)=><View key={field.id} style={s.adjustmentRow}><Text numberOfLines={2} style={s.adjustmentLabel}>{field.label}</Text><Text style={s.adjustmentValues}>{Number(record.statistics?.[field.id]||0)} → {Number(record.trainerVerifiedStatistics?.[field.id]||0)}</Text></View>)}</View>:null}<View style={s.satisfactionReadOnly}><Text style={s.satisfactionReadOnlyLabel}>SHIFT SATISFACTION</Text><Text style={s.satisfactionReadOnlyValue}>{record.shiftSatisfaction || '—'} / 5</Text></View></PremiumCard>
     <PremiumCard><Text style={s.cardKicker}>ORIENTEE COMMENT</Text><Text style={record.traineeReflection?s.readOnlyNote:s.emptyInline}>{record.traineeReflection||'No Orientee Comment recorded.'}</Text></PremiumCard>
 
-    <PremiumCard><Text style={s.cardKicker}>{direct ? 'EDUCATOR CLINICAL EVALUATION · OPTIONAL' : 'PRECEPTOR REVIEW'}</Text><Text style={s.cardTitle}>{direct ? 'Add clinical insight when it helps' : (record.trainerName || 'Preceptor')}</Text>{direct?<><View style={s.optionalEvaluationCallout}><View style={s.optionalEvaluationIcon}><Ionicons name="sparkles-outline" size={17} color="#17677A"/></View><View style={{flex:1,minWidth:0}}><Text style={s.optionalEvaluationTitle}>Optional clinical evaluation</Text><Text style={s.optionalEvaluationText}>Rate only the criteria you observed. Unrated criteria stay N/A and are excluded from trends. A coaching comment is required only when a selected rating is Below Average or Unacceptable.</Text></View></View>{DOMAIN.EVALUATION_DOMAINS.map((domain:any)=>{const rating=directRatings[domain.id]||''; const low=['below_average','unacceptable'].includes(rating); const clearRating=()=>{setDirectRatings((current)=>{const next={...current}; delete next[domain.id]; return next;}); setDirectCriterionComments((current)=>{const next={...current}; delete next[domain.id]; return next;});}; return <View key={domain.id} style={s.ratingBlock}><View style={s.optionalRatingHeader}><View style={{flex:1,minWidth:0}}><Text style={s.numberLabel}>{domain.label}</Text><Text style={s.sectionMeta}>{domain.description}</Text></View><TouchableOpacity disabled={readOnly||!rating} style={[s.naPill,!rating&&s.naPillActive]} onPress={clearRating} activeOpacity={0.82}><Text style={[s.naPillText,!rating&&s.naPillTextActive]}>N/A</Text></TouchableOpacity></View><View style={s.ratingChoices}>{DOMAIN.PERFORMANCE_RATINGS.map((option:string)=><TouchableOpacity key={option} disabled={readOnly} style={[s.ratingChoice,rating===option&&s.ratingChoiceOn]} onPress={()=>{if(rating===option){clearRating();return;} setDirectRatings((v)=>({...v,[domain.id]:option}));}}><Text style={[s.ratingChoiceText,rating===option&&s.ratingChoiceTextOn]}>{DOMAIN.RATING_LABELS[option]}</Text></TouchableOpacity>)}</View>{low?<CountedTextArea value={directCriterionComments[domain.id]||''} onChangeText={(value)=>setDirectCriterionComments((v)=>({...v,[domain.id]:value}))} editable={!readOnly} placeholder={`Required coaching comment for ${domain.label}...`} compact requiredMin={MIN_NOTE_CHARACTERS}/>:null}</View>;})}</>:<>{DOMAIN.EVALUATION_DOMAINS.map((domain:any)=>{const rating=record.trainerRatings?.[domain.id]; const criterionComment=record.trainerCriterionComments?.[domain.id]; return <View key={domain.id} style={s.educatorReadRating}><View style={{flex:1,minWidth:0}}><Text style={s.numberLabel}>{domain.label}</Text><Text style={s.sectionMeta}>{domain.description}</Text>{criterionComment?<View style={s.criterionReadComment}><Text style={s.criterionReadLabel}>ITEM COMMENT</Text><Text style={s.criterionReadText}>{criterionComment}</Text></View>:null}</View><View style={s.trainerRatingPill}><Text style={s.trainerRatingText}>{rating ? DOMAIN.RATING_LABELS[rating] : 'NOT RATED'}</Text></View></View>;})}{record.preceptorComment?<Callout label="Preceptor Comment" value={record.preceptorComment}/>:null}{record.assignment?<Callout label="Assignment" value={record.assignment}/>:null}</>}</PremiumCard>
+    <PremiumCard><Text style={s.cardKicker}>{direct ? 'EDUCATOR CLINICAL EVALUATION · OPTIONAL' : 'PRECEPTOR REVIEW'}</Text><Text style={s.cardTitle}>{direct ? 'Add clinical insight when it helps' : (record.trainerName || 'Preceptor')}</Text>{direct?<><View style={s.optionalEvaluationCallout}><View style={s.optionalEvaluationIcon}><Ionicons name="sparkles-outline" size={17} color={appearanceColor("#17677A", 'info')}/></View><View style={{flex:1,minWidth:0}}><Text style={s.optionalEvaluationTitle}>Optional clinical evaluation</Text><Text style={s.optionalEvaluationText}>Rate only the criteria you observed. Unrated criteria stay N/A and are excluded from trends. A coaching comment is required only when a selected rating is Below Average or Unacceptable.</Text></View></View>{DOMAIN.EVALUATION_DOMAINS.map((domain:any)=>{const rating=directRatings[domain.id]||''; const low=['below_average','unacceptable'].includes(rating); const clearRating=()=>{setDirectRatings((current)=>{const next={...current}; delete next[domain.id]; return next;}); setDirectCriterionComments((current)=>{const next={...current}; delete next[domain.id]; return next;});}; return <View key={domain.id} style={s.ratingBlock}><View style={s.optionalRatingHeader}><View style={{flex:1,minWidth:0}}><Text style={s.numberLabel}>{domain.label}</Text><Text style={s.sectionMeta}>{domain.description}</Text></View><TouchableOpacity disabled={readOnly||!rating} style={[s.naPill,!rating&&s.naPillActive]} onPress={clearRating} activeOpacity={0.82}><Text style={[s.naPillText,!rating&&s.naPillTextActive]}>N/A</Text></TouchableOpacity></View><View style={s.ratingChoices}>{DOMAIN.PERFORMANCE_RATINGS.map((option:string)=><TouchableOpacity key={option} disabled={readOnly} style={[s.ratingChoice,rating===option&&s.ratingChoiceOn]} onPress={()=>{if(rating===option){clearRating();return;} setDirectRatings((v)=>({...v,[domain.id]:option}));}}><Text style={[s.ratingChoiceText,rating===option&&s.ratingChoiceTextOn]}>{DOMAIN.RATING_LABELS[option]}</Text></TouchableOpacity>)}</View>{low?<CountedTextArea value={directCriterionComments[domain.id]||''} onChangeText={(value)=>setDirectCriterionComments((v)=>({...v,[domain.id]:value}))} editable={!readOnly} placeholder={`Required coaching comment for ${domain.label}...`} compact requiredMin={MIN_NOTE_CHARACTERS}/>:null}</View>;})}</>:<>{DOMAIN.EVALUATION_DOMAINS.map((domain:any)=>{const rating=record.trainerRatings?.[domain.id]; const criterionComment=record.trainerCriterionComments?.[domain.id]; return <View key={domain.id} style={s.educatorReadRating}><View style={{flex:1,minWidth:0}}><Text style={s.numberLabel}>{domain.label}</Text><Text style={s.sectionMeta}>{domain.description}</Text>{criterionComment?<View style={s.criterionReadComment}><Text style={s.criterionReadLabel}>ITEM COMMENT</Text><Text style={s.criterionReadText}>{criterionComment}</Text></View>:null}</View><View style={s.trainerRatingPill}><Text style={s.trainerRatingText}>{rating ? DOMAIN.RATING_LABELS[rating] : 'NOT RATED'}</Text></View></View>;})}{record.preceptorComment?<Callout label="Preceptor Comment" value={record.preceptorComment}/>:null}{record.assignment?<Callout label="Assignment" value={record.assignment}/>:null}</>}</PremiumCard>
 
     {!direct && !readOnly ? <PremiumCard>
       <View style={s.qualityHeader}>
@@ -466,8 +485,8 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
           <Text style={s.cardKicker}>FINAL APPROVAL</Text>
           <Text style={s.cardTitle}>Preceptor Quality Review</Text>
         </View>
-        <LinearGradient colors={['#E8E3FF', '#F7F4FF']} style={s.qualityHeaderMark}>
-          <Ionicons name="sparkles-outline" size={21} color="#6651C7" />
+        <LinearGradient colors={[appearance.color('#E8E3FF', 'violetSoft'), appearance.color('#F7F4FF', 'elevated')]} style={s.qualityHeaderMark}>
+          <Ionicons name="sparkles-outline" size={21} color={appearance.color('#6651C7', 'violet')} />
         </LinearGradient>
       </View>
       {([
@@ -482,7 +501,7 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
           <View style={s.qualityCriterionHeading}>
             <Text style={s.qualityLabel}>{label}</Text>
             {currentRating ? <View style={[s.qualityStatusPill, currentRating === 1 ? s.qualityStatusWarning : s.qualityStatusSuccess]}>
-              <Ionicons name={currentRating === 1 ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={12} color={currentRating === 1 ? '#9A633D' : '#276D62'} />
+              <Ionicons name={currentRating === 1 ? 'alert-circle-outline' : 'checkmark-circle-outline'} size={12} color={currentRating === 1 ? appearanceColor('#9A633D', 'warning') : appearanceColor('#276D62', 'success')} />
               <Text style={[s.qualityStatusText, currentRating === 1 ? s.qualityStatusWarningText : s.qualityStatusSuccessText]}>
                 {currentRating === 1 ? negative : positive}
               </Text>
@@ -497,11 +516,11 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
                 activeOpacity={0.86} accessibilityRole="button"
                 accessibilityState={{ selected }}
                 accessibilityLabel={`${label}: ${score === 1 ? 'one star' : 'two stars'}, ${outcome}`}>
-                <LinearGradient colors={selected ? ['#7860D5', '#5845AB'] : ['#FCFBFF', '#F3F0FF']} style={s.qualityStarSurface}>
+                <LinearGradient colors={selected ? ['#7860D5', '#5845AB'] : [appearance.color('#FCFBFF', 'surface'), appearance.color('#F3F0FF', 'violetSoft')]} style={s.qualityStarSurface}>
                   <View style={s.qualityStarRow}>
                     <View style={s.qualityStarIcons}>
-                      <Ionicons name="star" size={18} color={selected ? '#F6D996' : '#AB853A'} />
-                      {score === 2 ? <Ionicons name="star" size={18} color={selected ? '#F6D996' : '#AB853A'} /> : null}
+                      <Ionicons name="star" size={18} color={selected ? '#F6D996' : appearance.color('#AB853A', 'warning')} />
+                      {score === 2 ? <Ionicons name="star" size={18} color={selected ? '#F6D996' : appearance.color('#AB853A', 'warning')} /> : null}
                     </View>
                     <Text style={[s.qualityStarText, selected && s.qualityStarTextSelected]}>{score}/2</Text>
                   </View>
@@ -516,13 +535,13 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
         <Text style={s.qualityLabel}>Improvement Feedback · Required</Text>
         <TextInput multiline textAlignVertical="top" style={[s.textArea, s.textAreaCompact]}
           value={qualityFeedback} onChangeText={setQualityFeedback} maxLength={500}
-          placeholder="What can the Preceptor improve?" placeholderTextColor={colors.mutedText} />
+          placeholder="What can the Preceptor improve?" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} />
         <Text style={s.charCount}>{qualityFeedback.trim().length}/500</Text>
       </View> : null}
       {requiresLateReview ? <View style={s.qualityLateSection}>
         <View style={s.qualityLateHeader}>
-          <LinearGradient colors={['#EBE7FF', '#F8F6FF']} style={s.qualityLateIcon}>
-            <Ionicons name="time-outline" size={19} color="#6651C7" />
+          <LinearGradient colors={[appearance.color('#EBE7FF', 'violetSoft'), appearance.color('#F8F6FF', 'elevated')]} style={s.qualityLateIcon}>
+            <Ionicons name="time-outline" size={19} color={appearance.color('#6651C7', 'violet')} />
           </LinearGradient>
           <View style={s.qualityLateTitleBlock}>
             <Text style={s.qualityLateTitle}>Late Preceptor Processing</Text>
@@ -537,7 +556,7 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
               onPress={() => setLateDecision(choice)} activeOpacity={0.86} accessibilityRole="button"
               accessibilityState={{ selected }} accessibilityLabel={choice === 'justified' ? 'Justified' : 'Unjustified'}>
               <Ionicons name={choice === 'justified' ? 'checkmark-circle-outline' : 'alert-circle-outline'} size={18}
-                color={selected ? '#6651C7' : '#8D849B'} />
+                color={selected ? appearanceColor('#6651C7', 'violet') : appearanceColor('#8D849B', 'secondary')} />
               <Text style={[s.qualityLateChoiceText, selected && s.qualityLateChoiceTextSelected]}>
                 {choice === 'justified' ? 'Justified' : 'Unjustified'}
               </Text>
@@ -547,22 +566,25 @@ function EducatorReview({ record, readOnly, canDelete, onBack, onDone }: { recor
         <Text style={s.qualityLabel}>Comments · Required</Text>
         <TextInput multiline textAlignVertical="top" style={[s.textArea, s.textAreaCompact, s.qualityLateInput]}
           value={lateComment} onChangeText={setLateComment} maxLength={500}
-          placeholder="Explain the decision..." placeholderTextColor={colors.mutedText} />
+          placeholder="Explain the decision..." placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} />
         <Text style={s.charCount}>{lateComment.trim().length}/500</Text>
       </View> : null}
     </PremiumCard> : null}
 
-    <PremiumCard><Text style={s.cardKicker}>{direct ? 'EDUCATOR COMMENT · OPTIONAL' : 'EDUCATOR COMMENT · REQUIRED'}</Text><Text style={s.cardTitle}>{direct ? 'Optional coaching note' : 'Final coaching note'}</Text><CountedTextArea value={comment} onChangeText={setComment} editable={!readOnly} placeholder={direct?'Add a coaching note if it adds value...':'Add your final coaching note...'} requiredMin={direct?0:MIN_NOTE_CHARACTERS}/></PremiumCard>
+    <PremiumCard><Text style={s.cardKicker}>{direct ? 'EDUCATOR COMMENT · OPTIONAL' : 'EDUCATOR COMMENT · FOR FINAL APPROVAL'}</Text><Text style={s.cardTitle}>{direct ? 'Optional coaching note' : 'Final coaching note'}</Text><CountedTextArea value={comment} onChangeText={setComment} editable={!readOnly} placeholder={direct?'Add a coaching note if it adds value...':'Required only when approving (minimum 50 characters)...'} requiredMin={0}/></PremiumCard>
     <View style={s.returnPanel}><Text style={s.cardKicker}>{direct?'RETURN TO ORIENTEE':'RETURN TO PRECEPTOR'}</Text><Text style={s.cardTitle}>Needs correction?</Text><CountedTextArea value={reason} onChangeText={setReason} editable={!readOnly} placeholder={direct?'Reason for returning to Orientee...':'Reason for returning to Preceptor...'} compact requiredMin={MIN_NOTE_CHARACTERS}/></View>
-    <View style={[s.decisionRow,compact&&s.decisionRowCompact,readOnly&&{opacity:.55}]}><TouchableOpacity style={[s.returnButton,(commentInvalid||!directLowCommentsComplete||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS)&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid||!directLowCommentsComplete||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS} onPress={()=>void decide('return')}><Ionicons name="return-down-back-outline" size={17} color="#B65B47"/><Text style={s.returnButtonText}>{direct?'Return to Orientee':'Return to Preceptor'}</Text></TouchableOpacity><TouchableOpacity style={[s.finalButton,(commentInvalid||!directLowCommentsComplete||(!direct&&(!qualityComplete||!lateComplete)))&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid||!directLowCommentsComplete||(!direct&&(!qualityComplete||!lateComplete))} onPress={()=>void decide('approve')}>{submitting?<ActivityIndicator color="#FFFFFF" size="small"/>:<Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF"/>}<Text style={s.finalButtonText}>{submitting?'Saving...':'Approve'}</Text></TouchableOpacity></View>
+    <View style={[s.decisionRow,compact&&s.decisionRowCompact,readOnly&&{opacity:.55}]}><TouchableOpacity style={[s.returnButton,(reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS)&&{opacity:.55}]} disabled={submitting||readOnly||reason.trim().length<MIN_NOTE_CHARACTERS||reason.trim().length>MAX_NOTE_CHARACTERS} onPress={()=>void decide('return')}><Ionicons name="return-down-back-outline" size={17} color={appearanceColor("#B65B47", 'warning')}/><Text style={s.returnButtonText}>{direct?'Return to Orientee':'Return to Preceptor'}</Text></TouchableOpacity><TouchableOpacity style={[s.finalButton,(commentInvalid||!directLowCommentsComplete||(!direct&&(!qualityComplete||!lateComplete)))&&{opacity:.55}]} disabled={submitting||readOnly||commentInvalid||!directLowCommentsComplete||(!direct&&(!qualityComplete||!lateComplete))} onPress={()=>void decide('approve')}>{submitting?<ActivityIndicator color="#FFFFFF" size="small"/>:<Ionicons name="checkmark-circle-outline" size={18} color="#FFFFFF"/>}<Text style={s.finalButtonText}>{submitting?'Saving...':'Approve'}</Text></TouchableOpacity></View>
 
     <DailyClinicalProgressTimeline timeline={record.timeline} title="Daily Progress history" />
 
-    {canDelete ? <PremiumCard style={s.deleteCard}><TouchableOpacity style={s.deleteToggle} onPress={()=>setDeleteOpen((v)=>!v)}><View style={s.deleteIcon}><Ionicons name="trash-outline" size={18} color="#A8473D"/></View><View style={{flex:1}}><Text style={s.deleteKicker}>DELETE DAILY PROGRESS</Text><Text style={s.deleteTitle}>Delete Daily Progress</Text><Text style={s.deleteCopy}>Use this only when the entry should be removed permanently.</Text></View><Ionicons name={deleteOpen?'chevron-up':'chevron-down'} size={18} color="#A8473D"/></TouchableOpacity>{deleteOpen?<View style={s.deleteBody}><CountedTextArea value={deleteReason} onChangeText={setDeleteReason} placeholder="Reason for deletion (minimum 10 characters)..." compact/><TouchableOpacity style={[s.deleteButton,(deleteReason.trim().length<10||deleteReason.trim().length>MAX_NOTE_CHARACTERS||submitting)&&{opacity:.55}]} disabled={submitting||deleteReason.trim().length<10||deleteReason.trim().length>MAX_NOTE_CHARACTERS} onPress={()=>void runDelete()}><Ionicons name="trash-outline" size={16} color="#FFFFFF"/><Text style={s.deleteButtonText}>Delete Daily Progress</Text></TouchableOpacity></View>:null}</PremiumCard>:null}
+    {canDelete ? <PremiumCard style={s.deleteCard}><TouchableOpacity style={s.deleteToggle} onPress={()=>setDeleteOpen((v)=>!v)}><View style={s.deleteIcon}><Ionicons name="trash-outline" size={18} color={appearanceColor("#A8473D", 'danger')}/></View><View style={{flex:1}}><Text style={s.deleteKicker}>DELETE DAILY PROGRESS</Text><Text style={s.deleteTitle}>Delete Daily Progress</Text><Text style={s.deleteCopy}>Use this only when the entry should be removed permanently.</Text></View><Ionicons name={deleteOpen?'chevron-up':'chevron-down'} size={18} color={appearanceColor("#A8473D", 'danger')}/></TouchableOpacity>{deleteOpen?<View style={s.deleteBody}><CountedTextArea value={deleteReason} onChangeText={setDeleteReason} placeholder="Reason for deletion (minimum 10 characters)..." compact/><TouchableOpacity style={[s.deleteButton,(deleteReason.trim().length<10||deleteReason.trim().length>MAX_NOTE_CHARACTERS||submitting)&&{opacity:.55}]} disabled={submitting||deleteReason.trim().length<10||deleteReason.trim().length>MAX_NOTE_CHARACTERS} onPress={()=>void runDelete()}><Ionicons name="trash-outline" size={16} color="#FFFFFF"/><Text style={s.deleteButtonText}>Delete Daily Progress</Text></TouchableOpacity></View>:null}</PremiumCard>:null}
   </View></ScrollView></SafeAreaView>;
 }
 
 function CountedTextArea({ value, onChangeText, placeholder, compact, editable = true, requiredMin = 0 }: { value: string; onChangeText: (value: string) => void; placeholder: string; compact?: boolean; editable?: boolean; requiredMin?: number }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalWorkspace);
+  const s = appearance.styles;
   const count = value.trim().length;
   return (
     <View>
@@ -570,7 +592,7 @@ function CountedTextArea({ value, onChangeText, placeholder, compact, editable =
         value={value}
         onChangeText={onChangeText}
         placeholder={placeholder}
-        placeholderTextColor={colors.mutedText}
+        placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
         multiline
         textAlignVertical="top"
         editable={editable}
@@ -583,13 +605,18 @@ function CountedTextArea({ value, onChangeText, placeholder, compact, editable =
 }
 
 function Callout({ label, value }: { label: string; value: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalWorkspace);
+  const s = appearance.styles;
   return <View style={s.callout}><Text style={s.calloutLabel}>{label}</Text><Text style={s.calloutValue}>{value}</Text></View>;
 }
 
 function WithPreceptorPanel({ items, filter, onFilter, onOpen }: { items: DailyClinicalQueueItem[]; filter: 'all'|'awaiting'|'returned'|'overdue'; onFilter: (value: 'all'|'awaiting'|'returned'|'overdue') => void; onOpen: (item: DailyClinicalQueueItem) => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalWorkspace);
+  const s = appearance.styles;
   const now = Date.now();
   const filtered = items.filter((item) => filter === 'all' || (filter === 'awaiting' && item.status === 'pending_trainer') || (filter === 'returned' && item.status === 'returned_to_trainer') || (filter === 'overdue' && item.actionDueAtMs > 0 && item.actionDueAtMs <= now));
-  return <View style={s.preceptorPanel}><View style={s.preceptorPanelHead}><View><Text style={s.preceptorPanelKicker}>LIVE REVIEWS</Text><Text style={s.preceptorPanelTitle}>With Preceptor · {items.length}</Text></View><View style={s.livePill}><View style={s.liveDot}/><Text style={s.liveText}>LIVE</Text></View></View><View style={s.filterRow}>{(['all','awaiting','returned','overdue'] as const).map((value)=><TouchableOpacity key={value} onPress={()=>onFilter(value)} style={[s.filterChip,filter===value&&s.filterChipOn]}><Text style={[s.filterChipText,filter===value&&s.filterChipTextOn]}>{value.toUpperCase()}</Text></TouchableOpacity>)}</View>{filtered.length?<View style={s.preceptorList}>{filtered.map((item,index)=>{const overdue=item.actionDueAtMs>0&&item.actionDueAtMs<=now; return <TouchableOpacity key={`${item.directoryId}:${item.id}`} style={s.preceptorItem} onPress={()=>onOpen(item)}><View style={s.preceptorIndex}><Text style={s.preceptorIndexText}>{String(index+1).padStart(2,'0')}</Text></View><View style={{flex:1,minWidth:0}}><View style={s.preceptorNameRow}><Text numberOfLines={1} style={s.preceptorName}>{item.traineeName}</Text>{overdue?<View style={s.overduePill}><Text style={s.overdueText}>OVERDUE</Text></View>:null}</View><Text style={s.preceptorMeta}>{item.trackLabel||item.areaLabel} · {item.dateKey}</Text><Text style={s.preceptorOwner}>Preceptor: {item.trainerName||'Assignment issue'}</Text><Text style={[s.preceptorAge,overdue&&s.preceptorAgeOverdue]}>{item.status==='returned_to_trainer'?'Returned to Preceptor':'Awaiting Preceptor Review'} · {elapsedWorkflow(item.updatedAtMs)}</Text></View><Ionicons name="chevron-forward" size={18} color="#9AA1AD"/></TouchableOpacity>;})}</View>:<EmptyBox title="No matching records" subtitle="No Daily Statistics match this filter."/>}</View>;
+  return <View style={s.preceptorPanel}><View style={s.preceptorPanelHead}><View><Text style={s.preceptorPanelKicker}>LIVE REVIEWS</Text><Text style={s.preceptorPanelTitle}>With Preceptor · {items.length}</Text></View><View style={s.livePill}><View style={s.liveDot}/><Text style={s.liveText}>LIVE</Text></View></View><View style={s.filterRow}>{(['all','awaiting','returned','overdue'] as const).map((value)=><TouchableOpacity key={value} onPress={()=>onFilter(value)} style={[s.filterChip,filter===value&&s.filterChipOn]}><Text style={[s.filterChipText,filter===value&&s.filterChipTextOn]}>{value.toUpperCase()}</Text></TouchableOpacity>)}</View>{filtered.length?<View style={s.preceptorList}>{filtered.map((item,index)=>{const overdue=item.actionDueAtMs>0&&item.actionDueAtMs<=now; return <TouchableOpacity key={`${item.directoryId}:${item.id}`} style={s.preceptorItem} onPress={()=>onOpen(item)}><View style={s.preceptorIndex}><Text style={s.preceptorIndexText}>{String(index+1).padStart(2,'0')}</Text></View><View style={{flex:1,minWidth:0}}><View style={s.preceptorNameRow}><Text numberOfLines={1} style={s.preceptorName}>{item.traineeName}</Text>{overdue?<View style={s.overduePill}><Text style={s.overdueText}>OVERDUE</Text></View>:null}</View><Text style={s.preceptorMeta}>{item.trackLabel||item.areaLabel} · {item.dateKey}</Text><Text style={s.preceptorOwner}>Preceptor: {item.trainerName||'Assignment issue'}</Text><Text style={[s.preceptorAge,overdue&&s.preceptorAgeOverdue]}>{item.status==='returned_to_trainer'?'Returned to Preceptor':'Awaiting Preceptor Review'} · {elapsedWorkflow(item.updatedAtMs)}</Text></View><Ionicons name="chevron-forward" size={18} color={appearanceColor("#9AA1AD", 'disabledText')}/></TouchableOpacity>;})}</View>:<EmptyBox title="No matching records" subtitle="No Daily Statistics match this filter."/>}</View>;
 }
 
 function elapsedWorkflow(atMs: number) {
@@ -602,11 +629,15 @@ function elapsedWorkflow(atMs: number) {
 }
 
 function Metric({ value, label, accent, onPress, active }: { value: number; label: string; accent?: boolean; onPress?: () => void; active?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalWorkspace);
+  const s = appearance.styles;
   const content = <><Text style={[s.metricValue, accent && s.metricAccent]}>{value}</Text><Text style={s.metricLabel}>{label}</Text>{onPress?<Ionicons name={active?'chevron-up':'chevron-down'} size={12} color="rgba(255,255,255,.72)"/>:null}</>;
   return onPress ? <TouchableOpacity accessibilityRole="button" accessibilityLabel={`${label}, ${value}`} style={[s.metric,active&&s.metricActive]} onPress={onPress}>{content}</TouchableOpacity> : <View style={s.metric}>{content}</View>;
 }
 
 function SmallMetric({ value, label }: { value: number; label: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalWorkspace);
+  const s = appearance.styles;
   return <View style={s.smallMetric}><Text style={s.smallValue}>{value}</Text><Text style={s.smallLabel}>{label}</Text></View>;
 }
 
@@ -635,7 +666,7 @@ function prettyRating(value: string) {
   return String(value || '').replace(/_/g, ' ').replace(/\b\w/g, (character) => character.toUpperCase());
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   scroll: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 48 },
   shell: { width: '100%', maxWidth: 900, alignSelf: 'center' },

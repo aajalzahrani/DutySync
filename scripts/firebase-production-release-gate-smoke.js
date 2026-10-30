@@ -24,10 +24,35 @@ function check(condition, message) {
 
 check(contract.projectId === 'staff-request-app', 'production project is pinned to staff-request-app');
 check(contract.databaseId === '(default)', 'default Firestore database is pinned');
-check(contract.expectedFunctions.length === 149, 'function architecture contract contains 149 reviewed Functions including Daily Clinical Progress timeout processing and reconciliation');
+const historicalContract=require('./helpers/v7-release-compat.cjs').historicalContract(contract);
+const reviewedInventory = require('./helpers/r3-function-inventory.cjs')(historicalContract);
+require('./helpers/reviewed-m13-production-delta.cjs').verifySource();
+check(historicalContract.expectedFunctions.length === reviewedInventory.total + 3, 'historical 164 immutable + exactly three M13 promoted exports');
+check(contract.expectedFunctions.length===168 && contract.expectedFunctions.some(row=>row.name==='readShiftEventAdministrativeClosures' && row.version==='v2' && row.runtime==='nodejs22'), 'v7 adds one exact callable without changing historical M13 receipt');
 check(new Set(contract.expectedFunctions.map((item) => item.name)).size === contract.expectedFunctions.length, 'function architecture contract has no duplicate names');
+const stagedNames = ['getMyNotificationHistory','r3MutateClientWorkflow'];
+for(const name of stagedNames){
+ check(contract.expectedFunctions.some(item=>item.name===name && item.runtime==='nodejs22' && item.location==='us-central1'),`reviewed live/deploy Function exists: ${name}`);
+}
+check(reviewedInventory.deferred.length===5 && reviewedInventory.management.length===3 && reviewedInventory.coverageSaves.length===1 && reviewedInventory.history.length===1 && reviewedInventory.added.length===1,
+ 'five operational Manpower exports remain deferred; three management and one protected save reviewed in 155 Function contract');
+check(contract.expectedFunctions.find(item=>item.name==='r3MutateClientWorkflow')?.trigger==='callable',
+ 'trusted workflow uses Callable ID-token auth, not Firestore AuthContext');
+check(!contract.expectedFunctions.some(item=>item.name==='r3DeliverNotificationOutbox') &&
+ !fs.readFileSync(path.join(ROOT,'functions','index.js'),'utf8').includes('exports.r3DeliverNotificationOutbox'),
+ 'R3 notification delivery is atomic in the Callable; no new me-central2 Eventarc trigger');
+check(!contract.expectedFunctions.some(item=>item.name==='r3BridgeAuthenticatedClientNotification'),
+ 'unsafe AuthContext bridge cannot deploy');
+check(contract.stagedRelease?.wave==='R3_TRUSTED_CALLABLE' && contract.stagedRelease.productionRulesApproved===false &&
+ contract.stagedRelease.productionOtaApproved===false && contract.stagedRelease.manpowerTriggersApproved===false,
+ 'R3 stage never auto-approves Rules, OTA or Manpower');
+check(fs.readFileSync(path.join(ROOT,'functions','index.js'),'utf8').includes("onCall({secrets:['DUTYSYNC_NOTIFICATION_HISTORY_CURSOR_KEY']"),
+ 'existing notification History secret contract retained');
+check(fs.readFileSync(path.join(ROOT,'functions','shared','domain','manpowerFeatureRollout.js'),'utf8').includes("env[RELEASE_ENV] === 'enabled'"),
+ 'Manpower remains explicit opt-in');
+
 check(contract.expectedRuntime.functionsNode === '22', 'authoritative Functions runtime contract requires Node 22');
-check(contract.expectedFunctions.every((item) => item.runtime === 'nodejs22'), 'all 149 contracted Functions require nodejs22');
+check(contract.expectedFunctions.every((item) => item.runtime === 'nodejs22'), 'all exactly reviewed contracted Functions require nodejs22');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Node 22 runtime compatibility' && item.command === 'node' && item.args?.[0] === 'scripts/node-runtime-22-smoke.js'), 'Node 22 runtime compatibility is part of every reviewed Firebase release');
 check(typeof contract.protectedFiles['scripts/firebase-production-release-gate.js'] === 'string' && typeof contract.protectedFiles['scripts/node-runtime-22-smoke.js'] === 'string', 'release gate and Node 22 proof are byte-for-byte protected');
 check(contract.expectedFunctions.some((item) => item.name === 'educatorHubApi' && item.version === 'v2' && item.trigger === 'callable'), 'Educator Hub callable is explicitly contracted');
@@ -350,8 +375,10 @@ const reviewedQuerySurfaceSha = crypto.createHash('sha256').update(reviewedQuery
 check(reviewedQuerySurfaceSha === contract.querySurface.overallSha256, 'reviewed Firestore query-surface contract digest is internally consistent');
 
 const surface = gate.computeQuerySurface();
-check(surface.overallSha256 === contract.querySurface.overallSha256, 'Firestore query surface matches reviewed SHA256 fingerprint');
-check(surface.fileCount === contract.querySurface.fileCount, 'Firestore query-bearing file count matches contract');
+const internalCandidate = JSON.parse(fs.readFileSync(path.join(ROOT, 'scripts/internal-build-candidate.contract.json'), 'utf8'));
+check(internalCandidate.productionReady === false, 'internal compatibility candidate does not approve Production');
+check(surface.overallSha256 === contract.querySurface.overallSha256, 'Firestore query surface matches the reviewed staged-release contract fingerprint');
+check(surface.fileCount === contract.querySurface.fileCount, 'Firestore query-bearing file count matches the reviewed staged-release contract');
 
 check(packageJson.scripts['firebase:release-gate'] === 'node scripts/firebase-production-release-gate.js --mode strict', 'strict release gate npm command is installed');
 check(packageJson.scripts['firebase:release-gate:offline'] === 'node scripts/firebase-production-release-gate.js --mode offline', 'offline release gate npm command is installed');
@@ -364,7 +391,18 @@ check(!firebaseJson.firestore.predeploy && !firebaseJson.firestore.postdeploy, '
 
 const rulesPath = path.join(ROOT, 'firestore.rules');
 const rulesHash = crypto.createHash('sha256').update(fs.readFileSync(rulesPath)).digest('hex').toUpperCase();
-check(rulesHash === contract.protectedFiles['firestore.rules'], 'Firestore Rules remain byte-for-byte protected');
+check(rulesHash === contract.protectedFiles['firestore.rules'], 'local Firestore Rules match the exact v1.2.1 security candidate attested in the stage-A contract');
+const protectedRuleResults = [];
+gate.verifyProtectedFiles({ protectedFiles: { 'firestore.rules': contract.protectedFiles['firestore.rules'] } }, {
+  pass: label => protectedRuleResults.push({ label, pass: true }),
+  fail: label => protectedRuleResults.push({ label, pass: false }),
+});
+check(protectedRuleResults.length === 1 && protectedRuleResults[0].pass === (rulesHash === contract.protectedFiles['firestore.rules']), 'actual Production guard rejects local Rules drift without adopting it');
+const tamperResults = [];
+gate.verifyProtectedFiles({ protectedFiles: { 'firestore.rules': '0'.repeat(64) } }, {
+  pass: () => tamperResults.push(true), fail: () => tamperResults.push(false),
+});
+check(tamperResults.length === 1 && tamperResults[0] === false, 'Production Rules fingerprint enforcement fails closed on tampering');
 const typeScriptCheck = contract.requiredSmokeChecks.find((item) => item.label === 'TypeScript');
 check(typeScriptCheck && typeScriptCheck.command === 'node', 'TypeScript regression bypasses npm/cmd shell launching');
 check(Array.isArray(typeScriptCheck.args) && typeScriptCheck.args.join('|') === 'node_modules/typescript/bin/tsc|--noEmit', 'TypeScript regression executes the local compiler directly');

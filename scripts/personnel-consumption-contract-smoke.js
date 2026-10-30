@@ -34,10 +34,15 @@ test('Personnel screens do not add direct Firestore listeners or collection scan
 });
 
 test('employee Personnel refresh deduplicates mount and focus requests', () => {
-  assert.match(employeeScreen, /fileLoadInFlightRef\s*=\s*useRef\(false\)/);
-  assert.match(employeeScreen, /portalLoadInFlightRef\s*=\s*useRef\(false\)/);
-  assert.match(employeeScreen, /if \(fileLoadInFlightRef\.current\) return/);
-  assert.match(employeeScreen, /if \(portalLoadInFlightRef\.current\) return/);
+  // Effect-local single flight is intentional: a pending previous identity
+  // must not block the newly mounted identity. Execute the actual effect too.
+  const env={...process.env};delete env.DUTYSYNC_PERSONNEL_LIFECYCLE_SOURCE;delete env.DUTYSYNC_PERSONNEL_LIFECYCLE_CASE;
+  const result=require('node:child_process').spawnSync(process.execPath,['scripts/personnel-lifecycle-behavior-smoke.cjs'],{cwd:ROOT,env,encoding:'utf8',windowsHide:true});
+  assert.equal(result.status,0,result.stdout+result.stderr);
+  assert.match(employeeScreen, /let inFlight = false;[\s\S]*?if \(!mounted \|\| inFlight\) return/);
+  assert.match(employeeScreen, /portalLoadInFlightRef\s*=\s*useRef\(''\)/);
+  assert.match(employeeScreen, /if \(portalLoadInFlightRef\.current === requestedViewerKey\) return/);
+  assert.match(employeeScreen, /activePortalViewerKeyRef\.current !== requestedViewerKey/);
 });
 
 test('Control Center deduplicates concurrent home and tab loads', () => {
