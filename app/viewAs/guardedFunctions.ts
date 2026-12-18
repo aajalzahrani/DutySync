@@ -53,7 +53,7 @@ const RCA_CHALLENGES_VIEW_AS_READ_ACTIONS = new Set([
 ]);
 
 const TRAINEE_ATTENDANCE_VIEW_AS_READ_ACTIONS = new Set([
-  'trainer_home', 'trainee_home',
+  'trainer_home', 'trainee_home', 'home_coverage',
 ]);
 
 function educatorHubAction(data: any) {

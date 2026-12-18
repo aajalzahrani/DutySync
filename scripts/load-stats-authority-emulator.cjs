@@ -31,9 +31,20 @@ async function main(){
   await test('Roster tampering without a matching protected digest revokes Acting access',async()=>{await assert.rejects(()=>save(payload('cc',ccAreas,1),'9000'),e=>e.code==='permission-denied');});
   const gc=Object.fromEntries(policy.AREA_ORDER.gc.map(a=>[a,{hours:0,operationalStatus:'closed'}]));await save(payload('gc',gc));
   await db.doc('manpowerOfficialCalendar/current').set({schemaVersion:1,status:'approved',revision:1,approvedByAuthUid:uid('7838'),days:{[date]:'workday'}});
-  await test('Real projection reads exactly eight DAY point documents including all proofs',async()=>{let reads=0;const measured={collection:name=>({doc:id=>({get:async()=>{reads++;return db.doc(name+'/'+id).get();}})})};const r=await readModel.runRead({db:measured,payload:{dateKey:date,shift:'DAY'},context:{auth:{uid:uid('7838')}},now});assert.equal(reads,8);assert.equal(r.areas.gc.value,2,'Adult+Peds CCRT floor is combined, not doubled');assert.equal(r.areas.er.source,'load_stats');});
+  await test('DAY projection reads exactly 10 documents: 2 identity + 6 stats/proofs + 2 clinic, no manual departmental entries',async()=>{let reads=0;const measured={collection:name=>({doc:id=>({get:async()=>{reads++;return db.doc(name+'/'+id).get();}})})};const r=await readModel.runRead({db:measured,payload:{dateKey:date,shift:'DAY'},context:{auth:{uid:uid('7838')}},now});assert.equal(reads,10);assert.equal(r.areas.gc.value,2,'Adult+Peds CCRT floor is combined, not doubled');assert.equal(r.areas.er.source,'load_stats');});
   await test('Unattested complete legacy statistics cannot become fallback authority',async()=>{await db.doc('loadStatsShifts/'+date+'_DAY_ER').update({areas:{ER:{hours:3400,requiredStaff:999,operationalStatus:'active'}},serverAuthorized:true});const r=await readModel.runRead({db,payload:{dateKey:date,shift:'DAY'},context:{auth:{uid:uid('7838')}},now});assert.equal(r.areas.er.state,'incomplete');});
-  await test('Real NIGHT projection is bounded at eleven point reads including request fallbacks and proofs',async()=>{let reads=0;const measured={collection:name=>({doc:id=>({get:async()=>{reads++;return db.doc(name+'/'+id).get();}})})};await readModel.runRead({db:measured,payload:{dateKey:date,shift:'NIGHT'},context:{auth:{uid:uid('7838')}},now});assert.equal(reads,11);});
+  await test('Friday NIGHT has 11 exact reads: 2 identity + 6 stats/proofs + 3 direct, no 13:00 requests',async()=>{
+    assert.equal(date,'2026-10-16');
+    let reads=0;const measured={collection:name=>({doc:id=>({get:async()=>{reads++;return db.doc(name+'/'+id).get();}})})};
+    await readModel.runRead({db:measured,payload:{dateKey:date,shift:'NIGHT'},context:{auth:{uid:uid('7838')}},now});
+    assert.equal(reads,11);
+  });
+  await test('Wednesday NIGHT has 14 exact reads: 2 identity + 6 stats/proofs + 3 requests + 3 direct',async()=>{
+    const workday='2026-10-14';
+    let reads=0;const measured={collection:name=>({doc:id=>({get:async()=>{reads++;return db.doc(name+'/'+id).get();}})})};
+    await readModel.runRead({db:measured,payload:{dateKey:workday,shift:'NIGHT'},context:{auth:{uid:uid('7838')}},now});
+    assert.equal(reads,14);
+  });
   await test('Revocation and View As fail closed',async()=>{await db.doc('employeeAccessPrincipals/'+uid('8000')).update({manuallyDisabled:true});await assert.rejects(()=>save(payload('er',undefined,5),'8000'),e=>e.code==='permission-denied');await assert.rejects(()=>save({...payload(),viewAsPreview:{employeeId:'7838'}}),e=>e.code==='invalid-argument');});
   await test('Injected precommit failure leaves no stats, proof or audit',async()=>{const body=payload('er',undefined,0,'DAY','2026-10-18');const failing={collection:name=>db.collection(name),runTransaction:fn=>db.runTransaction(async tx=>{await fn(tx);throw Error('synthetic_precommit_failure');})};await assert.rejects(()=>save(body,'7838',failing),/synthetic_precommit_failure/);assert.equal((await db.doc('loadStatsShifts/'+body.documentId).get()).exists,false);assert.equal((await db.doc(stats.ATTESTATIONS+'/'+body.documentId).get()).exists,false);});
   console.log(`Load Stats authority real Emulator: ${results.length}/${results.length} PASS`);

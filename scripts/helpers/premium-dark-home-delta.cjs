@@ -4,6 +4,9 @@ const assert=require('node:assert/strict');
  * named appearance reads below may be removed before that hash is checked. */
 module.exports=function undoHomeAppearanceBindings(block){
  if(block.includes('const EDUCATOR_WEEKEND_PROOF_TTL_MS = 60 * 1000;')) {
+  // The incident's exact SHA-reviewed Home coverage must be reverted before
+  // the older 9D/Time Balance lifecycle inverse. Unknown sources fail closed.
+  block=require('./reviewed-hanin-home-coverage-delta.cjs').undo(block);
   block=require('./reviewed-9d-home-delta.cjs')(block);
  }
  const style="  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/HomeScreen.tsx']);\n";

@@ -27,6 +27,12 @@ export function isOwnerOrOperation(role: EventRole) {
   return role === 'owner' || role === 'operation';
 }
 
+function isEventOperationsRole(role: EventRole) {
+  return role === 'owner' || role === 'operation';
+}
+
+const LINE_MANAGER_APPROVAL_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave']);
+
 export type InitialEventWorkflowState = Readonly<{
   status: StoredEventStatus;
   requiresOperationApproval: boolean;
@@ -49,43 +55,43 @@ export function isActionableEvent(event: ShiftEvent, role: EventRole) {
   if (event.administrativeClosureState) return false;
   const status = normalizeEventStatus(event.status);
   const type = normalizeEventType(event.eventType);
-  if (role === 'owner' || role === 'operation') {
-    return status === 'pending_operation_review' && type !== 'absence';
-  }
-  if (role === 'line_manager') {
-    return (LEAVE_EVENT_TYPES.has(type) && status === 'pending_line_manager_approval') ||
-      (type === 'absence' && status === 'pending_operation_review');
+  if (isEventOperationsRole(role)) {
+    return status === 'pending_operation_review' ||
+      (LINE_MANAGER_APPROVAL_TYPES.has(type) && status === 'pending_line_manager_approval');
   }
   return false;
 }
 
 export function canOperationCloseEvent(event: ShiftEvent, role: EventRole, atMs = Date.now()) {
   if (event.administrativeClosureState) return false;
-  return role === 'operation' && isOperationCloseReady(event, atMs);
+  return isEventOperationsRole(role) && isOperationCloseReady(event, atMs);
 }
 
-export function canTakeEventAction(event: ShiftEvent, role: EventRole, userEmployeeId: any, managedEmployeeIds: string[] = [], atMs = Date.now()) {
-  if (role === 'line_manager' && !canViewEvent(event, role, userEmployeeId, managedEmployeeIds)) return false;
+export function canTakeEventAction(event: ShiftEvent, role: EventRole, _userEmployeeId: any, _managedEmployeeIds: string[] = [], atMs = Date.now()) {
   return isActionableEvent(event, role) || canCompleteEventFollowUp(event, role) || canOperationCloseEvent(event, role, atMs);
 }
 
-export function canCancelEvent(event: ShiftEvent, role: EventRole) {
-  if (event.administrativeClosureState) return false;
-  return isOwnerOrOperation(role) && !['cancelled', 'canceled'].includes(normalizeEventStatus(event.status));
+export function canCancelEvent(event: ShiftEvent, role: EventRole, actorEmployeeId?: unknown) {
+  if (event.administrativeClosureState || ['cancelled', 'canceled'].includes(normalizeEventStatus(event.status))) return false;
+  return isOwnerOrOperation(role);
 }
 
-export function canAmendEvent(event: ShiftEvent, role: EventRole) {
+export function canAmendEvent(event: ShiftEvent, role: EventRole, actorEmployeeId?: unknown) {
   if (event.administrativeClosureState) return false;
   const status = normalizeEventStatus(event.status);
-  return isOwnerOrOperation(role)
-    && !['cancelled', 'canceled', 'rejected_schedule_pending_update', 'line_manager_rejected', 'rejected_by_operation'].includes(status);
+  if (['cancelled', 'canceled', 'rejected_schedule_pending_update', 'line_manager_rejected', 'rejected_by_operation'].includes(status)) return false;
+  if (isOwnerOrOperation(role)) return true;
+  if (role !== 'line_manager' && role !== 'supervisor') return false;
+  const creatorId = normalizeEmployeeId(event.createdBy);
+  const actorId = normalizeEmployeeId(actorEmployeeId);
+  return !!creatorId && !!actorId && creatorId === actorId;
 }
 
 export function canCompleteEventFollowUp(event: ShiftEvent, role: EventRole) {
   if (event.administrativeClosureState) return false;
   const status = normalizeEventStatus(event.status);
   const type = normalizeEventType(event.eventType);
-  if (role !== 'line_manager') return false;
+  if (!isEventOperationsRole(role)) return false;
   if (status === 'schedule_updated_pending_line_manager_followup') {
     return LEAVE_EVENT_TYPES.has(type) || type === 'absence';
   }
@@ -93,13 +99,20 @@ export function canCompleteEventFollowUp(event: ShiftEvent, role: EventRole) {
     && (type === 'early_leave' || type === 'late_coming');
 }
 
-export function nextDecisionStatus(event: ShiftEvent, role: EventRole, decision: EventDecision): StoredEventStatus {
-  if (decision === 'cancel') return 'cancelled';
+export function nextDecisionStatus(event: ShiftEvent, role: EventRole, decision: EventDecision, actorEmployeeId?: unknown): StoredEventStatus {
+  if (decision === 'cancel') {
+    if (!canCancelEvent(event, role, actorEmployeeId)) throw new EventDecisionError('not_allowed');
+    return 'cancelled';
+  }
   if (!isActionableEvent(event, role)) throw new EventDecisionError('not_allowed');
-  if (decision === 'reject') return role === 'line_manager' ? 'line_manager_rejected' : 'rejected_schedule_pending_update';
-  if (role === 'owner') return 'approved_schedule_pending_update';
-  if (role === 'line_manager') return normalizeEventType(event.eventType) === 'absence' ? 'approved_schedule_pending_update' : 'line_manager_approved';
-  return LEAVE_EVENT_TYPES.has(normalizeEventType(event.eventType)) ? 'pending_line_manager_approval' : 'approved_schedule_pending_update';
+  const status = normalizeEventStatus(event.status);
+  const type = normalizeEventType(event.eventType);
+  if (decision === 'reject') {
+    return status === 'pending_line_manager_approval' || type === 'absence'
+      ? 'line_manager_rejected' : 'rejected_schedule_pending_update';
+  }
+  if (status === 'pending_line_manager_approval') return 'line_manager_approved';
+  return 'approved_schedule_pending_update';
 }
 
 // Read access for operational Events is intentionally broader than action access.
@@ -108,14 +121,8 @@ export function canReadEvent(event: ShiftEvent, role: EventRole) {
   return ['owner', 'operation', 'line_manager', 'supervisor'].includes(role);
 }
 
-export function canViewEvent(event: ShiftEvent, role: EventRole, userEmployeeId: any, managedEmployeeIds: string[] = []) {
-  if (isOwnerOrOperation(role)) return true;
-  const userId = normalizeEmployeeId(userEmployeeId);
-  const eventEmployeeId = event.employeeIdNormalized || normalizeEmployeeId(event.employeeId);
-  if (!userId) return false;
-  if (role === 'line_manager') return new Set(managedEmployeeIds.map(normalizeEmployeeId)).has(eventEmployeeId);
-  if (role === 'supervisor') return normalizeEmployeeId(event.createdBy) === userId;
-  return eventEmployeeId === userId;
+export function canViewEvent(event: ShiftEvent, role: EventRole, userEmployeeId: any, _managedEmployeeIds: string[] = []) {
+  return canReadEvent(event, role);
 }
 
 export function selectActionableEvents(rows: ShiftEvent[], role: EventRole, userEmployeeId: any, managedEmployeeIds: string[] = []) {
@@ -123,7 +130,6 @@ export function selectActionableEvents(rows: ShiftEvent[], role: EventRole, user
   return rows.filter((event) => {
     const actionable = canTakeEventAction(event, role, userEmployeeId, managedEmployeeIds);
     if (!event.id || seen.has(event.id) || !actionable) return false;
-    if (role === 'line_manager' && !canViewEvent(event, role, userEmployeeId, managedEmployeeIds)) return false;
     seen.add(event.id);
     return true;
   });
@@ -182,7 +188,7 @@ export async function resolveDeepLinkedEvent(input: {
 }
 
 export function buildDecisionPatch(event: ShiftEvent, decision: EventDecision, actor: EventDecisionActor, now: any) {
-  const status = nextDecisionStatus(event, actor.role, decision);
+  const status = nextDecisionStatus(event, actor.role, decision, actor.employeeId);
   const patch: Record<string, any> = {
     status,
     updatedAt: now,
@@ -232,10 +238,7 @@ export async function executeEventDecision(boundary: EventDecisionBoundary, requ
   if (normalizeEventStatus(current.status) !== normalizeEventStatus(request.expectedStatus)) {
     throw new EventDecisionError('conflict');
   }
-  if (request.actor.role === 'line_manager' && !canViewEvent(current, request.actor.role, request.actor.employeeId, request.managedEmployeeIds)) {
-    throw new EventDecisionError('not_allowed');
-  }
-  if (request.decision === 'cancel' && !canCancelEvent(current, request.actor.role)) {
+  if (request.decision === 'cancel' && !canCancelEvent(current, request.actor.role, request.actor.employeeId)) {
     throw new EventDecisionError('not_allowed');
   }
   const patch = buildDecisionPatch(current, request.decision, request.actor, boundary.now());

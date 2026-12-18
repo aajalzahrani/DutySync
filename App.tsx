@@ -89,6 +89,7 @@ import EducationalActivityManagementDetailsScreenBase from './app/EducationalAct
 import EducationalActivityQrScannerScreenBase from './app/EducationalActivityQrScannerScreen';
 import EducationalActivityQrDisplayScreenBase from './app/EducationalActivityQrDisplayScreen';
 import TraineeAttendanceScreen from './app/TraineeAttendanceScreen';
+import PreceptorChangeRequestScreen from './app/PreceptorChangeRequestScreen';
 import TraineeAttendanceQrDisplayScreen from './app/TraineeAttendanceQrDisplayScreen';
 import TraineeAttendanceQrScannerScreen from './app/TraineeAttendanceQrScannerScreen';
 import EducatorHubScreen from './app/EducatorHubScreen';
@@ -121,23 +122,33 @@ function ViewAsNavigationCoordinator() {
   React.useLayoutEffect(() => {
     const before = previousKey.current;
     const after = session.viewAsKey;
-    previousKey.current = after;
     if (session.isViewAsActive && ['blocked', 'signed_out'].includes(session.verificationStatus)) {
-      if (navigationRef.isReady()) navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+      if (navigationRef.isReady()) {
+        navigationRef.resetRoot({ index: 0, routes: [{ name: 'Login' }] });
+        previousKey.current = after;
+      }
       return;
     }
     if (before === after) return;
     // Do not interfere with Login, Policy, forced updates, or Showcase transitions.
-    if (!before.startsWith('view-as:') && !after.startsWith('view-as:')) return;
-    if (!session.currentUser) {
-      if (navigationRef.isReady()) navigationRef.reset({ index: 0, routes: [{ name: 'Login' }] });
+    if (!before.startsWith('view-as:') && !after.startsWith('view-as:')) {
+      previousKey.current = after;
       return;
     }
-    if (session.verificationStatus !== 'verified') return;
-    if (!navigationRef.isReady()) return;
-    // Invalidate the entire previous navigation history (including stack pages),
-    // not just the tabs, before showing the selected employee's Home.
-    navigationRef.reset({ index: 0, routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }] });
+    if (!session.currentUser) {
+      if (navigationRef.isReady()) {
+        navigationRef.resetRoot({ index: 0, routes: [{ name: 'Login' }] });
+        previousKey.current = after;
+      }
+      return;
+    }
+    // Keep the transition pending until a verified session and the ROOT
+    // navigator are ready. A failed/early attempt must never be marked done.
+    if (session.verificationStatus !== 'verified' || !navigationRef.isReady()) return;
+    // A ref.reset() can target the currently focused nested tab; resetRoot()
+    // explicitly replaces the root Stack and mounts the chosen employee Home.
+    navigationRef.resetRoot({ index: 0, routes: [{ name: 'MainTabs', params: { screen: 'HomeTab' } }] });
+    previousKey.current = after;
   }, [session.viewAsKey, session.currentUser, session.verificationStatus]);
 
   return null;
@@ -339,6 +350,50 @@ function MainTabs({ route, navigation }: any) {
       ))}
     </Tab.Navigator>
     </View>
+  );
+}
+
+
+/** A render failure in a selected employee's Home must never leave the Owner
+ * stranded on an empty screen. No identity, permissions, or production writes
+ * are changed by this visual recovery surface. */
+class ViewAsPreviewRenderBoundary extends React.Component<
+  { onExit: () => void; children: React.ReactNode }, { failed: boolean }
+> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() { return { failed: true }; }
+
+  componentDidCatch(error: Error) {
+    // Deliberately log only the failure class: no name, identifier or stack.
+    console.warn('VIEW_AS_PREVIEW_RENDER_FAILED', error instanceof TypeError ? 'TYPE' : 'RENDER');
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <SafeAreaView style={{ flex: 1, justifyContent: 'center', paddingHorizontal: 24, backgroundColor: colors.cream }}>
+        <Text style={{ fontSize: 21, fontWeight: '800', color: colors.navy }}>Employee preview could not open</Text>
+        <Text style={{ marginTop: 12, fontSize: 14, lineHeight: 21, color: colors.mutedText }}>
+          The preview could not be displayed. No changes were made to the selected employee.
+        </Text>
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Exit unavailable View As preview"
+          onPress={this.props.onExit}
+          style={{ marginTop: 22, backgroundColor: colors.navy, borderRadius: 14, alignItems: 'center', padding: 16 }}>
+          <Text style={{ fontSize: 15, fontWeight: '800', color: '#fff' }}>Exit View As</Text>
+        </TouchableOpacity>
+      </SafeAreaView>
+    );
+  }
+}
+
+function MainTabsPreviewGuard(props: any) {
+  const session = useAppSession();
+  if (!session.isViewAsActive) return <MainTabs {...props} />;
+  return (
+    <ViewAsPreviewRenderBoundary key={session.viewAsKey} onExit={session.exitViewAs}>
+      <MainTabs {...props} />
+    </ViewAsPreviewRenderBoundary>
   );
 }
 
@@ -798,7 +853,7 @@ function DutySyncApp() {
         <Stack.Screen name="OwnerPasswordReset" component={OwnerPasswordResetScreen} />
         <Stack.Screen name="ForceChangePassword" component={ForceChangePasswordScreen} initialParams={initialNeedsPassword ? { user: initialUser } : undefined} />
 
-        <Stack.Screen name="MainTabs" component={MainTabs} initialParams={initialUser && !initialNeedsPolicy && initialRouteName === 'MainTabs' ? { user: initialUser, screen: 'HomeTab' } : undefined} />
+        <Stack.Screen name="MainTabs" component={MainTabsPreviewGuard} initialParams={initialUser && !initialNeedsPolicy && initialRouteName === 'MainTabs' ? { user: initialUser, screen: 'HomeTab' } : undefined} />
         <Stack.Screen name="Alerts" component={AlertsScreen} />
         <Stack.Screen name="NewRequest" component={NewRequestScreen} />
         <Stack.Screen name="RequestDetails" component={RequestDetailsScreen} />
@@ -834,6 +889,7 @@ function DutySyncApp() {
         <Stack.Screen name="EducationalActivityQrScanner" component={EducationalActivityQrScannerScreen} />
         <Stack.Screen name="EducationalActivityQrDisplay" component={EducationalActivityQrDisplayScreen} />
         <Stack.Screen name="TraineeAttendance" component={TraineeAttendanceScreen} />
+        <Stack.Screen name="PreceptorChangeRequest" component={PreceptorChangeRequestScreen} />
         <Stack.Screen name="TraineeAttendanceQrDisplay" component={TraineeAttendanceQrDisplayScreen} />
         <Stack.Screen name="TraineeAttendanceQrScanner" component={TraineeAttendanceQrScannerScreen} />
         <Stack.Screen name="EducatorHub" component={EducatorHubScreen} />

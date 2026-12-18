@@ -151,55 +151,17 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
         return;
       }
 
-      const baseIdentity = buildNotificationIdentityContext(
-        currentUser,
-        authUid,
-        employeeId,
-        false,
-      );
-      let responseBelongsToUser = notificationMatchesIdentity(pending, baseIdentity);
-      // A local document/exact-ID match or schema label cannot bypass the
-      // server's rolling legacy window. Only explicit UID ownership stays local.
-      if (!pending.recipientAuthUid) {
-        const record = pending.notificationId
-          ? await resolveNotificationResponseRecord(pending.notificationId) : null;
-        if (!sessionCurrent()) return;
-        responseBelongsToUser = record !== null;
-        if (record) pending = normalizePendingNotification({...record,notificationId:record.id,
-          nativeActionIdentifier:pending.nativeActionIdentifier,nativeTextInput:pending.nativeTextInput},
-        {responseId:pending.responseId,createdAt:pending.createdAt,expiresAt:pending.expiresAt});
-      }
-      if (!responseBelongsToUser) {
+      // Push and disk payloads are navigation hints, never authorization.
+      const record=pending.notificationId
+        ? await resolveNotificationResponseRecord(pending.notificationId) : null;
+      if (!sessionCurrent()) return;
+      if (!record || String(record.recipientAuthUid||'')!==authUid) {
         await removePendingIfResponse(pending.responseId);
-        await markResponseHandled(pending.responseId);
-        await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);
         return;
       }
-
-      // Old UID-bound Expo payloads were missing the audience/directory
-      // details even though the authenticated notification document has them.
-      // Recover only from the server's own recipient-scoped exact-ID read;
-      // never guess a recipient, trainee, or record from a push title.
-      const needsHistoricalContext = Boolean(pending.recipientAuthUid && pending.notificationId && (
-        (['daily_clinical_progress', 'daily_progress'].includes(pending.type) && !pending.dailyClinicalAudience)
-        || (pending.type === 'management' && pending.entityType === 'spot_check' && !pending.directoryId)
-      ));
-      if (needsHistoricalContext) {
-        const historical = await resolveNotificationResponseRecord(pending.notificationId).catch(() => null);
-        if (!sessionCurrent()) return;
-        if (!historical || String(historical.recipientAuthUid || '') !== authUid) {
-          navigationRef.navigate('Alerts', { notificationId: pending.notificationId,
-            safeMessage: 'Open your notifications to review this update.' });
-          await markResponseHandled(pending.responseId);
-          await removePendingIfResponse(pending.responseId);
-          await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);
-          return;
-        }
-        pending = normalizePendingNotification({ ...historical, notificationId: historical.id || pending.notificationId,
-          nativeActionIdentifier: pending.nativeActionIdentifier, nativeTextInput: pending.nativeTextInput },
-        { responseId: pending.responseId, createdAt: pending.createdAt, expiresAt: pending.expiresAt });
-      }
-
+      pending=normalizePendingNotification({...record,notificationId:record.id,
+        nativeActionIdentifier:pending.nativeActionIdentifier,nativeTextInput:pending.nativeTextInput},
+        {responseId:pending.responseId,createdAt:pending.createdAt,expiresAt:pending.expiresAt});
       const target = resolveNotificationRoute(pending, canonicalRole, employeeId);
       if (verificationStatus === 'stale_offline' && target.sensitive) {
         await persistPending(pending);

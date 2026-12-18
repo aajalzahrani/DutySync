@@ -7,6 +7,7 @@ const dispatcher = require("./manpowerOperationalDispatcher");
 const safety = require("./shared/domain/manpowerRoutingSnapshot");
 const rollout = require("./shared/domain/manpowerFeatureRollout");
 const {principalHasCurrentAccess} = require("./employeeDirectoryRead");
+const direct = require("./manpowerDirectEntry");
 function fail(code) { const e=new Error(code);e.code=code;throw e; }
 function safeUid(value) { return safety.safeDocId(value); }
 function parseRequest(payload) {
@@ -65,6 +66,19 @@ async function submitResponse({db,admin,context,payload,now = new Date(),enabled
         || !safety.sameEmployee(principal.employeeId,saved.recipientEmployeeId)) fail("inactive_recipient");
     const value = cycle.strictResponse(target,payload?.value);
     if (!value) fail("invalid_response");
+    // A direct Chair submission and a notification reply share the same
+    // authoritative target. Never permit a later Push action to overwrite it.
+    const directSnap = await tx.get(db.collection(direct.COLLECTION).doc(requestId));
+    if (directSnap.exists) {
+      const accepted = direct.visibleEntry(directSnap.data(),target,saved.requestDate,now);
+      if (!accepted) fail("direct_entry_conflict");
+      if (directSnap.data().recipientAuthUid===uid
+          && directSnap.data().recipientEmployeeDocumentId===saved.recipientEmployeeDocumentId
+          && JSON.stringify(cycle.strictResponse(target,accepted.value))===JSON.stringify(value)) {
+        return {ok:true,changed:false,state:"already_accepted",requestId};
+      }
+      fail("response_already_recorded");
+    }
     if (saved.response) {
       const previous = saved.response;
       const old = cycle.strictResponse(target,previous.value);
@@ -108,11 +122,18 @@ async function submitResponse({db,admin,context,payload,now = new Date(),enabled
 function createManpowerResponseHandler({db,admin,functions,enabled = false}) {
   const HttpsError = functions.https.HttpsError;
   return async (payload,context) => {
-    try { return await submitResponse({db,admin,context,payload,enabled}); }
+    try {
+      if (payload?.action === "direct_status" || payload?.action === "direct_submit") {
+        return await direct.runDirect({db,context,payload,enabled});
+      }
+      return await submitResponse({db,admin,context,payload,enabled});
+    }
     catch (error) {
       if (error instanceof HttpsError) throw error;
       const code = String(error?.code || "response_unavailable");
-      const category = code === "unauthenticated" ? "unauthenticated"
+      const category = (payload?.action === "direct_status" || payload?.action === "direct_submit")
+        ? direct.rejectionCategory(code)
+        : code === "unauthenticated" ? "unauthenticated"
         : ["foreign_tenant","wrong_recipient","inactive_recipient","recipient_authority_changed","forbidden_preview"].includes(code) ? "permission-denied"
         : ["invalid_request_id","invalid_response","invalid_target","target_mismatch"].includes(code) ? "invalid-argument"
         : "failed-precondition";

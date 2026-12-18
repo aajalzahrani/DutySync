@@ -22,10 +22,12 @@ import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
 import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard, useAndroidNoHistoryBackFallback } from './navigation/navigationBackPolicy';
 import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import AdaptiveGrid from './components/AdaptiveGrid';
+import DutySyncDateRangeCalendar from './components/DutySyncDateRangeCalendar';
+import { assessmentDateKey, assessmentDateWithinWindow, assessmentLocalDate, shiftAssessmentDate } from './educatorHub/scheduledAssessmentDate';
 import { buildDashboardTimeContext } from './dashboard/dashboardContext';
 import { EducatorHubHero, SectionHeading } from './educatorHub/EducatorHubUI';
 import { TraineeEventBadge } from './educatorHub/TraineeEventBadge';
-import { loadEducatorDutyContext, submitEducatorSpotCheck } from './educatorHub/educatorHubService';
+import { loadEducatorDutyContext, submitEducatorSpotCheck, planEducatorSpotDate } from './educatorHub/educatorHubService';
 import { formatSummativeClinicalPlacement } from './educatorHub/summativeClinicalPlacement';
 import { SPOT_CHECK_TEMPLATE_VERSION } from './educatorHub/spotCheckTemplateV1';
 import type {
@@ -82,6 +84,11 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
 
   const [step, setStep] = useState(0);
   const [dateKey, setDateKey] = useState(initialDutyContext?.dateKey || educationToday);
+  const [plannedDateKey, setPlannedDateKey] = useState(educationToday);
+  const [scheduleId, setScheduleId] = useState('');
+  const [planCalendarOpen, setPlanCalendarOpen] = useState(false);
+  const [dateCalendarOpen, setDateCalendarOpen] = useState(false);
+  const [planningDate, setPlanningDate] = useState(false);
   const [dutyContext, setDutyContext] = useState<EducatorDutyContext | null>(initialDutyContext || null);
   const [loadingDutyContext, setLoadingDutyContext] = useState(!initialDutyContext && !!trainee?.directoryId);
   const [shift, setShift] = useState(initialDutyContext?.shift || '');
@@ -105,20 +112,19 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
   const clientRequestIdRef = useRef('');
 
   useEffect(() => {
-    if (blocked || !trainee?.directoryId || initialDutyContext) return;
+    if (blocked || !trainee?.directoryId) return;
+    if (initialDutyContext?.dateKey === dateKey) { setLoadingDutyContext(false); return; }
     let active = true;
     setLoadingDutyContext(true);
-    loadEducatorDutyContext(trainee.directoryId)
+    loadEducatorDutyContext(trainee.directoryId, dateKey)
       .then((result) => {
         if (!active) return;
         const context = result?.context || null;
         setDutyContext(context);
         if (context) {
-          const resolvedDateKey = context.dateKey || educationToday;
-          setDateKey(resolvedDateKey);
           setShift(context.shift || ''); setSection(context.section || ''); setCategory(context.category || ''); setUnit(context.unit || '');
           setPreceptorEmployeeId(context.preceptorEmployeeId || '');
-          setTotalMonths(monthsBetween(trainee?.startDate || '', resolvedDateKey));
+          setTotalMonths(monthsBetween(trainee?.startDate || '', dateKey));
         }
       })
       .catch((loadError: any) => {
@@ -128,7 +134,7 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
       })
       .finally(() => { if (active) setLoadingDutyContext(false); });
     return () => { active = false; };
-  }, [blocked, educationToday, initialDutyContext, trainee?.directoryId]);
+  }, [blocked, dateKey, initialDutyContext, trainee?.directoryId]);
 
   const selectedPreceptor = useMemo(() => (dutyContext?.preceptorCandidates || []).find((item) => item.employeeId === preceptorEmployeeId) || null, [dutyContext?.preceptorCandidates, preceptorEmployeeId]);
   const visiblePreceptors = useMemo(() => {
@@ -159,22 +165,39 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
   }
 
   function next() {
-    if (loadingDutyContext) { setError("Wait for today's duty context to finish loading."); return; }
-    if (!isValidIsoDate(dateKey)) { setError("Today's Riyadh date could not be resolved."); return; }
+    if (!scheduleId || !assessmentDateWithinWindow(plannedDateKey, dateKey, educationToday)) { setError('Confirm the scheduled date, then select an evaluation date within two days.'); return; }
+    if (loadingDutyContext) { setError('Wait for the selected date duty context to finish loading.'); return; }
+    if (!isValidIsoDate(dateKey)) { setError('The evaluation date could not be resolved.'); return; }
     const nextErrors = validationErrors(step + 1); setFieldErrors(nextErrors); setError('');
     if (Object.keys(nextErrors).length) return;
     setStep((current) => Math.min(2, current + 1));
   }
   function back() { if (step > 0) { setError(''); setStep((current) => Math.max(0, current - 1)); return; } goBackOrFallback(navigation, { name: 'EducatorHub', params: { user } }); }
 
+  async function confirmScheduledDate() {
+    if (!trainee?.directoryId || planningDate || blocked || viewAsPreview) return;
+    setPlanningDate(true); setError('');
+    try {
+      const result = await planEducatorSpotDate(trainee.directoryId, plannedDateKey);
+      setScheduleId(result.scheduleId);
+      if (!assessmentDateWithinWindow(plannedDateKey, dateKey, educationToday)) {
+        const closest = shiftAssessmentDate(plannedDateKey, -2);
+        setDateKey(educationToday >= closest && educationToday <= result.maxDateKey ? educationToday : plannedDateKey);
+      }
+      setContextEdited(true);
+    } catch { setError('Scheduled date could not be confirmed. Please try again.'); }
+    finally { setPlanningDate(false); }
+  }
+
   async function submit() {
+    if (!scheduleId || !assessmentDateWithinWindow(plannedDateKey, dateKey, educationToday)) { setError('Confirm scheduled date and select a valid evaluation day.'); return; }
     if (viewAsPreview) { setError('Available after exiting View As.'); return; }
     if (loadingDutyContext) { setError("Wait for today's duty context to finish loading."); return; }
     const submitErrors = validationErrors(3); setFieldErrors(submitErrors); setError(''); if (Object.keys(submitErrors).length) return;
     if (!trainee?.directoryId || submitting || !selectedPreceptor || !level) return;
     if (!clientRequestIdRef.current) clientRequestIdRef.current = `spot-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
     const payload: SubmitSpotCheckInput = {
-      dutyContextVersion: 1, clientRequestId: clientRequestIdRef.current, directoryId: trainee.directoryId, dateKey,
+      dutyContextVersion: 1, clientRequestId: clientRequestIdRef.current, directoryId: trainee.directoryId, dateKey, scheduleId,
       shift: shift.trim(), section: section.trim(), category: category.trim(), unit: unit.trim(),
       preceptorEmployeeId: selectedPreceptor.employeeId || '', preceptorName: selectedPreceptor.displayName || '', preceptorEmail: selectedPreceptor.email || '',
       workflowVersion: 2, workloadHandled: handled, workloadTotal: total, totalMonths: months, level, responses: {}, additionalObservedActivity: '',
@@ -207,6 +230,18 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
               <PremiumCard style={s.surfaceCard}>
                 <IdentityRow label="Orientee" value={trainee?.displayName || 'Orientee'} meta={[trainee?.orienteeId, trainee?.level].filter(Boolean).join(' · ')} icon="person-outline" />{trainee?.activeEvent ? <TraineeEventBadge event={trainee.activeEvent} /> : null}{fieldErrors.trainee ? <Text style={s.inlineError}>{fieldErrors.trainee}</Text> : null}
                 <View style={s.contextSignal}><View style={s.contextSignalIcon}><Ionicons name={loadingDutyContext ? 'sync-outline' : dutyContext?.matched ? 'shield-checkmark-outline' : 'alert-circle-outline'} size={20} color={dutyContext?.matched ? appearance.color('#2B7655', 'success') : appearance.color('#6651C7', 'info')} /></View><View style={{ flex: 1 }}><Text style={s.contextSignalTitle}>{loadingDutyContext ? 'Loading clinical context' : dutyContext?.matched ? 'Clinical context ready' : 'Check clinical context'}</Text></View></View>
+                <View style={{ gap: 8, marginVertical: 10 }}>
+                  <Text style={s.levelLabel}>SCHEDULED EVALUATION DATE</Text>
+                  <TouchableOpacity accessibilityRole="button" onPress={() => { setPlanCalendarOpen(true); }} disabled={planningDate}>
+                    <ReadOnlyContextField label="Scheduled date" value={plannedDateKey} icon="calendar-outline" />
+                  </TouchableOpacity>
+                  <TouchableOpacity accessibilityRole="button" disabled={planningDate || !trainee?.directoryId || !!scheduleId || viewAsPreview} onPress={() => void confirmScheduledDate()} style={{ padding: 12, borderRadius: 12, backgroundColor: appearance.color('#6651C7','info') }}>
+                    <Text style={{ color: '#FFFFFF', textAlign: 'center', fontWeight: '700' }}>{scheduleId ? 'Scheduled date confirmed' : planningDate ? 'Confirming...' : 'Confirm scheduled date'}</Text>
+                  </TouchableOpacity>
+                  {scheduleId ? <TouchableOpacity accessibilityRole="button" onPress={() => setDateCalendarOpen(true)}>
+                    <ReadOnlyContextField label="Evaluation date · ±2 days" value={dateKey} icon="calendar-outline" />
+                  </TouchableOpacity> : null}
+                </View>
                 <AdaptiveGrid minItemWidth={136} maxColumns={2} gap={9} style={s.twoCol}>
                   <ReadOnlyContextField label="Date" value={dateKey} icon="calendar-outline" />
                   <ReadOnlyContextField label="Shift" value={shift || 'Not available'} icon="time-outline" />
@@ -249,6 +284,8 @@ export default function EducatorSpotCheckScreen({ navigation, route }: any) {
                 <View style={s.reviewInfoRow}><Text style={s.reviewInfoLabel}>Orientee Recommendations</Text><Text style={s.reviewInfoValue} numberOfLines={4}>{precepteeRecommendations.trim() || 'No entry'}</Text></View>
               </PremiumCard>
             </>}
+            {planCalendarOpen ? <DutySyncDateRangeCalendar mode="single" title="Scheduled Evaluation Date" singleDate={assessmentLocalDate(plannedDateKey)} fallbackDate={assessmentLocalDate(educationToday)} minimumDate={assessmentLocalDate(trainee?.startDate || '')} maximumDate={assessmentLocalDate(trainee?.finishDate || '')} onApplyDate={(date) => { setPlannedDateKey(assessmentDateKey(date)); setScheduleId(''); setPlanCalendarOpen(false); setContextEdited(true); }} onClose={() => setPlanCalendarOpen(false)} /> : null}
+            {dateCalendarOpen && scheduleId ? <DutySyncDateRangeCalendar mode="single" title="Evaluation Date" subtitle="Within 2 days of the scheduled date" singleDate={assessmentLocalDate(dateKey)} fallbackDate={assessmentLocalDate(plannedDateKey)} minimumDate={assessmentLocalDate(shiftAssessmentDate(plannedDateKey,-2))} maximumDate={assessmentLocalDate(shiftAssessmentDate(plannedDateKey,2) > educationToday ? educationToday : shiftAssessmentDate(plannedDateKey,2))} onApplyDate={(date) => { setDateKey(assessmentDateKey(date)); setContextEdited(true); setDateCalendarOpen(false); }} onClose={() => setDateCalendarOpen(false)} /> : null}
           </View>
         </ScrollView>
         <View style={[s.sticky, { paddingBottom: Math.max(insets.bottom, 10) }]}>

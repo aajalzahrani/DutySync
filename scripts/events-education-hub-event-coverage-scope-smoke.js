@@ -46,7 +46,7 @@ console.log('PASS Event prefill scope helper');
 
 const events = read('app/EventsScreen.tsx');
 const education = read('app/educatorHub/EducationTrainerWorkspace.tsx');
-const mutation = read('functions/shiftEventMutation.js');
+const mutation = read('functions/shiftEventMutation.js').replace(/\r\n/g,'\n');
 
 assert(events.includes("from './events/eventCreationAccess'"));
 assert(!events.includes("if (!canCreateEvent || !eventPrefill) return;\n    if (currentRole === 'line_manager' && !scopeReady) return;"));
@@ -55,7 +55,7 @@ assert(events.includes("Alert.alert('Employee unavailable', access.message)"));
 assert(events.includes('allowedEmployeeIds={eventCreationAllowedEmployeeIds}'));
 assert(events.includes('const prefillAccess = resolveEventPrefillAccess({'));
 assert(events.includes('setLookupWarning(prefillAccess.message)'));
-assert(events.includes("sourceLabel: String(prefill.source || '').trim().toLowerCase() === 'education_hub' ? 'Education Hub' : 'Dashboard'"));
+assert(events.includes("sourceLabel: String(prefill.source || '').trim().toLowerCase().startsWith('education_hub') ? 'Education Hub' : 'Dashboard'"));
 console.log('PASS every Line Manager may open an Event prefill for any employee while Acting Supervisor scope remains explicit');
 
 assert(events.includes('const [eventAccessError, setEventAccessError] = useState'));
@@ -103,11 +103,14 @@ const createAuthorityProof = require('node:child_process').spawnSync(process.exe
 assert.equal(createAuthorityProof.status, 0, createAuthorityProof.stdout + createAuthorityProof.stderr);
 assert(mutation.includes('if (CREATE_ROLES.has(role)) {\n    return null;\n  }'));
 assert(!mutation.includes('This employee is outside your managed employee scope.'));
-assert(mutation.includes('role === "line_manager" && action !== "create" && action !== "trainer_coverage_preview"'));
+assert(mutation.includes('const EVENT_OPERATIONS_ROLES = new Set(["owner", "operation"]);'));
+assert(mutation.includes('const BULK_ACTOR_ROLES = new Set(["owner", "operation"]);'));
+assert(mutation.includes('const CREATE_ROLES = new Set(["owner", "operation", "line_manager", "supervisor"]);'));
 assert(mutation.includes('const preview = await buildTraineeCoveragePreview({'));
 assert(mutation.includes('required: items.length > 0'));
-assert(mutation.includes('if (role === "line_manager") {'));
-assert(mutation.includes('if (!targetEmployee || !managerScope?.has(targetEmployee))'));
-console.log('PASS server create and trainee-coverage preview are global for Line Managers while decisions and follow-up remain managed-scope bounded');
+assert(mutation.includes('if (!EVENT_OPERATIONS_ROLES.has(role)'));
+assert(mutation.includes('!sameEventCreator(current, actor, canonicalEmployeeId)'));
+assert(mutation.includes('await assertCurrentEventPrincipal({'));
+console.log('PASS Events global create/preview and signed owner-operation-only decisions with author-restricted edits');
 
 console.log('EDUCATION HUB EVENT + TRAINEE COVERAGE SCOPE v1.1.0: PASS');

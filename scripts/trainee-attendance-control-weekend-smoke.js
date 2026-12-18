@@ -49,8 +49,9 @@ check('Week A and Week B weekend eligibility are independent roster weeks', () =
 });
 check('weekend server access derives 9D eligibility from five effective operational day snapshots', () => {
   has(hub, 'applyOperationalLocksToDutySnapshot');
-  has(hub, 'loadEffectiveEducation9DIds(dateKey)');
-  has(hub, 'Promise.all(weekDateKeys.map((dateKey) => loadEffectiveEducation9DIds(dateKey)))');
+  require('./consumption-weekend-view-behavior.cjs');
+  has(hub, 'loadEffectiveEducation9DIds(dateKey, view)');
+  has(hub, 'Promise.all(weekDateKeys.map((dateKey) => loadEffectiveEducation9DIds(dateKey, view)))');
   has(hub, 'education9DDays >= EDUCATION_WEEKEND_MIN_9D_DAYS');
   assert(!hub.includes('collectWeekendDutyIdsFromDutySnapshot'));
 });
@@ -105,7 +106,7 @@ check('Educator Hub separator source is encoding-safe', () => { assert(!hubScree
 check('Attendance Home card is visible during employee View As preview', () => { has(home, "(!session.isViewAsActive || isViewAsEmployeePreview()) && !isDemoUser(user)"); has(home, '<TraineeAttendanceHomeCard user={user} navigation={navigation} />'); });
 check('View As guard permits only Attendance trainer/trainee home reads', () => { has(guard, 'TRAINEE_ATTENDANCE_VIEW_AS_READ_ACTIONS'); has(guard, "'trainer_home', 'trainee_home'"); has(guard, "name === 'traineeAttendanceApi'"); assert(!/TRAINEE_ATTENDANCE_VIEW_AS_READ_ACTIONS[\s\S]{0,120}(issue_qr_bundle|preview|confirm|attendance_manual_correction)/.test(guard)); });
 check('View As guard forwards selected employee context to Attendance reads', () => { has(guard, 'const attendanceRead = isTraineeAttendanceViewAsRead(name, data);'); has(guard, '!attendanceRead'); has(guard, 'viewAsPreview: preview'); });
-check('Attendance backend resolves View As employee only for read-only home actions', () => { has(attendance, 'ATTENDANCE_VIEW_AS_READ_ACTIONS = new Set(["trainer_home", "trainee_home"])'); has(attendance, 'viewAsConfig.ownerEmail'); has(attendance, 'db.collection("employees").doc(employeeDocumentId).get()'); has(attendance, 'viewAsPreview: true'); });
+check('Attendance backend resolves View As employee only for read-only home actions', () => { has(attendance, 'ATTENDANCE_VIEW_AS_READ_ACTIONS = new Set(["trainer_home", "trainee_home", "home_coverage"])'); has(attendance, 'viewAsConfig.ownerEmail'); has(attendance, 'db.collection("employees").doc(employeeDocumentId).get()'); has(attendance, 'viewAsPreview: true'); });
 check('Attendance backend blocks View As mutations even if client guard is bypassed', () => { has(attendance, 'if (!ATTENDANCE_VIEW_AS_READ_ACTIONS.has(action))'); has(attendance, 'View As is read-only. Exit preview mode to perform this attendance action.'); });
 check('Attendance View As remains read-only without duplicate preview copy', () => { assert(!traineeScreen.includes('Read-only preview')); assert(!traineeScreen.includes('READ-ONLY PREVIEW')); has(traineeScreen, 'disabled={viewAsPreview || !checkInQrAvailable}'); has(traineeScreen, 'disabled={readOnly}'); assert(!traineeScreen.includes('Â·')); assert(!traineeScreen.includes('â€“')); has(traineeScreen, '\\u00B7'); has(traineeScreen, '\\u2013'); });
 check('daily report keeps expected trainees while reading existing attendance records by date', () => { has(attendance, 'authority.relationships'); has(attendance, '.where("date", "==", dateKey)'); has(attendance, 'publicSession(relationship, records.get(relationship.sessionId), serverNowMs)'); has(attendance, 'pending: rows.filter'); assert(!attendance.includes('reportAttendanceMap(authority.relationships)')); });

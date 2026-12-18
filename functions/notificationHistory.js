@@ -56,12 +56,14 @@ async function readHistory({db,context,payload={},now=Date.now(),cursorKey=proce
       || payload.notificationId.includes('/') || ['.','..'].includes(payload.notificationId)) invalid();
   } else if (Object.keys(payload).some(k=>!['version','cursor'].includes(k)) || payload.version !== 1) invalid();
   cursorTokens.keyBytes(cursorKey);
-  const reader=await loadInboxReader(db,context?.auth?.uid,now,false);
+  return db.runTransaction(async transaction=>{
+  const reader=await loadInboxReader(db,context?.auth?.uid,now,false,transaction);
   if (pointLookup) {
     // No LIST or client-selected recipient. Missing and unauthorized records
     // have the same result; ownership uses exactly the protected inbox policy.
-    const snap=await db.collection('notifications').doc(payload.notificationId).get();
+    const snap=await transaction.get(db.collection('notifications').doc(payload.notificationId));
     const data=snap.exists?snap.data():null;
+    reader.assertCurrent();
     return {version:2,item:data&&readable(data,reader,snap.createTime,now)?{...data,id:snap.id}:null};
   }
   const cursor=payload.cursor==null?null:validateCursor(cursorTokens.open(payload.cursor,reader,cursorKey,now));
@@ -69,19 +71,21 @@ async function readHistory({db,context,payload={},now=Date.now(),cursorKey=proce
   let q=db.collection('notifications').where('recipientAuthUid','==',reader.uid)
     .orderBy('createdAt','desc').orderBy(FieldPath.documentId(),'desc');
   if(cursor) q=q.startAfter(new Timestamp(cursor.seconds,cursor.nanoseconds),cursor.id);
-  const snap=await q.limit(STREAM_LIMIT).get();
+  const snap=await transaction.get(q.limit(STREAM_LIMIT));
   const ordered=snap.docs.map(d=>({id:d.id,data:d.data(),createTime:d.createTime})).sort(compare);
   const scanned=ordered.slice(0,PAGE_SIZE);
   const hasMore=ordered.length>PAGE_SIZE;
   const items=scanned.filter(row=>readable(row.data,reader,row.createTime,now)).map(row=>({...row.data,
     createdAt:{seconds:row.data.createdAt.seconds,nanoseconds:row.data.createdAt.nanoseconds},id:row.id}));
+  reader.assertCurrent();
   return {version:1,items,nextCursor:hasMore&&scanned.length?cursorTokens.seal(cursorFor(scanned.at(-1)),reader,cursorKey,now):null,
     legacyStatus:'unresolved',historyScope:'uid-only',
     unreadCountScope:'returned_page',unreadCount:items.filter(x=>x.isRead!==true&&x.read!==true).length};
+  });
 }
-function createNotificationHistoryHandler({db,functions}) {
+function createNotificationHistoryHandler({db,functions,auth}) {
   return async(payload,context)=>{
-    try{return await readHistory({db,payload,context});}
+    try{await require('./notificationServerSession').assertNotificationAuthCurrent(auth,context);const result=await readHistory({db,payload,context});await require('./notificationServerSession').assertNotificationAuthCurrent(auth,context);return result;}
     catch(error){throw new functions.https.HttpsError(['unauthenticated','permission-denied','invalid-argument'].includes(error.code)?error.code:'unavailable','Notifications are unavailable. Please try again.');}
   };
 }

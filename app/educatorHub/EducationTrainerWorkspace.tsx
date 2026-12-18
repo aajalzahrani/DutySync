@@ -9,20 +9,17 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Ionicons from '../icons/DutySyncIonicons';
 import { roleKey } from '../DutySyncUI';
 import { colors } from '../theme';
-import { formatOrienteeShiftLabel, normalizeOrienteeAreaKey } from '../orienteeUtils';
+import { formatOrienteeShiftLabel, linkedOrienteeDisplayCode, normalizeOrienteeAreaKey } from '../orienteeUtils';
 import { isViewAsActive } from '../viewAs/viewAsRuntime';
 import { isExecutiveShowcaseRuntimeActive } from '../showcase/executiveShowcaseRuntime';
 import { isDemoUser } from '../demoData';
-import { initialEventWorkflowState } from '../events/eventWorkflow';
-import { loadEventScheduleContext } from '../events/eventScheduleContext';
-import { selectAvailableShiftCodeTargets, selectCodeChangeEligibilityAssignments, type ShiftCodeTarget } from '../events/shiftCodeAvailability';
-import { createOperationalShiftEvent, ShiftEventOperationalMutationError } from '../events/shiftEventMutation';
+import { selectAvailableShiftCodeTargets, type ShiftCodeTarget } from '../events/shiftCodeAvailability';
 import { normalizeCoverageEmployeeId } from '../dashboard/coverage/coverageSelectors';
 import {
   buildEducationOrienteeDetailsRows,
   educationOrienteeManualDocId,
   formatEducationTrainerAreaLabel,
-  getEducationTileDefaultShift,
+  getEducationTileMatchingShift,
   selectAvailableEducationTrainersForOrientee,
   type EducationTrainerCandidate,
 } from '../educationOperations/educationTrainerDomain';
@@ -32,25 +29,12 @@ import {
   saveOrienteeManualAssignmentVerified,
 } from '../educationOperations/educationTrainerRepository';
 import type { OnDutyStaffMember, OrienteeDetailRow, OrienteeManualAssignment, SelectedCoverageTile } from '../dashboard/coverage/coverageTypes';
-import { loadTraineeEventDayStatus } from './educatorHubService';
+import { loadEducationAssignmentAuthority, loadTraineeEventDayStatus } from './educatorHubService';
+import { educationAssignmentFailureMessage } from '../educationOperations/educationAssignmentError';
+import { applyEffectiveEducationTrainerMatches, type EffectiveEducationTrainerAuthority, type VerifiedEducationOrienteeRow } from '../educationOperations/educationEffectiveTrainerView';
 import type { TraineeEventItem } from './educatorHubTypes';
 
 const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 };
-
-function codeChangeConflictMessage(error: ShiftEventOperationalMutationError | null) {
-  const code = String(error?.mutationCode || '').trim();
-  if (code === 'duplicate_event') return 'This employee already has the same active Event for this shift.';
-  if (code === 'employee_unavailable' || code === 'employee_remove_conflict') return 'This employee is unavailable on the selected shift.';
-  if (code === 'employee_not_working') return 'Code Change is only available while the employee is working on the selected shift.';
-  if (code === 'code_change_source_changed' || code === 'stale_revision') return 'The employee assignment changed. Refresh and try again.';
-  if (code === 'code_change_noop') return 'Choose a different assignment. This employee is already on that shift code.';
-  if (code === 'code_change_history_locked') return 'A later Code Change already exists. Update the latest change instead.';
-  if (code === 'source_shift_mismatch' || code === 'target_shift_mismatch') return 'The selected shift does not match the employee schedule.';
-  if (code === 'employee_assignment_conflict' || code === 'employee_slot_conflict') return 'Another active assignment change already exists for this employee.';
-  if (code === 'code_slot_conflict') return 'That shift code is already occupied.';
-  if (code === 'trainee_coverage_required' || code === 'replacement_trainer_unavailable') return 'Choose an available preceptor for each affected orientee day.';
-  return 'This Code Change could not be saved. Review the selected assignment and try again.';
-}
 
 export default function EducationTrainerWorkspace({ selected, user, navigation, onChanged, onClose }: { selected: SelectedCoverageTile | null; user: any; navigation?: any; onChanged: () => void; onClose: () => void }) {
   const appearanceColor = useAppearanceColor();
@@ -59,12 +43,14 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
   const insets = useSafeAreaInsets();
   const { width: screenWidth, fontScale } = useWindowDimensions();
   const [manualAssignments, setManualAssignments] = useState<OrienteeManualAssignment[]>([]);
+  const [effectiveMatches, setEffectiveMatches] = useState<({ dateKey: string } & EffectiveEducationTrainerAuthority) | null>(null);
+  const matchLoadRef = useRef(0);
   const [traineeEventsById, setTraineeEventsById] = useState<Record<string, TraineeEventItem>>({});
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [message, setMessage] = useState('');
-  const [assignOrientee, setAssignOrientee] = useState<OrienteeDetailRow | null>(null);
-  const [pending, setPending] = useState<{ row: OrienteeDetailRow; trainer: OnDutyStaffMember } | null>(null);
+  const [assignOrientee, setAssignOrientee] = useState<VerifiedEducationOrienteeRow | null>(null);
+  const [pending, setPending] = useState<{ row: VerifiedEducationOrienteeRow; trainer: OnDutyStaffMember } | null>(null);
   const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
   const [activeTab, setActiveTab] = useState<'duty' | 'matches'>('duty');
@@ -72,8 +58,6 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
   const [quickCodeChangeMember, setQuickCodeChangeMember] = useState<OnDutyStaffMember | null>(null);
   const [quickCodeChangeTarget, setQuickCodeChangeTarget] = useState<ShiftCodeTarget | null>(null);
   const [quickCodeChangeReason, setQuickCodeChangeReason] = useState('');
-  const [quickCodeChangeConflict, setQuickCodeChangeConflict] = useState<ShiftEventOperationalMutationError | null>(null);
-  const [savingQuickCodeChange, setSavingQuickCodeChange] = useState(false);
   const pendingNavigationRef = useRef<{ screen: string; params: any } | null>(null);
   const currentRole = roleKey(user?.role);
   const canManageByRole = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
@@ -82,7 +66,10 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
   const canManage = canManageByRole && !viewAsReadOnly && !showcaseBlocked;
   const canUseStaffActions = canManageByRole;
   const canWriteStaffEvents = canManageByRole && !viewAsReadOnly && !showcaseBlocked;
-  const rows = useMemo(() => buildEducationOrienteeDetailsRows(selected, manualAssignments), [selected, manualAssignments]);
+  const effectiveMatchesForSelected = selected?.date && effectiveMatches?.dateKey === selected.date ? effectiveMatches.items : null;
+  const rows = useMemo(() => applyEffectiveEducationTrainerMatches(
+    buildEducationOrienteeDetailsRows(selected, manualAssignments), effectiveMatchesForSelected,
+  ), [selected, manualAssignments, effectiveMatchesForSelected]);
   const onDutyStaff = useMemo(() => [...(selected?.staff || [])].sort((left, right) => String(left.employeeName || '').localeCompare(String(right.employeeName || ''), 'en')), [selected?.staff]);
   const matched = rows.filter((row) => row.status === 'matched' || row.status === 'manual').length;
   const unmatched = rows.filter((row) => row.status === 'unmatched').length;
@@ -94,26 +81,34 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
     if (!selected?.coverageDay) return [];
     return selectAvailableShiftCodeTargets({
       days: [selected.coverageDay],
-      shift: getEducationTileDefaultShift(selected),
+      shift: getEducationTileMatchingShift(selected),
       excludedEmployeeId: quickCodeChangeMember?.employeeIdNormalized || quickCodeChangeMember?.employeeId || '',
       includeSupervisor: true,
       includeAmbulatoryCodeChange: true,
     });
   }, [selected, quickCodeChangeMember?.employeeId, quickCodeChangeMember?.employeeIdNormalized]);
-  const candidates = useMemo(() => selectAvailableEducationTrainersForOrientee(assignOrientee, selected), [assignOrientee, selected, manualAssignments]);
+  const candidates = useMemo(() => selectAvailableEducationTrainersForOrientee(
+    assignOrientee, selected,
+    selected?.date && effectiveMatches?.dateKey === selected.date ? effectiveMatches.eligibleTrainers : null,
+  ), [assignOrientee, selected, effectiveMatches]);
   const filteredCandidates = useMemo(() => { const needle = search.trim().replace(/\s+/g,' ').toLowerCase(); if (!needle) return candidates; return candidates.filter((trainer) => [trainer.employeeName,trainer.employeeId,trainer.employeeIdNormalized,trainer.area,trainer.category,trainer.rosterType,trainer.shiftCode].filter(Boolean).join(' ').toLowerCase().includes(needle)); }, [candidates, search]);
 
   async function loadAssignments(refresh = false) {
-    if (!selected?.date) { setManualAssignments([]); setTraineeEventsById({}); return; }
+    const requestId = ++matchLoadRef.current;
+    if (!selected?.date) { setManualAssignments([]); setTraineeEventsById({}); setEffectiveMatches(null); return; }
+    setEffectiveMatches(null); // Do not show a stale trainer while a new read is in flight.
     if (refresh) setRefreshing(true); else setLoading(true);
     try {
-      const [items, eventStatus] = await Promise.all([
+      const [items, eventStatus, verifiedMatches] = await Promise.all([
         loadOrienteeManualAssignmentsForDate(selected.date, selected),
         loadTraineeEventDayStatus(selected.date).catch((error) => {
           console.log('Education orientee event status load error:', error);
           return { dateKey: selected.date, items: [] as TraineeEventItem[] };
         }),
+        loadEducationAssignmentAuthority(selected.date),
       ]);
+      if (requestId !== matchLoadRef.current) return;
+      setEffectiveMatches({ dateKey: selected.date, ...verifiedMatches });
       setManualAssignments(items);
       const nextEvents: Record<string, TraineeEventItem> = {};
       for (const event of eventStatus.items || []) {
@@ -125,15 +120,39 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
       setTraineeEventsById(nextEvents);
       setMessage(refresh ? 'Matches refreshed.' : '');
     }
-    catch (error) { console.log('Education preceptor assignment load error:', error); setMessage('Could not refresh preceptor matches.'); if (!refresh) { setManualAssignments([]); setTraineeEventsById({}); } }
-    finally { setLoading(false); setRefreshing(false); }
+    catch (error) {
+      console.log('Education preceptor assignment load error:', error);
+      if (requestId === matchLoadRef.current) {
+        setMessage('Current preceptor assignments could not be verified. Refresh to retry.');
+        setEffectiveMatches(null); setManualAssignments([]); setTraineeEventsById({});
+      }
+    } finally { if (requestId === matchLoadRef.current) { setLoading(false); setRefreshing(false); } }
   }
-  useEffect(() => { setAssignOrientee(null); setPending(null); setSearch(''); setMessage(''); setActiveTab('duty'); setActionMember(null); setQuickCodeChangeMember(null); setQuickCodeChangeTarget(null); setQuickCodeChangeReason(''); setQuickCodeChangeConflict(null); setSavingQuickCodeChange(false); pendingNavigationRef.current = null; void loadAssignments(false); }, [selected?.date, selected?.shift, selected?.area]);
+  useEffect(() => {
+    setAssignOrientee(null); setPending(null); setSearch(''); setMessage(''); setActiveTab('duty');
+    setActionMember(null); setQuickCodeChangeMember(null); setQuickCodeChangeTarget(null);
+    setQuickCodeChangeReason(''); pendingNavigationRef.current = null;
+    void loadAssignments(false);
+    return () => { matchLoadRef.current += 1; };
+  }, [selected?.date, selected?.shift, selected?.area, selected?.coverageDay]);
 
-  async function saveAssignment(row: OrienteeDetailRow, trainer: OnDutyStaffMember) {
-    if (!selected || saving || !canManage) return;
+  async function saveAssignment(row: VerifiedEducationOrienteeRow, trainer: OnDutyStaffMember) {
+    if (!selected || saving || !canManage || !row.authorityVerified || row.selfAttendanceAllowed || (row.eventCoverageActive && !row.educatorCanOverrideEvent) || !row.attendanceExpected) return;
     const candidate = trainer as EducationTrainerCandidate;
     if (candidate.__currentTrainer) { setAssignOrientee(null); setPending(null); return; }
+    const trainerId = normalizeCoverageEmployeeId(trainer.employeeIdNormalized || trainer.employeeId || '');
+    if (!candidates.some((item) => normalizeCoverageEmployeeId(item.employeeIdNormalized || item.employeeId || '') === trainerId)) {
+      setMessage('This preceptor is no longer verified for this duty. Refresh matches.');
+      setPending(null);
+      return;
+    }
+    const prior = row.manualAssignment;
+    const expectedRevision = prior ? ((prior as any).revision == null ? 1 : Number((prior as any).revision)) : 0;
+    if (!trainerId || (prior && (!Number.isSafeInteger(expectedRevision) || expectedRevision < 1))) {
+      setMessage('Preceptor identity or assignment revision is not verified. Refresh matches.');
+      setPending(null);
+      return;
+    }
     try {
       setSaving(true);
       const assignment: OrienteeManualAssignment = {
@@ -145,12 +164,18 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
         assignedBy:user?.employeeId || user?.email || '', assignedByName:user?.fullName || user?.name || '', assignedAt:educationManualAssignmentServerTimestamp(),
       };
       const docId = row.manualAssignment?.id || educationOrienteeManualDocId(selected.date, row.key);
-      const persisted = await saveOrienteeManualAssignmentVerified(docId, assignment);
+      const persisted = await saveOrienteeManualAssignmentVerified(docId, assignment, {
+        expectedRevision,
+        ...(row.educatorCanOverrideEvent ? { educatorPriority: true, expectedEventCoverageRevision: row.eventCoverageRevision,
+          expectedEventCoverageFingerprint: row.eventCoverageFingerprint } : {}),
+      });
       setManualAssignments((current) => [...current.filter((item) => item.orienteeKey !== row.key && item.id !== docId), persisted]);
-      setPending(null); setAssignOrientee(null); setSearch(''); setMessage('Preceptor assignment verified.'); onChanged();
+      setPending(null); setAssignOrientee(null); setSearch(''); onChanged();
+      await loadAssignments(true);
     } catch (error: any) {
-      const code = String(error?.code || error?.name || 'unknown').slice(0,80);
-      setMessage(code === 'view-as/read-only' ? "This action isn't available in View As." : code === 'executive-showcase/production-blocked' ? 'Preceptor assignment is unavailable during Executive Showcase.' : 'Could not assign preceptor to this orientee.');
+      setPending(null);
+      await loadAssignments(true);
+      setMessage(educationAssignmentFailureMessage(error));
     } finally { setSaving(false); }
   }
 
@@ -164,15 +189,13 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
   }
 
   function closeQuickCodeChange() {
-    if (savingQuickCodeChange) return;
     setQuickCodeChangeMember(null);
     setQuickCodeChangeTarget(null);
     setQuickCodeChangeReason('');
-    setQuickCodeChangeConflict(null);
   }
 
   function handleRequestClose() {
-    if (saving || savingQuickCodeChange) return;
+    if (saving) return;
     if (quickCodeChangeMember) { closeQuickCodeChange(); return; }
     if (actionMember) { setActionMember(null); return; }
     if (pending) { setPending(null); return; }
@@ -203,7 +226,7 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
       else if (showcaseBlocked) setMessage('Event actions are unavailable while Executive Showcase is active.');
       return;
     }
-    const targetShift = getEducationTileDefaultShift(selected) === 'night' ? 'night' : 'day';
+    const targetShift = getEducationTileMatchingShift(selected) === 'night' ? 'night' : 'day';
     const shiftCode = String(member.shiftCode || '').trim();
     const employeeId = String(member.employeeId || member.employeeIdNormalized || '').trim();
     const employeeName = String(member.employeeName || employeeId || 'Staff').trim();
@@ -236,81 +259,48 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
     setQuickCodeChangeMember(member);
     setQuickCodeChangeTarget(preferred);
     setQuickCodeChangeReason('');
-    setQuickCodeChangeConflict(null);
   }
 
-  async function saveQuickCodeChange() {
-    if (!selected || !quickCodeChangeMember || !quickCodeChangeTarget || savingQuickCodeChange || !canWriteStaffEvents) return;
+  function continueQuickCodeChangeInEvents() {
+    if (!selected || !quickCodeChangeMember || !quickCodeChangeTarget || !canWriteStaffEvents) return;
     const employeeId = String(quickCodeChangeMember.employeeId || quickCodeChangeMember.employeeIdNormalized || '').trim();
     const employeeName = String(quickCodeChangeMember.employeeName || employeeId || 'Staff').trim();
     const originalShiftCode = normalizeAssignableShiftCode(quickCodeChangeMember.shiftCode);
     const newShiftCode = normalizeAssignableShiftCode(quickCodeChangeTarget.code);
     const originalArea = 'education';
     const reason = quickCodeChangeReason.trim();
-    const targetShift = getEducationTileDefaultShift(selected) === 'night' ? 'night' : 'day';
+    const targetShift = getEducationTileMatchingShift(selected) === 'night' ? 'night' : 'day';
 
-    setQuickCodeChangeConflict(null);
-    if (!employeeId && !employeeName) { Alert.alert('Missing employee', 'Could not identify this staff member.'); return; }
+    if (!employeeId) { Alert.alert('Missing employee', 'Could not identify this staff member.'); return; }
     if (!newShiftCode) { Alert.alert('Missing code', 'Select the new shift code.'); return; }
-    if (originalShiftCode === newShiftCode && originalArea === String(quickCodeChangeTarget.area)) { Alert.alert('No change selected', 'Pick a different code or area before saving.'); return; }
+    if (originalShiftCode === newShiftCode && originalArea === String(quickCodeChangeTarget.area)) { Alert.alert('No change selected', 'Pick a different code or area before continuing.'); return; }
     if (isDemoUser(user)) { Alert.alert('Demo mode', "Changes aren't available in Demo mode."); return; }
     if (viewAsReadOnly) { Alert.alert('View As', "This action isn't available in View As."); return; }
     if (showcaseBlocked) { Alert.alert('Unavailable', 'Code Change is unavailable while Executive Showcase is active.'); return; }
 
-    const initialWorkflow = initialEventWorkflowState('code_change');
-    try {
-      setSavingQuickCodeChange(true);
-      const freshContext = await loadEventScheduleContext({ employeeId, dates: [selected.date] });
-      const freshAssignment = selectCodeChangeEligibilityAssignments(freshContext, [selected.date])[0];
-      if (!freshAssignment?.isWorking) { Alert.alert('Code Change unavailable', 'Code Change is only available while the employee is scheduled to work.'); return; }
-      const freshTargets = selectAvailableShiftCodeTargets({ days: freshContext.days, shift: targetShift, excludedEmployeeId: employeeId, includeSupervisor: true, includeAmbulatoryCodeChange: true });
-      const targetStillAvailable = freshTargets.some((target) => target.area === quickCodeChangeTarget.area && target.code === newShiftCode);
-      if (!targetStillAvailable) { Alert.alert('Code no longer available', 'This code is no longer available. Choose another available code.'); return; }
-      await createOperationalShiftEvent({
-        employeeId,
-        employeeIdNormalized: normalizeCoverageEmployeeId(employeeId),
-        employeeName,
-        lineManagerId: String((quickCodeChangeMember as any).lineManagerId || '').trim(),
-        lineManagerName: String((quickCodeChangeMember as any).lineManagerName || '').trim(),
-        eventType: 'code_change',
-        eventTypeLabel: 'Code Change',
-        status: initialWorkflow.status,
-        startDate: selected.date,
-        endDate: selected.date,
-        affectedDates: [selected.date],
-        durationDays: 1,
-        shift: targetShift,
-        area: quickCodeChangeTarget.area,
-        originalArea,
-        originalShiftCode,
-        newShiftCode,
-        code: '',
-        hours: 0,
-        reason,
-        notes: '',
-        affectsCoverage: true,
-        requiresOperationApproval: initialWorkflow.requiresOperationApproval,
-        requiresHrEntry: false,
-        hrEntryStatus: 'not_required',
-        closurePath: 'operation_closure',
+    // ONE authoritative create route for Dashboard and Educator Hub. No write
+    // happens here: Events verifies the latest schedule and provides the
+    // required per-orientee alternative-preceptor selection before commit.
+    setQuickCodeChangeMember(null);
+    setQuickCodeChangeTarget(null);
+    setQuickCodeChangeReason('');
+    navigateAfterWorkspaceDismiss('EventsTab', {
+      user,
+      eventPrefill: {
         source: 'education_hub_quick_code_change',
-        scheduleImpactStatus: 'active',
-        followUpStatus: 'not_started',
+        employeeId,
+        employeeName,
+        date: selected.date,
+        shift: targetShift,
+        originalArea,
+        area: quickCodeChangeTarget.area,
+        code: originalShiftCode,
+        eventType: 'code_change',
+        newShiftCode,
+        reason,
         scheduleAssignment: String(quickCodeChangeMember.shiftLabel || quickCodeChangeMember.categoryLabel || quickCodeChangeMember.areaLabel || originalShiftCode || '').trim(),
-      });
-      setQuickCodeChangeMember(null);
-      setQuickCodeChangeTarget(null);
-      setQuickCodeChangeReason('');
-      setQuickCodeChangeConflict(null);
-      onChanged();
-      Alert.alert('Applied', 'Code change was saved and applied without an approval step.');
-    } catch (error) {
-      console.log('Education 9D Quick Code Change save error:', error);
-      if (error instanceof ShiftEventOperationalMutationError) setQuickCodeChangeConflict(error);
-      else Alert.alert('Save failed', 'Could not save this code change.');
-    } finally {
-      setSavingQuickCodeChange(false);
-    }
+      },
+    });
   }
 
   if (!selected) return null;
@@ -327,7 +317,7 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
                   <Text style={s.title}>{selected.title}</Text>
                   <Text style={s.sub}>{selected.date}</Text>
                 </View>
-                <TouchableOpacity style={[s.close,(saving||savingQuickCodeChange)&&s.disabled]} onPress={handleRequestClose} disabled={saving||savingQuickCodeChange} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Close 9D workspace" accessibilityState={{disabled:saving||savingQuickCodeChange}}>
+                <TouchableOpacity style={[s.close,saving&&s.disabled]} onPress={handleRequestClose} disabled={saving} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Close 9D workspace" accessibilityState={{disabled:saving}}>
                   <Ionicons name="close" size={22} color={appearanceColor(colors.text, 'text')}/>
                 </TouchableOpacity>
               </View>
@@ -343,12 +333,13 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
                 <View style={s.assignPane}>
                   <View style={s.assignHeader}>
                     <TouchableOpacity style={s.back} onPress={()=>{if(!saving){setPending(null);setAssignOrientee(null);setSearch('')}}} disabled={saving} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Back to preceptor matches"><Ionicons name="arrow-back" size={19} color={appearanceColor(colors.navy, 'text')}/></TouchableOpacity>
-                    <View style={{flex:1,minWidth:0}}><Text style={s.assignTitle}>{assignOrientee.status==='matched'||assignOrientee.status==='manual'?'Change Preceptor':'Select Preceptor'}</Text><Text style={s.assignSub}>{assignOrientee.orienteeName} · {assignOrientee.orienteeCode}</Text></View>
+                    <View style={{flex:1,minWidth:0}}><Text style={s.assignTitle}>{assignOrientee.status==='matched'||assignOrientee.status==='manual'?'Change Preceptor':'Select Preceptor'}</Text><Text style={s.assignSub}>{assignOrientee.orienteeName} · {linkedOrienteeDisplayCode(assignOrientee.orienteeCode, assignOrientee.trainerCode, assignOrientee.hasTrainer && (assignOrientee.status === 'matched' || assignOrientee.status === 'manual'))}</Text></View>
                   </View>
                   {pending ? (
                     <View style={s.confirm}>
                       <Text style={s.confirmTitle}>Confirm preceptor assignment</Text>
-                      <Text style={s.confirmLine}>Orientee: {pending.row.orienteeName}</Text>
+                      <Text style={s.confirmLine}>Orientee: {pending.row.orienteeName} · Roster code: {pending.row.orienteeCode}</Text>
+                      <Text style={s.confirmLine}>Display with proposed preceptor: {linkedOrienteeDisplayCode(pending.row.orienteeCode, pending.trainer.shiftCode, true)}</Text>
                       <Text style={s.confirmLine}>Preceptor: {pending.trainer.employeeName}</Text>
                       <View style={s.confirmActions}><TouchableOpacity style={[s.confirmButton,s.cancel]} onPress={()=>!saving&&setPending(null)} disabled={saving}><Text style={s.cancelText}>Cancel</Text></TouchableOpacity><TouchableOpacity style={[s.confirmButton,s.primary]} onPress={()=>void saveAssignment(pending.row,pending.trainer)} disabled={saving}>{saving?<ActivityIndicator color="#fff"/>:<Text style={s.primaryText}>Confirm</Text>}</TouchableOpacity></View>
                     </View>
@@ -356,7 +347,7 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
                     <>
                       <View style={s.searchBox}><Ionicons name="search-outline" size={17} color={appearanceColor(colors.mutedText, 'secondary')}/><TextInput value={search} onChangeText={setSearch} placeholder="Search preceptors" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.searchInput} autoCorrect={false} autoCapitalize="none" returnKeyType="search" accessibilityLabel="Search preceptors"/></View>
                       <ScrollView style={s.bodyScroll} contentContainerStyle={s.candidateList} keyboardShouldPersistTaps="handled" keyboardDismissMode={dismissMode}>
-                        {filteredCandidates.length?filteredCandidates.map((trainer)=>{const candidate=trainer as EducationTrainerCandidate;const disabled=!canManage||candidate.__currentTrainer||saving;return <TouchableOpacity key={String(trainer.employeeIdNormalized||trainer.employeeId||trainer.employeeName)} style={[s.candidate,disabled&&s.disabled]} onPress={()=>!disabled&&setPending({row:assignOrientee,trainer})} disabled={disabled} activeOpacity={0.86} accessibilityRole="button"><View style={s.avatar}><Text style={s.avatarText}>{String(trainer.employeeName||'?').trim().slice(0,2).toUpperCase()}</Text></View><View style={s.candidateCopy}><Text style={s.candidateName}>{trainer.employeeName}</Text><Text style={s.candidateMeta}>{formatEducationTrainerAreaLabel(trainer.area||trainer.category)} · {trainer.shiftCode||'No code'} · {formatOrienteeShiftLabel(trainer.shift)}</Text><View style={s.badges}>{candidate.__currentTrainer?<Text style={[s.badge,s.badgeCurrent]}>Current</Text>:null}{candidate.__suggestedTrainer?<Text style={[s.badge,s.badgeSuggested]}>Suggested</Text>:!candidate.__currentTrainer?<Text style={[s.badge,s.badgeAvailable]}>Available</Text>:null}</View></View><Ionicons name={candidate.__currentTrainer?'checkmark':'chevron-forward'} size={18} color={candidate.__currentTrainer?appearanceColor(colors.sage, 'success'):appearanceColor(colors.navy, 'text')}/></TouchableOpacity>}):<Text style={s.empty}>No preceptors found</Text>}
+                        {filteredCandidates.length?filteredCandidates.map((trainer)=>{const candidate=trainer as EducationTrainerCandidate;const disabled=!canManage||candidate.__currentTrainer||saving||!normalizeCoverageEmployeeId(trainer.employeeIdNormalized||trainer.employeeId||'');return <TouchableOpacity key={String(trainer.employeeIdNormalized||trainer.employeeId||trainer.employeeName)} style={[s.candidate,disabled&&s.disabled]} onPress={()=>!disabled&&setPending({row:assignOrientee,trainer})} disabled={disabled} activeOpacity={0.86} accessibilityRole="button"><View style={s.avatar}><Text style={s.avatarText}>{String(trainer.employeeName||'?').trim().slice(0,2).toUpperCase()}</Text></View><View style={s.candidateCopy}><Text style={s.candidateName}>{trainer.employeeName}</Text><Text style={s.candidateMeta}>{formatEducationTrainerAreaLabel(trainer.area||trainer.category)} · {trainer.shiftCode||'No code'} · {formatOrienteeShiftLabel(trainer.shift)}</Text><View style={s.badges}>{candidate.__currentTrainer?<Text style={[s.badge,s.badgeCurrent]}>Current</Text>:null}{candidate.__suggestedTrainer?<Text style={[s.badge,s.badgeSuggested]}>Suggested</Text>:!candidate.__currentTrainer?<Text style={[s.badge,s.badgeAvailable]}>Available</Text>:null}</View></View><Ionicons name={candidate.__currentTrainer?'checkmark':'chevron-forward'} size={18} color={candidate.__currentTrainer?appearanceColor(colors.sage, 'success'):appearanceColor(colors.navy, 'text')}/></TouchableOpacity>}):<Text style={s.empty}>No verified preceptors for this duty. Dashboard adjustments alone do not grant preceptor eligibility.</Text>}
                       </ScrollView>
                     </>
                   )}
@@ -388,7 +379,7 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
                     <>
                       <View style={s.toolbar}><View style={s.dutyToolbarCopy}><Text style={s.toolbarText}>Preceptor Matches</Text></View><TouchableOpacity style={s.refresh} onPress={()=>void loadAssignments(true)} disabled={refreshing||loading} accessibilityRole="button" accessibilityLabel="Refresh preceptor matches">{refreshing||loading?<ActivityIndicator size="small" color={appearanceColor(colors.navy, 'text')}/>:<Ionicons name="refresh-outline" size={19} color={appearanceColor(colors.navy, 'text')}/>}</TouchableOpacity></View>
                       <ScrollView testID="education-trainer-matches-list" style={s.bodyScroll} contentContainerStyle={s.rows} keyboardShouldPersistTaps="handled" keyboardDismissMode={dismissMode}>
-                        {loading&&!rows.length?<View style={s.loading}><ActivityIndicator color={appearanceColor(colors.purple, 'violet')}/><Text style={s.empty}>Loading preceptor matches...</Text></View>:rows.length?<View style={s.rowGrid}>{rows.map((row)=>{const change=row.status==='matched'||row.status==='manual';const rowId=normalizeCoverageEmployeeId(row.entry?.employeeIdNormalized||row.entry?.employeeId||'');const traineeEvent=rowId?traineeEventsById[rowId]:undefined;const unavailable=traineeEvent?.impactKind==='unavailable';const effectiveCode=traineeEvent?.impactKind==='code_change'&&traineeEvent.newShiftCode?traineeEvent.newShiftCode:row.orienteeCode;return <View key={row.key} style={[s.matchRow,unavailable&&s.matchRowEvent,trainerMatchColumns===3?s.rowThree:trainerMatchColumns===2?s.rowTwo:s.rowOne]}><View style={s.rowTop}><View style={s.orienteeIcon}><Ionicons name={traineeEvent?'calendar-outline':'person-outline'} size={17} color={traineeEvent?appearanceColor(colors.coral, 'accent'):appearanceColor(colors.purple, 'violet')}/></View><View style={{flex:1,minWidth:0}}><Text style={s.rowName}>{row.orienteeName}</Text><Text style={s.rowMeta}>{effectiveCode} · {row.targetAreaLabel} {row.targetShiftLabel}</Text></View></View>{traineeEvent?<View style={s.traineeEventPill}><Ionicons name={traineeEvent.impactKind==='code_change'?'swap-horizontal-outline':'calendar-outline'} size={13} color={appearanceColor(colors.coral, 'accent')}/><Text style={s.traineeEventPillText}>{traineeEvent.eventTypeLabel}</Text></View>:null}<Text style={s.trainerName}>Preceptor: {unavailable?'Not on duty':row.trainerName}</Text><Text style={s.trainerMeta}>Target: {row.targetAreaLabel} {row.targetShiftLabel}</Text><Text style={[s.status,unavailable||row.status==='unmatched'||row.status==='unassigned'?s.statusWarn:s.statusGood]}>{unavailable?'Orientee event':row.status==='manual'?'Manual':row.status==='matched'?'Matched':row.status==='unmatched'?'Preceptor unavailable':'Not assigned'}</Text><TouchableOpacity style={[s.action,(!canManage||unavailable)&&s.disabled]} onPress={()=>canManage&&!unavailable&&setAssignOrientee(row)} disabled={!canManage||unavailable} accessibilityRole="button"><Text style={s.actionText}>{unavailable?'Unavailable':change?'Change':'Assign'}</Text></TouchableOpacity></View>})}</View>:<Text style={s.empty}>No orientees for this date.</Text>}
+                        {loading&&!effectiveMatchesForSelected?<View style={s.loading}><ActivityIndicator color={appearanceColor(colors.purple, 'violet')}/><Text style={s.empty}>Verifying preceptor matches...</Text></View>:!effectiveMatchesForSelected?<View style={s.loading}><Ionicons name="alert-circle-outline" size={22} color={appearanceColor(colors.coral, 'accent')}/><Text style={s.empty}>Current preceptor assignments could not be verified. Refresh to retry.</Text></View>:rows.length?<View style={s.rowGrid}>{rows.map((row)=>{const change=row.status==='matched'||row.status==='manual';const rowId=normalizeCoverageEmployeeId(row.entry?.employeeIdNormalized||row.entry?.employeeId||'');const traineeEvent=rowId?traineeEventsById[rowId]:undefined;const unavailable=row.attendanceExpected===false||traineeEvent?.impactKind==='unavailable';const assignmentLocked=!row.authorityVerified||row.selfAttendanceAllowed||(row.eventCoverageActive&&!row.educatorCanOverrideEvent)||unavailable;const effectiveCode=traineeEvent?.impactKind==='code_change'&&traineeEvent.newShiftCode?traineeEvent.newShiftCode:linkedOrienteeDisplayCode(row.orienteeCode,row.trainerCode,!unavailable&&row.hasTrainer&&(row.status==='matched'||row.status==='manual'));return <View key={row.key} style={[s.matchRow,unavailable&&s.matchRowEvent,trainerMatchColumns===3?s.rowThree:trainerMatchColumns===2?s.rowTwo:s.rowOne]}><View style={s.rowTop}><View style={s.orienteeIcon}><Ionicons name={traineeEvent?'calendar-outline':'person-outline'} size={17} color={traineeEvent?appearanceColor(colors.coral, 'accent'):appearanceColor(colors.purple, 'violet')}/></View><View style={{flex:1,minWidth:0}}><Text style={s.rowName}>{row.orienteeName}</Text><Text style={s.rowMeta}>{effectiveCode} · {row.targetAreaLabel} {row.targetShiftLabel}</Text></View></View>{traineeEvent?<View style={s.traineeEventPill}><Ionicons name={traineeEvent.impactKind==='code_change'?'swap-horizontal-outline':'calendar-outline'} size={13} color={appearanceColor(colors.coral, 'accent')}/><Text style={s.traineeEventPillText}>{traineeEvent.eventTypeLabel}</Text></View>:null}<Text style={s.trainerName}>Preceptor: {unavailable?'Not on duty':row.trainerName}</Text><Text style={s.trainerMeta}>Target: {row.targetAreaLabel} {row.targetShiftLabel}</Text><Text style={[s.status,unavailable||row.status==='unmatched'||row.status==='unassigned'?s.statusWarn:s.statusGood]}>{unavailable?'Orientee event':row.eventCoverageApplied?'Event coverage':!row.authorityVerified?'Needs verification':row.selfAttendanceAllowed?'Self attendance':row.status==='manual'?'Manual':row.status==='matched'?'Matched':row.status==='unmatched'?'Preceptor unavailable':'Not assigned'}</Text><TouchableOpacity style={[s.action,(!canManage||assignmentLocked)&&s.disabled]} onPress={()=>canManage&&!assignmentLocked&&setAssignOrientee(row)} disabled={!canManage||assignmentLocked} accessibilityRole="button"><Text style={s.actionText}>{unavailable?'Unavailable':row.selfAttendanceAllowed?'Self':!row.authorityVerified?'Verify':row.eventCoverageActive&&!row.educatorCanOverrideEvent?'Event linked':change?'Change':'Assign'}</Text></TouchableOpacity></View>})}</View>:<Text style={s.empty}>No orientees for this date.</Text>}
                       </ScrollView>
                     </>
                   )}
@@ -414,14 +405,14 @@ export default function EducationTrainerWorkspace({ selected, user, navigation, 
                 <View style={[StyleSheet.absoluteFillObject,s.inlineActionOverlay]} accessibilityViewIsModal>
                   <View style={s.quickPanel}>
                     <View style={s.actionHandle}/>
-                    <View style={s.actionHead}><View style={s.actionIcon}><Ionicons name="swap-horizontal-outline" size={22} color={appearanceColor(colors.coral, 'accent')}/></View><View style={s.actionHeadCopy}><Text style={s.actionTitle}>Quick Code Change</Text><Text style={s.actionMeta} numberOfLines={1}>{quickCodeChangeMember.employeeName||'Staff'} · {normalizeAssignableShiftCode(quickCodeChangeMember.shiftCode)||'No code'}</Text></View><TouchableOpacity style={s.actionClose} onPress={closeQuickCodeChange} disabled={savingQuickCodeChange} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Close code change"><Ionicons name="close" size={20} color={appearanceColor(colors.text, 'text')}/></TouchableOpacity></View>
+                    <View style={s.actionHead}><View style={s.actionIcon}><Ionicons name="swap-horizontal-outline" size={22} color={appearanceColor(colors.coral, 'accent')}/></View><View style={s.actionHeadCopy}><Text style={s.actionTitle}>Quick Code Change</Text><Text style={s.actionMeta} numberOfLines={1}>{quickCodeChangeMember.employeeName||'Staff'} · {normalizeAssignableShiftCode(quickCodeChangeMember.shiftCode)||'No code'}</Text></View><TouchableOpacity style={s.actionClose} onPress={closeQuickCodeChange} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel="Close code change"><Ionicons name="close" size={20} color={appearanceColor(colors.text, 'text')}/></TouchableOpacity></View>
                     <ScrollView style={s.quickScroll} contentContainerStyle={s.quickContent} keyboardShouldPersistTaps="handled" keyboardDismissMode={dismissMode} showsVerticalScrollIndicator={false}>
                       <Text style={s.quickLabel}>New code</Text>
-                      {quickCodeChangeTargets.length?<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.codeRail} keyboardShouldPersistTaps="handled">{quickCodeChangeTargets.map((target)=>{const selectedTarget=quickCodeChangeTarget?.key===target.key;return <TouchableOpacity key={target.key} style={[s.targetPill,selectedTarget&&s.targetPillActive]} onPress={()=>{setQuickCodeChangeTarget(target);setQuickCodeChangeConflict(null)}} disabled={savingQuickCodeChange} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{selected:selectedTarget}}><Text style={[s.targetPillText,selectedTarget&&s.targetPillTextActive]}>{target.label}</Text></TouchableOpacity>})}</ScrollView>:<View style={s.noTargets}><Ionicons name="information-circle-outline" size={20} color={appearanceColor(colors.mutedText, 'secondary')}/><Text style={s.noTargetsText}>No code options available for this shift.</Text></View>}
-                      {!!quickCodeChangeConflict&&<View style={s.conflict}><Ionicons name="shield-outline" size={18} color={appearanceColor(colors.coral, 'accent')}/><View style={{flex:1,minWidth:0}}><Text style={s.conflictTitle}>Schedule conflict</Text><Text style={s.conflictText}>{codeChangeConflictMessage(quickCodeChangeConflict)}</Text></View></View>}
+                      {quickCodeChangeTargets.length?<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.codeRail} keyboardShouldPersistTaps="handled">{quickCodeChangeTargets.map((target)=>{const selectedTarget=quickCodeChangeTarget?.key===target.key;return <TouchableOpacity key={target.key} style={[s.targetPill,selectedTarget&&s.targetPillActive]} onPress={()=>setQuickCodeChangeTarget(target)} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{selected:selectedTarget}}><Text style={[s.targetPillText,selectedTarget&&s.targetPillTextActive]}>{target.label}</Text></TouchableOpacity>})}</ScrollView>:<View style={s.noTargets}><Ionicons name="information-circle-outline" size={20} color={appearanceColor(colors.mutedText, 'secondary')}/><Text style={s.noTargetsText}>No code options available for this shift.</Text></View>}
                       <Text style={s.quickLabel}>Reason (optional)</Text>
-                      <TextInput value={quickCodeChangeReason} onChangeText={(value)=>{setQuickCodeChangeReason(value);setQuickCodeChangeConflict(null)}} placeholder="Add context if helpful" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.reasonInput} multiline editable={!savingQuickCodeChange} returnKeyType="done" blurOnSubmit accessibilityLabel="Code change reason"/>
-                      <View style={s.quickActions}><TouchableOpacity style={[s.quickButton,s.quickCancel,savingQuickCodeChange&&s.disabled]} onPress={closeQuickCodeChange} disabled={savingQuickCodeChange} activeOpacity={0.86}><Text style={s.quickCancelText}>Cancel</Text></TouchableOpacity><TouchableOpacity testID="education-9d-apply-code-change" style={[s.quickButton,s.quickApply,(!quickCodeChangeTarget||savingQuickCodeChange)&&s.disabled]} onPress={()=>void saveQuickCodeChange()} disabled={!quickCodeChangeTarget||savingQuickCodeChange} activeOpacity={0.86}>{savingQuickCodeChange?<ActivityIndicator color="#fff"/>:<Text style={s.quickApplyText}>Apply Code Change</Text>}</TouchableOpacity></View>
+                      <TextInput value={quickCodeChangeReason} onChangeText={setQuickCodeChangeReason} placeholder="Add context if helpful" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.reasonInput} multiline editable returnKeyType="done" blurOnSubmit accessibilityLabel="Code change reason"/>
+                      <Text style={s.noTargetsText}>Continue to Events to verify the schedule, check orientee coverage and select any required replacement preceptors.</Text>
+                      <View style={s.quickActions}><TouchableOpacity style={[s.quickButton,s.quickCancel]} onPress={closeQuickCodeChange} activeOpacity={0.86}><Text style={s.quickCancelText}>Cancel</Text></TouchableOpacity><TouchableOpacity testID="education-9d-apply-code-change" style={[s.quickButton,s.quickApply,!quickCodeChangeTarget&&s.disabled]} onPress={()=>void continueQuickCodeChangeInEvents()} disabled={!quickCodeChangeTarget} activeOpacity={0.86}><Text style={s.quickApplyText}>Continue in Events</Text></TouchableOpacity></View>
                     </ScrollView>
                   </View>
                 </View>

@@ -5,6 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '..');
+// Use the actual production shift deadline policy in the isolated VM.
+const { canonicalShiftEnd } = require(path.join(ROOT, 'functions/educationTimingPolicy.js'));
 const domain = require(path.join(ROOT, 'functions/shared/domain/dailyClinicalProgress'));
 const {resolveTargetContext, findUniqueTrainerMatch, trainerMatchesShift} = require(path.join(ROOT, 'functions/orienteeMatching'));
 const {resolveOrienteeTrainerTarget} = require(path.join(ROOT, 'functions/shared/domain/scheduleCodes'));
@@ -35,7 +37,7 @@ const recordRef = {get:async()=>({exists:true,id:'RECORD',data:()=>({...state.re
 function resetState(record,context){state={record:{...record},context,mutations:[],notificationCount:0};}
 const sandbox = {
   module:{exports:{}}, console,
-  resolveTargetContext,findUniqueTrainerMatch,trainerMatchesShift,
+  resolveTargetContext,findUniqueTrainerMatch,trainerMatchesShift,canonicalShiftEnd,
   normalizeDailyClinicalArea:domain.normalizeDailyClinicalArea,
   normalizeDailyClinicalCode:domain.normalizeDailyClinicalCode,
   resolveDailyProgressAmbulatoryTrack:domain.resolveAmbulatoryTrack,

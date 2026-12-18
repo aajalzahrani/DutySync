@@ -528,12 +528,15 @@ async function main() {
     assert.match(source, /subscription\.remove\(\); tokenSubscription\.remove\(\)/);
   });
 
-  await test('provider retains exactly one canonical notification listener', () => {
+  await test('provider retains a verified server-only inbox, not a direct Firestore listener', () => {
     const source = read('app/notifications/NotificationProvider.tsx');
-    assert.equal((source.match(/onSnapshot\(/g) || []).length, 1);
-    assert.equal((source.match(/buildCanonicalNotificationQuery\(db, notificationIdentity, pageLimit\)/g) || []).length, 1);
-    assert.match(source, /subscribe\(!isViewAsActive && !!notificationAuthUid\)/);
-    require('./notification-provider-lifecycle-proof.cjs');
+    const history = read('app/notifications/notificationHistoryService.ts');
+    assert.equal((source.match(/onSnapshot\(/g) || []).length, 0);
+    assert.match(source, /createServerNotificationHistoryPager/);
+    assert.match(source, /notificationHasIdentityConflict\(row, notificationIdentity\)/);
+    assert.match(history, /getMyNotificationHistory/);
+    assert.doesNotMatch(source, /buildCanonicalNotificationQuery\(/);
+    require('./notification-history-client-smoke.cjs');
   });
 
   await test('startup notification refresh still avoids canonical getDocs', () => {
@@ -553,12 +556,16 @@ async function main() {
     assert.doesNotMatch(source, /navigation|targetRoute|notificationRouting|markNotificationRead/);
   });
 
-  await test('newest-first notification query remains unchanged and isolated', () => {
+  await test('server-only inbox remains newest-first and isolated from registration', () => {
     const provider = read('app/notifications/NotificationProvider.tsx');
     const query = read('app/notifications/notificationQuery.ts');
-    assert.match(provider, /buildCanonicalNotificationQuery/);
+    assert.match(provider, /createServerNotificationHistoryPager/);
+    assert.match(provider, /compareNotificationsNewestFirst/);
+    assert.doesNotMatch(provider, /buildCanonicalNotificationQuery\(/);
     assert.match(query, /CANONICAL_NOTIFICATION_TIMESTAMP_FIELD = 'createdAt'/);
-    assert.match(query, /orderBy\(CANONICAL_NOTIFICATION_TIMESTAMP_FIELD, 'desc'\)/);
+    assert.match(query, /function compareNotificationsNewestFirst\(/);
+    assert.match(query, /Retired raw query APIs/);
+    assert.doesNotMatch(provider, /onSnapshot\(|getDocs\(/);
     assert.match(query, /compareNotificationsNewestFirst/);
     assert.doesNotMatch(read('app/notifications/notificationRegistrationCoordinator.ts'), /createdAt|orderBy|compareNotifications/);
   });

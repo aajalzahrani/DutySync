@@ -1,0 +1,38 @@
+{
+  "status": {
+    "conditions": [
+      {
+        "lastTransitionTime": "2026-12-17T10:41:26.771181Z",
+        "status": "True",
+        "type": "Ready"
+      },
+      {
+        "severity": "Info",
+        "status": "True",
+        "type": "BaseImageValidated"
+      },
+      {
+        "lastTransitionTime": "2026-12-17T10:41:19.261084Z",
+        "status": "True",
+        "type": "ConfigurationsReady"
+      },
+      {
+        "lastTransitionTime": "2026-12-17T10:41:26.734880Z",
+        "status": "True",
+        "type": "RoutesReady"
+      }
+    ],
+    "latestReadyRevisionName": "traineeattendanceapi-con-report-18fac15b",
+    "traffic": [
+      {
+        "revisionName": "traineeattendanceapi-con-report-18fac15b",
+        "tag": "con-report",
+        "url": "https://con-report---traineeattendanceapi-7g3bsunxka-uc.a.run.app"
+      },
+      {
+        "percent": 100,
+        "revisionName": "traineeattendanceapi-ed138-45c74c66"
+      }
+    ]
+  }
+}

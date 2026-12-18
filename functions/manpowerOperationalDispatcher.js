@@ -1,4 +1,5 @@
 "use strict";
+const { createRosterOperationScope } = require('./rosterOperationScope.cjs');
 const {FieldValue} = require('firebase-admin/firestore');
 /**
  * Guarded, single-transaction Riyadh 13:00 Manpower request issuance.
@@ -64,12 +65,13 @@ async function loadDispatchAuthority(tx,db,requestDate,now,resolutionNow = now) 
   if (!config || !Number.isSafeInteger(config.revision) || config.revision < 1) {
     return {plan,calendar,config,recipients:{}};
   }
+  const schedule = await createRosterOperationScope({ db }).transactionCollections(tx);
   const rosters = await Promise.all(COVERAGE_GROUPS.map((group) =>
-    tx.get(db.collection("rosterDailyCoverage").doc(`${requestDate}_${group}`))));
+    tx.get(schedule("rosterDailyCoverage").doc(`${requestDate}_${group}`))));
   // Legacy mobile imports can directly write the coverage documents. Only
   // a matching, protected OneDrive backend attestation may certify roster data.
   const rosterAttestations = await Promise.all(COVERAGE_GROUPS.map((group) =>
-    tx.get(db.collection(rosterAuthority.COLLECTION).doc(`${requestDate}_${group}`))));
+    tx.get(schedule(rosterAuthority.COLLECTION).doc(`${requestDate}_${group}`))));
   const coverageDocs = rosters.flatMap((doc,index) => {
     const id = `${requestDate}_${COVERAGE_GROUPS[index]}`;
     const rosterData = recordOf(doc);
@@ -218,6 +220,13 @@ async function issueRequests({db,admin,now = new Date(),enabled = false}) {
         continue;
       }
       const requestRef = db.collection(cycle.requestsCollection).doc(slot.target.id);
+      const priorDirect=await tx.get(db.collection("manpowerNeededDirectEntries").doc(slot.target.id));
+      if (priorDirect.exists) {
+        // Direct submission can precede the scheduled notification. Never
+        // create a redundant request when a protected direct record exists.
+        results.push({targetId:slot.target.id,state:"direct_response_exists"});
+        continue;
+      }
       const current = await tx.get(requestRef);
       if (current.exists) {
         results.push({targetId:slot.target.id,state:"already_issued"});

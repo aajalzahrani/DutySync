@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('crypto');
+const {createEducationDutyReads} = require('./sharedEducationDutyReads.cjs');
 const { loadEducationCoverageSnapshot } = require('./educationCoverageRead');
 const {
   IDENTITY_SYNC_VERSION,
@@ -11,6 +12,7 @@ const {
 } = require('./employeeIdentity');
 const { findUniqueTrainerMatch, resolveTargetContext, trainerMatchesShift } = require('./orienteeMatching');
 const { EDUCATION_WEEKEND_MIN_9D_DAYS, educationWeekendWorkweekDateKeys, isOrienteeCode, resolveOrienteeTrainerTarget } = require('./shared/domain/scheduleCodes');
+const { assessmentScheduleId, assessmentScheduleRef, createAssessmentPlan, verifyAssessmentPlan, canonicalShiftEnd, firstEntryLate, resolveSubmissionSchedule } = require('./educationTimingPolicy');
 const viewAsConfig = require('./shared/viewAsConfig.json');
 const { TRAINER_REVIEW_LIST_LIMIT, stableTrainerKey, trainerItemsRef, trainerReviewItemRef, trainerReviewProjectionId, writeTrainerReviewProjection } = require('./traineeReviewProjection');
 const {
@@ -145,7 +147,7 @@ function aggregateEducationQualityEvidence(evidence, activeOrientees) {
     if (!target.has(id)) target.set(id, {
       id, name: name || id, spotChecks: 0, finalizedSpotChecks: 0,
       dailyStatistics: 0, finalizedDailyStatistics: 0, qualityReviews: 0, historicalQualityReviews: 0,
-      lateProcessing: { autoProcessed: 0, justified: 0, unjustified: 0, notRecorded: 0 },
+      lateProcessing: { autoProcessed: 0, justified: 0, unjustified: 0, notRecorded: 0, technicalMissed: 0, missed: 0, unclassified: 0 },
       people: new Set(), educators: new Set(), preceptors: new Set(),
       quality: Object.fromEntries(EDUCATION_QUALITY_FIELDS.map((field) => [field, { met: 0, needsImprovement: 0, notAssessed: 0, rated: 0 }])),
     });
@@ -169,7 +171,12 @@ function aggregateEducationQualityEvidence(evidence, activeOrientees) {
         row.lateProcessing.autoProcessed++;
         const lateDecision = item.latePreceptorProcessing?.decision;
         if (lateDecision === 'justified') row.lateProcessing.justified++;
-        else if (lateDecision === 'unjustified') row.lateProcessing.unjustified++;
+        else if (lateDecision === 'unjustified') {
+          row.lateProcessing.unjustified++;
+          if (item.latePreceptorProcessing.classification === 'technical_missed') row.lateProcessing.technicalMissed++;
+          else if (item.latePreceptorProcessing.classification === 'missed') row.lateProcessing.missed++;
+          else row.lateProcessing.unclassified++;
+        }
         else row.lateProcessing.notRecorded++;
       }
       if (item.quality && item.type === 'daily_statistics' && item.status === 'finalized') {
@@ -200,8 +207,8 @@ function aggregateEducationQualityEvidence(evidence, activeOrientees) {
 }
 
 
-// True only for the live status reached from a real server-created 48-hour
-// Preceptor timeout. Both backend approval and the end-user DTO use this rule.
+// Current auto-forwarding is narrow: only the latest, real system transition
+// may bypass an absent Preceptor action. Historical lateness NEVER bypasses it.
 function wasPreceptorAutoForwarded(record) {
   return record?.requiresTrainer === true &&
     record?.status === DAILY_PROGRESS_STATUS.PENDING_EDUCATOR &&
@@ -209,16 +216,27 @@ function wasPreceptorAutoForwarded(record) {
     Number(record?.lastActionAtMs || 0) > 0;
 }
 
-function validateLatePreceptorProcessing(input, HttpsError) {
+function hadPreceptorAutoForwarded(record) {
+  return record?.requiresTrainer === true &&
+    record?.status === DAILY_PROGRESS_STATUS.PENDING_EDUCATOR &&
+    (Number(record?.preceptorAutoProcessedAtMs || 0) > 0 || wasPreceptorAutoForwarded(record));
+}
+
+function validateLatePreceptorProcessing(input, HttpsError, currentContract = false) {
   if (!input || typeof input !== 'object' || Array.isArray(input) ||
       !['justified','unjustified'].includes(input.decision)) {
     throw new HttpsError('invalid-argument', 'Select the late Preceptor processing decision.');
   }
   const comment = String(input.comment ?? '').trim();
-  if (!comment || comment.length > 500) {
-    throw new HttpsError('invalid-argument', 'A comment of 1 to 500 characters is required for late Preceptor processing.');
+  if ((!currentContract && !comment) || comment.length > 500) {
+    throw new HttpsError('invalid-argument', currentContract ? 'Keep the optional comment within 500 characters.' : 'A comment of 1 to 500 characters is required for late Preceptor processing.');
   }
-  return { decision: input.decision, comment, schemaVersion: 1 };
+  if (!currentContract) return { decision: input.decision, comment, schemaVersion: 1 };
+  const classification = String(input.classification ?? '').trim();
+  if (input.decision === 'unjustified' ? !['technical_missed', 'missed'].includes(classification) : !!classification) {
+    throw new HttpsError('invalid-argument', 'Select the applicable late processing category.');
+  }
+  return { decision: input.decision, comment, classification: classification || null, schemaVersion: 2 };
 }
 
 // Versioned approval contracts allow already-released clients to finish their work
@@ -227,18 +245,20 @@ function validateLatePreceptorProcessing(input, HttpsError) {
 const DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION = 'daily_progress_educator_decide';
 const DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION = 'daily_progress_educator_decide_v2';
 const DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION = 'daily_progress_educator_decide_v3';
+const DAILY_PROGRESS_EDUCATOR_MONITOR_V4_ACTION = 'daily_progress_educator_decide_v4';
 function resolveEducationQualityApprovalContract(action, payload, requiresPreceptor, decision, HttpsError, autoProcessed = false) {
   const isLegacy = action === DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION;
   const isQualityV2 = action === DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION;
   const isMonitoringV3 = action === DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION;
-  if (!isLegacy && !isQualityV2 && !isMonitoringV3) throw new HttpsError('invalid-argument', 'Unsupported Educator approval contract.');
+  const isMonitoringV4 = action === DAILY_PROGRESS_EDUCATOR_MONITOR_V4_ACTION;
+  if (!isLegacy && !isQualityV2 && !isMonitoringV3 && !isMonitoringV4) throw new HttpsError('invalid-argument', 'Unsupported Educator approval contract.');
   const provided = payload?.preceptorQuality != null;
   const lateProvided = payload?.latePreceptorProcessing != null;
   if (!requiresPreceptor || decision !== 'approve') {
     if (provided || lateProvided) throw new HttpsError('invalid-argument', 'Preceptor monitoring is for final approval on Preceptor-routed records only.');
-    return { review: null, lateReview: null, state: null, contractVersion: isMonitoringV3 ? 3 : (isQualityV2 ? 2 : 1) };
+    return { review: null, lateReview: null, state: null, contractVersion: isMonitoringV4 ? 4 : isMonitoringV3 ? 3 : (isQualityV2 ? 2 : 1) };
   }
-  if (!isMonitoringV3 && lateProvided) {
+  if (!isMonitoringV3 && !isMonitoringV4 && lateProvided) {
     throw new HttpsError('invalid-argument', 'The current Preceptor monitoring action is required.');
   }
   if (isLegacy) {
@@ -257,9 +277,70 @@ function resolveEducationQualityApprovalContract(action, payload, requiresPrecep
   }
   return {
     review: validateEducationQualityReview(payload?.preceptorQuality, HttpsError, false),
-    lateReview: autoProcessed ? validateLatePreceptorProcessing(payload.latePreceptorProcessing, HttpsError) : null,
-    state: 'assessed', contractVersion: 3,
+    lateReview: autoProcessed ? validateLatePreceptorProcessing(payload.latePreceptorProcessing, HttpsError, isMonitoringV4) : null,
+    state: 'assessed', contractVersion: isMonitoringV4 ? 4 : 3,
   };
+}
+
+function aggregateMonthlyPreceptorMonitoring(rows) {
+  const seen = new Set();
+  const manualSeen = new Set();
+  const groups = new Map();
+  // Prefer canonical assessments over external assessments for the same
+  // Orientee/date. Suppressed standalone entries remain visible as a log.
+  const sorted = [...rows].sort((a, b) => Number(a.source === 'standalone_manual') - Number(b.source === 'standalone_manual'));
+  for (const row of sorted) {
+    const key = JSON.stringify([row.directoryId, row.recordId]);
+    if (!row.directoryId || !row.recordId || !row.preceptorEmployeeId) continue;
+    const standalone = row.source === 'standalone_manual';
+    if (standalone && manualSeen.has(key)) continue;
+    const excluded = standalone && (row.superseded === true || seen.has(key));
+    const counterOnly = standalone && row.schemaVersion === 2 && ['missed','technical_missed'].includes(row.monitoringKind);
+    const rating = row.ratings || {};
+    // Historical unclassified quality must not be reinterpreted as performance.
+    const valid = row.schemaVersion === 2 && EDUCATION_QUALITY_FIELDS.every(field => [1, 2].includes(rating[field]));
+    if ((!standalone && seen.has(key)) || (!valid && !counterOnly)) continue;
+    if (standalone) manualSeen.add(key);
+    if (!excluded) seen.add(key);
+    const group = groups.get(row.preceptorEmployeeId) || { preceptorEmployeeId: row.preceptorEmployeeId, preceptorName: row.preceptorName || row.preceptorEmployeeId,
+      totalEvaluations: 0, validAssignments: 0, invalidAssignments: 0, justifiedEvaluations: 0, invalidEvaluations: 0,
+      invalidStatistics: 0, missedEvaluations: 0, technicalMissedEvaluations: 0, unclassifiedLate: 0, justifiedLate: 0, entries: [] };
+    if (!excluded && !counterOnly) {
+      group.totalEvaluations++;
+      group.validAssignments += Number(rating.assignmentQuality === 2);
+      group.invalidAssignments += Number(rating.assignmentQuality === 1);
+      group.justifiedEvaluations += Number(rating.preceptorComments === 2);
+      group.invalidEvaluations += Number(rating.preceptorComments === 1);
+      group.invalidStatistics += Number(rating.statisticsAccuracy === 1);
+    }
+    if (!excluded && counterOnly) {
+      group.missedEvaluations += Number(row.monitoringKind === 'missed');
+      group.technicalMissedEvaluations += Number(row.monitoringKind === 'technical_missed');
+    }
+    const late = !standalone && row.preceptorAutoProcessedAtMs > 0 ? row.latePreceptorProcessing : null;
+    if (!excluded && !standalone) {
+      if (row.preceptorAutoProcessedAtMs > 0 && !late?.decision) group.unclassifiedLate++;
+      if (late?.decision === 'justified') group.justifiedLate++;
+      if (late?.decision === 'unjustified') {
+        if (late.classification === 'technical_missed') group.technicalMissedEvaluations++;
+        else if (late.classification === 'missed') group.missedEvaluations++;
+        else group.unclassifiedLate++;
+      }
+    }
+    group.entries.push({ dateKey: row.dateKey, directoryId: row.directoryId, recordId: row.recordId,
+      orienteeName: row.orienteeName, educatorName: row.educatorName, ratings: rating,
+      feedback: row.feedback || '', latePreceptorProcessing: late || null,
+      source: standalone ? 'standalone_manual' : row.source === 'manual' ? 'manual' : 'automatic',
+      monitoringKind: counterOnly ? row.monitoringKind : 'evaluation', counted: !excluded,
+      manualNote: row.manualNote || '' });
+    groups.set(row.preceptorEmployeeId, group);
+  }
+  return Array.from(groups.values()).map(group => {
+    const score = group.validAssignments + group.justifiedEvaluations;
+    const maximum = group.totalEvaluations * 2;
+    return { ...group, score, maximum, percentage: maximum ? score / maximum * 100 : null,
+      entries: group.entries.sort((a, b) => b.dateKey.localeCompare(a.dateKey) || a.source.localeCompare(b.source)) };
+  }).sort((a, b) => (b.percentage ?? -1) - (a.percentage ?? -1) || a.preceptorName.localeCompare(b.preceptorName) || a.preceptorEmployeeId.localeCompare(b.preceptorEmployeeId));
 }
 
 // END EDUCATION QUALITY REPORT HELPERS v1.0.0
@@ -376,6 +457,7 @@ function traineeEventDto(id, raw) {
     area: clean(raw?.area, 80),
     code: clean(raw?.code, 80),
     hours: Math.max(0, Number(raw?.hours || 0)),
+    lateMinutes: clean(raw?.eventType, 80).toLowerCase() === 'late_coming' ? Math.max(0, Math.round(Number(raw?.lateMinutes ?? Number(raw?.hours || 0) * 60) || 0)) : 0,
     reason: clean(raw?.reason, MAX_TEXT),
     notes: clean(raw?.notes, MAX_TEXT),
     createdAtMs: Math.max(0, Number(raw?.createdAtMs || 0)),
@@ -458,6 +540,7 @@ function submitFingerprint(validated, payload) {
     templateVersion: TEMPLATE_VERSION,
     directoryId: validated.directoryId,
     dateKey: validated.dateKey,
+    scheduleId: clean(payload?.scheduleId, 60),
     shift: clean(payload?.shift, 100),
     section: clean(payload?.section, 150),
     category: clean(payload?.category, 150),
@@ -1071,6 +1154,8 @@ function buildDutyContextForTrainee(snapshot, identities, dateKey) {
   return {
     dateKey: clean(dateKey, 20),
     matched: matches.length > 0,
+    // Server-derived end of the actual trainee roster duty, never the 48-hour action timer.
+    shiftDue: preferred ? canonicalShiftEnd({ dateKey, shiftCode: preferred.shiftCode, shift: preferred.shift, sourceMember: preferred.sourceMember, rosterType: preferred.coverageArea }) : { dueAtMs: 0, source: '' },
     shift: clean(preferred?.shift, 80),
     shiftCode: clean(preferred?.shiftCode, 80),
     section: clean(preferred?.section, 150),
@@ -1452,6 +1537,7 @@ function createEducatorHubCallable({ handler, normalizeCallableInvocation }) {
 }
 
 function createEducatorHubHandler({
+  educationDutyReadsFactory = createEducationDutyReads,
   admin,
   db,
   HttpsError,
@@ -1462,6 +1548,8 @@ function createEducatorHubHandler({
   isEducation9DCode,
   createNotification,
   scheduleDailyProgressTimeoutTask,
+  loadEffectivePreceptorAuthority,
+  assertEffectivePreceptorAuthority,
 }) {
   if (typeof HttpsError !== 'function') throw new Error('Educator Hub requires the production HttpsError constructor.');
 
@@ -1740,7 +1828,7 @@ function createEducatorHubHandler({
     const policySnap = await transaction.get(ref);
     const policy = policySnap.exists ? policySnap.data() : null;
     const raw = recordSnap.data() || {};
-    const validVersion = (value) => Number.isInteger(value) && value >= 1 && value <= 3;
+    const validVersion = (value) => Number.isInteger(value) && value >= 1 && value <= 4;
     const historical = policy?.source === 'reviewed_historical_import';
     // Owner-reviewed current revalidation is a NEW, explicitly documented v3
     // decision. It never claims to reconstruct original historical deployment
@@ -1973,7 +2061,17 @@ function createEducatorHubHandler({
       shiftSatisfaction: Math.max(0, Math.min(5, Number(raw?.shiftSatisfaction || 0))), traineeReflection: clean(raw?.traineeReflection, DAILY_PROGRESS_MAX_NOTE_CHARACTERS),
       trainerRatings: sanitizeDailyRatings(raw?.trainerRatings), trainerCriterionComments: sanitizeDailyCriterionComments(raw?.trainerCriterionComments, raw?.trainerRatings), educatorRatings: sanitizeDailyRatings(raw?.educatorRatings), educatorCriterionComments: sanitizeDailyCriterionComments(raw?.educatorCriterionComments, raw?.educatorRatings), preceptorComment: clean(raw?.preceptorComment, DAILY_PROGRESS_MAX_NOTE_CHARACTERS), assignment: clean(raw?.assignment, DAILY_PROGRESS_MAX_NOTE_CHARACTERS),
       trainerReturnReason: clean(raw?.trainerReturnReason, DAILY_PROGRESS_MAX_NOTE_CHARACTERS), educatorComment: clean(raw?.educatorComment, DAILY_PROGRESS_MAX_NOTE_CHARACTERS), educatorReturnReason: clean(raw?.educatorReturnReason, DAILY_PROGRESS_MAX_NOTE_CHARACTERS),
-      preceptorAutoProcessed: wasPreceptorAutoForwarded(raw),
+      preceptorAutoProcessed: hadPreceptorAutoForwarded(raw),
+      preceptorAutoProcessedAtMs: Math.max(0, Number(raw?.preceptorAutoProcessedAtMs || 0)),
+      // Preserve immutable first submission separately from the legacy latest timestamp.
+      firstTraineeSubmittedAtMs: Math.max(0, Number(raw?.firstTraineeSubmittedAtMs || 0)),
+      lastTraineeResubmittedAtMs: Math.max(0, Number(raw?.lastTraineeResubmittedAtMs || 0)),
+      // No deadline is inferred from the 48-hour Preceptor action timer.
+      traineeSubmissionDueAtMs: Math.max(0, Number(raw?.traineeSubmissionDueAtMs || 0)),
+      traineeSubmissionDueSource: clean(raw?.traineeSubmissionDueSource, 60),
+      // Historical first submission survives every Return/Resubmit/Approval.
+      lateEntry: firstEntryLate(raw) === true,
+      lateEntryVerified: firstEntryLate(raw) !== null,
       actionDueAtMs: Math.max(0, Number(raw?.actionDueAtMs || 0)), lastActionAtMs: Math.max(0, Number(raw?.lastActionAtMs || raw?.updatedAtMs || 0)), lastActionByName: clean(raw?.lastActionByName, 250), lastActionType: clean(raw?.lastActionType, 80), timeline: Array.isArray(raw?.timeline) ? raw.timeline.map(dailyProgressTimelineEventDto) : [],
       revision: Math.max(1, Number(raw?.revision || 1)), createdAtMs: Math.max(0, Number(raw?.createdAtMs || 0)), updatedAtMs: Math.max(0, Number(raw?.updatedAtMs || 0)),
       traineeSubmittedAtMs: Math.max(0, Number(raw?.traineeSubmittedAtMs || 0)), trainerApprovedAtMs: Math.max(0, Number(raw?.trainerApprovedAtMs || 0)), trainerReturnedAtMs: Math.max(0, Number(raw?.trainerReturnedAtMs || 0)),
@@ -2048,7 +2146,9 @@ function createEducatorHubHandler({
     else if (area === 'ambulatory' && !track) reason = "Today's Ambulatory assignment is not available for Daily Statistics and Evaluation.";
     const eligible = matched && !!template && (area !== 'ambulatory' || !!track);
     return {
-      dateKey: clean(dutyContext?.dateKey, 20), eligible, reason, area: template ? area : '', areaLabel: template ? dailyProgressDisplayLabel(area, track?.id || '') : '',
+      dateKey: clean(dutyContext?.dateKey, 20), eligible, reason, area: template ? area : '',
+      traineeSubmissionDueAtMs: Math.max(0, Number((dutyContext?.shiftDue?.dueAtMs || canonicalShiftEnd({ dateKey: dutyContext?.dateKey, shiftCode: dutyContext?.shiftCode, shift: dutyContext?.shift }).dueAtMs) || 0)),
+      traineeSubmissionDueSource: clean(dutyContext?.shiftDue?.source || (canonicalShiftEnd({ dateKey: dutyContext?.dateKey, shiftCode: dutyContext?.shiftCode, shift: dutyContext?.shift }).source), 60), areaLabel: template ? dailyProgressDisplayLabel(area, track?.id || '') : '',
       trackId: track?.id || '', trackLabel: track?.label || '', requiresTrainer, trainerScheduleCode,
       shiftCode, shift: clean(dutyContext?.shift, 80), section: clean(dutyContext?.section, 150), category: clean(dutyContext?.category, 150), unit: clean(dutyContext?.unit, 200),
       trainerEmployeeId: requiresTrainer ? trainerId : '', trainerName: requiresTrainer ? clean(trainer?.displayName, 250) : '', trainerEmail: requiresTrainer ? cleanEmail(trainer?.email) : '',
@@ -2097,35 +2197,57 @@ function createEducatorHubHandler({
     if (!isValidIsoDate(dateKey)) throw new HttpsError('invalid-argument', 'Daily Statistics and Evaluation date is invalid.');
     const allowed = new Set([actor.todayDateKey, addIsoDays(actor.todayDateKey, -1)]);
     if (!allowed.has(dateKey) && options.allowExistingReturned !== true) throw new HttpsError('failed-precondition', 'Daily Statistics and Evaluation can only be opened for today or the immediately preceding clinical day.');
-    const snapshot = await operationalDutySnapshot(actor, dateKey);
+    // The event-adjusted effective duty is the source of a trainee's real shift end.
+    // Do not infer a due time from a stale imported roster when an approved event
+    // has changed the assignment for this clinical date.
+    const [rawSnapshot, activeEvents] = await Promise.all([
+      operationalDutySnapshot(actor, dateKey), loadActiveTraineeEventsForDate(dateKey),
+    ]);
+    const snapshot = applyTraineeEventsToDutySnapshot(rawSnapshot, activeEvents, canonicalEmployeeId);
     const identities = [trainee.directoryId, trainee.orienteeId, trainee.kfmcEmail, actor.employeeId, actor.email];
     let dutyContext = buildDutyContextForTrainee(snapshot, identities, dateKey);
     if (!dutyContext.matched) dutyContext = ambulatoryOrDutyContext(snapshot, identities, dateKey) || dutyContext;
 
-    const manualSnap = await db.collection('orienteeManualAssignments').where('date', '==', dateKey).limit(200).get();
-    const orienteeIdentity = normalizeEmployeeId(trainee.orienteeId || actor.employeeId, canonicalEmployeeId);
-    const manual = manualSnap.docs
-      .map((document) => ({ id: document.id, ...(document.data() || {}) }))
-      .find((item) => clean(item.status, 40).toLowerCase() !== 'inactive'
-        && normalizeEmployeeId(item?.orienteeEmployeeIdNormalized || item?.orienteeEmployeeId, canonicalEmployeeId) === orienteeIdentity);
-    if (manual) {
-      const manualTrainerId = normalizeEmployeeId(manual?.trainerEmployeeIdNormalized || manual?.trainerEmployeeId, canonicalEmployeeId);
-      const manualTrainer = (snapshot?.staff || []).find((row) => normalizeEmployeeId(row?.employeeId, canonicalEmployeeId) === manualTrainerId) || null;
-      dutyContext = {
-        ...dutyContext,
-        preceptorEmployeeId: manualTrainerId,
-        preceptorCandidates: manualTrainerId ? [{
-          employeeId: manualTrainerId,
-          displayName: clean(manual?.trainerName || manualTrainer?.displayName || manualTrainerId, 250),
-          email: cleanEmail(manual?.trainerEmail || manualTrainer?.email),
-          shift: clean(manualTrainer?.shift, 80), section: clean(manualTrainer?.section, 150),
-          category: clean(manualTrainer?.category, 150), coverageArea: clean(manualTrainer?.coverageArea, 80),
-          unit: clean(manualTrainer?.unit, 200), shiftCode: clean(manualTrainer?.shiftCode, 80),
-        }, ...(dutyContext.preceptorCandidates || []).filter((row) => normalizeEmployeeId(row?.employeeId, canonicalEmployeeId) !== manualTrainerId)] : dutyContext.preceptorCandidates,
-        trainerMatchStatus: manualTrainerId ? 'matched' : 'unassigned',
-      };
+    const initial = dailyProgressContextFromDuty(trainee, dutyContext);
+    let effectiveRelationship = null;
+    if (initial.requiresTrainer) {
+      const authority = await readEffectivePreceptorAuthority(dateKey);
+      effectiveRelationship = uniqueEffectiveRelationship(authority, trainee.orienteeId || actor.employeeId);
+      dutyContext = applyEffectivePreceptor(dutyContext, effectiveRelationship);
     }
-    return { trainee, dutyContext, dateKey, context: dailyProgressContextFromDuty(trainee, dutyContext) };
+    return { trainee, dutyContext, dateKey, context: dailyProgressContextFromDuty(trainee, dutyContext), effectiveRelationship };
+  }
+
+  async function readEffectivePreceptorAuthority(dateKey) {
+    if (typeof loadEffectivePreceptorAuthority !== 'function') throw new HttpsError('failed-precondition', 'The current Preceptor assignment is unavailable. Please refresh.');
+    return loadEffectivePreceptorAuthority(dateKey);
+  }
+
+  function uniqueEffectiveRelationship(authority, orienteeId) {
+    const id = normalizeEmployeeId(orienteeId, canonicalEmployeeId);
+    const matches = (authority?.relationships || []).filter(row => id && normalizeEmployeeId(row.traineeEmployeeId, canonicalEmployeeId) === id);
+    // Do not guess when duplicate duty identities exist.
+    return matches.length === 1 ? matches[0] : null;
+  }
+
+  function applyEffectivePreceptor(dutyContext, relationship) {
+    const trainer = relationship?.trainer;
+    const trainerId = normalizeEmployeeId(relationship?.trainerEmployeeId, canonicalEmployeeId);
+    const targetArea = normalizeDailyClinicalArea(dutyContext?.targetArea || dutyContext?.coverageArea || dutyContext?.category);
+    const effectiveArea = normalizeDailyClinicalArea(relationship?.context?.targetArea);
+    const targetShift = clean(dutyContext?.targetShift || dutyContext?.shift, 80).toLowerCase();
+    const effectiveShift = clean(relationship?.context?.targetShift, 80).toLowerCase();
+    const matches = !!(relationship && trainer && trainerId && relationship.attendanceExpected !== false &&
+      relationship.status !== 'TRAINER_REASSIGNMENT_REQUIRED' && targetArea && targetArea === effectiveArea && targetShift && targetShift === effectiveShift);
+    return { ...dutyContext, preceptorEmployeeId: matches ? trainerId : '',
+      preceptorCandidates: matches ? [{ employeeId: trainerId,
+        displayName: clean(trainer.employeeName || trainer.fullName || trainer.displayName || trainer.name || trainerId, 250),
+        email: cleanEmail(trainer.email || trainer.kfmcEmail), shift: clean(trainer.shift, 80),
+        section: clean(trainer.section, 150), category: clean(trainer.category, 150),
+        coverageArea: clean(trainer.rosterType || trainer.coverageArea || trainer.area || trainer.category, 80),
+        unit: clean(trainer.unit, 200), shiftCode: clean(trainer.shiftCode, 80),
+      }] : [], trainerMatchStatus: matches ? 'matched' : 'unassigned',
+    };
   }
 
   async function notifyDailyProgress({ eventKey, recipientEmployeeId, title, body, recordId, directoryId, status, audience = 'trainee', dateKey = '' }) {
@@ -2156,8 +2278,48 @@ function createEducatorHubHandler({
     return { ref, snap, record: dailyProgressRecordDto(snap.id, { ...(snap.data() || {}), timeline }) };
   }
 
+  async function handleDailyProgressOwnHistory(payload, actor) {
+    const { trainee } = await resolveOwnTrainee(actor);
+    const month = clean(payload?.month || actor.todayDateKey.slice(0, 7), 7);
+    const startDate = `${month}-01`;
+    if (!/^\d{4}-\d{2}$/.test(month) || !isValidIsoDate(startDate) || startDate > actor.todayDateKey) throw new HttpsError('invalid-argument', 'Select a valid month.');
+    const nextMonth = new Date(`${startDate}T00:00:00Z`);
+    nextMonth.setUTCMonth(nextMonth.getUTCMonth() + 1);
+    const snap = await dailyProgressItems(trainee.directoryId).where('dateKey', '>=', startDate).where('dateKey', '<', nextMonth.toISOString().slice(0, 10)).limit(32).get();
+    if (snap.size > 31) throw new HttpsError('failed-precondition', 'The month contains duplicate entries. Contact Education.');
+    const items = snap.docs.map(document => dailyProgressRecordDto(document.id, document.data() || {}))
+      .filter(record => record.directoryId === trainee.directoryId && record.status !== DAILY_PROGRESS_STATUS.DRAFT)
+      .map(record => ({ id: record.id, dateKey: record.dateKey, status: record.status, trainerName: record.trainerName, trainerEmployeeId: record.trainerEmployeeId, trackLabel: record.trackLabel, area: record.area }))
+      .sort((a, b) => b.dateKey.localeCompare(a.dateKey));
+    return { month, items };
+  }
+
   async function handleDailyProgressHome(payload, actor) {
     const { trainee } = await resolveOwnTrainee(actor);
+    const requested = clean(payload?.dateKey, 20);
+    // Read existing submissions without requiring a current duty or creating an entry.
+    if (requested && isValidIsoDate(requested) && requested <= actor.todayDateKey) {
+      const existing = await dailyProgressRecordRef(trainee.directoryId, dailyProgressRecordId(trainee.directoryId, requested)).get();
+      if (existing.exists) {
+        const record = dailyProgressRecordDto(existing.id, existing.data() || {});
+        if (record.directoryId === trainee.directoryId && ![DAILY_PROGRESS_STATUS.DRAFT, DAILY_PROGRESS_STATUS.RETURNED_TRAINEE].includes(record.status)) {
+          const timeline = await loadDailyProgressTimeline(trainee.directoryId, existing.id);
+          return { todayDateKey: actor.todayDateKey, context: { dateKey: requested, eligible: false, reason: '', area: record.area,
+            areaLabel: dailyProgressDisplayLabel(record.area, record.trackId), trackId: record.trackId, trackLabel: record.trackLabel,
+            requiresTrainer: record.requiresTrainer, trainerScheduleCode: record.trainerScheduleCode, shiftCode: record.shiftCode,
+            shift: record.shift, section: record.section, category: record.category, unit: record.unit,
+            trainerEmployeeId: record.trainerEmployeeId, trainerName: record.trainerName, trainerEmail: '',
+            trainerMatchStatus: record.requiresTrainer ? 'matched' : 'not_required', assignedEducatorEmployeeId: record.assignedEducatorEmployeeId,
+            assignedEducatorName: record.assignedEducatorName, assignedEducatorAssignedAtMs: record.assignedEducatorAssignedAtMs,
+            traineeName: record.traineeName }, record: { ...record, timeline } };
+        }
+        if (record.status === DAILY_PROGRESS_STATUS.RETURNED_TRAINEE) {
+          const resolved = await resolveOwnDailyProgressContext(actor, requested, { allowExistingReturned: true });
+          const timeline = await loadDailyProgressTimeline(trainee.directoryId, existing.id);
+          return { todayDateKey: actor.todayDateKey, context: resolved.context, record: dailyProgressEditableRtaView({ ...record, timeline }, resolved.context) };
+        }
+      }
+    }
     if (!payload?.dateKey) {
       const rootSnap = await dailyProgressTraineeRoot(trainee.directoryId).get();
       const latestId = clean(rootSnap.data()?.latestRecordId, 120);
@@ -2225,11 +2387,13 @@ function createEducatorHubHandler({
       trackId: context.trackId, trackLabel: context.trackLabel, requiresTrainer: context.requiresTrainer, trainerScheduleCode: context.trainerScheduleCode,
       directoryId: trainee.directoryId, orienteeId: trainee.orienteeId, traineeName: trainee.displayName, traineeEmail: trainee.kfmcEmail, traineeLevel: trainee.level,
       dateKey, shiftCode: context.shiftCode, shift: context.shift, section: context.section, category: context.category, unit: context.unit,
+      traineeSubmissionDueAtMs: Math.max(0, Number(context.traineeSubmissionDueAtMs || 0)),
+      traineeSubmissionDueSource: clean(context.traineeSubmissionDueSource, 60),
       trainerEmployeeId: context.trainerEmployeeId, trainerName: context.trainerName, trainerEmail: context.trainerEmail,
       assignedEducatorEmployeeId: context.assignedEducatorEmployeeId, assignedEducatorName: context.assignedEducatorName, assignedEducatorAssignedAtMs: context.assignedEducatorAssignedAtMs,
       statistics: {}, trainerVerifiedStatistics: {}, educatorVerifiedStatistics: {}, education: {}, observationOnly: false, shiftSatisfaction: 0, traineeReflection: '', trainerRatings: {}, trainerCriterionComments: {}, educatorRatings: {}, educatorCriterionComments: {},
       preceptorComment: '', assignment: '', trainerReturnReason: '', educatorComment: '', educatorReturnReason: '', actionDueAtMs: 0, revision: 1,
-      createdAtMs: nowMs, updatedAtMs: nowMs, lastActionAtMs: nowMs, lastActionByName: actor.name, lastActionType: 'entry_started', traineeSubmittedAtMs: 0, trainerApprovedAtMs: 0, trainerReturnedAtMs: 0, educatorApprovedAtMs: 0, finalizedAtMs: 0, finalizedByName: '',
+      createdAtMs: nowMs, updatedAtMs: nowMs, lastActionAtMs: nowMs, lastActionByName: actor.name, lastActionType: 'entry_started', traineeSubmittedAtMs: 0, firstTraineeSubmittedAtMs: 0, lastTraineeResubmittedAtMs: 0, trainerApprovedAtMs: 0, trainerReturnedAtMs: 0, educatorApprovedAtMs: 0, finalizedAtMs: 0, finalizedByName: '',
       createdAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     };
     record.lastWorkflowSnapshot = dailyProgressWorkflowSnapshot(record);
@@ -2241,7 +2405,7 @@ function createEducatorHubHandler({
       const priorContract = contractSnap.exists ? contractSnap.data() : null;
       if (priorContract && (priorContract.state !== 'cancelled' || priorContract.directoryId !== trainee.directoryId ||
           priorContract.recordId !== recordId || !Number.isInteger(priorContract.minimumVersion) ||
-          priorContract.minimumVersion < 1 || priorContract.minimumVersion > 3 ||
+          priorContract.minimumVersion < 1 || priorContract.minimumVersion > 4 ||
           !Number.isInteger(priorContract.revision) || priorContract.revision < 1)) {
         throw new HttpsError('failed-precondition', 'This assessment identity already has approval provenance.');
       }
@@ -2335,12 +2499,16 @@ function createEducatorHubHandler({
       const resolvedTrainerName = requiresTrainer ? clean(submitContext.trainerName, 250) : '';
       const resolvedTrainerEmail = requiresTrainer ? cleanEmail(submitContext.trainerEmail) : '';
       const resolvedTrainerScheduleCode = requiresTrainer ? clean(submitContext.trainerScheduleCode, 80).toUpperCase() : '';
-      if (requiresTrainer && !resolvedTrainerEmployeeId) throw new HttpsError('failed-precondition', 'A current preceptor could not be assigned for this submission. Refresh the assignment or contact your Educator.');
+      if (requiresTrainer && (!resolvedTrainerEmployeeId || submitContext.trainerMatchStatus !== 'matched')) throw new HttpsError('failed-precondition', 'A current preceptor could not be assigned for this submission. Refresh the assignment or contact your Educator.');
       if (current.area === 'ambulatory' && requiresTrainer) {
         const expectedTrainerCode = clean(getDailyProgressAmbulatoryTrack(current.trackId)?.trainerScheduleCode, 80).toUpperCase();
         if (!expectedTrainerCode || resolvedTrainerScheduleCode !== expectedTrainerCode || submitContext.trainerMatchStatus !== 'matched') {
           throw new HttpsError('failed-precondition', 'A matching preceptor could not be confirmed for this assignment. Refresh or contact your Educator.');
         }
+      }
+      if (requiresTrainer) {
+        if (!submissionResolution.effectiveRelationship || typeof assertEffectivePreceptorAuthority !== 'function') throw new HttpsError('failed-precondition', 'Refresh your current Preceptor assignment before submitting.');
+        await assertEffectivePreceptorAuthority(transaction, submissionResolution.effectiveRelationship);
       }
       if (!Number.isFinite(current.shiftSatisfaction) || current.shiftSatisfaction < 1 || current.shiftSatisfaction > 5) throw new HttpsError('invalid-argument', 'Select Shift Satisfaction from 1 to 5 before submitting.');
       dailyProgressRequiredNote(current.traineeReflection, 'Orientee comment');
@@ -2349,7 +2517,13 @@ function createEducatorHubHandler({
       const nextRevision = current.revision + 1;
       const actionDueAtMs = applyDailyProgressTimeout(transaction,
         { ...current, requiresTrainer, trainerEmployeeId: resolvedTrainerEmployeeId }, status, nextRevision, nowMs);
-      const patch = { status, requiresTrainer, actionDueAtMs, trainerEmployeeId: resolvedTrainerEmployeeId, trainerName: resolvedTrainerName, trainerEmail: resolvedTrainerEmail, trainerScheduleCode: resolvedTrainerScheduleCode, traineeSubmittedAtMs: nowMs, trainerReturnReason: '', educatorReturnReason: '', lastActionAtMs: nowMs, lastActionByName: actor.name, lastActionType: current.status === DAILY_PROGRESS_STATUS.RETURNED_TRAINEE ? 'orientee_resubmitted' : 'orientee_submitted', revision: nextRevision, updatedAtMs: nowMs, updatedAt: admin.firestore.FieldValue.serverTimestamp() };
+      const firstSubmissionPatch = current.firstTraineeSubmittedAtMs > 0 ? {}
+        : current.status === DAILY_PROGRESS_STATUS.DRAFT && current.traineeSubmittedAtMs === 0
+          ? { firstTraineeSubmittedAtMs: nowMs } : {};
+      // On legacy returned records, never invent a first submission from a later resubmission.
+      const resubmissionPatch = current.status === DAILY_PROGRESS_STATUS.RETURNED_TRAINEE
+        ? { lastTraineeResubmittedAtMs: nowMs } : {};
+      const patch = { status, requiresTrainer, actionDueAtMs, trainerEmployeeId: resolvedTrainerEmployeeId, trainerName: resolvedTrainerName, trainerEmail: resolvedTrainerEmail, trainerScheduleCode: resolvedTrainerScheduleCode, traineeSubmittedAtMs: nowMs, ...firstSubmissionPatch, ...resubmissionPatch, trainerReturnReason: '', educatorReturnReason: '', lastActionAtMs: nowMs, lastActionByName: actor.name, lastActionType: current.status === DAILY_PROGRESS_STATUS.RETURNED_TRAINEE ? 'orientee_resubmitted' : 'orientee_submitted', revision: nextRevision, updatedAtMs: nowMs, updatedAt: admin.firestore.FieldValue.serverTimestamp() };
       next = { ...current, ...patch };
       const timelineWrite = appendDailyProgressTimeline(transaction, {
         directoryId: current.directoryId, recordId, rawBefore, current, next,
@@ -2555,6 +2729,163 @@ function createEducatorHubHandler({
 
   // Reports are on-demand, bounded and server-only. Existing historical records are
   // read from their authoritative collections; no fabricated ratings or backfill.
+  // A manual assessment is a separately authored review of a real, closed Daily
+  // evaluation. It never creates a second evaluation or overwrites automatic evidence.
+  async function handleManualPreceptorMonitoring(payload, actor) {
+    if (actor.viewAsPreview || !actor.employeeId || !actor.uid) throw new HttpsError('permission-denied', 'Education access is required.');
+    const directoryId = clean(payload?.directoryId, 300);
+    const recordId = clean(payload?.recordId, 120);
+    const month = clean(payload?.month, 7);
+    const note = String(payload?.manualNote ?? '').trim();
+    if (!directoryId || !/^dcp_[a-f0-9]{40}$/.test(recordId) || !/^\d{4}-\d{2}$/.test(month) || !isValidIsoDate(`${month}-01`) || !note || note.length > 500) {
+      throw new HttpsError('invalid-argument', 'Select a completed evaluation and add a monitoring note.');
+    }
+    const ratings = validateEducationQualityReview(payload?.preceptorQuality, HttpsError, false);
+    const ref = dailyProgressRecordRef(directoryId, recordId);
+    const reviewRef = educationQualityReviewRef(directoryId, recordId);
+    const deletedRef = dailyProgressDeletedItems(directoryId).doc(recordId);
+    return db.runTransaction(async transaction => {
+      const [snapshot, existing, deleted] = await Promise.all([transaction.get(ref), transaction.get(reviewRef), transaction.get(deletedRef)]);
+      const raw = snapshot.exists ? snapshot.data() || {} : {};
+      const current = dailyProgressRecordDto(recordId, raw);
+      if (!snapshot.exists || deleted.exists || raw.requiresTrainer !== true || current.status !== DAILY_PROGRESS_STATUS.FINALIZED ||
+          current.directoryId !== directoryId || recordId !== dailyClinicalProgressRecordId(directoryId, current.dateKey) ||
+          !isValidIsoDate(current.dateKey) || current.dateKey.slice(0, 7) !== month || current.dateKey > actor.todayDateKey ||
+          !current.trainerEmployeeId || !current.orienteeId || current.finalizedAtMs <= 0 || !Number.isSafeInteger(current.revision) || current.revision < 1) {
+        throw new HttpsError('failed-precondition', 'Select a verified, completed Preceptor evaluation in this month.');
+      }
+      if (existing.exists) {
+        const prior = existing.data() || {};
+        const same = prior.source === 'manual' && prior.educatorEmployeeId === actor.employeeId &&
+          prior.directoryId === directoryId && prior.recordId === recordId && prior.finalizedRevision === current.revision &&
+          prior.manualNote === note && prior.feedback === ratings.feedback &&
+          EDUCATION_QUALITY_FIELDS.every(field => prior.ratings?.[field] === ratings.ratings[field]);
+        if (same) return { ok: true, idempotent: true };
+        throw new HttpsError('already-exists', 'This evaluation already has a monitoring review. No additional points were added.');
+      }
+      const atMs = Date.now();
+      // Late classifications belong to the original final approval. Never infer
+      // a missed category when a historical approval did not record one.
+      transaction.create(reviewRef, {
+        ...ratings, source: 'manual', manualNote: note,
+        directoryId, recordId, dateKey: current.dateKey, orienteeId: current.orienteeId, orienteeName: current.traineeName,
+        preceptorEmployeeId: current.trainerEmployeeId, preceptorName: current.trainerName,
+        educatorEmployeeId: actor.employeeId, educatorName: actor.name, educatorAuthUid: actor.uid,
+        finalizedRevision: current.revision, finalizedAtMs: current.finalizedAtMs, createdAtMs: atMs,
+        preceptorAutoProcessedAtMs: Math.max(0, Number(raw.preceptorAutoProcessedAtMs || 0)), latePreceptorProcessing: null,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return { ok: true, idempotent: false };
+    });
+  }
+
+  // Standalone monitoring is limited to a real verified Orientee and clinical
+  // date. The existing Daily Statistics review path is authoritative whenever
+  // it exists. Manual observations use a separate deterministic record ID so
+  // older clients can still finalize the original Daily record without conflict.
+  const standaloneMonitoringRef = (directoryId, recordId) => educationQualityReviews().doc(`m_${educationQualityReviewRef(directoryId, recordId).id.slice(2)}`);
+
+  async function standaloneMonitoringContext(payload, actor) {
+    if (actor.viewAsPreview || !actor.uid || !actor.employeeId) throw new HttpsError('permission-denied', 'Education access is required.');
+    const month = String(payload?.month || '').trim();
+    const dateKey = String(payload?.dateKey || '').trim();
+    const directoryId = String(payload?.directoryId || '').trim();
+    if (!directoryId || directoryId.length > 300 || directoryId.includes('/') || !/^\d{4}-\d{2}$/.test(month) || !isValidIsoDate(dateKey) || dateKey.slice(0, 7) !== month || dateKey > actor.todayDateKey) throw new HttpsError('invalid-argument', 'Select a valid clinical date in this month.');
+    const trainee = await getOrienteeForDailyProgress(directoryId);
+    if (!isValidIsoDate(trainee.startDate) || !isValidIsoDate(trainee.finishDate) || dateKey < trainee.startDate || dateKey > trainee.finishDate) throw new HttpsError('failed-precondition', 'Select a date within the verified training period.');
+    const authority = await readEffectivePreceptorAuthority(dateKey);
+    const relationship = uniqueEffectiveRelationship(authority, trainee.orienteeId);
+    const preceptorEmployeeId = normalizeEmployeeId(relationship?.trainerEmployeeId, canonicalEmployeeId);
+    const preceptorName = clean(relationship?.trainer?.employeeName || relationship?.trainer?.fullName || relationship?.trainer?.displayName || relationship?.trainer?.name, 250);
+    if (!relationship || relationship.context?.date !== dateKey || !relationship.trainer || !preceptorEmployeeId || preceptorEmployeeId === normalizeEmployeeId(trainee.orienteeId, canonicalEmployeeId) || !preceptorName || !/^[a-f0-9]{64}$/.test(relationship.sessionId || '') || relationship.attendanceExpected === false || relationship.selfAttendanceAllowed || relationship.status === 'TRAINER_REASSIGNMENT_REQUIRED' || !/^[a-f0-9]{64}$/.test(relationship.eventCoverageFingerprint || '') || !Number.isSafeInteger(relationship.authorityRevision) || relationship.authorityRevision < 0 || typeof assertEffectivePreceptorAuthority !== 'function') {
+      throw new HttpsError('failed-precondition', 'A Preceptor could not be verified for this clinical date.');
+    }
+    const recordId = dailyClinicalProgressRecordId(directoryId, dateKey);
+    const proof = crypto.createHash('sha256').update(JSON.stringify([directoryId,dateKey,relationship.sessionId,preceptorEmployeeId,relationship.authorityRevision,relationship.eventCoverageFingerprint])).digest('hex');
+    return { trainee, directoryId, dateKey, recordId, relationship, preceptorEmployeeId, preceptorName, proof };
+  }
+
+  async function standaloneMonitoringAvailability(context, transaction = null) {
+    const read = ref => transaction ? transaction.get(ref) : ref.get();
+    const [daily, quality, deleted, manual] = await Promise.all([
+      read(dailyProgressRecordRef(context.directoryId, context.recordId)),
+      read(educationQualityReviewRef(context.directoryId, context.recordId)),
+      read(dailyProgressDeletedItems(context.directoryId).doc(context.recordId)),
+      read(standaloneMonitoringRef(context.directoryId, context.recordId)),
+    ]);
+    if (daily.exists || quality.exists || deleted.exists) throw new HttpsError('failed-precondition', 'A Daily evaluation already exists for this date. Use its existing review instead.');
+    return manual;
+  }
+
+  async function handleStandaloneMonitoringPreview(payload, actor) {
+    const context = await standaloneMonitoringContext(payload, actor);
+    const existing = await standaloneMonitoringAvailability(context);
+    if (existing.exists) throw new HttpsError('already-exists', 'This date has already been monitored.');
+    return { dateKey: context.dateKey, preceptorEmployeeId: context.preceptorEmployeeId, preceptorName: context.preceptorName, proof: context.proof };
+  }
+
+  async function handleStandaloneMonitoringSave(payload, actor) {
+    const context = await standaloneMonitoringContext(payload, actor);
+    if (payload?.proof !== context.proof) throw new HttpsError('aborted', 'The Preceptor changed. Verify the clinical date again.');
+    const kind = payload?.monitoringKind;
+    const note = String(payload?.manualNote ?? '').trim();
+    if (!['evaluation','missed','technical_missed'].includes(kind) || !note || note.length > 500) throw new HttpsError('invalid-argument', 'Choose a monitoring type and add a note.');
+    if (kind === 'evaluation' && payload?.confirmedOutsideDutySync !== true) throw new HttpsError('invalid-argument', 'Confirm that this evaluation was completed outside DutySync.');
+    if (kind !== 'evaluation' && payload?.preceptorQuality != null) throw new HttpsError('invalid-argument', 'Follow-up observations do not award points.');
+    const ratings = kind === 'evaluation' ? validateEducationQualityReview(payload?.preceptorQuality, HttpsError, false) : { ratings: {}, feedback: '', schemaVersion: 2 };
+    const row = { ...ratings, source: 'standalone_manual', manualSchemaVersion: 1, monitoringKind: kind, manualNote: note,
+      dateKey: context.dateKey, directoryId: context.directoryId, recordId: context.recordId,
+      orienteeId: context.trainee.orienteeId, orienteeName: context.trainee.displayName,
+      preceptorEmployeeId: context.preceptorEmployeeId, preceptorName: context.preceptorName,
+      educatorEmployeeId: actor.employeeId, educatorName: actor.name, educatorAuthUid: actor.uid,
+      authorityProof: context.proof };
+    return db.runTransaction(async transaction => {
+      const existing = await standaloneMonitoringAvailability(context, transaction);
+      if (existing.exists) {
+        const prior = existing.data() || {};
+        if (Object.keys(row).every(key => JSON.stringify(row[key]) === JSON.stringify(prior[key]))) return { ok: true, idempotent: true };
+        throw new HttpsError('already-exists', 'This date has already been monitored. No duplicate points were added.');
+      }
+      await assertEffectivePreceptorAuthority(transaction, context.relationship);
+      // No Daily evaluation, assignment, Event, or roster mutation here.
+      transaction.create(standaloneMonitoringRef(context.directoryId, context.recordId), { ...row, createdAtMs: Date.now(), createdAt: admin.firestore.FieldValue.serverTimestamp() });
+      return { ok: true, idempotent: false };
+    });
+  }
+
+  async function handleMonthlyPreceptorMonitoring(payload, actor, ownOnly = false) {
+    if (actor.viewAsPreview || !actor.employeeId) throw new HttpsError('permission-denied', 'Monitoring is not available in preview.');
+    if (ownOnly && (actor.role === 'orientee' || normalizeRole(actor.data?.effectivePersonType) === 'orientee')) throw new HttpsError('permission-denied', 'This report is available to Preceptors only.');
+    const month = clean(payload?.month || actor.todayDateKey.slice(0, 7), 7);
+    const start = `${month}-01`;
+    if (!/^\d{4}-\d{2}$/.test(month) || !isValidIsoDate(start) || start > actor.todayDateKey) throw new HttpsError('invalid-argument', 'Select a valid month.');
+    const end = new Date(`${start}T00:00:00Z`); end.setUTCMonth(end.getUTCMonth() + 1);
+    // Server-owned quality records are created atomically at finalization and removed on deletion.
+    let query = educationQualityReviews().where('dateKey', '>=', start).where('dateKey', '<', end.toISOString().slice(0, 10));
+    if (ownOnly) query = query.where('preceptorEmployeeId', '==', actor.employeeId);
+    return db.runTransaction(async transaction => {
+      const snap = await transaction.get(query.limit(EDUCATION_REPORT_TOTAL_LIMIT + 1));
+      if (snap.size > EDUCATION_REPORT_TOTAL_LIMIT) throw new HttpsError('resource-exhausted', 'This report contains too many records. Contact Education.');
+      const rows = snap.docs.map(doc => ({ ...(doc.data() || {}), id: doc.id })).filter(row => {
+        if (!row.directoryId || !row.recordId || (ownOnly && row.preceptorEmployeeId !== actor.employeeId)) return false;
+        if (row.source === 'standalone_manual') return row.manualSchemaVersion === 1 && row.id === standaloneMonitoringRef(row.directoryId, row.recordId).id &&
+          isValidIsoDate(row.dateKey) && row.recordId === dailyClinicalProgressRecordId(row.directoryId, row.dateKey) && ['evaluation','missed','technical_missed'].includes(row.monitoringKind);
+        return row.id === educationQualityReviewRef(row.directoryId, row.recordId).id && Number(row.finalizedRevision) > 0;
+      });
+      // Check canonical evidence even for a personal report: a later Daily
+      // evaluation may be assigned to a different Preceptor. Only the manual
+      // author's own observation is returned, never that other person's data.
+      const manual = rows.filter(row => row.source === 'standalone_manual');
+      for (let offset = 0; offset < manual.length; offset += 80) {
+        const group = manual.slice(offset, offset + 80);
+        const refs = group.flatMap(row => [dailyProgressRecordRef(row.directoryId,row.recordId),educationQualityReviewRef(row.directoryId,row.recordId),dailyProgressDeletedItems(row.directoryId).doc(row.recordId)]);
+        const snapshots = await transaction.getAll(...refs);
+        for (let i = 0; i < group.length; i++) group[i].superseded = snapshots.slice(i*3,i*3+3).some(doc => doc.exists);
+      }
+      return { month, rows: aggregateMonthlyPreceptorMonitoring(rows) };
+    }, { readOnly: true });
+  }
+
   async function handleEducationQualityReport(payload, actor) {
     if (actor.viewAsPreview) throw new HttpsError('permission-denied', 'Quality reports are not available in preview.');
     const startDate = clean(payload?.startDate, 20);
@@ -2620,7 +2951,7 @@ function createEducatorHubHandler({
     const publicEvidence = evidence.map((item) => {
       if (item.type !== 'daily_statistics' || item.status !== DAILY_PROGRESS_STATUS.FINALIZED) return item;
       const review = qualityById.get(item.reviewKey);
-      if (!review || clean(review.directoryId, 300) !== item.directoryId || clean(review.recordId, 120) !== item.recordId ||
+      if (!review || review.source === 'manual' || clean(review.directoryId, 300) !== item.directoryId || clean(review.recordId, 120) !== item.recordId ||
           clean(review.preceptorEmployeeId, 120) !== item.preceptorEmployeeId ||
           clean(review.educatorEmployeeId, 120) !== item.educatorEmployeeId) return { ...item, reviewKey: undefined };
       return { ...item, quality: review.ratings || null,
@@ -2628,7 +2959,8 @@ function createEducatorHubHandler({
         latePreceptorProcessing: item.preceptorAutoProcessed &&
           ['justified','unjustified'].includes(review.latePreceptorProcessing?.decision)
           ? { decision: review.latePreceptorProcessing.decision,
-              comment: clean(review.latePreceptorProcessing.comment, 500) } : null,
+              comment: clean(review.latePreceptorProcessing.comment, 500),
+              classification: ['technical_missed','missed'].includes(review.latePreceptorProcessing.classification) ? review.latePreceptorProcessing.classification : null } : null,
         feedback: clean(review.feedback, 500), reviewKey: undefined };
     }).map((source) => { const item = { ...source }; delete item.reviewKey; return item; })
       .sort((a,b) => b.dateKey.localeCompare(a.dateKey) || a.recordId.localeCompare(b.recordId));
@@ -2644,7 +2976,7 @@ function createEducatorHubHandler({
     };
   }
 
-  async function handleDailyProgressDashboard() {
+  async function handleDailyProgressDashboard(actor) {
     const [rootSnap, queueSnap, trainerQueueRefs] = await Promise.all([
       dailyProgressRoot().get(),
       dailyProgressEducatorQueue().limit(DAILY_PROGRESS_QUEUE_LIMIT).get(),
@@ -2660,6 +2992,7 @@ function createEducatorHubHandler({
     const raw = rootSnap.data() || {};
     return {
       summary: { draft: Math.max(0, Number(raw.draftCount || 0)), returnedToTrainee: Math.max(0, Number(raw.returnedToTraineeCount || 0)), pendingTrainer: Math.max(0, Number(raw.pendingTrainerCount || 0)), returnedToTrainer: Math.max(0, Number(raw.returnedToTrainerCount || 0)), pendingEducator: Math.max(0, Number(raw.pendingEducatorCount || 0)), finalized: Math.max(0, Number(raw.finalizedCount || 0)) },
+      viewerEmployeeId: actor.employeeId,
       withPreceptor,
       pendingEducator: queueSnap.docs.map(dailyProgressQueueDto).sort((a, b) => b.updatedAtMs - a.updatedAtMs),
     };
@@ -2697,7 +3030,8 @@ function createEducatorHubHandler({
       if (expectedRevision && expectedRevision !== current.revision) throw new HttpsError('aborted', 'This submission changed. Refresh before final review.');
       const approvalContract = decision === 'approve' && current.requiresTrainer === true
         ? await readDailyProgressApprovalContract(transaction, snap, directoryId, recordId) : null;
-      const requestedContractVersion = action === DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION ? 3
+      const requestedContractVersion = action === DAILY_PROGRESS_EDUCATOR_MONITOR_V4_ACTION ? 4
+        : action === DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION ? 3
         : action === DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION ? 2 : 1;
       if (approvalContract && requestedContractVersion < approvalContract.policy.minimumVersion) {
         throw new HttpsError('failed-precondition', 'This assessment requires the current approval contract.');
@@ -2709,7 +3043,7 @@ function createEducatorHubHandler({
       // Retain the prior final-approval note on Return rather than overwrite it.
       const educatorComment = decision === 'return'
         ? current.educatorComment
-        : current.requiresTrainer === false
+        : current.requiresTrainer === false || action === DAILY_PROGRESS_EDUCATOR_MONITOR_V4_ACTION
           ? dailyProgressOptionalNote(payload?.educatorComment, 'Educator comment')
           : dailyProgressRequiredNote(payload?.educatorComment, 'Educator comment');
       const directVerifiedStatistics = current.requiresTrainer === false
@@ -2720,8 +3054,9 @@ function createEducatorHubHandler({
         ? sanitizeDailyCriterionComments(payload?.criterionComments, directRatings, { requireLowRatings: decision === 'approve' })
         : current.educatorCriterionComments;
       const autoProcessedPreceptor = wasPreceptorAutoForwarded(current);
+      const historicPreceptorLate = hadPreceptorAutoForwarded(current);
       const qualityContract = resolveEducationQualityApprovalContract(
-        action, payload, current.requiresTrainer === true, decision, HttpsError, autoProcessedPreceptor,
+        action, payload, current.requiresTrainer === true, decision, HttpsError, historicPreceptorLate,
       );
       const preceptorQuality = qualityContract.review;
       const latePreceptorReview = qualityContract.lateReview;
@@ -2743,6 +3078,9 @@ function createEducatorHubHandler({
         const patch = {
           status, educatorComment, educatorVerifiedStatistics: directVerifiedStatistics, educatorRatings: directRatings, educatorCriterionComments: directCriterionComments,
           educatorReturnReason: reason, actionDueAtMs, lastActionAtMs: nowMs, lastActionByName: actor.name, lastActionType: 'educator_returned', revision: nextRevision,
+          // Capture a verified timeout before Return replaces the latest action.
+          ...(autoProcessedPreceptor && !current.preceptorAutoProcessedAtMs
+            ? { preceptorAutoProcessedAtMs: current.lastActionAtMs } : {}),
           updatedAtMs: nowMs, updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         };
         next = { ...current, ...patch };
@@ -2772,8 +3110,8 @@ function createEducatorHubHandler({
           educatorReturnReason: '', actionDueAtMs, educatorApprovedAtMs: nowMs, finalizedAtMs: nowMs,
           finalizedByEmployeeId: actor.employeeId, finalizedByName: actor.name, lastActionAtMs: nowMs, lastActionByName: actor.name, lastActionType: 'educator_approved', revision: nextRevision,
           updatedAtMs: nowMs, updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-          ...(autoProcessedPreceptor ? {
-            preceptorAutoProcessedAtMs: current.lastActionAtMs,
+          ...(historicPreceptorLate ? {
+            preceptorAutoProcessedAtMs: current.preceptorAutoProcessedAtMs || current.lastActionAtMs,
             latePreceptorReviewState: latePreceptorReview ? 'reviewed' : 'legacy_unreviewed',
           } : {}),
           ...(qualityReviewState ? {
@@ -2798,7 +3136,7 @@ function createEducatorHubHandler({
         if (preceptorQuality) {
           transaction.create(educationQualityReviewRef(directoryId, recordId), {
             ...preceptorQuality,
-            preceptorAutoProcessedAtMs: autoProcessedPreceptor ? current.lastActionAtMs : 0,
+            preceptorAutoProcessedAtMs: historicPreceptorLate ? (current.preceptorAutoProcessedAtMs || current.lastActionAtMs) : 0,
             latePreceptorProcessing: latePreceptorReview,
             directoryId, recordId, dateKey: current.dateKey,
             orienteeId: current.orienteeId, orienteeName: current.traineeName,
@@ -2825,7 +3163,11 @@ function createEducatorHubHandler({
       if (trainerRecipient) notifications.push(notifyDailyProgress({ eventKey: `daily-progress:${recordId}:finalized-trainer:${next?.revision}`, recipientEmployeeId: trainerRecipient, title: 'Statistics and evaluation finalized', body: 'The Daily Statistics and Evaluation you reviewed received final Educator approval.', recordId, directoryId, status: DAILY_PROGRESS_STATUS.FINALIZED, audience: 'trainer', dateKey: next?.dateKey }));
       await Promise.all(notifications);
     }
-    const timeline = await loadDailyProgressTimeline(directoryId, recordId);
+    // The decision is already committed. A timeline read must not turn a
+    // successful approval into a misleading retry prompt.
+    let timeline = [];
+    try { timeline = await loadDailyProgressTimeline(directoryId, recordId); }
+    catch (_) { console.info('Daily Progress: committed decision; timeline refresh deferred.'); }
     return { ok: true, record: dailyProgressRecordDto(recordId, { ...(next || {}), timeline }) };
   }
 
@@ -2975,9 +3317,13 @@ function createEducatorHubHandler({
 
       const nextRevision = current.revision + 1;
       const actionDueAtMs = applyDailyProgressTimeout(transaction, current, status, nextRevision, nowMs);
+      const originalPreceptorTimeout = current.preceptorAutoProcessedAtMs > 0
+        ? current.preceptorAutoProcessedAtMs : nowMs;
       const patch = {
         status,
         actionDueAtMs,
+        ...(status === DAILY_PROGRESS_STATUS.PENDING_EDUCATOR && current.status === DAILY_PROGRESS_STATUS.PENDING_TRAINER
+          ? { preceptorAutoProcessedAtMs: originalPreceptorTimeout } : {}),
         lastActionAtMs: nowMs,
         lastActionByName: 'DutySync System',
         lastActionType: 'system_timeout_transition',
@@ -3151,17 +3497,13 @@ function createEducatorHubHandler({
       email: cleanEmail(data.email || data.workEmail || data.staffProfile?.email), viewAsPreview: true, realActorId: realActor.id };
   }
 
-  async function loadTodayCoverageDocs(dateKey) {
-    const ids = ['cc', 'gc', 'ambulatory', 'admin'].map((type) => `${dateKey}_${type}`);
-    const documents = await Promise.all(ids.map((id) => db.collection('rosterDailyCoverage').doc(id).get()));
-    return documents.filter((document) => document.exists).map((document) => ({ id: document.id, ...(document.data() || {}) }));
+  const withEducationDuty = educationDutyReadsFactory({db, limit: DUTY_OPERATIONAL_LOCK_LIMIT, HttpsError});
+  function loadTodayCoverageDocs(dateKey) {
+    return withEducationDuty(view => view.coverage(dateKey));
   }
 
-  async function loadEffectiveEducation9DIds(dateKey) {
-    const [coverageDocs, locks] = await Promise.all([
-      loadTodayCoverageDocs(dateKey),
-      loadDutyOperationalLocks(dateKey),
-    ]);
+  async function loadEffectiveEducation9DIds(dateKey, view) {
+    const [coverageDocs, locks] = await Promise.all([view.coverage(dateKey), view.locks(dateKey)]);
     const snapshot = applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), locks, canonicalEmployeeId);
     return collectEducation9DIdsFromDutySnapshot(snapshot, canonicalEmployeeId, isEducation9DCode);
   }
@@ -3169,10 +3511,10 @@ function createEducatorHubHandler({
   // Reuse the exact same 3-of-5 Sunday-Thursday effective 9D rule for
   // weekend Hub entry and its assigned-educator management operations.
   // Neither this helper nor its callers grant Acting Supervisor authority.
-  async function loadWeekendEducation9DEligibility(actor) {
+  async function loadWeekendEducation9DEligibility(actor, view) {
     // Weekend authority must not be inferred from the legacy email fallback
     // or an ambiguous UID link. Preserve all pre-existing non-weekend paths.
-    const links = await db.collection('employees').where('authUid', '==', actor.uid).limit(2).get();
+    const links = await view.links(actor.uid);
     const link = links.size === 1 ? links.docs[0] : null;
     const uidMatches = link && clean(link.data()?.authUid, 200) === actor.uid;
     const directActor = uidMatches && link.id === actor.id;
@@ -3188,7 +3530,7 @@ function createEducatorHubHandler({
     if (weekDateKeys.length !== 5) {
       return { eligible: false, education9DDays: 0, weekStartDateKey: '', weekEndDateKey: '' };
     }
-    const daily9DSets = await Promise.all(weekDateKeys.map((dateKey) => loadEffectiveEducation9DIds(dateKey)));
+    const daily9DSets = await Promise.all(weekDateKeys.map((dateKey) => loadEffectiveEducation9DIds(dateKey, view)));
     const education9DDays = daily9DSets.reduce((count, ids) => count + (ids.has(actor.employeeId) ? 1 : 0), 0);
     return {
       eligible: education9DDays >= EDUCATION_WEEKEND_MIN_9D_DAYS,
@@ -3201,11 +3543,12 @@ function createEducatorHubHandler({
   async function canManageAssignedEducator(actor) {
     if (!actor?.employeeId) return false;
     if (actor.role === 'owner' || actor.employeeId === PRIVILEGED_EMPLOYEE_ID) return true;
-    const education9DIds = await loadEffectiveEducation9DIds(actor.todayDateKey);
-    if (education9DIds.has(actor.employeeId)) return true;
-    if (!isRiyadhWeekendDate(actor.todayDateKey)) return false;
-    const weekend = await loadWeekendEducation9DEligibility(actor);
-    return weekend.eligible;
+    return withEducationDuty(async view => {
+      const education9DIds = await loadEffectiveEducation9DIds(actor.todayDateKey, view);
+      if (education9DIds.has(actor.employeeId)) return true;
+      if (!isRiyadhWeekendDate(actor.todayDateKey)) return false;
+      return (await loadWeekendEducation9DEligibility(actor, view)).eligible;
+    });
   }
 
   function orienteeDirectoryManageReason(actor, canManage) {
@@ -3550,13 +3893,14 @@ function createEducatorHubHandler({
     return { ok: true, orientee: updated, assignedEducator: { employeeId: selected.employeeId, name: selected.name, assignedAtMs: nowMs } };
   }
 
-  async function assertAccess(context, payload, action) {
+  async function assertAccess(context, payload, action, dutyView) {
     // Final review authority is a unique Firebase UID binding, never an email
     // fallback or an employee identifier supplied by the requesting client.
-    const strictUid = action === 'education_coverage' || [
+    const strictUid = action === 'education_coverage' || action === 'preceptor_monitoring_month' || action === 'preceptor_monitoring_manual_save' || action === 'preceptor_monitoring_external_preview' || action === 'preceptor_monitoring_external_save' || [
       DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION,
       DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION,
       DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION,
+      DAILY_PROGRESS_EDUCATOR_MONITOR_V4_ACTION,
     ].includes(action);
     const realActor = await resolveActor(context, strictUid);
     const actor = await resolvePreviewActor(payload, context, realActor, action);
@@ -3566,17 +3910,21 @@ function createEducatorHubHandler({
     const needsCoverage = actor.employeeId !== PRIVILEGED_EMPLOYEE_ID
       && (actor.viewAsPreview || actor.role !== 'owner');
     let operationalLocks = null;
-    if (needsCoverage) {
+    const readDuty = async view => {
       [coverageDocs, operationalLocks] = await Promise.all([
-        loadTodayCoverageDocs(actor.todayDateKey),
-        loadDutyOperationalLocks(actor.todayDateKey),
+        view.coverage(actor.todayDateKey),
+        view.locks(actor.todayDateKey),
       ]);
       const effectiveDutySnapshot = applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), operationalLocks, canonicalEmployeeId);
       education9DIds = collectEducation9DIdsFromDutySnapshot(effectiveDutySnapshot, canonicalEmployeeId, isEducation9DCode);
       if (isRiyadhWeekendDate(actor.todayDateKey) && !education9DIds.has(actor.employeeId)) {
-        weekendEducationEligibility = await loadWeekendEducation9DEligibility(actor);
+        weekendEducationEligibility = await loadWeekendEducation9DEligibility(actor, view);
         if (weekendEducationEligibility.eligible) education9DIds.add(actor.employeeId);
       }
+    };
+    if (needsCoverage) {
+      if (dutyView) await readDuty(dutyView);
+      else await withEducationDuty(readDuty);
     }
     const decision = resolveAccessDecision({
       actorRole: actor.viewAsPreview ? '' : actor.role,
@@ -3592,23 +3940,10 @@ function createEducatorHubHandler({
     return loadTodayCoverageDocs(actor.todayDateKey);
   }
 
-  async function loadDutyOperationalLocks(dateKey) {
-    const snapshot = await db.collection('shiftEventOperationalLocks')
-      .where('date', '==', dateKey)
-      .limit(DUTY_OPERATIONAL_LOCK_LIMIT + 1)
-      .get();
-    if (snapshot.size > DUTY_OPERATIONAL_LOCK_LIMIT) throw new HttpsError('resource-exhausted', 'Operational duty projection exceeded the reviewed safety bound.');
-    return snapshot.docs
-      .map((document) => ({ id: document.id, ...(document.data() || {}) }))
-      .filter((lock) => clean(lock?.kind, 40).toLowerCase() === 'employee');
-  }
-
   async function operationalDutySnapshot(actor, dateKey = actor.todayDateKey) {
-    const coveragePromise = dateKey === actor.todayDateKey ? coverageForActor(actor) : loadTodayCoverageDocs(dateKey);
-    const locksPromise = dateKey === actor.todayDateKey && Array.isArray(actor.operationalLocks)
-      ? Promise.resolve(actor.operationalLocks)
-      : loadDutyOperationalLocks(dateKey);
-    const [coverageDocs, locks] = await Promise.all([coveragePromise, locksPromise]);
+    const cached = dateKey === actor.todayDateKey && Array.isArray(actor.coverageDocs) && Array.isArray(actor.operationalLocks);
+    const [coverageDocs, locks] = cached ? [actor.coverageDocs, actor.operationalLocks]
+      : await withEducationDuty(view => Promise.all([view.coverage(dateKey), view.locks(dateKey)]));
     return applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), locks, canonicalEmployeeId);
   }
 
@@ -3833,32 +4168,19 @@ function createEducatorHubHandler({
   async function handleTrainerReviewHistory(actor) {
     if (!actor?.employeeId) return { dateKey: actor?.todayDateKey || todayIsoRiyadh(), items: [] };
     const dateKey = actor.todayDateKey || todayIsoRiyadh();
-    const [baseSnapshot, activeEvents, manualSnap] = await Promise.all([
-      operationalDutySnapshot(actor, dateKey),
-      loadActiveTraineeEventsForDate(dateKey),
-      db.collection('orienteeManualAssignments').where('date', '==', dateKey).limit(200).get(),
+    const [baseSnapshot, activeEvents, authority] = await Promise.all([
+      operationalDutySnapshot(actor, dateKey), loadActiveTraineeEventsForDate(dateKey), readEffectivePreceptorAuthority(dateKey),
     ]);
     const snapshot = applyTraineeEventsToDutySnapshot(baseSnapshot, activeEvents, canonicalEmployeeId);
-    const manualByOrientee = new Map();
-    manualSnap.docs.forEach((document) => {
-      const raw = document.data() || {};
-      if (clean(raw.status, 40).toLowerCase() === 'inactive') return;
-      const orienteeId = normalizeEmployeeId(raw.orienteeEmployeeIdNormalized || raw.orienteeEmployeeId, canonicalEmployeeId);
-      if (orienteeId && !manualByOrientee.has(orienteeId)) manualByOrientee.set(orienteeId, raw);
-    });
-
     const linked = new Map();
     for (const row of snapshot.trainees || []) {
       const orienteeId = normalizeEmployeeId(row?.employeeId, canonicalEmployeeId);
       if (!orienteeId) continue;
-      const identities = [row?.employeeId, ...(row?.identities || []), row?.email];
-      const dutyContext = buildDutyContextForTrainee(snapshot, identities, dateKey);
-      const manual = manualByOrientee.get(orienteeId) || null;
-      const manualTrainer = normalizeEmployeeId(manual?.trainerEmployeeIdNormalized || manual?.trainerEmployeeId, canonicalEmployeeId);
-      const rosterTrainer = normalizeEmployeeId(dutyContext?.preceptorEmployeeId, canonicalEmployeeId);
-      const assignedToActor = manualTrainer ? manualTrainer === actor.employeeId : rosterTrainer === actor.employeeId;
-      if (!assignedToActor) continue;
-      if (!linked.has(orienteeId)) linked.set(orienteeId, { row, dutyContext, assignmentSource: manualTrainer ? 'manual' : 'roster' });
+      const relationship = uniqueEffectiveRelationship(authority, orienteeId);
+      if (!relationship || normalizeEmployeeId(relationship.trainerEmployeeId, canonicalEmployeeId) !== actor.employeeId) continue;
+      const dutyContext = applyEffectivePreceptor(buildDutyContextForTrainee(snapshot, [row?.employeeId, ...(row?.identities || []), row?.email], dateKey), relationship);
+      if (dutyContext.trainerMatchStatus !== 'matched') continue;
+      if (!linked.has(orienteeId)) linked.set(orienteeId, { row, dutyContext, assignmentSource: relationship.manual ? 'manual' : 'roster' });
     }
 
     const candidates = Array.from(linked.values())
@@ -4047,10 +4369,14 @@ function createEducatorHubHandler({
         throw new HttpsError('invalid-argument', 'Choose a different code or effective shift.');
       }
     }
-    const numericHours = Number(payload?.hours || 0);
+    const explicitLateMinutes = eventType === 'late_coming' && payload?.lateMinutes != null;
+    const minutes = explicitLateMinutes ? Number(payload.lateMinutes) : 0;
+    if (explicitLateMinutes && (!Number.isInteger(minutes) || minutes < 1 || minutes > 1440)) throw new HttpsError('invalid-argument', 'Select between 1 and 1440 minutes.');
+    const numericHours = explicitLateMinutes ? minutes / 60 : Number(payload?.hours || 0);
     const requiresHours = TRAINEE_EVENT_SUPPORT_TYPES.has(eventType) || TRAINEE_EVENT_TIMING_TYPES.has(eventType);
     if (requiresHours && (!Number.isFinite(numericHours) || numericHours <= 0 || numericHours > 24)) throw new HttpsError('invalid-argument', 'Hours must be greater than 0 and no more than 24.');
-    const hours = requiresHours ? Math.round(numericHours * 4) / 4 : 0;
+    const lateMinutes = eventType === 'late_coming' ? Math.max(1, Math.round(numericHours * 60)) : 0;
+    const hours = eventType === 'late_coming' ? lateMinutes / 60 : requiresHours ? Math.round(numericHours * 4) / 4 : 0;
     const impactKind = traineeEventImpactKind(eventType);
     return {
       eventType,
@@ -4068,7 +4394,7 @@ function createEducatorHubHandler({
       newShift: eventType === 'code_change' ? requestedNewShift : '',
       area: clean(schedule?.area, 80),
       code: clean(payload?.code, 80),
-      hours,
+      hours, lateMinutes,
       stableKey: stableTraineeKey(trainee.directoryId),
     };
   }
@@ -4186,6 +4512,7 @@ function createEducatorHubHandler({
         area: validated.area,
         code: validated.code,
         hours: validated.hours,
+        lateMinutes: validated.lateMinutes,
         reason: validated.reason,
         notes: validated.notes,
         clientRequestId,
@@ -4348,19 +4675,21 @@ function createEducatorHubHandler({
     for (const item of relevant) {
       const directoryId = clean(item.directoryId, 300);
       if (!directoryId) continue;
-      if (!byDirectory.has(directoryId)) byDirectory.set(directoryId, { eventCount: 0, typeTotals: blankTotals() });
+      if (!byDirectory.has(directoryId)) byDirectory.set(directoryId, { eventCount: 0, lateMinutes: 0, typeTotals: blankTotals() });
       const bucket = byDirectory.get(directoryId);
       bucket.eventCount += 1;
+      bucket.lateMinutes += item.lateMinutes || 0;
       bucket.typeTotals[item.eventType] = Number(bucket.typeTotals[item.eventType] || 0) + 1;
       summaryTypeTotals[item.eventType] = Number(summaryTypeTotals[item.eventType] || 0) + 1;
     }
 
     const rows = trainees.map((trainee) => {
-      const bucket = byDirectory.get(trainee.directoryId) || { eventCount: 0, typeTotals: blankTotals() };
+      const bucket = byDirectory.get(trainee.directoryId) || { eventCount: 0, lateMinutes: 0, typeTotals: blankTotals() };
       return {
         trainee,
         trainingMonths: elapsedTrainingMonths(trainee.startDate, actor.todayDateKey),
         eventCount: bucket.eventCount,
+        lateMinutes: bucket.lateMinutes,
         typeTotals: bucket.typeTotals,
       };
     });
@@ -4389,15 +4718,12 @@ function createEducatorHubHandler({
     }
     const coverageDocs = await loadTodayCoverageDocs(dateKey);
     const dutySnapshot = applyTraineeEventsToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), activeEvents, canonicalEmployeeId);
-    const manualSnap = await db.collection('orienteeManualAssignments').where('date', '==', dateKey).limit(200).get();
-    const manualAssignments = manualSnap.docs.map((document) => ({ id: document.id, ...(document.data() || {}) })).filter((item) => clean(item.status, 40).toLowerCase() !== 'inactive');
+    const authority = await readEffectivePreceptorAuthority(dateKey);
     const assigned = [];
     for (const row of dutySnapshot.trainees || []) {
       const rowId = normalizeEmployeeId(row?.employeeId, canonicalEmployeeId);
-      const manual = manualAssignments.find((item) => normalizeEmployeeId(item?.orienteeEmployeeIdNormalized || item?.orienteeEmployeeId, canonicalEmployeeId) === rowId);
-      const manualTrainer = normalizeEmployeeId(manual?.trainerEmployeeIdNormalized || manual?.trainerEmployeeId, canonicalEmployeeId);
-      const dutyContext = manual ? null : buildDutyContextForTrainee(dutySnapshot, [row?.employeeId, ...(row?.identities || []), row?.email], dateKey);
-      if ((manualTrainer && manualTrainer === actor.employeeId) || (!manualTrainer && dutyContext?.preceptorEmployeeId === actor.employeeId)) {
+      const relationship = uniqueEffectiveRelationship(authority, rowId);
+      if (relationship && normalizeEmployeeId(relationship.trainerEmployeeId, canonicalEmployeeId) === actor.employeeId) {
         const matching = activeEvents.filter((item) => traineeEventMatchesIdentity(item, [row?.employeeId, ...(row?.identities || []), row?.email], canonicalEmployeeId));
         assigned.push({ orienteeId: rowId || clean(row?.employeeId, 120), displayName: clean(row?.displayName, 250), event: primaryTraineeEvent(matching) });
       }
@@ -4471,15 +4797,17 @@ function createEducatorHubHandler({
   }
 
   async function handleDutyContext(payload, actor) {
+    const dateKey = clean(payload?.dateKey, 20) || actor.todayDateKey;
+    if (!isValidIsoDate(dateKey) || dateKey > actor.todayDateKey) throw new HttpsError('invalid-argument', 'Select a valid clinical date, not in the future.');
     const [{ trainee }, dutySnapshot, activeEvents] = await Promise.all([
       getOrientee(payload?.directoryId),
-      operationalDutySnapshot(actor),
-      loadActiveTraineeEventsForDate(actor.todayDateKey),
+      operationalDutySnapshot(actor, dateKey),
+      loadActiveTraineeEventsForDate(dateKey),
     ]);
     const identities = [trainee.orienteeId, trainee.directoryId, trainee.kfmcEmail];
     const effective = applyTraineeEventsToDutySnapshot(dutySnapshot, activeEvents, canonicalEmployeeId);
     const matching = activeEvents.filter((item) => traineeEventMatchesIdentity(item, identities, canonicalEmployeeId));
-    return { context: { ...buildDutyContextForTrainee(effective, identities, actor.todayDateKey), activeEvent: primaryTraineeEvent(matching) } };
+    return { context: { ...buildDutyContextForTrainee(effective, identities, dateKey), activeEvent: primaryTraineeEvent(matching) } };
   }
 
   async function resolveUniqueOrienteeAliasByEmployeeIdentity(searchText) {
@@ -4595,20 +4923,38 @@ function createEducatorHubHandler({
     return { directoryId, clientRequestId, dateKey, workflowVersion, responses, decision, workloadHandled, workloadTotal, totalMonths, level, educatorComments, preceptorRecommendations, precepteeRecommendations };
   }
 
+  async function handlePlanSpotDate(payload, actor) {
+    if (actor?.viewAsPreview) throw new HttpsError('failed-precondition', 'View As is read-only.');
+    const { trainee } = await getOrientee(payload?.directoryId);
+    const plannedDateKey = clean(payload?.plannedDateKey, 20);
+    if (!isValidIsoDate(plannedDateKey) || (trainee.startDate && plannedDateKey < trainee.startDate) ||
+        (trainee.finishDate && plannedDateKey > trainee.finishDate)) {
+      throw new HttpsError('invalid-argument', 'Scheduled date must be within the orientee training period.');
+    }
+    return createAssessmentPlan({ db, kind: 'spot_check', directoryId: trainee.directoryId, plannedDateKey, actor, firestore: admin.firestore });
+  }
+
   async function handleSubmit(payload, actor) {
     if (actor?.viewAsPreview) throw new HttpsError('failed-precondition', 'View As is read-only. Exit preview mode to submit a Spot Check.');
     const validated = validateSubmit(payload);
-    if (validated.dateKey !== actor.todayDateKey) throw new HttpsError('invalid-argument', 'Spot Check date must be today in Riyadh.');
-    const [{ trainee }, dutySnapshot, activeEvents] = await Promise.all([
+    if (validated.dateKey > actor.todayDateKey) throw new HttpsError('invalid-argument', 'Spot Check cannot be submitted for a future date.');
+    const scheduleMode = resolveSubmissionSchedule(payload, 'spot_check', validated.dateKey, actor.todayDateKey);
+    if (!scheduleMode.allowed) throw new HttpsError('failed-precondition', scheduleMode.reason);
+    const scheduleRef = scheduleMode.mode === 'scheduled' ? assessmentScheduleRef(db, scheduleMode.scheduleId) : null;
+    const [{ trainee }, dutySnapshot, activeEvents, planSnap] = await Promise.all([
       getOrientee(validated.directoryId),
-      operationalDutySnapshot(actor),
-      loadActiveTraineeEventsForDate(actor.todayDateKey),
+      operationalDutySnapshot(actor, validated.dateKey),
+      loadActiveTraineeEventsForDate(validated.dateKey),
+      scheduleRef ? scheduleRef.get() : Promise.resolve(null),
     ]);
+    if (scheduleRef && (!planSnap.exists || !verifyAssessmentPlan(planSnap.data(), { kind: 'spot_check', directoryId: trainee.directoryId, actualDateKey: validated.dateKey, todayDateKey: actor.todayDateKey }))) {
+      throw new HttpsError('failed-precondition', 'The evaluation date must fall within two days of the confirmed scheduled date.');
+    }
     const identities = [trainee.orienteeId, trainee.directoryId, trainee.kfmcEmail];
     const matchingTraineeEvents = activeEvents.filter((item) => traineeEventMatchesIdentity(item, identities, canonicalEmployeeId));
     const blockingTraineeEvent = primaryTraineeEvent(matchingTraineeEvents.filter((item) => item.impactKind === 'unavailable'));
     if (blockingTraineeEvent) throw new HttpsError('failed-precondition', `Spot Check is unavailable while ${blockingTraineeEvent.eventTypeLabel || 'a Orientee Event'} is active.`);
-    const dutyContext = buildDutyContextForTrainee(applyTraineeEventsToDutySnapshot(dutySnapshot, matchingTraineeEvents, canonicalEmployeeId), identities, actor.todayDateKey);
+    const dutyContext = buildDutyContextForTrainee(applyTraineeEventsToDutySnapshot(dutySnapshot, matchingTraineeEvents, canonicalEmployeeId), identities, validated.dateKey);
     const strictDutyContext = Number(payload?.dutyContextVersion) === DUTY_CONTEXT_VERSION;
     const controlled = {
       shift: resolveControlledDutyChoice({ value: payload?.shift, options: dutyContext.shiftOptions, preferred: dutyContext.shift, strict: strictDutyContext, fieldLabel: 'Shift', HttpsError }),
@@ -4623,7 +4969,7 @@ function createEducatorHubHandler({
       : requestedPreceptorEmail
         ? dutyContext.preceptorCandidates.find((row) => cleanEmail(row.email) === requestedPreceptorEmail)
         : null;
-    if (strictDutyContext && requestedPreceptorId && !preceptor) throw new HttpsError('invalid-argument', "Preceptor must be selected from today's on-duty staff.");
+    if (strictDutyContext && requestedPreceptorId && !preceptor) throw new HttpsError('invalid-argument', 'Preceptor must match the selected clinical date roster.');
     const canonicalPayload = {
       ...payload,
       dutyContextVersion: strictDutyContext ? DUTY_CONTEXT_VERSION : 0,
@@ -4648,7 +4994,8 @@ function createEducatorHubHandler({
 
     let duplicate = false;
     await db.runTransaction(async (transaction) => {
-      const existing = await transaction.get(checkRef);
+      const [existing, verifiedPlan] = await Promise.all([transaction.get(checkRef), scheduleRef ? transaction.get(scheduleRef) : Promise.resolve(null)]);
+      if (scheduleRef && (!verifiedPlan.exists || !verifyAssessmentPlan(verifiedPlan.data(), { kind: 'spot_check', directoryId: trainee.directoryId, actualDateKey: validated.dateKey, todayDateKey: actor.todayDateKey }))) throw new HttpsError('failed-precondition', 'Scheduled assessment changed; refresh and retry.');
       if (existing.exists) {
         const existingData = existing.data() || {};
         if (clean(existingData.requestFingerprint, 100) !== requestFingerprint) {
@@ -4686,6 +5033,7 @@ function createEducatorHubHandler({
         preceptorName: preceptor?.displayName || '',
         preceptorEmail: preceptor?.email || '',
         dateKey: validated.dateKey,
+        ...(scheduleRef ? { plannedDateKey: clean(planSnap.data()?.plannedDateKey, 20), scheduleId: scheduleRef.id } : {}),
         shift: controlled.shift,
         section: controlled.section,
         category: controlled.category,
@@ -4868,6 +5216,10 @@ function createEducatorHubHandler({
 
   const educatorHubHandler = async function educatorHubHandler(payload = {}, context = {}) {
     const action = clean(payload?.action, 40).toLowerCase();
+    if (action === 'preceptor_monitoring_own') {
+      if (payload?.viewAsPreview) throw new HttpsError('permission-denied', 'Monitoring is not available in preview.');
+      return handleMonthlyPreceptorMonitoring(payload, await resolveActor(context, true), true);
+    }
     if (action === 'orientee_directory_access') return handleOrienteeDirectoryAccess(payload, context);
     if (action === 'orientee_directory_create') return handleOrienteeDirectoryCreate(payload, context);
     if (action === 'orientee_directory_update') return handleOrienteeDirectoryUpdate(payload, context);
@@ -4884,10 +5236,12 @@ function createEducatorHubHandler({
       if (trainerActor.viewAsPreview) throw new HttpsError('failed-precondition', 'View As is read-only.');
       return handleDailyProgressTrainerDecision(payload, trainerActor);
     }
-    if (['daily_progress_home', 'daily_progress_open', 'daily_progress_save_draft', 'daily_progress_submit'].includes(action)) {
-      const realActor = await resolveActor(context || {});
+    if (['daily_progress_home', 'daily_progress_own_history', 'daily_progress_open', 'daily_progress_save_draft', 'daily_progress_submit'].includes(action)) {
+      const historicalRead = action === 'daily_progress_own_history' || (action === 'daily_progress_home' && !!payload?.dateKey);
+      const realActor = await resolveActor(context || {}, historicalRead);
       const traineeActor = await resolvePreviewActor(payload, context || {}, realActor, action);
       if (action === 'daily_progress_home') return handleDailyProgressHome(payload, traineeActor);
+      if (action === 'daily_progress_own_history') return handleDailyProgressOwnHistory(payload, traineeActor);
       if (traineeActor.viewAsPreview) throw new HttpsError('failed-precondition', 'View As is read-only.');
       if (action === 'daily_progress_open') return handleDailyProgressOpen(payload, traineeActor);
       if (action === 'daily_progress_save_draft') return handleDailyProgressSaveDraft(payload, traineeActor);
@@ -4906,8 +5260,11 @@ function createEducatorHubHandler({
       if (traineeActor.viewAsPreview) throw new HttpsError('failed-precondition', 'View As is read-only.');
       return handleRespondSpot(payload, traineeActor);
     }
+    if (action === 'education_coverage') return withEducationDuty(async view => {
+      const actor = await assertAccess(context || {}, payload, action, view);
+      return loadEducationCoverageSnapshot({db, todayDateKey:actor.todayDateKey, HttpsError, dutyView:view});
+    });
     const actor = await assertAccess(context || {}, payload, action);
-    if (action === 'education_coverage') return loadEducationCoverageSnapshot({ db, todayDateKey: actor.todayDateKey, HttpsError });
     if (action === 'access') return {
       allowed: true,
       reason: actor.accessReason,
@@ -4925,6 +5282,7 @@ function createEducatorHubHandler({
     if (action === 'spot_progress') return handleSpotProgress(actor);
     if (action === 'search_orientee') return handleSearch(payload, actor);
     if (action === 'duty_context') return handleDutyContext(payload, actor);
+    if (action === 'plan_spot_date') return handlePlanSpotDate(payload, actor);
     if (action === 'trainee') return handleTrainee(payload);
     if (action === 'history') return handleHistory(payload);
     if (action === 'details') return handleDetails(payload, actor);
@@ -4939,11 +5297,15 @@ function createEducatorHubHandler({
     if (action === 'trainee_event_report') return handleTraineeEventReport(payload);
     if (action === 'trainee_event_overview_report') return handleTraineeEventOverviewReport(payload, actor);
     if (action === 'education_quality_report') return handleEducationQualityReport(payload, actor);
-    if (action === 'daily_progress_dashboard') return handleDailyProgressDashboard();
+    if (action === 'preceptor_monitoring_month') return handleMonthlyPreceptorMonitoring(payload, actor);
+    if (action === 'preceptor_monitoring_manual_save') return handleManualPreceptorMonitoring(payload, actor);
+    if (action === 'preceptor_monitoring_external_preview') return handleStandaloneMonitoringPreview(payload, actor);
+    if (action === 'preceptor_monitoring_external_save') return handleStandaloneMonitoringSave(payload, actor);
+    if (action === 'daily_progress_dashboard') return handleDailyProgressDashboard(actor);
     if (action === 'daily_progress_search') return handleDailyProgressSearch(payload);
     if (action === 'daily_progress_profile') return handleDailyProgressProfile(payload);
     if (action === 'daily_progress_educator_record') return handleDailyProgressEducatorRecord(payload, actor);
-    if ([DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION, DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION, DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION].includes(action)) {
+    if ([DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION, DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION, DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION, DAILY_PROGRESS_EDUCATOR_MONITOR_V4_ACTION].includes(action)) {
       return handleDailyProgressEducatorDecision(payload, actor, action);
     }
     if (action === 'daily_progress_delete') return handleDailyProgressDelete(payload, actor);

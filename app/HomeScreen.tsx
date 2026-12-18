@@ -1,3 +1,4 @@
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
 import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
 import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
 import { resolvePremiumCardTone, resolvePremiumStatusTone } from './appearance/premiumCardTones';
@@ -19,8 +20,9 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from './icons/DutySyncIonicons';
 import { collection, doc, getDoc, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
+import { httpsCallable } from './viewAs/guardedFunctions';
 
-import { db } from './firebaseConfig';
+import { db, cloudFunctions } from './firebaseConfig';
 import { buildEmployeeScheduleTimeline, RosterItem, toIsoDate, useRoster } from './useRoster';
 import {
   getMillisecondsUntilNextHomeBoundary,
@@ -43,10 +45,12 @@ import { PersonnelFileRecord, loadPersonnelFileForUser } from './personnelFileSe
 import { buildDashboardTimeContext } from './dashboard/dashboardContext';
 import {
   resolveHomeRosterLink,
+  normalizeHomeRosterEmployeeId,
   type HomeOrienteeTrainerSummary,
   type HomeRosterLinkResult,
 } from './homeRosterLink';
 import { buildOrienteeScheduleTrainerRequest } from './orienteeScheduleTrainer';
+import { linkedOrienteeDisplayCode } from './orienteeUtils';
 import {
   primeOrienteeScheduleTrainer,
   readOrienteeManualAssignmentDocument,
@@ -82,16 +86,19 @@ import MyEvaluationsHomeCard from './educatorHub/MyEvaluationsHomeCard';
 import DailyClinicalProgressHomeCard from './dailyClinicalProgress/DailyClinicalProgressHomeCard';
 import TraineeReviewsHomeCard from './educatorHub/TraineeReviewsHomeCard';
 import TraineeAttendanceHomeCard from './traineeAttendance/TraineeAttendanceHomeCard';
-import { isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
+import { getViewAsRuntimeState, isViewAsEmployeePreview } from './viewAs/viewAsRuntime';
 import { scheduleChangeAffectsEmployee, subscribeToScheduleChanges } from './scheduleChangeSignal';
 import OwnerExcellenceEntry from './excellence/OwnerExcellenceEntry';
+import {useManpowerRuntimeRelease} from './manpower/manpowerRuntimeRelease';
+import {readManpowerDirectChoices} from './manpower/manpowerOperationalService';
 
 const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS = 15 * 1000;
 const EDUCATOR_WEEKEND_PROOF_TTL_MS = 60 * 1000;
 
 const loadBoundedHomeRosterUploadId = createBoundedHomeRosterUploadLookup({
   readTopLevel: async (rosterType) => {
-    const snap = await getDoc(doc(db, 'rosterUploads', rosterType));
+    const reads = await openScheduleReadForCurrentMode(db);
+    const snap = await reads.readDocument('rosterUploads', rosterType);
     if (!snap.exists()) return null;
     const data: any = snap.data() || {};
     return {
@@ -244,6 +251,30 @@ export default function HomeScreen({ navigation, route }: any) {
   const homeRosterLinkRequestRef = useRef(0);
   const homeRosterLinkLoadRef = useRef<{ key: string; startedAt: number; promise: Promise<void> | null } | null>(null);
   const showLoadStatsCard = !showcase && ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
+  // This is only an entry-point hint. A live server transaction rechecks Chair
+  // and Acting authority at every actual save. Never grant Load Stats edits.
+  const directWindow = (() => {
+    try {
+      const hour=Number(new Intl.DateTimeFormat('en-GB',{
+        timeZone:'Asia/Riyadh',hour:'2-digit',hourCycle:'h23',
+      }).format(homeClockNow));
+      return hour>=13 && hour<16;
+    } catch {return false;}
+  })();
+  const directAccessLookup= !showcase && !session.isViewAsActive && !isDemoUser(user)
+    && session.verificationStatus==='verified' && !!session.authUid && directWindow;
+  const manpowerRelease=useManpowerRuntimeRelease(directAccessLookup);
+  const [hasDirectNeed,setHasDirectNeed]=useState(false);
+  const directClockBucket=Math.floor(homeClockNow.getTime()/3600000);
+  useEffect(()=>{
+    let live=true;
+    setHasDirectNeed(false);
+    if (!directAccessLookup || !manpowerRelease.operational) return ()=>{live=false;};
+    void readManpowerDirectChoices().then(rows=>{
+      if (live) setHasDirectNeed(rows.length>0);
+    }).catch(()=>{if(live)setHasDirectNeed(false);});
+    return ()=>{live=false;};
+  },[session.authUid,manpowerRelease.operational,directAccessLookup,directClockBucket]);
 
   useEffect(() => {
     let boundaryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -529,7 +560,8 @@ export default function HomeScreen({ navigation, route }: any) {
     const shiftInfo = homeTodaySnapshot.rosterSlot;
     const requestKey = [
       employeeId,
-      isOrientee ? 'orientee' : 'staff',
+      session.viewAsKey || '',
+      homeRosterOrienteeMode ? 'orientee' : 'staff',
       shiftInfo.date,
       shiftInfo.shift,
       homeTodayShift?.shiftCode || '',
@@ -548,9 +580,10 @@ export default function HomeScreen({ navigation, route }: any) {
     const operation = (async () => {
       if (homeRosterOrienteeMode) setLoadingHomeRosterLink(true);
       const rosterTypes = ['cc', 'gc', 'admin', 'ambulatory'];
+      const reads = await openScheduleReadForCurrentMode(db);
       const snaps = await Promise.all(
         rosterTypes.map((rosterType) =>
-          getDoc(doc(db, 'rosterDailyCoverage', `${shiftInfo.date}_${rosterType}`))),
+          reads.readDocument('rosterDailyCoverage', `${shiftInfo.date}_${rosterType}`)),
       );
       if (requestId !== homeRosterLinkRequestRef.current) return;
 
@@ -582,9 +615,57 @@ export default function HomeScreen({ navigation, route }: any) {
           if (manualAssignment) manualAssignments = [manualAssignment];
         }
       }
-      const resolved = manualAssignments.length
+      let resolved = manualAssignments.length
         ? resolveHomeRosterLink({ ...baseInput, manualAssignments })
         : preliminary;
+      // The attendance authority already applies Event coverage. Roster and
+      // manual assignments alone cannot represent an Event replacement.
+      if (!session.isViewAsActive || isViewAsEmployeePreview()) {
+        const preview = getViewAsRuntimeState();
+        const callable = httpsCallable(cloudFunctions, 'traineeAttendanceApi');
+        const response = await callable({
+          action: 'home_coverage',
+          dateKey: shiftInfo.date,
+          ...(session.isViewAsActive && preview.mode === 'employee'
+            ? { viewAsPreview: { mode: 'employee', employeeDocumentId: preview.employeeDocumentId } }
+            : {}),
+        });
+        if (requestId !== homeRosterLinkRequestRef.current) return;
+        const authority: any = response.data || {};
+        if (authority.contractVersion !== 1 || authority.dateKey !== shiftInfo.date) {
+          throw new Error('home_coverage_contract_mismatch');
+        }
+        if (homeRosterOrienteeMode) {
+          const own = authority.trainee;
+          const correctEmployee = own
+            && normalizeHomeRosterEmployeeId(own.traineeEmployeeId) === normalizeHomeRosterEmployeeId(employeeId);
+          if (correctEmployee && own.shift === shiftInfo.shift.toLowerCase() && own.trainer?.employeeId) {
+            resolved = {
+              ...resolved,
+              trainer: {
+                status: own.eventCoverageApplied ? 'manual' : 'matched',
+                name: String(own.trainer.name || ''),
+                code: String(own.trainer.code || ''),
+                expectedCode: String(own.trainer.code || ''),
+              },
+            };
+          } else if (resolved.displayShift?.isOrientee) {
+            // Fail closed when the authoritative preceptor relationship is unresolved.
+            resolved = { ...resolved, trainer: { status: 'not_found', name: '', code: '', expectedCode: '' } };
+          }
+        } else {
+          resolved = {
+            ...resolved,
+            trainees: (Array.isArray(authority.trainees) ? authority.trainees : [])
+              .filter((item: any) => item.shift === shiftInfo.shift.toLowerCase())
+              .map((item: any) => ({
+                employeeId: String(item.employeeId || ''),
+                name: String(item.name || ''),
+                code: String(item.code || 'O'),
+              })).filter((item: any) => item.employeeId && item.name),
+          };
+        }
+      }
       setHomeRosterLink(resolved);
       if (homeRosterOrienteeMode && resolved.displayShift && resolved.trainer) {
         primeOrienteeScheduleTrainer({
@@ -604,7 +685,11 @@ export default function HomeScreen({ navigation, route }: any) {
         console.log('Home hero orientee load error:', error);
         if (requestId === homeRosterLinkRequestRef.current) {
           setHeroTrainees([]);
-          setHomeRosterLink(null);
+          setHomeRosterLink(homeRosterOrienteeMode && homeTodayShift ? {
+            displayShift: homeTodayShift, trainees: [], orienteeEntry: null,
+            orienteeArea: '', orienteeShift: '',
+            trainer: { status: 'not_found', name: '', code: '', expectedCode: '' },
+          } : null);
         }
       })
       .finally(() => {
@@ -702,6 +787,14 @@ export default function HomeScreen({ navigation, route }: any) {
               eventRefreshKey={homeClockNow.getTime()}
               orienteeArea={activeHomeRosterLink?.orienteeArea}
               orienteeTrainer={activeHomeRosterLink?.trainer}
+              orienteeLinkedDisplayCode={homeRosterOrienteeMode && displayedTodayShift && activeHomeRosterLink?.trainer
+                ? linkedOrienteeDisplayCode(
+                    displayedTodayShift.shiftCode,
+                    activeHomeRosterLink.trainer.code,
+                    (activeHomeRosterLink.trainer.status === 'matched' || activeHomeRosterLink.trainer.status === 'manual')
+                      && !!activeHomeRosterLink.trainer.name,
+                  )
+                : ''}
               unreadCount={unreadCount}
               calendarDateLabel={homeTodaySnapshot.calendarDateLabel}
               greeting={homeTodaySnapshot.greetingPeriod}
@@ -824,6 +917,18 @@ export default function HomeScreen({ navigation, route }: any) {
                     loading={loadingPersonnelFile}
                     file={personnelFile}
                     onPress={() => navigation.navigate('PersonnelFile', { user })}
+                  />
+                )}
+
+                {!showLoadStatsCard && hasDirectNeed && (
+                  <HomeInstrumentTile
+                    icon="people-outline"
+                    title="Manpower Needed"
+                    value="Enter staffing"
+                    subtitle="My department"
+                    tone="amber"
+                    graphic="load"
+                    onPress={() => navigation.navigate('LoadStats', { user, directManpower: true })}
                   />
                 )}
 
@@ -1207,6 +1312,7 @@ function TodayShiftCard({
   eventRefreshKey,
   orienteeArea,
   orienteeTrainer,
+  orienteeLinkedDisplayCode,
   unreadCount,
   calendarDateLabel,
   greeting,
@@ -1221,6 +1327,7 @@ function TodayShiftCard({
   eventRefreshKey: number;
   orienteeArea?: string;
   orienteeTrainer?: HomeOrienteeTrainerSummary | null;
+  orienteeLinkedDisplayCode?: string;
   unreadCount: number;
   calendarDateLabel: string;
   greeting: 'morning' | 'afternoon' | 'evening';
@@ -1254,15 +1361,16 @@ function TodayShiftCard({
   );
   const eventUnavailable = traineeEvent?.impactKind === 'unavailable';
   const eventCodeChange = traineeEvent?.impactKind === 'code_change' && !!traineeEvent?.newShiftCode;
-  const code = eventCodeChange ? String(traineeEvent?.newShiftCode || '').trim() : eventUnavailable ? String(traineeEvent?.eventTypeLabel || 'EVENT').toUpperCase() : item?.shiftCode?.trim() || 'OFF';
+  const code = eventCodeChange ? String(traineeEvent?.newShiftCode || '').trim() : eventUnavailable ? String(traineeEvent?.eventTypeLabel || 'EVENT').toUpperCase() : orienteeLinkedDisplayCode || item?.shiftCode?.trim() || 'OFF';
   const label = traineeEvent ? `${traineeEvent.eventTypeLabel}${eventCodeChange ? ' · Schedule updated' : eventUnavailable ? ' · Not on duty' : ''}` : item?.shiftLabel || 'Off Duty';
-  const time = traineeEvent?.hours ? `${traineeEvent.hours}h event impact` : item?.startTime && item?.endTime ? `${item.startTime} - ${item.endTime}` : item?.shiftType === 'VACATION' ? 'Approved leave' : 'No shift today';
+  const time = traineeEvent?.hours ? `${traineeEvent.hours}h event impact` : !traineeEvent && code.toUpperCase() === 'MS' ? 'Timing unverified' : !traineeEvent && code.toUpperCase() === 'GOODLUCK' ? 'Last Working Day' : item?.startTime && item?.endTime ? `${item.startTime} - ${item.endTime}` : item?.shiftType === 'VACATION' ? 'Approved leave' : 'No shift today';
   const source = traineeEvent ? 'Orientee Events' : item?.rosterSource || (item?.sourceFile ? item.sourceFile.replace(/\.xlsx?$/i, '') : 'Schedule');
-  const status = traineeEvent ? traineeEvent.eventTypeLabel : item?.shiftType === 'OFF' || !item ? 'Rest day' : item?.shiftType === 'VACATION' ? 'Leave day' : 'Working day';
+  const status = traineeEvent ? traineeEvent.eventTypeLabel : code.toUpperCase() === 'MS' ? 'MidShift' : code.toUpperCase() === 'GOODLUCK' ? 'Last Working Day' : item?.shiftType === 'OFF' || !item ? 'Rest day' : item?.shiftType === 'VACATION' ? 'Leave day' : 'Working day';
   const isNight = item?.shiftType === 'NIGHT_SHIFT';
-  const dayKind = traineeEvent ? (eventUnavailable ? 'Orientee event' : eventCodeChange ? 'Code change' : 'Schedule event') : overnightCarry ? 'Overnight shift' : isNight ? 'Night shift' : item?.shiftType === 'VACATION' ? 'Leave' : item?.shiftType === 'OFF' || !item ? 'Off duty' : 'Day shift';
+  const dayKind = traineeEvent ? (eventUnavailable ? 'Orientee event' : eventCodeChange ? 'Code change' : 'Schedule event') : code.toUpperCase() === 'MS' ? 'MidShift' : code.toUpperCase() === 'GOODLUCK' ? 'Last Working Day' : overnightCarry ? 'Overnight shift' : isNight ? 'Night shift' : item?.shiftType === 'VACATION' ? 'Leave' : item?.shiftType === 'OFF' || !item ? 'Off duty' : 'Day shift';
   const trainerNames = (Array.isArray(trainees) ? trainees : []).map((entry) => ({
     ...entry,
+    code: linkedOrienteeDisplayCode(entry.code, item?.shiftCode, !!item?.shiftCode),
     event: eventByOrienteeId.get(String(entry.employeeId || '').trim()) || null,
   }));
   const firstName = String(displayName || 'Employee').trim().split(/\s+/)[0] || 'Employee';

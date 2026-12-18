@@ -5,6 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const ROOT = path.resolve(__dirname, '..');
+// Use the actual production shift deadline policy in the isolated VM.
+const { canonicalShiftEnd } = require(path.join(ROOT, 'functions/educationTimingPolicy.js'));
 const source = fs.readFileSync(path.join(ROOT, 'functions/educatorHub.js'), 'utf8');
 const { resolveTargetContext, findUniqueTrainerMatch } = require(path.join(ROOT, 'functions/orienteeMatching.js'));
 
@@ -20,7 +22,7 @@ const names = [
   'rowMatchesIdentities', 'publicDutyStaff', 'preceptorScore', 'buildDutyContextForTrainee',
 ];
 const code = `${names.map(sourceFunction).join('\n\n')}\nmodule.exports = { buildDutyContextForTrainee };`;
-const sandbox = { module: { exports: {} }, resolveTargetContext, findUniqueTrainerMatch };
+const sandbox = { module: { exports: {} }, resolveTargetContext, findUniqueTrainerMatch, canonicalShiftEnd };
 vm.runInNewContext(code, sandbox, { filename: 'educatorHub-selected-production-functions.js', timeout: 1000 });
 const { buildDutyContextForTrainee } = sandbox.module.exports;
 const DATE = '2026-10-08';

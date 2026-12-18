@@ -4,7 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
 import * as Updates from 'expo-updates';
 import React, { createContext, type PropsWithChildren, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, Linking, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '../icons/DutySyncIonicons';
 
 import { useAppSession } from '../session/AppSessionContext';
@@ -19,10 +19,10 @@ import {
 } from './appControlRuntimeCore';
 import {
   clearPublishedAppControlPolicyCache,
-  loadCachedPublishedAppControlPolicy,
   loadPublishedAppControlPolicy,
 } from './appControlService';
 import type { AppControlPolicy } from './appControlTypes';
+import { policyReadiness } from './appControlStartup';
 
 type RuntimeContextValue = Readonly<{
   policy: AppControlPolicy | null;
@@ -123,9 +123,16 @@ function BlockingPolicyScreen({
   const maintenance = decision.kind === 'maintenance';
   const ota = decision.kind === 'mandatory_ota';
 
+  const [storeOpenFailed, setStoreOpenFailed] = useState(false);
+
   async function openStore() {
     if (!decision.storeUrl) return;
-    await Linking.openURL(decision.storeUrl).catch(() => null);
+    setStoreOpenFailed(false);
+    try {
+      await Linking.openURL(decision.storeUrl);
+    } catch {
+      setStoreOpenFailed(true);
+    }
   }
 
   return (
@@ -137,6 +144,7 @@ function BlockingPolicyScreen({
         <Text style={styles.kicker}>DUTYSYNC</Text>
         <Text style={styles.blockingTitle}>{maintenance ? 'Maintenance' : ota ? 'Update Required' : 'New Version Required'}</Text>
         <Text style={styles.message}>{displayMessage(decision)}</Text>
+        {storeOpenFailed && decision.storeUrl ? <Text accessibilityLiveRegion="polite" style={styles.statusText}>The app store could not be opened. Check your connection and try again.</Text> : null}
         {ota && otaBusy ? <View style={styles.progressRow}><ActivityIndicator color={appearance.color(colors.coral, 'accent')} /><Text style={styles.progressText}>Installing update</Text></View> : null}
         {ota && otaResult && otaResult.category !== 'reload_requested' ? <Text style={styles.statusText}>The required update could not be verified. Try again when your connection is stable.</Text> : null}
         <View style={styles.buttonRow}>
@@ -161,7 +169,8 @@ export function AppControlRuntimeProvider({ children }: PropsWithChildren) {
   );
   const [policy, setPolicy] = useState<AppControlPolicy | null>(null);
   const [cachedAt, setCachedAt] = useState<number | null>(null);
-  const [remoteLoadFailed, setRemoteLoadFailed] = useState(false);
+  const [failedAccount, setFailedAccount] = useState('');
+  const [verifiedAccount, setVerifiedAccount] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [recommendedDismissed, setRecommendedDismissed] = useState(false);
   const [otaBusy, setOtaBusy] = useState(false);
@@ -172,28 +181,43 @@ export function AppControlRuntimeProvider({ children }: PropsWithChildren) {
 
   const role = String(session.canonicalRole || session.currentUser?.role || '').trim().toLowerCase();
   const environment = useMemo(() => currentEnvironment(role), [role]);
+  const readiness = policyReadiness(authorizedSession ? accountKey : '', verifiedAccount, failedAccount);
   const decision = useMemo(
-    () => evaluateAppControlRuntime(policy, environment, { cachedAt, remoteLoadFailed, now: clockNow }),
-    [cachedAt, clockNow, environment, policy, remoteLoadFailed],
+    () => readiness === 'verified' ? evaluateAppControlRuntime(policy, environment, { cachedAt, now: clockNow }) : emptyDecision,
+    [readiness, cachedAt, clockNow, environment, policy],
   );
 
   const refresh = useCallback(async () => {
     if (!authorizedSession) return;
     const requestSequence = ++requestSequenceRef.current;
     setRefreshing(true);
+    if (failedAccount === accountKey) setVerifiedAccount('');
+    setFailedAccount('');
     try {
       const next = await loadPublishedAppControlPolicy(accountKey);
       if (requestSequence !== requestSequenceRef.current) return;
       setPolicy(next);
+      setVerifiedAccount(accountKey);
       setCachedAt(next ? Date.now() : null);
-      setRemoteLoadFailed(false);
+      setFailedAccount('');
     } catch {
       if (requestSequence !== requestSequenceRef.current) return;
-      setRemoteLoadFailed(true);
+      setFailedAccount(accountKey);
     } finally {
       if (requestSequence === requestSequenceRef.current) setRefreshing(false);
     }
-  }, [accountKey, authorizedSession]);
+  }, [accountKey, authorizedSession, failedAccount]);
+
+  useEffect(() => {
+    if (decision.kind !== 'mandatory_store' || environment.platform === 'web' || refreshing) return;
+    let previousState = AppState.currentState;
+    const subscription = AppState.addEventListener('change', (nextState) => {
+      const returning = previousState !== 'active' && nextState === 'active';
+      previousState = nextState;
+      if (returning) void refresh();
+    });
+    return () => subscription.remove();
+  }, [decision.kind, environment.platform, refresh, refreshing]);
 
   useEffect(() => {
     const boundary = nextAppControlPolicyBoundary(policy, clockNow);
@@ -210,33 +234,33 @@ export function AppControlRuntimeProvider({ children }: PropsWithChildren) {
 
     const requestSequence = ++requestSequenceRef.current;
     setPolicy(null);
+    setVerifiedAccount('');
     setCachedAt(null);
-    setRemoteLoadFailed(false);
+    setFailedAccount('');
     setRecommendedDismissed(false);
     setOtaResult(null);
     setOtaBusy(false);
     setClockNow(Date.now());
 
-    if (!authorizedSession) return;
+    if (!authorizedSession) {
+      setRefreshing(false);
+      return;
+    }
     let active = true;
 
     void (async () => {
-      const cached = await loadCachedPublishedAppControlPolicy(accountKey);
       if (!active || requestSequence !== requestSequenceRef.current) return;
-      if (cached) {
-        setPolicy(cached.policy);
-        setCachedAt(cached.cachedAt);
-      }
       setRefreshing(true);
       try {
         const remote = await loadPublishedAppControlPolicy(accountKey);
         if (!active || requestSequence !== requestSequenceRef.current) return;
         setPolicy(remote);
+        setVerifiedAccount(accountKey);
         setCachedAt(remote ? Date.now() : null);
-        setRemoteLoadFailed(false);
+        setFailedAccount('');
       } catch {
         if (!active || requestSequence !== requestSequenceRef.current) return;
-        setRemoteLoadFailed(true);
+        setFailedAccount(accountKey);
       } finally {
         if (active && requestSequence === requestSequenceRef.current) setRefreshing(false);
       }
@@ -295,7 +319,26 @@ export function AppControlRuntimeProvider({ children }: PropsWithChildren) {
     if (decision.kind === 'mandatory_ota') void runMandatoryOta();
   }, [decision.kind, decision.policy?.revision, runMandatoryOta]);
 
-  const context = useMemo<RuntimeContextValue>(() => ({ policy, decision, refreshing, refresh }), [decision, policy, refresh, refreshing]);
+  const context = useMemo<RuntimeContextValue>(
+    () => ({ policy: readiness === 'verified' ? policy : null, decision, refreshing, refresh }),
+    [decision, policy, readiness, refresh, refreshing],
+  );
+
+  if (readiness === 'checking' || readiness === 'unavailable') {
+    const checking = readiness === 'checking' || refreshing;
+    return (
+      <AppControlRuntimeContext.Provider value={context}>
+        <View style={styles.blockingScreen}>
+          <View style={styles.blockingCard} accessibilityLiveRegion="polite">
+            {checking ? <ActivityIndicator color={appearance.color(colors.coral, 'accent')} /> : null}
+            <Text style={styles.blockingTitle}>{checking ? 'Checking for updates' : 'Connection required'}</Text>
+            {!checking ? <Text style={styles.message}>Connect to verify the current DutySync release policy.</Text> : null}
+            {!checking ? <RuntimeButton title="Retry" icon="refresh" onPress={() => void refresh()} /> : null}
+          </View>
+        </View>
+      </AppControlRuntimeContext.Provider>
+    );
+  }
 
   if (decision.kind === 'maintenance' || decision.kind === 'mandatory_store' || decision.kind === 'mandatory_ota') {
     return (

@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.resolve(__dirname, '..');
-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
 const screen = read('app/SwapRequestScreen.tsx');
 const suggestions = read('app/useSwapSuggestions.ts');
 const service = read('app/swapDecisionService.ts');
@@ -100,9 +100,9 @@ has(screen, 'The selected Smart Match no longer meets the current swap rules.', 
 check(screen.indexOf('validateSmartSwapCandidates(smartShape') < screen.indexOf('const result = await createSwapRequest('), 'Final authoritative revalidation occurs before create');
 
 // No new Firestore collection/index surface.
-check((screen.match(/collection\(db, 'employeeRosters'\)/g) || []).length === 1, 'Requester roster remains one bounded bundle query surface');
-check((suggestions.match(/getDoc\(doc\(db, 'swapAvailabilityIndex', id\)\)/g) || []).length === 2, 'Candidate + context reads reuse the same existing swapAvailabilityIndex surface');
-check((suggestions.match(/onSnapshot\(/g) || []).length === 1, 'No extra realtime listener was added');
+check((screen.match(/\.readQuery\('employeeRosters', where\('employeeIdNormalized', '==', normalized\), limit\(20\)\)/g) || []).length === 1, 'Requester roster remains one bounded bundle query surface');
+check((suggestions.match(/reads\.readDocument\('swapAvailabilityIndex', id\)/g) || []).length === 2, 'Candidate + context reads reuse the same existing swapAvailabilityIndex surface');
+check((suggestions.match(/return subscribeScheduleSignals\(/g) || []).length === 1 && !suggestions.includes('onSnapshot('), 'One shared signal subscription and no direct realtime listener');
 lacks(screen, 'setDoc(', 'Linked Smart discovery adds no Firestore writes');
 lacks(screen, 'updateDoc(', 'Linked Smart discovery adds no direct Firestore updates');
 

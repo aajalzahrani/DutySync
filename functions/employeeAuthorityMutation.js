@@ -1,4 +1,7 @@
 "use strict";
+const {isDeepStrictEqual}=require('node:util');
+const {prepareStaffEdits}=require('./staffDirectoryWorkbookEdits.cjs');
+const {principalHasCurrentAccess}=require('./employeeDirectoryRead');
 
 const PRIMARY_OWNER_EMPLOYEE_ID = "7838";
 const {FieldValue} = require('firebase-admin/firestore');
@@ -7,6 +10,7 @@ const MANAGEMENT_ROLES = new Set(["owner", "operation"]);
 const PROTECTED_ROLES = new Set(["owner", "operation"]);
 const VALID_ROLES = new Set(["employee", "orientee", "supervisor", "owner", "line_manager", "operation"]);
 const MAX_RECORDS = 250;
+const SEARCH_RELEVANT_FIELDS = new Set(['employeeId','employeeIdNormalized','fullName','employeeName','role','isActive','staffActive','staffSourceActive','orienteeSourceActive','effectivePersonType','effectiveAccessStartDate','effectiveAccessEndDate','effectiveAccessActive','manualOverrides']);
 
 const PROFILE_FIELDS = new Set([
   "employeeId",
@@ -170,7 +174,7 @@ function assertRecordAuthority({ actor, current, next, create, canonicalEmployee
   }
 }
 
-function createEmployeeAuthorityMutationHandler({ admin, db, canonicalEmployeeId, normalizeRole, evaluateEmployeeAccess, todayIsoRiyadh, HttpsError, releaseDeviceAccountBindingsForAuthUid }) {
+function createEmployeeAuthorityMutationHandler({ admin, db, canonicalEmployeeId, normalizeRole, evaluateEmployeeAccess, todayIsoRiyadh, HttpsError, releaseDeviceAccountBindingsForAuthUid, invalidateNewEventDirectoryInTransaction }) {
   async function resolveActor(context) {
     const uid = clean(context?.auth?.uid, 200);
     if (!uid) throw new HttpsError("unauthenticated", "Authentication is required.");
@@ -336,14 +340,44 @@ function createEmployeeAuthorityMutationHandler({ admin, db, canonicalEmployeeId
 
     await db.runTransaction(async (transaction) => {
       const refs = normalized.map((record) => db.collection("employees").doc(record.documentId));
-      const snapshots = await Promise.all(refs.map((ref) => transaction.get(ref)));
-      normalized.forEach((record, index) => {
-        const snapshot = snapshots[index];
-        const current = snapshot.exists ? snapshot.data() || {} : null;
+      const [actorSnapshot, principalSnapshot, ...snapshots] = await transaction.getAll(
+        db.collection("employees").doc(actor.documentId),
+        db.collection("employeeAccessPrincipals").doc(actor.uid), ...refs,
+      );
+      const currentActor = actorSnapshot.data();
+      const principal = principalSnapshot.data();
+      if (!currentActor || clean(currentActor.authUid, 200) !== actor.uid ||
+          normalizeRole(currentActor.role) !== actor.role ||
+          canonicalEmployeeId(currentActor.employeeIdNormalized || currentActor.employeeId || actorSnapshot.id) !== actor.employeeId ||
+          !evaluateEmployeeAccess(currentActor, todayIsoRiyadh()).allowed ||
+          (principalSnapshot.exists && (!principalHasCurrentAccess(principal, actor.uid) ||
+            principal.employeeDocumentId !== actor.documentId || principal.employeeId !== actor.employeeId ||
+            normalizeRole(principal.role) !== actor.role))) {
+        throw new HttpsError("permission-denied", "Employee authority has changed.");
+      }
+
+      const staffEdits = normalized.map((record, index) => {
+        const current = snapshots[index].data();
         if (record.create && current) throw new HttpsError("already-exists", "Employee already exists.");
         if (!record.create && !current) throw new HttpsError("not-found", "Employee not found.");
         const next = { documentId: record.documentId, ...record.fields };
         assertRecordAuthority({ actor, current, next, create: record.create, canonicalEmployeeId, normalizeRole, HttpsError });
+        const identity = current || record.fields;
+        return { documentId:record.documentId, create:record.create,
+          employeeId:canonicalEmployeeId(identity.employeeIdNormalized || identity.employeeId || record.documentId),
+          fields:Object.fromEntries(Object.entries(record.fields).filter(([key,value]) => !isDeepStrictEqual(value,current?.[key]))),
+        };
+      });
+      const writeStaffEdits = await prepareStaffEdits({ db, tx:transaction, admin, edits:staffEdits });
+      const relevantMutation = normalized.some(record => record.create
+        || Object.keys(record.fields).some(key=>SEARCH_RELEVANT_FIELDS.has(key)));
+      // Invalidate inside the SAME write transaction; never rely on a delayed
+      // trigger for identity, role, name or access changes.
+      if(relevantMutation && typeof invalidateNewEventDirectoryInTransaction==='function'){
+        await invalidateNewEventDirectoryInTransaction(transaction);
+      }
+      writeStaffEdits();
+      normalized.forEach((record, index) => {
         transaction.set(refs[index], {
           ...record.fields,
           ...(record.create ? {

@@ -1,3 +1,5 @@
+import { subscribeScheduleSignals } from './versionedScheduleReader';
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
 import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
 import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
 import { premiumDarkCardTones, resolvePremiumStatusTone } from './appearance/premiumCardTones';
@@ -24,6 +26,7 @@ import {
 } from './coverageSettings';
 import {
   extractTrainerNumber,
+  linkedOrienteeDisplayCode,
   formatOrienteeAreaLabel,
   formatOrienteeShiftLabel,
   isOrienteeShiftCode,
@@ -102,13 +105,11 @@ import { setDoc } from './viewAs/guardedFirestore';
 import {
   selectEducationOrienteesForCoverageDay,
 } from './dashboard/educationCalendarContext';
-import { initialEventWorkflowState } from './events/eventWorkflow';
-import { selectAvailableShiftCodeTargets, selectCodeChangeEligibilityAssignments } from './events/shiftCodeAvailability';
-import { loadEventScheduleContext } from './events/eventScheduleContext';
-import { createOperationalShiftEvent, ShiftEventOperationalMutationError } from './events/shiftEventMutation';
+import { selectAvailableShiftCodeTargets } from './events/shiftCodeAvailability';
 import { currentShiftEventCommitSequence, subscribeToCommittedShiftEvents } from './events/committedShiftEventSignal';
 import { reconcileServerEventImpacts, upsertCommittedImpact, type DashboardPendingEventAck } from './dashboard/liveEventAckReconciliation';
-import { loadDashboardCoverageProjection, invalidateDashboardProjection, resetDashboardProjectionSession, setDashboardProjectionInterest, acceptEmbeddedDashboardProjection, dashboardProjectionLeaseRemaining, subscribeToDashboardCoverageRevisions, DashboardProjectionStaleError, type DashboardCoverageProjection, type DashboardProjectionSlot } from './dashboard/dashboardCoverageService';
+import { loadDashboardCoverageProjection, invalidateDashboardProjection, ensureDashboardProjectionSession, setDashboardProjectionInterest, acceptEmbeddedDashboardProjection, dashboardProjectionLeaseRemaining, subscribeToDashboardCoverageRevisions, DashboardProjectionStaleError, type DashboardCoverageProjection, type DashboardProjectionSlot } from './dashboard/dashboardCoverageService';
+import { mergeVerifiedRevisionBaseline, verifiedRevisionDates, type VerifiedRevisionBaseline } from './dashboard/authorizedRevisionBaseline';
 import { planAuthorizedCoverageReads, completeAuthorizedCoverageWeek, selectAuthorizedCoverageDetail } from './dashboard/authorizedCoverageLoadPlan';
 import type {
   CoverageDay,
@@ -144,6 +145,9 @@ import {
   selectAvailableEducationTrainersForOrientee,
 } from './educationOperations/educationTrainerDomain';
 import type { EducationTrainerCandidate as TrainerCandidate } from './educationOperations/educationTrainerDomain';
+import { applyEffectiveEducationTrainerMatches, type EffectiveEducationTrainerAuthority } from './educationOperations/educationEffectiveTrainerView';
+import { loadEducationAssignmentAuthority } from './educatorHub/educatorHubService';
+import { educationAssignmentFailureMessage } from './educationOperations/educationAssignmentError';
 import {
   loadOrienteeManualAssignmentsForDate,
   saveOrienteeManualAssignmentVerified,
@@ -255,6 +259,8 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const inFlightDashboardLoadRef = useRef<{ key: string; promise: Promise<void> } | null>(null);
   const inFlightDashboardFocusRef = useRef<Promise<void> | null>(null);
   const dashboardFocusActiveRef = useRef(false);
+  const [dashboardFocused, setDashboardFocused] = useState(false);
+  const [verifiedRevisionGeneration, setVerifiedRevisionGeneration] = useState(0);
   const latestDashboardLoadRef = useRef<DashboardLoadToken>({ id: 0, contextKey: '', context: dashboardContext });
   const clinicMidnightSchedulerRef = useRef<ClinicMidnightScheduler | null>(null);
   const lastValidSummaryRef = useRef<{ contextKey: string; summary: any } | null>(null);
@@ -270,7 +276,9 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const [liveEventSyncProblem, setLiveEventSyncProblem] = useState(false);
   const [liveEventListenerRetry, setLiveEventListenerRetry] = useState(0);
   const lastDashboardFocusCommitSequenceRef = useRef(0);
+  const scheduleChangePendingRef = useRef(false);
   const authorizedProjectionRef = useRef<DashboardCoverageProjection | null>(null);
+  const authorizedRevisionBaselineRef = useRef<VerifiedRevisionBaseline | null>(null);
   const authorizedAuxiliaryRef = useRef<{contextKey:string;settings:any;scheduleStatus:any;onCall:any[]}|null>(null);
   const authorizedReloadScheduledRef = useRef(false);
   const authorizedReloadPendingRef = useRef(false);
@@ -293,8 +301,9 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     loadStatsFreshnessRef.current = createDashboardLoadStatsFreshnessTracker(readLoadStats);
   }
   useEffect(() => {
-    resetDashboardProjectionSession();
+    ensureDashboardProjectionSession(dashboardIdentity);
     authorizedProjectionRef.current = null;
+    authorizedRevisionBaselineRef.current = null;
     authorizedAuxiliaryRef.current = null;
     authorizedPermissionRecoveryRef.current = false;
     authorizedReloadGenerationRef.current++;
@@ -320,6 +329,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     setLiveEventSyncProblem(false);
     // Revalidate on the next focus even if the screen mounted after the ACK.
     lastDashboardFocusCommitSequenceRef.current = 0;
+    scheduleChangePendingRef.current = false;
     baseCoverageRosterUploadIdRef.current = '';
     loadStatsFreshnessRef.current = createDashboardLoadStatsFreshnessTracker(readLoadStats);
     selectedCoverageTileRef.current = null;
@@ -349,6 +359,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   useEffect(() => {
     if (actingSupervisorRequested && !actingSupervisorAccess) {
       dashboardFocusActiveRef.current = false;
+      setDashboardFocused(false);
       return undefined;
     }
     if (demo) {
@@ -356,17 +367,19 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       const unsubscribe = navigation?.addListener?.('focus', () => loadDemoDashboard());
       return unsubscribe;
     }
-    void handleDashboardFocus();
+    if (navigation?.isFocused?.() !== false) void handleDashboardFocus();
     const unsubscribeFocus = navigation?.addListener?.('focus', () => {
       void handleDashboardFocus();
     });
     const unsubscribeBlur = navigation?.addListener?.('blur', () => {
       dashboardFocusActiveRef.current = false;
+      setDashboardFocused(false);
     });
     return () => {
       unsubscribeFocus?.();
       unsubscribeBlur?.();
       dashboardFocusActiveRef.current = false;
+      setDashboardFocused(false);
     };
   }, [
     navigation,
@@ -375,6 +388,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     user?.id,
     user?.email,
     user?.role,
+    dashboardIdentity,
     actingSupervisorRequested,
     actingSupervisorAccess?.code,
     actingSupervisorAccess?.area,
@@ -407,15 +421,15 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   useEffect(() => {
     if (demo) return undefined;
     const timer = setInterval(() => {
-      void loadDashboard();
+      if (dashboardFocusActiveRef.current && AppState.currentState === 'active') void loadDashboard();
     }, TWO_HOURS);
     return () => clearInterval(timer);
   }, [navigation, demo, user?.employeeId, user?.id, user?.email, user?.role]);
 
   useEffect(() => {
     if (demo) return undefined;
-    return onSnapshot(
-      doc(db, 'systemSignals', 'scheduleChanges'),
+    return subscribeScheduleSignals(
+      db,
       snapshot => {
         const isInitialSnapshot = !scheduleChangeSignalInitializedRef.current;
         scheduleChangeSignalInitializedRef.current = true;
@@ -432,7 +446,11 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         }
         if (lastScheduleChangeSignalRef.current === signalKey) return;
         lastScheduleChangeSignalRef.current = signalKey;
-        void loadDashboard(true, true);
+        if (dashboardFocusActiveRef.current && AppState.currentState === 'active') {
+          void loadDashboard(true, true);
+        } else {
+          scheduleChangePendingRef.current = true;
+        }
       },
       error => console.log('Dashboard schedule change listener error:', error),
     );
@@ -776,6 +794,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           if (!today || !next) throw new DashboardProjectionStaleError();
           latestDashboardLoadRef.current = { ...latestDashboardLoadRef.current, id: latestDashboardLoadRef.current.id + 1 };
           const current = lastValidSummaryRef.current;
+          acceptVerifiedRevisionBaseline(projection);
           const updated = { ...current.summary,todayCoverage:today,nextCoverage:next,
             // The embedded ACK is a current/next-slot proof, not a weekly proof.
             weeklyCoverage: [],lastRefreshAt:projection.generatedAt };
@@ -928,6 +947,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     authorizedSourceCurrentRef.current = false;
     authorizedStreamVerifiedRef.current = false;
     authorizedProjectionRef.current = null;
+    authorizedRevisionBaselineRef.current = null;
     lastValidSummaryRef.current = null;
     selectedCoverageTileRef.current = null;
     setSelectedCoverageTile(null);
@@ -952,8 +972,20 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
     if(projection.validUntil)authorizedExpiryRef.current=setTimeout(()=>{if(dashboardIdentityRef.current===dashboardIdentity&&authorizedReloadGenerationRef.current===generation)clearAuthorizedCoverage();},Math.min(2147483647,dashboardProjectionLeaseRemaining(projection)));
   }
 
+  function acceptVerifiedRevisionBaseline(projection: DashboardCoverageProjection) {
+    const previous = authorizedRevisionBaselineRef.current;
+    const next = mergeVerifiedRevisionBaseline(previous, projection);
+    authorizedRevisionBaselineRef.current = next;
+    if (!previous || previous.scopeKey !== next.scopeKey
+      || Object.keys(previous.revisions).length !== Object.keys(next.revisions).length
+      || Object.entries(next.revisions).some(([date, revision]) => previous.revisions[date] !== revision)) {
+      // Additional weekly dates must be observed even after the core was painted.
+      setVerifiedRevisionGeneration(revision => revision + 1);
+    }
+  }
+
   function scheduleAuthorizedCoverageReload() {
-    invalidateDashboardProjection();
+    // This screen invalidates its own load token, not another page's privileged request.
     if (authorizedSourceCurrentRef.current) setAuthorizedStreamHealthRevision(value => value + 1);
     authorizedSourceCurrentRef.current = false;
     latestDashboardLoadRef.current = { ...latestDashboardLoadRef.current, id: latestDashboardLoadRef.current.id + 1 };
@@ -976,11 +1008,14 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   }
 
   useEffect(() => {
-    if (demo || !liveEventDatesKey) return undefined;
+    if (demo || !liveEventDatesKey || !dashboardFocused) return undefined;
     const identity = dashboardIdentity;
+    const baseline = authorizedRevisionBaselineRef.current;
+    const dates = verifiedRevisionDates(liveEventDatesKey.split('|').filter(isIsoDate), baseline);
+    if (!dates.length || !baseline || baseline.scopeKey !== authorizedProjectionRef.current?.scopeKey) return undefined;
     return subscribeToDashboardCoverageRevisions({
-      dates: liveEventDatesKey.split('|').filter(isIsoDate),
-      baseline: authorizedProjectionRef.current?.eventRevision || {},
+      dates,
+      baseline: baseline.revisions,
       onChange: () => { if (dashboardIdentityRef.current === identity) scheduleAuthorizedCoverageReload(); },
       onVerified: () => {
         if (dashboardIdentityRef.current !== identity) return;
@@ -1010,7 +1045,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
         }
       },
     });
-  }, [demo, dashboardIdentity, liveEventDatesKey, liveEventListenerRetry]);
+  }, [demo, dashboardIdentity, dashboardFocused, liveEventDatesKey, liveEventListenerRetry, verifiedRevisionGeneration]);
 
   useEffect(() => {
     if (demo) return undefined;
@@ -1072,13 +1107,16 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
       return;
     }
     dashboardFocusActiveRef.current = true;
+    setDashboardFocused(true);
     // A response can be accepted while Dashboard is not focused. Refresh the
     // protected read immediately on return; the 60-second poll remains intact.
     setManpowerPollTick(value => value + 1);
     const capturedNow = new Date();
     const commitSequence = currentShiftEventCommitSequence();
     const needsEventRecheck = commitSequence > lastDashboardFocusCommitSequenceRef.current
-      || liveEventFailedDatesRef.current.size > 0;
+      || liveEventFailedDatesRef.current.size > 0
+      || scheduleChangePendingRef.current;
+    scheduleChangePendingRef.current = false;
     lastDashboardFocusCommitSequenceRef.current = commitSequence;
     if (liveEventFailedDatesRef.current.size > 0) setLiveEventListenerRetry((value) => value + 1);
     const loadContext = buildLoadContext(capturedNow);
@@ -1226,7 +1264,15 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           ? authorizedAuxiliaryRef.current : null;
         // The authoritative current and next shift never wait for seven-day,
         // Load Stats, schedule settings or on-call requests.
-        const projection = await loadDashboardCoverageProjection(plan.priority, force || bypassCooldown);
+        const priorityPerformance = startPerformancePhase('dashboard', 'authorized-priority');
+        let projection: DashboardCoverageProjection;
+        try {
+          projection = await loadDashboardCoverageProjection(plan.priority, force || bypassCooldown);
+          priorityPerformance.success({ slots: plan.priority.length, documents: projection.readBudget.documents });
+        } catch (error) {
+          priorityPerformance.failure(error);
+          throw error;
+        }
         if (!isCurrentRequest()) return;
         if (projection.validUntil && dashboardProjectionLeaseRemaining(projection) <= 0) {
           throw Object.assign(new Error('Dashboard data is temporarily unavailable.'), { code: 'permission-denied' });
@@ -1256,6 +1302,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           },
         };
         authorizedProjectionRef.current = projection;
+        acceptVerifiedRevisionBaseline(projection);
         lastValidSummaryRef.current = { contextKey, summary: next };
         setSummary(next);
         setSummaryIdentity(dashboardIdentity);
@@ -1301,6 +1348,7 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             }
             const week = completeAuthorizedCoverageWeek(dates, projection, supplement);
             if (week.length !== dates.length) return;
+            if (supplement) acceptVerifiedRevisionBaseline(supplement);
             applyEnrichment(summary => ({ ...summary, weeklyCoverage: week }));
           }).catch(error => {
             if (!isCurrentRequest() || error instanceof DashboardProjectionStaleError) return;
@@ -1349,7 +1397,15 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           if (isCurrentRequest()) console.warn('Dashboard Load Stats unavailable:', String(error?.code || 'unknown'));
         });
       } catch (error) {
-        if (error instanceof DashboardProjectionStaleError || !isCurrentRequest()) return;
+        if (!isCurrentRequest()) return;
+        if (error instanceof DashboardProjectionStaleError) {
+          // The authoritative read lost a revision race; never present fallback counts.
+          if (!lastValidSummaryRef.current) setLoadError('Dashboard data is temporarily unavailable.');
+          authorizedSourceCurrentRef.current = false;
+          markAuthorizedStreamChecking();
+          scheduleAuthorizedStreamRecovery();
+          return;
+        }
         if (/permission-denied|unauthenticated/.test(String((error as any)?.code || ''))) {
           clearAuthorizedCoverage();
         } else {
@@ -1888,14 +1944,14 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
           <ActingSupervisorAccessGate loading={actingRosterLoading} onHome={() => navigation?.navigate?.('Home')} />
         ) : loading ? (
           <DashboardLoadingState />
-        ) : !summary && loadError ? (
+        ) : !summary ? (
           <PremiumCard style={s.dashboardErrorCard}>
             <View style={s.dashboardErrorIcon}>
               <Ionicons name="cloud-offline-outline" size={28} color={appearanceColor(colors.coral, 'accent')} />
             </View>
             <Text style={s.dashboardErrorEyebrow}>LIVE OPERATIONS</Text>
             <Text style={s.dashboardErrorTitle}>Dashboard unavailable</Text>
-            <Text style={s.dashboardErrorText}>{loadError}</Text>
+            <Text style={s.dashboardErrorText}>{loadError || 'Dashboard data is temporarily unavailable.'}</Text>
             <TouchableOpacity
               style={s.dashboardRetryButton}
               onPress={() => void loadDashboard(true, true)}
@@ -2164,7 +2220,6 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
             }
             void loadDashboard(true, true);
           }}
-          onOperationalEventCommitted={(eventId, event) => commitOperationalEventToDashboard(eventId, event)}
           onClose={() => selectCoverageTile(null)}
         />
         <OfficialScheduleExportModal
@@ -2626,8 +2681,9 @@ function getEducationOrienteesForCoverageDay(day?: CoverageDay | null, dateKey =
 async function loadScheduleStatus() {
   try {
     const rosterTypes = ['cc', 'gc', 'ambulatory', 'admin'];
+    const reads = await openScheduleReadForCurrentMode(db);
     const uploadSnaps = await Promise.all(
-      rosterTypes.map((rosterType) => getDoc(doc(db, 'rosterUploads', rosterType)))
+      rosterTypes.map((rosterType) => reads.readDocument('rosterUploads', rosterType))
     );
 
     const uploads = uploadSnaps
@@ -2692,7 +2748,8 @@ async function loadScheduleStatus() {
 async function loadOnCallForwardWeek(context: DashboardContext) {
   const startDate = parseIsoDateLocal(context.riyadhCalendarDateKey);
   const dates = Array.from({ length: 7 }, (_, index) => toIsoDate(addDays(startDate, index)));
-  const snaps = await Promise.all(dates.map((date) => getDoc(doc(db, 'onCallDaily', date))));
+  const reads = await openScheduleReadForCurrentMode(db);
+  const snaps = await Promise.all(dates.map((date) => reads.readDocument('onCallDaily', date)));
   return snaps.map((snap, index) => snap.exists() ? { date: dates[index], ...snap.data() } : { date: dates[index], onCallName: '' });
 }
 
@@ -2884,7 +2941,6 @@ function CoverageStaffModal({
   clinicManpowerSlots,
   rosterUploadId,
   onChanged,
-  onOperationalEventCommitted,
   onClose,
   settings,
 }: {
@@ -2897,7 +2953,6 @@ function CoverageStaffModal({
   clinicManpowerSlots: Record<string, ManpowerDailyCoverage | null>;
   rosterUploadId: string;
   onChanged: CoverageAdjustChangeHandler;
-  onOperationalEventCommitted: (eventId: string, event: any) => void;
   onClose: () => void;
   settings: any;
 }) {
@@ -2921,6 +2976,8 @@ function CoverageStaffModal({
   const exactLoadStatsRequestRef = useRef(createLoadStatsRequestTracker());
   const pendingNavigationRef = useRef<{ screen: string; params: any } | null>(null);
   const [manualAssignments, setManualAssignments] = useState<OrienteeManualAssignment[]>([]);
+  const [effectiveMatches, setEffectiveMatches] = useState<({ dateKey: string } & EffectiveEducationTrainerAuthority) | null>(null);
+  const matchReadRef = useRef(0);
   const [assignOrientee, setAssignOrientee] = useState<OrienteeDetailRow | null>(null);
   const [pendingOrienteeAssignment, setPendingOrienteeAssignment] = useState<{ row: OrienteeDetailRow; trainer: OnDutyStaffMember } | null>(null);
   const [trainerSearch, setTrainerSearch] = useState('');
@@ -2928,8 +2985,6 @@ function CoverageStaffModal({
   const [quickCodeChangeMember, setQuickCodeChangeMember] = useState<OnDutyStaffMember | null>(null);
   const [quickCodeChangeTarget, setQuickCodeChangeTarget] = useState<QuickCodeChangeTarget | null>(null);
   const [quickCodeChangeReason, setQuickCodeChangeReason] = useState('');
-  const [quickCodeChangeConflict, setQuickCodeChangeConflict] = useState<ShiftEventOperationalMutationError | null>(null);
-  const [savingQuickCodeChange, setSavingQuickCodeChange] = useState(false);
   const [matchRefreshKey, setMatchRefreshKey] = useState(0);
   const [refreshingMatches, setRefreshingMatches] = useState(false);
   const [matchesRefreshMessage, setMatchesRefreshMessage] = useState('');
@@ -2940,7 +2995,6 @@ function CoverageStaffModal({
   const selectedArea = String(currentSelected?.area || '').toLowerCase();
   const selectedAdjustmentArea = adjustmentAreaKey(selectedArea);
   const canAdjust = false;
-  const canManageOrientees = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
   const actingSelectionAllowed = !!actingSupervisorAccess && !!currentSelected?.date && isActingSupervisorSlotAllowed(
     actingSupervisorAccess,
     {
@@ -2949,8 +3003,9 @@ function CoverageStaffModal({
       area: selectedArea,
     },
   );
+  const canManageOrientees = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole) || actingSelectionAllowed;
   const canAddEventFromDashboard = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole) || actingSelectionAllowed;
-  const canQuickCodeChange = ['owner', 'operation', 'line_manager', 'supervisor'].includes(currentRole);
+  const canQuickCodeChange = canAddEventFromDashboard;
   const canUseStaffActions = canAdjust || canAddEventFromDashboard || canQuickCodeChange;
   const assignableShiftCodes = useMemo(() => getAssignableShiftCodesForTile(currentSelected), [currentSelected]);
   const availableShiftCodes = useMemo(() => getAvailableShiftCodesForTile(currentSelected), [currentSelected]);
@@ -2962,8 +3017,8 @@ function CoverageStaffModal({
       excludedEmployeeId: quickCodeChangeMember?.employeeIdNormalized || quickCodeChangeMember?.employeeId || '',
       includeSupervisor: true,
       includeAmbulatoryCodeChange: true,
-    });
-  }, [currentSelected, quickCodeChangeMember?.employeeId, quickCodeChangeMember?.employeeIdNormalized]);
+    }).filter(target => !actingSupervisorAccess || target.area === actingSupervisorAccess.area);
+  }, [currentSelected, quickCodeChangeMember?.employeeId, quickCodeChangeMember?.employeeIdNormalized, actingSupervisorAccess?.area]);
   const requiresManualShiftCode = assignableShiftCodes.length > 0;
   const supportsLoadStats = ['cc', 'gc', 'er', 'pft', 'pr', 'bronchoscopy', 'educator9d', 'education'].includes(selectedArea);
   const clinicRowKey = clinicLoadStatsAreaKey(selectedArea);
@@ -2991,9 +3046,12 @@ function CoverageStaffModal({
     return dayOrientees.length ? dayOrientees : relevantOrientees;
   }, [currentSelected, relevantOrientees, selectedArea]);
 
+  const effectiveMatchesForSelected = !limitedTrainerDetails && currentSelected?.date && effectiveMatches?.dateKey === currentSelected.date
+    ? effectiveMatches.items : null;
   const orienteeDetailRows = useMemo(
-    () => buildOrienteeDetailsRows(currentSelected, manualAssignments),
-    [currentSelected, manualAssignments, matchRefreshKey],
+    () => limitedTrainerDetails ? buildOrienteeDetailsRows(currentSelected, manualAssignments)
+      : applyEffectiveEducationTrainerMatches(buildOrienteeDetailsRows(currentSelected, manualAssignments), effectiveMatchesForSelected),
+    [currentSelected, manualAssignments, matchRefreshKey, limitedTrainerDetails, effectiveMatchesForSelected],
   );
   const orienteeStatusProjection = useMemo(() => selectOrienteeStatusProjection(orienteeDetailRows), [orienteeDetailRows]);
   const matchedOrientees = orienteeStatusProjection.summary.matched;
@@ -3044,7 +3102,6 @@ function CoverageStaffModal({
       setQuickCodeChangeMember(null);
       setQuickCodeChangeTarget(null);
       setQuickCodeChangeReason('');
-      setSavingQuickCodeChange(false);
       setMatchRefreshKey(0);
     }
   }, [selected?.date, selected?.shift, selected?.area]);
@@ -3124,14 +3181,23 @@ function CoverageStaffModal({
     if (refreshingMatches) return;
     if (!currentSelected?.date) {
       setManualAssignments([]);
+      setEffectiveMatches(null);
       setMatchRefreshKey((value) => value + 1);
       setMatchesRefreshMessage('No date selected.');
       return;
     }
+    const requestId = ++matchReadRef.current;
+    const dateKey = currentSelected.date;
+    setEffectiveMatches(null);
     setRefreshingMatches(true);
     setMatchesRefreshMessage('Refreshing matches...');
     try {
-      const assignments = await readManualAssignmentsForDate(currentSelected.date, currentSelected);
+      const [assignments, verified] = await Promise.all([
+        readManualAssignmentsForDate(dateKey, currentSelected),
+        limitedTrainerDetails ? Promise.resolve(null) : loadEducationAssignmentAuthority(dateKey),
+      ]);
+      if (requestId !== matchReadRef.current) return;
+      setEffectiveMatches(verified ? { dateKey, ...verified } : null);
       setManualAssignments(assignments);
       setMatchRefreshKey((value) => value + 1);
       const now = new Date();
@@ -3140,32 +3206,44 @@ function CoverageStaffModal({
       setMatchesRefreshMessage(`Matches refreshed ${hh}:${mm}`);
     } catch (error) {
       console.log('Orientee manual assignments refresh error:', error);
-      setMatchesRefreshMessage('Could not refresh matches.');
-      Alert.alert('Refresh failed', 'Could not refresh preceptor matches. Please try again.');
+      if (requestId === matchReadRef.current) {
+        setEffectiveMatches(null);
+        setMatchesRefreshMessage('Current preceptor assignments could not be verified.');
+        Alert.alert('Refresh failed', 'Could not verify current preceptor matches. Please try again.');
+      }
     } finally {
-      setRefreshingMatches(false);
+      if (requestId === matchReadRef.current) setRefreshingMatches(false);
     }
   }
 
   useEffect(() => {
-    let mounted = true;
-    async function loadManualAssignments() {
+    const requestId = ++matchReadRef.current;
+    async function loadMatches() {
+      setEffectiveMatches(null); // Fail closed during a coverage date/shift change.
       if (!currentSelected?.date) {
-        setManualAssignments([]);
+        setManualAssignments([]); setEffectiveMatches(null);
         return;
       }
       try {
-        const assignments = await readManualAssignmentsForDate(currentSelected.date, currentSelected);
-        if (!mounted) return;
+        const dateKey = currentSelected.date;
+        const [assignments, verified] = await Promise.all([
+          readManualAssignmentsForDate(dateKey, currentSelected),
+          limitedTrainerDetails ? Promise.resolve(null) : loadEducationAssignmentAuthority(dateKey),
+        ]);
+        if (requestId !== matchReadRef.current) return;
         setManualAssignments(assignments);
+        setEffectiveMatches(verified ? { dateKey, ...verified } : null);
       } catch (error) {
-        console.log('Orientee manual assignments load error:', error);
-        if (mounted) setManualAssignments([]);
+        console.log('Orientee preceptor authority load error:', error);
+        if (requestId === matchReadRef.current) {
+          setManualAssignments([]); setEffectiveMatches(null);
+          setMatchesRefreshMessage('Current preceptor assignments could not be verified.');
+        }
       }
     }
-    void loadManualAssignments();
-    return () => { mounted = false; };
-  }, [currentSelected?.date, currentSelected?.shift, currentSelected?.area]);
+    void loadMatches();
+    return () => { matchReadRef.current += 1; };
+  }, [currentSelected?.date, currentSelected?.shift, currentSelected?.area, currentSelected?.coverageDay, limitedTrainerDetails]);
 
   useEffect(() => {
     let mounted = true;
@@ -3239,17 +3317,29 @@ function CoverageStaffModal({
       });
   }, [rawStaff, search]);
 
-  const matchedOrienteesByStaffKey = useMemo(
-    () => buildEducationMatchedOrienteesByStaffKey(
-      staff,
-      selectedArea,
-      staffCardOrientees,
-      currentSelected?.shift,
-      manualAssignments,
-      currentSelected,
-    ),
-    [staff, selectedArea, staffCardOrientees, currentSelected?.shift, currentSelected, manualAssignments, matchRefreshKey],
-  );
+  const matchedOrienteesByStaffKey = useMemo(() => {
+    if (limitedTrainerDetails) return buildEducationMatchedOrienteesByStaffKey(
+      staff, selectedArea, staffCardOrientees, currentSelected?.shift, manualAssignments, currentSelected,
+    );
+    const grouped = new Map<string, OrienteeStaffMember[]>();
+    const staffById = new Map<string, string[]>();
+    for (const member of staff) {
+      const memberKey = staffKey(member);
+      grouped.set(memberKey, []);
+      const id = normalizeAdjustmentEmployeeId(member.employeeIdNormalized || member.employeeId || '');
+      if (id && !member.isExcluded) staffById.set(id, [...(staffById.get(id) || []), memberKey]);
+    }
+    for (const row of orienteeDetailRows) {
+      if (!row.hasTrainer || !(row as any).authorityVerified || (row as any).attendanceExpected === false) continue;
+      const id = normalizeAdjustmentEmployeeId(row.trainerEmployeeId || '');
+      if (!id || !row.entry) continue;
+      for (const memberKey of staffById.get(id) || []) {
+        grouped.get(memberKey)?.push({ ...row.entry, orienteeCode: row.orienteeCode });
+      }
+    }
+    return grouped;
+  }, [staff, selectedArea, staffCardOrientees, currentSelected?.shift, currentSelected, manualAssignments,
+    matchRefreshKey, limitedTrainerDetails, orienteeDetailRows]);
 
   const staffListExtraData = useMemo(
     () => staff
@@ -3307,7 +3397,7 @@ function CoverageStaffModal({
                   {memberOrientees.length === 1 ? 'Orientee' : `Orientees ${memberOrientees.length}`}
                 </Text>
                 <Text style={[s.orienteeBadgeNames, s.orienteeBadgeNamesDense]} numberOfLines={2}>
-                  {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
+                  {memberOrientees.map((entry) => `${entry.employeeName} (${linkedOrienteeDisplayCode(entry.orienteeCode || 'O', member.shiftCode, true)})`).join(', ')}
                 </Text>
               </View>
             ) : null}
@@ -3344,7 +3434,7 @@ function CoverageStaffModal({
                   {memberOrientees.length === 1 ? 'Orientee' : `Orientees (${memberOrientees.length})`}
                 </Text>
                 <Text style={s.orienteeBadgeNames} numberOfLines={2}>
-                  {memberOrientees.map((entry) => `${entry.employeeName} (${entry.orienteeCode || 'O'})`).join(', ')}
+                  {memberOrientees.map((entry) => `${entry.employeeName} (${linkedOrienteeDisplayCode(entry.orienteeCode || 'O', member.shiftCode, true)})`).join(', ')}
                 </Text>
               </View>
             ) : null}
@@ -3553,12 +3643,15 @@ function CoverageStaffModal({
   }
 
   function getAvailableTrainersForOrientee(row: OrienteeDetailRow | null) {
-    return selectAvailableEducationTrainersForOrientee(row, currentSelected);
+    return selectAvailableEducationTrainersForOrientee(
+      row, currentSelected,
+      currentSelected?.date && effectiveMatches?.dateKey === currentSelected.date ? effectiveMatches.eligibleTrainers : null,
+    );
   }
 
   const availableTrainersForAssignOrientee = useMemo(
     () => getAvailableTrainersForOrientee(assignOrientee),
-    [assignOrientee, orienteeDetailRows, currentSelected],
+    [assignOrientee, orienteeDetailRows, currentSelected, effectiveMatches],
   );
 
   const filteredTrainersForAssignOrientee = useMemo(() => {
@@ -3591,10 +3684,7 @@ function CoverageStaffModal({
     if (savingOrienteeAssignment) return;
     const nextTrainerKey = String(trainer.employeeIdNormalized || trainer.employeeId || trainer.employeeName || '').trim().toLowerCase();
     const currentTrainerKey = String(
-      row.manualAssignment?.trainerEmployeeIdNormalized
-      || row.manualAssignment?.trainerEmployeeId
-      || row.manualAssignment?.trainerName
-      || '',
+      row.trainerEmployeeId || '',
     ).trim().toLowerCase();
     if (nextTrainerKey && nextTrainerKey === currentTrainerKey) {
       setPendingOrienteeAssignment(null);
@@ -3624,7 +3714,22 @@ function CoverageStaffModal({
         assignedAt: serverTimestamp(),
       };
       const docId = row.manualAssignment?.id || orienteeManualDocId(currentSelected.date, row.key);
-      const persistedAssignment = await saveOrienteeManualAssignmentVerified(docId, assignment);
+      const priorRevision = row.manualAssignment ? ((row.manualAssignment as any).revision == null ? 1 : Number((row.manualAssignment as any).revision)) : 0;
+      if (row.manualAssignment && (!Number.isSafeInteger(priorRevision) || priorRevision < 1)) {
+        const revisionError = new Error('Refresh preceptor matches before saving.') as Error & { code: string };
+        revisionError.code = 'trainer-assignment/revision-unverified';
+        throw revisionError;
+      }
+      const verifiedRow = row as OrienteeDetailRow & { educatorCanOverrideEvent?: boolean; eventCoverageRevision?: number; eventCoverageFingerprint?: string };
+      const persistedAssignment = actingSupervisorAccess
+        ? await saveOrienteeManualAssignmentVerified(docId, assignment, { dashboardAction: true, expectedRevision: priorRevision })
+        : await saveOrienteeManualAssignmentVerified(docId, assignment, {
+          expectedRevision: priorRevision,
+          ...(verifiedRow.educatorCanOverrideEvent === true ? {
+            educatorPriority: true, expectedEventCoverageRevision: verifiedRow.eventCoverageRevision,
+            expectedEventCoverageFingerprint: verifiedRow.eventCoverageFingerprint,
+          } : {}),
+        });
 
       setManualAssignments((prev) => {
         const without = prev.filter((item) => item.orienteeKey !== row.key && item.id !== docId);
@@ -3634,6 +3739,9 @@ function CoverageStaffModal({
       setPendingOrienteeAssignment(null);
       setAssignOrientee(null);
       setTrainerSearch('');
+      // Refresh the authoritative projection immediately; the local manual
+      // assignment write is not a substitute for Home's server decision.
+      await refreshOrienteeMatchesWithFeedback();
     } catch (error) {
       console.log('Orientee manual assignment save error:', error);
       const errorRecord = error && typeof error === 'object' ? (error as { code?: unknown; name?: unknown }) : null;
@@ -3644,7 +3752,11 @@ function CoverageStaffModal({
         ? 'View As is read-only. Exit preview mode before assigning a preceptor.'
         : diagnosticCode === 'executive-showcase/production-blocked'
           ? 'Preceptor assignment is unavailable while Executive Showcase is active.'
-          : 'Could not assign preceptor to this orientee.';
+          : diagnosticCode === 'trainer-assignment/revision-unverified' || diagnosticCode === 'functions/aborted'
+            ? 'This assignment changed. Refresh preceptor matches before retrying.'
+          : diagnosticCode === 'functions/not-found'
+            ? 'Orientee is no longer in the current duty roster. Refresh matches.'
+          : educationAssignmentFailureMessage(error);
       Alert.alert(
         'Assignment failed',
         `${customerMessage}\n\nDiagnostic code: ${diagnosticCode}`,
@@ -3656,6 +3768,12 @@ function CoverageStaffModal({
 
   function confirmOrienteeManualAssignment(row: OrienteeDetailRow, trainer: OnDutyStaffMember) {
     if (savingOrienteeAssignment) return;
+    const candidateId = normalizeAdjustmentEmployeeId(trainer.employeeIdNormalized || trainer.employeeId || '');
+    if (!candidateId || !availableTrainersForAssignOrientee.some((item) =>
+      normalizeAdjustmentEmployeeId(item.employeeIdNormalized || item.employeeId || '') === candidateId)) {
+      Alert.alert('Refresh required', 'Preceptor eligibility changed. Refresh matches before assigning.');
+      return;
+    }
     const isCurrent = (trainer as TrainerCandidate).__currentTrainer;
     if (isCurrent) {
       return;
@@ -3665,7 +3783,6 @@ function CoverageStaffModal({
 
   function closeActiveCoverageOverlay() {
     if (quickCodeChangeMember) {
-      if (savingQuickCodeChange) return true;
       setQuickCodeChangeMember(null);
       setQuickCodeChangeTarget(null);
       setQuickCodeChangeReason('');
@@ -3750,114 +3867,63 @@ function CoverageStaffModal({
           excludedEmployeeId: member.employeeIdNormalized || member.employeeId || '',
           includeSupervisor: true,
           includeAmbulatoryCodeChange: true,
-        })
+        }).filter(target => !actingSupervisorAccess || target.area === actingSupervisorAccess.area)
       : [];
     const preferred = targets.find((item) => item.code !== originalCode || item.area !== originalArea) || targets[0] || null;
     setActionMember(null);
     setQuickCodeChangeMember(member);
     setQuickCodeChangeTarget(preferred);
     setQuickCodeChangeReason('');
-    setQuickCodeChangeConflict(null);
   }
 
-  async function saveQuickCodeChange() {
-    if (!currentSelected || !quickCodeChangeMember || !quickCodeChangeTarget || savingQuickCodeChange) return;
+  function continueQuickCodeChangeInEvents() {
+    if (!currentSelected || !quickCodeChangeMember || !quickCodeChangeTarget || !canQuickCodeChange) return;
     const employeeId = String(quickCodeChangeMember.employeeId || quickCodeChangeMember.employeeIdNormalized || '').trim();
     const employeeName = String(quickCodeChangeMember.employeeName || employeeId || 'Staff').trim();
     const originalShiftCode = normalizeAssignableShiftCode(quickCodeChangeMember.shiftCode);
     const newShiftCode = normalizeAssignableShiftCode(quickCodeChangeTarget.code);
     const originalArea = dashboardEventAreaKey(currentSelected.area, quickCodeChangeMember);
-    const reason = quickCodeChangeReason.trim();
     const targetShift = getTileDefaultShift(currentSelected) === 'night' ? 'night' : 'day';
+    const reason = quickCodeChangeReason.trim();
 
-    setQuickCodeChangeConflict(null);
-    if (!employeeId && !employeeName) {
-      Alert.alert('Missing employee', 'Could not identify this staff member.');
-      return;
-    }
-    if (!newShiftCode) {
-      Alert.alert('Missing code', 'Select the new shift code.');
-      return;
-    }
+    if (!employeeId) { Alert.alert('Missing employee', 'Could not identify this staff member.'); return; }
+    if (!newShiftCode) { Alert.alert('Missing code', 'Select the new shift code.'); return; }
     if (originalShiftCode === newShiftCode && originalArea === quickCodeChangeTarget.area) {
-      Alert.alert('No change selected', 'Pick a different code or area before saving.');
+      Alert.alert('No change selected', 'Pick a different code or area before continuing.');
       return;
     }
-    if (isDemoUser(user)) {
-      Alert.alert('Demo mode', 'Demo data is read-only.');
+    if (isDemoUser(user)) { Alert.alert('Demo mode', 'Demo data is read-only.'); return; }
+    if (actingSupervisorAccess && (!actingSelectionAllowed || quickCodeChangeTarget.area !== actingSupervisorAccess.area)) {
+      Alert.alert('Unavailable', 'This action is outside your assigned shift.');
       return;
     }
 
-    const initialWorkflow = initialEventWorkflowState('code_change');
-    try {
-      setSavingQuickCodeChange(true);
-      const freshContext = await loadEventScheduleContext({ employeeId, dates: [currentSelected.date] });
-      const freshAssignment = selectCodeChangeEligibilityAssignments(freshContext, [currentSelected.date])[0];
-      if (!freshAssignment?.isWorking) {
-        Alert.alert('Code Change unavailable', 'Code Change is only available while the employee is scheduled to work.');
-        return;
-      }
-      const freshTargets = selectAvailableShiftCodeTargets({
-        days: freshContext.days,
-        shift: targetShift,
-        excludedEmployeeId: employeeId,
-        includeSupervisor: true,
-        includeAmbulatoryCodeChange: true,
-      });
-      const targetStillAvailable = freshTargets.some((target) =>
-        target.area === quickCodeChangeTarget.area && target.code === newShiftCode);
-      if (!targetStillAvailable) {
-        Alert.alert('Code no longer available', 'This code is no longer available. Choose another available code.');
-        return;
-      }
-      const mutation = await createOperationalShiftEvent({
-        employeeId,
-        employeeIdNormalized: normalizeAdjustmentEmployeeId(employeeId),
-        employeeName,
-        lineManagerId: String((quickCodeChangeMember as any).lineManagerId || '').trim(),
-        lineManagerName: String((quickCodeChangeMember as any).lineManagerName || '').trim(),
-        eventType: 'code_change',
-        eventTypeLabel: 'Code Change',
-        status: initialWorkflow.status,
-        startDate: currentSelected.date,
-        endDate: currentSelected.date,
-        affectedDates: [currentSelected.date],
-        durationDays: 1,
-        shift: targetShift,
-        area: quickCodeChangeTarget.area,
-        originalArea,
-        originalShiftCode,
-        newShiftCode,
-        code: '',
-        hours: 0,
-        reason,
-        notes: '',
-        affectsCoverage: true,
-        requiresOperationApproval: initialWorkflow.requiresOperationApproval,
-        requiresHrEntry: false,
-        hrEntryStatus: 'not_required',
-        closurePath: 'operation_closure',
+    // Dashboard, 9D Educator Hub and ordinary staff Events must share the
+    // same coverage preview / required replacement preceptor / atomic commit.
+    // Do NOT write an Event in this Quick Code Change sheet.
+    const allowedEmployeeIds = rawStaff.map((member) => String(member.employeeIdNormalized || member.employeeId || '').trim()).filter(Boolean);
+    setQuickCodeChangeMember(null);
+    setQuickCodeChangeTarget(null);
+    setQuickCodeChangeReason('');
+    navigateAfterCoverageModalDismiss(actingSupervisorAccess ? 'Events' : 'EventsTab', {
+      user,
+      actingSupervisor: !!actingSupervisorAccess,
+      actingAllowedEmployeeIds: actingSupervisorAccess ? allowedEmployeeIds : undefined,
+      eventPrefill: {
         source: 'dashboard_quick_code_change',
-        scheduleImpactStatus: 'active',
-        followUpStatus: 'not_started',
+        employeeId,
+        employeeName,
+        date: currentSelected.date,
+        shift: targetShift,
+        originalArea,
+        area: quickCodeChangeTarget.area,
+        code: originalShiftCode,
+        eventType: 'code_change',
+        newShiftCode,
+        reason,
         scheduleAssignment: String(quickCodeChangeMember.shiftLabel || quickCodeChangeMember.categoryLabel || quickCodeChangeMember.areaLabel || originalShiftCode || '').trim(),
-      });
-      onOperationalEventCommitted?.(mutation.eventId, mutation.event);
-      setQuickCodeChangeMember(null);
-      setQuickCodeChangeTarget(null);
-      setQuickCodeChangeReason('');
-      setQuickCodeChangeConflict(null);
-      Alert.alert('Applied', 'Code change was saved and applied without an approval step.');
-    } catch (error) {
-      console.log('Quick code change save error:', error);
-      if (error instanceof ShiftEventOperationalMutationError) {
-        setQuickCodeChangeConflict(error);
-      } else {
-        Alert.alert('Save failed', 'Could not save this code change.');
-      }
-    } finally {
-      setSavingQuickCodeChange(false);
-    }
+      },
+    });
   }
 
   function openSelectedLoadStatsEditor() {
@@ -4153,17 +4219,17 @@ function CoverageStaffModal({
                   </View>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>Matched</Text>
-                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails ? '—' : matchedOrientees.toFixed(0)}</Text>
+                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails || !effectiveMatchesForSelected ? '—' : matchedOrientees.toFixed(0)}</Text>
                   </View>
                 </View>
                 <View style={s.sheetSummaryRow}>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>Unmatched</Text>
-                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails ? '—' : unmatchedOrientees.toFixed(0)}</Text>
+                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails || !effectiveMatchesForSelected ? '—' : unmatchedOrientees.toFixed(0)}</Text>
                   </View>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>Unassigned</Text>
-                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails ? '—' : unassignedOrientees.toFixed(0)}</Text>
+                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails || !effectiveMatchesForSelected ? '—' : unassignedOrientees.toFixed(0)}</Text>
                   </View>
                   <View style={s.sheetSummaryPill}>
                     <Text style={s.sheetSummaryLabel}>Total</Text>
@@ -4185,10 +4251,14 @@ function CoverageStaffModal({
                   <Text style={s.recheckMatchesText}>{refreshingMatches ? 'Refreshing Matches...' : 'Refresh Matches'}</Text>
                 </TouchableOpacity>
                 {matchesRefreshMessage ? <Text style={s.recheckMatchesStatus}>{matchesRefreshMessage}</Text> : null}
+                {!limitedTrainerDetails && !effectiveMatchesForSelected ? <Text style={s.recheckMatchesStatus}>Current preceptor matches are not verified. Refresh to retry.</Text> : null}
                 {orienteeDetailRows.length ? (
                   <View style={s.loadStatsGrid}>
                     {orienteeDetailRows.map((row, index) => {
-                      const canOpenTrainerPicker = canManageOrientees && ['matched', 'manual', 'unmatched', 'unassigned'].includes(row.status);
+                      const verifiedRow = row as typeof row & { authorityVerified?: boolean; eventCoverageApplied?: boolean; eventCoverageActive?: boolean; educatorCanOverrideEvent?: boolean; selfAttendanceAllowed?: boolean; attendanceExpected?: boolean };
+                      const canOpenTrainerPicker = canManageOrientees && verifiedRow.authorityVerified === true
+                        && (!verifiedRow.eventCoverageActive || verifiedRow.educatorCanOverrideEvent === true) && !verifiedRow.selfAttendanceAllowed
+                        && verifiedRow.attendanceExpected !== false && ['matched', 'manual', 'unmatched', 'unassigned'].includes(row.status);
                       const isChangeTrainer = row.status === 'matched' || row.status === 'manual';
                       const isMatchedTrainer = !limitedTrainerDetails && (row.status === 'matched' || row.status === 'manual');
                       const isMissingTrainer = !limitedTrainerDetails && (row.status === 'unmatched' || row.status === 'unassigned');
@@ -4205,8 +4275,8 @@ function CoverageStaffModal({
                           ]}
                         >
                           <View style={[s.orienteeDetailTop, isEducationTile && s.educationOrienteeDetailTop]}>
-                            <Text style={[s.loadAreaName, isEducationTile && s.educationMatchName]} numberOfLines={2}>{index + 1}. {row.orienteeName} - {row.orienteeCode}</Text>
-                            <Text style={[s.orienteeStatusPill, isEducationTile && s.educationStatusPill, limitedTrainerDetails ? s.orienteeStatusUnassigned : row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{limitedTrainerDetails ? 'NOT AVAILABLE' : row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS PRECEPTOR' : 'UNASSIGNED'}</Text>
+                            <Text style={[s.loadAreaName, isEducationTile && s.educationMatchName]} numberOfLines={2}>{index + 1}. {row.orienteeName} - {linkedOrienteeDisplayCode(row.orienteeCode, row.trainerCode, row.hasTrainer && (row.status === 'matched' || row.status === 'manual'))}</Text>
+                            <Text style={[s.orienteeStatusPill, isEducationTile && s.educationStatusPill, limitedTrainerDetails ? s.orienteeStatusUnassigned : row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{limitedTrainerDetails ? 'NOT AVAILABLE' : !verifiedRow.authorityVerified ? 'NOT VERIFIED' : verifiedRow.attendanceExpected === false ? 'EVENT' : verifiedRow.eventCoverageApplied ? 'EVENT COVERAGE' : verifiedRow.selfAttendanceAllowed ? 'SELF ATTENDANCE' : row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS PRECEPTOR' : 'UNASSIGNED'}</Text>
                           </View>
                           <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Preceptor: {limitedTrainerDetails ? 'Names unavailable' : `${row.trainerName}${row.trainerCode ? ` (${row.trainerCode})` : ''}`}</Text>
                           <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Target: {row.targetAreaLabel} {row.targetShiftLabel}</Text>
@@ -4364,7 +4434,7 @@ function CoverageStaffModal({
                   <View style={s.orienteePickerHeader}>
                     <Text style={s.orienteePickerLabel}>Orientee</Text>
                     <Text style={s.orienteePickerName}>{assignOrientee.orienteeName}</Text>
-                    <Text style={s.orienteePickerMeta}>{assignOrientee.orienteeCode} · {assignOrientee.targetAreaLabel} {assignOrientee.targetShiftLabel}</Text>
+                    <Text style={s.orienteePickerMeta}>{linkedOrienteeDisplayCode(assignOrientee.orienteeCode, assignOrientee.trainerCode, assignOrientee.hasTrainer && (assignOrientee.status === 'matched' || assignOrientee.status === 'manual'))} · {assignOrientee.targetAreaLabel} {assignOrientee.targetShiftLabel}</Text>
                   </View>
                   {pendingOrienteeAssignment ? (
                     <View style={s.trainerConfirmBox}>
@@ -4375,12 +4445,15 @@ function CoverageStaffModal({
                       </Text>
                       <View style={s.trainerConfirmLine}>
                         <Text style={s.trainerConfirmLabel}>Orientee</Text>
-                        <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.row.orienteeName || 'Orientee'} ({pendingOrienteeAssignment.row.orienteeCode || '-'})</Text>
+                        <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.row.orienteeName || 'Orientee'} · Roster code: {pendingOrienteeAssignment.row.orienteeCode || '-'}</Text>
                       </View>
                       <View style={s.trainerConfirmLine}>
                         <Text style={s.trainerConfirmLabel}>Preceptor</Text>
                         <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.trainer.employeeName || 'Preceptor'} ({pendingOrienteeAssignment.trainer.shiftCode || '-'})</Text>
                       </View>
+                      <Text style={s.trainerConfirmMeta}>
+                        Proposed display code: {linkedOrienteeDisplayCode(pendingOrienteeAssignment.row.orienteeCode || '-', pendingOrienteeAssignment.trainer.shiftCode, true)}
+                      </Text>
                       <Text style={s.trainerConfirmMeta}>
                         {formatShortDate(currentSelected?.date || '')} | {pendingOrienteeAssignment.row.targetAreaLabel} {pendingOrienteeAssignment.row.targetShiftLabel}
                       </Text>
@@ -4549,12 +4622,7 @@ function CoverageStaffModal({
                 <View style={s.actionSheet}>
                   <TouchableOpacity
                     style={s.actionSheetClose}
-                    onPress={() => {
-                      if (savingQuickCodeChange) return;
-                      setQuickCodeChangeMember(null);
-                      setQuickCodeChangeConflict(null);
-                    }}
-                    disabled={savingQuickCodeChange}
+                    onPress={() => setQuickCodeChangeMember(null)}
                     activeOpacity={0.85}
                     hitSlop={HIT_SLOP_10}
                   >
@@ -4564,7 +4632,7 @@ function CoverageStaffModal({
                     <Ionicons name="swap-horizontal-outline" size={30} color={appearanceColor(colors.coral, 'accent')} />
                   </View>
                   <Text style={s.actionTitle}>Quick Code Change</Text>
-                  <Text style={s.actionSub}>Apply a Code Change directly to schedule views and tracking.</Text>
+                  <Text style={s.actionSub}>Continue in Events to verify the schedule and arrange preceptor coverage before saving.</Text>
                   <PremiumCard style={s.quickCodeInfoCard}>
                     <FieldRow label="Employee" value={quickCodeChangeMember.employeeName || 'Staff'} />
                     <FieldRow label="Schedule date" value={formatShortDate(currentSelected?.date || '')} />
@@ -4586,8 +4654,7 @@ function CoverageStaffModal({
                             <TouchableOpacity
                               key={target.key}
                               style={[s.codePill, selectedTarget && s.codePillActive]}
-                              onPress={() => { setQuickCodeChangeTarget(target); setQuickCodeChangeConflict(null); }}
-                              disabled={savingQuickCodeChange}
+                              onPress={() => setQuickCodeChangeTarget(target)}
                               activeOpacity={0.86}
                               hitSlop={HIT_SLOP_8}
                             >
@@ -4603,46 +4670,29 @@ function CoverageStaffModal({
                       <Text style={s.emptyText}>No code options available for this shift.</Text>
                     </View>
                   )}
-                  {!!quickCodeChangeConflict && (
-                    <View style={s.quickConflictCard} accessibilityLiveRegion="assertive">
-                      <View style={s.quickConflictIcon}><Ionicons name="shield-outline" size={21} color={appearanceColor(colors.coral, 'accent')} /></View>
-                      <View style={{ flex: 1, minWidth: 0 }}>
-                        <Text style={s.quickConflictKicker}>OPERATIONAL CONFLICT</Text>
-                        <Text style={s.quickConflictTitle}>This shift changed before you saved</Text>
-                        <Text style={s.quickConflictText}>{quickCodeChangeConflict.message}</Text>
-                        {!!quickCodeChangeConflict.details?.code && <Text style={s.quickConflictMeta}>{quickCodeChangeConflict.details.code} · {String(quickCodeChangeConflict.details.group || '').toUpperCase()}</Text>}
-                      </View>
-                    </View>
-                  )}
                   <Text style={s.addStaffTitle}>Reason (optional)</Text>
                   <TextInput
                     value={quickCodeChangeReason}
-                    onChangeText={(value) => { setQuickCodeChangeReason(value); setQuickCodeChangeConflict(null); }}
+                    onChangeText={setQuickCodeChangeReason}
                     placeholder="Add context if helpful"
                     placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                     style={[s.addStaffInput, { minHeight: 72, textAlignVertical: 'top', paddingTop: 12 }]}
                     multiline
-                    editable={!savingQuickCodeChange}
                   />
                   <View style={s.actionGrid}>
                     <TouchableOpacity
-                      style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonPrimary, savingQuickCodeChange && s.actionButtonDisabled]}
-                      onPress={saveQuickCodeChange}
-                      disabled={savingQuickCodeChange || !quickCodeChangeTarget}
-                      activeOpacity={savingQuickCodeChange ? 1 : 0.88}
+                      style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonPrimary, !quickCodeChangeTarget && s.actionButtonDisabled]}
+                      onPress={continueQuickCodeChangeInEvents}
+                      disabled={!quickCodeChangeTarget}
+                      activeOpacity={0.88}
                       hitSlop={HIT_SLOP_8}
                     >
-                      {savingQuickCodeChange ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.actionButtonPrimaryText}>Apply Code Change</Text>}
+                      <Text style={s.actionButtonPrimaryText}>Continue in Events</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
-                      style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonCancel, savingQuickCodeChange && s.actionButtonDisabled]}
-                      onPress={() => {
-                        if (savingQuickCodeChange) return;
-                        setQuickCodeChangeMember(null);
-                        setQuickCodeChangeConflict(null);
-                      }}
-                      disabled={savingQuickCodeChange}
-                      activeOpacity={savingQuickCodeChange ? 1 : 0.88}
+                      style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonCancel]}
+                      onPress={() => setQuickCodeChangeMember(null)}
+                      activeOpacity={0.88}
                       hitSlop={HIT_SLOP_8}
                     >
                       <Text style={s.actionButtonCancelText}>Cancel</Text>
@@ -5822,12 +5872,6 @@ const baseScreenStyles = StyleSheet.create({
   supervisorPillBadgeActive: { backgroundColor: 'rgba(255,255,255,0.18)' },
   supervisorPillBadgeText: { color: colors.purple, fontSize: 11.5, lineHeight: 15, fontWeight: '900', letterSpacing: 0.25 },
   supervisorPillBadgeTextActive: { color: '#fff' },
-  quickConflictCard: { borderRadius: 18, borderWidth: 0, backgroundColor: '#FFF0EC', padding: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 10 },
-  quickConflictIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
-  quickConflictKicker: { color: colors.coral, fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.8 },
-  quickConflictTitle: { color: colors.text, fontSize: 13.5, lineHeight: 17, fontWeight: '900', marginTop: 2 },
-  quickConflictText: { color: colors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 3 },
-  quickConflictMeta: { color: colors.coral, fontSize: 11.5, lineHeight: 15, fontWeight: '900', marginTop: 5 },
   addStaffActions: { flexDirection: 'row', gap: 10 },
   smallCancelBtn: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
   smallCancelText: { color: colors.text, fontSize: 12, fontWeight: '900' },

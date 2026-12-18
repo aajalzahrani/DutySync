@@ -18,7 +18,8 @@ import { searchEducatorHubOrientees } from './educatorHub/educatorHubService';
 import { formatSummativeClinicalPlacement } from './educatorHub/summativeClinicalPlacement';
 import type { EducatorDutyContext, EducatorOnDutyTraineeOption, OrienteeHubRecord } from './educatorHub/educatorHubTypes';
 import { calculateSummativeScore, SUMMATIVE_CRITERION_COUNT, SUMMATIVE_PERFORMANCE_RATINGS, SUMMATIVE_RATING_LABELS, SUMMATIVE_TEMPLATE_V1, type SummativeRating } from './educatorHub/summativeTemplateV1';
-import { loadSummativeDutyContext, loadSummativeEducatorDetails, reviseSummativeEvaluation, submitSummativeEvaluation } from './educatorHub/summativeService';
+import { loadSummativeDutyContext, loadSummativeEducatorDetails, reviseSummativeEvaluation, submitSummativeEvaluation, planSummativeDate } from './educatorHub/summativeService';
+import { assessmentDateWithinWindow, shiftAssessmentDate } from './educatorHub/scheduledAssessmentDate';
 import type { SummativeEducatorDetails, SummativeLevel, SummativePreceptorOption } from './educatorHub/summativeTypes';
 import { ScoreOrb } from './educatorHub/SummativeUI';
 import { TraineeEventBadge } from './educatorHub/TraineeEventBadge';
@@ -75,6 +76,10 @@ export default function EducatorSummativeScreen({ navigation, route }: any) {
   const [dutyContext, setDutyContext] = useState<EducatorDutyContext | null>(null); const [loadingContext, setLoadingContext] = useState(false);
   const todayDateKey = useMemo(() => buildDashboardTimeContext(new Date()).riyadhCalendarDateKey, []);
   const [dateKey, setDateKey] = useState(todayDateKey); const [calendarOpen, setCalendarOpen] = useState(false);
+  const [plannedDateKey, setPlannedDateKey] = useState(todayDateKey);
+  const [scheduleId, setScheduleId] = useState('');
+  const [planCalendarOpen, setPlanCalendarOpen] = useState(false);
+  const [planBusy, setPlanBusy] = useState(false);
   const [shift, setShift] = useState(''); const [section, setSection] = useState(''); const [category, setCategory] = useState(''); const [unit, setUnit] = useState('');
   const [selectedPreceptor, setSelectedPreceptor] = useState<SummativePreceptorOption | null>(null); const [preceptorPickerOpen, setPreceptorPickerOpen] = useState(false);
   const [workloadHandled, setWorkloadHandled] = useState(''); const [workloadTotal, setWorkloadTotal] = useState(''); const [totalMonths, setTotalMonths] = useState('');
@@ -137,9 +142,24 @@ export default function EducatorSummativeScreen({ navigation, route }: any) {
       setError('Could not open this on-duty orientee. Please try again.');
     } finally { setResolvingTrainee(''); }
   }
-  function selectTrainee(item: OrienteeHubRecord) { setTrainee(item); setResults([]); setSearchText(''); setDutyContext(null); setShift(''); setSection(''); setCategory(''); setUnit(''); setSelectedPreceptor(null); setTotalMonths(monthsBetween(item.startDate, dateKey)); setDirty(true); }
+  function selectTrainee(item: OrienteeHubRecord) { setScheduleId(''); setTrainee(item); setResults([]); setSearchText(''); setDutyContext(null); setShift(''); setSection(''); setCategory(''); setUnit(''); setSelectedPreceptor(null); setTotalMonths(monthsBetween(item.startDate, dateKey)); setDirty(true); }
+  async function confirmScheduledDate() {
+    if (!trainee?.directoryId || blocked || revising || planBusy) return;
+    setPlanBusy(true); setError('');
+    try {
+      const result = await planSummativeDate(trainee.directoryId, plannedDateKey);
+      setScheduleId(result.scheduleId);
+      if (!assessmentDateWithinWindow(plannedDateKey, dateKey, todayDateKey)) {
+        const lower = shiftAssessmentDate(plannedDateKey,-2);
+        setDateKey(todayDateKey >= lower && todayDateKey <= result.maxDateKey ? todayDateKey : plannedDateKey);
+      }
+      setDirty(true);
+    } catch { setError('Could not confirm the scheduled date. Please try again.'); }
+    finally { setPlanBusy(false); }
+  }
   function contextValidationErrors() {
     const nextErrors: Record<string, string> = {};
+    if (!revising && (!scheduleId || !assessmentDateWithinWindow(plannedDateKey, dateKey, todayDateKey))) nextErrors.scheduled = 'Confirm the scheduled date and choose an evaluation date within two days.';
     const handled = Number(workloadHandled || 0); const total = Number(workloadTotal || 0); const months = Number(totalMonths || 0);
     if (!trainee) nextErrors.trainee = 'Select an orientee.';
     if (!selectedPreceptor) nextErrors.preceptor = 'Select the on-duty preceptor.';
@@ -190,7 +210,7 @@ export default function EducatorSummativeScreen({ navigation, route }: any) {
         await reviseSummativeEvaluation(evaluationId, { responses, criterionComments, educatorNoteAssignment: educatorNoteAssignment.trim(), preceptorRecommendations: preceptorRecommendations.trim(), precepteeRecommendations: precepteeRecommendations.trim() });
       } else {
         const result = await submitSummativeEvaluation({
-          clientRequestId: requestIdRef.current, directoryId: trainee.directoryId, dateKey, shift, section, category, unit,
+          clientRequestId: requestIdRef.current, directoryId: trainee.directoryId, dateKey, scheduleId, shift, section, category, unit,
           preceptorEmployeeDocumentId: selectedPreceptor?.employeeDocumentId || '', preceptorEmployeeId: selectedPreceptor?.employeeId || '',
           workloadHandled: Number(workloadHandled || 0), workloadTotal: Number(workloadTotal || 0), totalMonths: Number(totalMonths || 0), level: level as SummativeLevel, responses, criterionComments,
           educatorNoteAssignment: educatorNoteAssignment.trim(), preceptorRecommendations: preceptorRecommendations.trim(), precepteeRecommendations: precepteeRecommendations.trim(),
@@ -211,12 +231,19 @@ export default function EducatorSummativeScreen({ navigation, route }: any) {
           <AdaptiveGrid minItemWidth={70} maxColumns={4} gap={6} style={s.steps}>{STEPS.map((name, index) => <TouchableOpacity key={name} style={[s.step, index === step && s.stepActive, index < step && s.stepDone]} onPress={() => index <= step && setStep(index)} activeOpacity={0.85}><Text style={[s.stepNo, index === step && s.stepNoActive]}>{index < step ? '✓' : index + 1}</Text><Text numberOfLines={1} adjustsFontSizeToFit style={[s.stepText, index === step && s.stepTextActive]}>{name}</Text></TouchableOpacity>)}</AdaptiveGrid>
           {!!error && <View style={s.error}><Ionicons name="alert-circle-outline" size={18} color={appearance.color("#B4483E", 'danger')} /><Text style={s.errorText}>{error}</Text></View>}
 
-          {step === 0 && <ContextStep fieldErrors={fieldErrors} revising={revising} trainee={trainee} todayOnDuty={todayOnDuty} resolvingTrainee={resolvingTrainee} onSelectOnDuty={selectOnDutyTrainee} searchText={searchText} setSearchText={setSearchText} searching={searching} results={results} onSearch={runSearch} onSelect={selectTrainee} loadingContext={loadingContext} dateKey={dateKey} onDate={() => setCalendarOpen(true)} shift={shift} clinicalPlacement={clinicalPlacement} dutyContext={dutyContext} selectedPreceptor={selectedPreceptor} onPreceptorPicker={() => setPreceptorPickerOpen(true)} workloadHandled={workloadHandled} workloadTotal={workloadTotal} totalMonths={totalMonths} onWorkloadHandled={(v: string) => { change(setWorkloadHandled, v); setFieldErrors((current) => ({ ...current, workloadHandled: '' })); }} onWorkloadTotal={(v: string) => { change(setWorkloadTotal, v); setFieldErrors((current) => ({ ...current, workloadTotal: '' })); }} level={level} onLevel={(v: SummativeLevel) => { change(setLevel, v); setFieldErrors((current) => ({ ...current, level: '' })); }} />}
+          {step === 0 && !revising && <PremiumCard>
+            <Text style={s.cardKicker}>SCHEDULED EVALUATION</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={() => setPlanCalendarOpen(true)} disabled={planBusy}><Text style={s.cardTitle}>Scheduled · {plannedDateKey}</Text></TouchableOpacity>
+            <TouchableOpacity accessibilityRole="button" onPress={() => void confirmScheduledDate()} disabled={planBusy || !!scheduleId || !trainee} style={{ padding: 12, backgroundColor: '#6651C7', borderRadius: 12, marginTop: 8 }}><Text style={{ color:'#FFFFFF', fontWeight:'700',textAlign:'center' }}>{scheduleId ? 'Scheduled date confirmed' : planBusy ? 'Confirming...' : 'Confirm scheduled date'}</Text></TouchableOpacity>
+            {scheduleId ? <Text style={s.cardKicker}>Evaluation date · {dateKey} · ±2 days</Text> : null}
+          </PremiumCard>}
+          {step === 0 && <ContextStep fieldErrors={fieldErrors} revising={revising} trainee={trainee} todayOnDuty={todayOnDuty} resolvingTrainee={resolvingTrainee} onSelectOnDuty={selectOnDutyTrainee} searchText={searchText} setSearchText={setSearchText} searching={searching} results={results} onSearch={runSearch} onSelect={selectTrainee} loadingContext={loadingContext} dateKey={dateKey} onDate={() => { if (!revising && !scheduleId) { setError('Confirm scheduled date first.'); return; } setCalendarOpen(true); }} shift={shift} clinicalPlacement={clinicalPlacement} dutyContext={dutyContext} selectedPreceptor={selectedPreceptor} onPreceptorPicker={() => setPreceptorPickerOpen(true)} workloadHandled={workloadHandled} workloadTotal={workloadTotal} totalMonths={totalMonths} onWorkloadHandled={(v: string) => { change(setWorkloadHandled, v); setFieldErrors((current) => ({ ...current, workloadHandled: '' })); }} onWorkloadTotal={(v: string) => { change(setWorkloadTotal, v); setFieldErrors((current) => ({ ...current, workloadTotal: '' })); }} level={level} onLevel={(v: SummativeLevel) => { change(setLevel, v); setFieldErrors((current) => ({ ...current, level: '' })); }} />}
           {step === 1 && <EvaluationStep fieldErrors={fieldErrors} responses={responses} criterionComments={criterionComments} onRate={(id: string, rating?: SummativeRating) => { setResponses((current) => { const next = { ...current }; if (rating) next[id] = rating; else delete next[id]; return next; }); setFieldErrors((current) => ({ ...current, [`rating:${id}`]: '' })); if (rating !== 'below_average' && rating !== 'unacceptable') setCriterionComments((current) => { const next = { ...current }; delete next[id]; return next; }); setDirty(true); }} onComment={(id: string, value: string) => { setCriterionComments((current) => ({ ...current, [id]: value.slice(0, 200) })); if (value.trim()) setFieldErrors((current) => ({ ...current, [`comment:${id}`]: '' })); setDirty(true); }} />}
           {step === 2 && <NotesStep educatorNoteAssignment={educatorNoteAssignment} preceptorRecommendations={preceptorRecommendations} precepteeRecommendations={precepteeRecommendations} onEducator={(v: string) => change(setEducatorNoteAssignment, v)} onPreceptor={(v: string) => change(setPreceptorRecommendations, v)} onPreceptee={(v: string) => change(setPrecepteeRecommendations, v)} />}
           {step === 3 && <ReviewStep trainee={trainee} dateKey={dateKey} level={level} clinicalPlacement={clinicalPlacement} score={score} responses={responses} criterionComments={criterionComments} educatorNoteAssignment={educatorNoteAssignment} preceptorRecommendations={preceptorRecommendations} precepteeRecommendations={precepteeRecommendations} />}
 
-          {calendarOpen && !revising ? <DutySyncDateRangeCalendar mode="single" title="Evaluation Date" singleLabel="Date" singleDate={isoDate(dateKey) || undefined} fallbackDate={isoDate(todayDateKey) || undefined} minimumDate={isoDate(trainee?.startDate || '') || undefined} maximumDate={isoDate(todayDateKey) || undefined} applyLabel="Use Date" onApplyDate={(date) => { const nextDate = dateIso(date); setDateKey(nextDate); setDutyContext(null); setShift(''); setSection(''); setCategory(''); setUnit(''); setSelectedPreceptor(null); setDirty(true); setCalendarOpen(false); }} onClose={() => setCalendarOpen(false)} /> : null}
+          {planCalendarOpen && !revising ? <DutySyncDateRangeCalendar mode="single" title="Scheduled Evaluation Date" singleLabel="Scheduled date" singleDate={isoDate(plannedDateKey) || undefined} fallbackDate={isoDate(todayDateKey) || undefined} minimumDate={isoDate(trainee?.startDate || '') || undefined} maximumDate={isoDate(trainee?.finishDate || '') || undefined} applyLabel="Use scheduled date" onApplyDate={(date) => { setPlannedDateKey(dateIso(date)); setScheduleId(''); setPlanCalendarOpen(false); setDirty(true); }} onClose={() => setPlanCalendarOpen(false)} /> : null}
+          {calendarOpen && !revising && scheduleId ? <DutySyncDateRangeCalendar mode="single" title="Evaluation Date" subtitle="Within 2 days of the scheduled date" singleLabel="Date" singleDate={isoDate(dateKey) || undefined} fallbackDate={isoDate(plannedDateKey) || undefined} minimumDate={isoDate(shiftAssessmentDate(plannedDateKey,-2)) || undefined} maximumDate={isoDate(shiftAssessmentDate(plannedDateKey,2) > todayDateKey ? todayDateKey : shiftAssessmentDate(plannedDateKey,2)) || undefined} applyLabel="Use Date" onApplyDate={(date) => { const nextDate = dateIso(date); setDateKey(nextDate); setDutyContext(null); setShift(''); setSection(''); setCategory(''); setUnit(''); setSelectedPreceptor(null); setDirty(true); setCalendarOpen(false); }} onClose={() => setCalendarOpen(false)} /> : null}
 
           <View style={s.footer}><TouchableOpacity style={s.secondary} onPress={backStep} activeOpacity={0.85}><Text style={s.secondaryText}>{step === 0 ? 'Cancel' : 'Back'}</Text></TouchableOpacity>{step < 3 ? <TouchableOpacity style={s.primary} onPress={next} activeOpacity={0.87}><Text style={s.primaryText}>Continue</Text><Ionicons name="arrow-forward" size={17} color="#FFFFFF" /></TouchableOpacity> : <TouchableOpacity style={[s.primary, submitting && s.disabled]} onPress={() => void submit()} disabled={submitting} activeOpacity={0.87}>{submitting ? <ActivityIndicator color="#FFFFFF" /> : <><Text style={s.primaryText}>{revising ? 'Send Revision' : 'Submit Evaluation'}</Text><Ionicons name="checkmark" size={18} color="#FFFFFF" /></>}</TouchableOpacity>}</View>
         </View>

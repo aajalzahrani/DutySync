@@ -321,7 +321,24 @@ check(contract.requiredSmokeChecks.some((item) => item.label === 'Daily Statisti
 check(typeof contract.protectedFiles['scripts/daily-statistics-workflow-integrity-v201-smoke.js'] === 'string', 'Daily Statistics Workflow Integrity v2.0.1 smoke is release-gate protected');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Daily Stats PFT Entry Eligibility v2.0.2' && item.args?.[0] === 'scripts/daily-statistics-workflow-integrity-v202-smoke.js'), 'Daily Stats PFT Entry Eligibility v2.0.2 is part of every reviewed Firebase release');
 check(typeof contract.protectedFiles['scripts/daily-statistics-workflow-integrity-v202-smoke.js'] === 'string', 'Daily Stats PFT Entry Eligibility v2.0.2 smoke is release-gate protected');
-check(contract.lastReviewedChange.includes('Daily Stats PFT Entry Eligibility v2.0.2'), 'release contract records the Daily Stats PFT Entry Eligibility v2.0.2 review');
+// The newest review has been structured metadata since the dashboard candidate.
+// Preserve that latest review's explicit HOLD rather than treating it as a string.
+const latestReview = contract.lastReviewedChange;
+check(latestReview && !Array.isArray(latestReview) && typeof latestReview === 'object'
+  && latestReview.changeId === 'DUTYSYNC_DASHBOARD_PATCH01_PATCH02_HEADLESS_QA_CANDIDATE_20261101'
+  && typeof latestReview.scope === 'string' && latestReview.scope.length > 0
+  && latestReview.releaseState === 'QA_HOLD'
+  && latestReview.requires === 'OFFICIAL_FIREBASE_OFFLINE_STRICT_AND_EMULATOR_PLUS_EXACT_PRODUCTION_STATUS',
+  'latest structured release review remains explicitly QA_HOLD pending full production gates');
+// PFT's historical acceptance remains asserted through the mandatory smoke and
+// its byte-for-byte protected source; it is not the *latest* review anymore.
+const pftSmokePath = 'scripts/daily-statistics-workflow-integrity-v202-smoke.js';
+check(contract.requiredSmokeChecks.some((item) => item.label === 'Daily Stats PFT Entry Eligibility v2.0.2'
+  && item.command === 'node' && item.args?.[0] === pftSmokePath)
+  && typeof contract.protectedFiles[pftSmokePath] === 'string'
+  && crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, pftSmokePath))).digest('hex').toUpperCase()
+     === contract.protectedFiles[pftSmokePath],
+  'PFT Entry Eligibility v2.0.2 remains required and pinned to its exact historical test source');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Trainee Attendance Lifecycle + Trainee Events' && item.args?.[0] === 'scripts/trainee-attendance-wave-smoke.js'), 'Trainee Attendance lifecycle regression is part of every reviewed Firebase release');
 check(contract.requiredSmokeChecks.some((item) => item.label === 'Trainee Attendance Breaks' && item.command === 'node' && item.args?.[0] === 'scripts/trainee-attendance-breaks-smoke.js'), 'Trainee Attendance Breaks regression is part of every reviewed Firebase release');
 check(typeof contract.protectedFiles['scripts/trainee-attendance-breaks-smoke.js'] === 'string', 'Trainee Attendance Breaks smoke is release-gate protected');

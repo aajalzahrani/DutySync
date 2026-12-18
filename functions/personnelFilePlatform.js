@@ -1,4 +1,5 @@
 "use strict";
+const {readSchedulePin}=require('./scheduleOperationGuard.cjs');
 
 const {
   buildDutyRosterSnapshot,
@@ -379,10 +380,15 @@ function createPersonnelFilePlatform(options) {
 
   async function loadEffectiveDutySnapshot(dateKey) {
     const coverageIds = ["cc", "gc", "ambulatory", "admin"].map((type) => `${dateKey}_${type}`);
-    const [coverageDocuments, lockSnapshot] = await Promise.all([
-      Promise.all(coverageIds.map((id) => db.collection("rosterDailyCoverage").doc(id).get())),
-      db.collection("shiftEventOperationalLocks").where("date", "==", dateKey).limit(DUTY_OPERATIONAL_LOCK_LIMIT + 1).get(),
-    ]);
+    const [coverageDocuments, lockSnapshot] = await db.runTransaction(async tx => {
+      const pin = await readSchedulePin(db, tx, ["roster"]);
+      const path = pin.mode === "versioned"
+        ? "scheduleDatasets/" + pin.versions.roster + "/rosterDailyCoverage" : "rosterDailyCoverage";
+      return Promise.all([
+        tx.getAll(...coverageIds.map(id => db.collection(path).doc(id))),
+        tx.get(db.collection("shiftEventOperationalLocks").where("date", "==", dateKey).limit(DUTY_OPERATIONAL_LOCK_LIMIT + 1)),
+      ]);
+    }, { readOnly: true });
     if (lockSnapshot.size > DUTY_OPERATIONAL_LOCK_LIMIT) {
       throw new HttpsError("resource-exhausted", "Personnel File duty access could not be verified safely.");
     }

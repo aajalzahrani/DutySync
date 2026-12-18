@@ -39,12 +39,14 @@ export default function TraineeAttendanceHomeCard({ user, navigation }: { user: 
     const trainee = roleKey(user?.role) === 'orientee' || roleKey(user?.effectivePersonType) === 'orientee';
     try {
       if (trainee) {
-        const result = await loadTraineeAttendanceHome();
+        const result = await loadTraineeAttendanceHome('', true);
         setMode('trainee');
         setCount(1);
         const requestStatus = result.session.earlyLeaveRequest?.status || '';
         setStatusLine(
-          requestStatus === 'PENDING'
+          result.preceptorChange?.status === 'pending' ? 'Preceptor change requested'
+            : !result.session.selfAttendanceAllowed && !result.session.trainerEmployeeId ? 'Preceptor assignment needs attention'
+            : requestStatus === 'PENDING'
             ? 'Early Leave request pending'
             : requestStatus === 'APPROVED_WAITING_SCAN'
               ? 'Early Leave approved · scan QR'

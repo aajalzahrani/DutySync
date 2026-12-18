@@ -1,12 +1,12 @@
 export type EducationQualityField = 'assignmentQuality' | 'statisticsAccuracy' | 'preceptorComments';
 // Historical v2 entries can still contain not_assessed. New reviews cannot.
 export type EducationQualityRating = 1 | 2 | 'not_assessed';
-export type LatePreceptorProcessing = { decision: 'justified' | 'unjustified'; comment: string };
+export type LatePreceptorProcessing = { decision: 'justified' | 'unjustified'; comment: string; classification?: 'technical_missed' | 'missed' | null };
 export type EducationQualityCounts = { met: number; needsImprovement: number; notAssessed: number; rated: number; rate: number | null };
 export type EducationQualityRow = {
   id: string; name: string; spotChecks: number; finalizedSpotChecks: number;
   dailyStatistics: number; finalizedDailyStatistics: number; qualityReviews: number; historicalQualityReviews: number;
-  lateProcessing: { autoProcessed: number; justified: number; unjustified: number; notRecorded: number };
+  lateProcessing: { autoProcessed: number; justified: number; unjustified: number; notRecorded: number; technicalMissed?: number; missed?: number; unclassified?: number };
   orienteeCount: number; educatorCount: number; preceptorCount: number;
   quality: Record<EducationQualityField, EducationQualityCounts>;
 };

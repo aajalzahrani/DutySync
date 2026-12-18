@@ -1,6 +1,7 @@
 "use strict";
 
 const { classifyScheduleCode, normalizeScheduleCode } = require("./shared/domain/scheduleCodes");
+const { createRosterOperationScope } = require('./rosterOperationScope.cjs');
 
 const ACTING_SUPERVISOR_BUFFER_MINUTES = 30;
 const ACTING_SUPERVISOR_CODES = new Set(["DS", "NS", "GDS", "GNS"]);
@@ -279,6 +280,27 @@ async function resolveActingSupervisorEffectiveAccess({
   });
 }
 
+// Recheck the live Acting assignment inside the SAME Event mutation transaction.
+// A preflight role/roster result is not proof of access at commit time.
+async function resolveActingSupervisorInTransaction({db,transaction,employeeId,employeeName,now=new Date()}) {
+  if(!transaction||typeof transaction.get!=="function"||!employeeId)return null;
+  const query=db.collection("employeeRosters").where("employeeIdNormalized","==",normalizeEmployeeId(employeeId)).limit(60);
+  const rosterSnap=await transaction.get(query);
+  const docs=rosterSnap.docs.map(doc=>({id:doc.id,...(doc.data()||{})}));
+  const slots=activeWindowSlots(now),locks=[];
+  for(const slot of slots) {
+    const id=operationalEmployeeLockId(employeeId,slot.dateKey,slot.shift);
+    const snap=await transaction.get(db.collection(OPERATIONAL_LOCK_COLLECTION).doc(id));
+    if(snap.exists) {
+      const data=snap.data()||{};
+      locks.push({id:snap.id,...data,date:normalizeDateKey(data.date)||slot.dateKey,
+        shift:normalizeOperationalShift(data.shift)||slot.shift});
+    }
+  }
+  return resolveActingSupervisorFromRosterDocs({employeeId,employeeName,
+    docs:applyOperationalAssignmentLocksToRosterDocs(docs,locks),now});
+}
+
 function slotAllowed(access, { targetDate, targetShift, targetArea }) {
   if (!access) return false;
   const area = String(targetArea || "").trim().toLowerCase();
@@ -386,9 +408,13 @@ function createActingSupervisorAccessHandler({
       throw new functions.https.HttpsError("failed-precondition", "Employee ID is missing from the linked profile.");
     }
 
-    const rosterDocs = await loadRosterDocs(db, employeeId);
+    const scope = createRosterOperationScope({ db, unavailable: () => new functions.https.HttpsError(
+      'aborted', 'The official roster changed during Acting Supervisor validation.',
+    ) });
+    return scope.bindCollections(['employeeRosters', 'rosterDailyCoverage'], async operationDb => {
+    const rosterDocs = await loadRosterDocs(operationDb, employeeId);
     const access = await resolveActingSupervisorEffectiveAccess({
-      db,
+      db: operationDb,
       employeeId,
       employeeName: employee?.data?.fullName || employee?.data?.employeeName || employee?.data?.name || "",
       docs: rosterDocs,
@@ -428,7 +454,7 @@ function createActingSupervisorAccessHandler({
         throw new functions.https.HttpsError("invalid-argument", "Acting Supervisor employee lookup is only available for Event workflows.");
       }
       scopedEmployee = await resolveActingSupervisorTargetEmployee({
-        db,
+        db: operationDb,
         employeeId: lookupEmployeeId,
         targetDate,
         targetShift,
@@ -439,6 +465,7 @@ function createActingSupervisorAccessHandler({
       }
     }
 
+    await scope.runTransaction(async () => null, { readOnly: true });
     return {
       ok: true,
       permanentRole,
@@ -446,6 +473,7 @@ function createActingSupervisorAccessHandler({
       ...(scopedEmployee ? { employee: scopedEmployee } : {}),
       validatedAt: new Date().toISOString(),
     };
+    });
   };
 }
 
@@ -461,6 +489,7 @@ module.exports = {
   nextSlot,
   phaseForWindow,
   resolveActingSupervisorEffectiveAccess,
+  resolveActingSupervisorInTransaction,
   resolveActingSupervisorFromRosterDocs,
   resolveActingSupervisorTargetEmployee,
   coverageContainsEmployeeForActingScope,

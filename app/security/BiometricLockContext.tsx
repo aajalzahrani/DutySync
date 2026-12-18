@@ -5,6 +5,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { ActivityIndicator, AppState, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { isDemoUser } from '../demoData';
+import { startPerformancePhase } from '../performance/performanceLogger';
 import Ionicons from '../icons/DutySyncIonicons';
 import { useAppSession } from '../session/AppSessionContext';
 import { colors, shadow } from '../theme';
@@ -174,10 +175,19 @@ export function BiometricLockProvider({
         }
         return;
       }
-      const [stored, nextAvailability] = await Promise.all([
-        AsyncStorage.getItem(biometricPreferenceKey(capturedAccountId)).catch(() => null),
-        getBiometricAvailability(),
-      ]);
+      const hydrationPerformance = startPerformancePhase('startup', 'security-hydration');
+      let stored: string | null;
+      let nextAvailability: BiometricAvailability;
+      try {
+        [stored, nextAvailability] = await Promise.all([
+          AsyncStorage.getItem(biometricPreferenceKey(capturedAccountId)).catch(() => null),
+          getBiometricAvailability(),
+        ]);
+        hydrationPerformance.success();
+      } catch (error) {
+        hydrationPerformance.failure(error);
+        throw error;
+      }
       if (!active || !isCurrentAccount(capturedAccountId, capturedEpoch)) return;
       const nextEnabled = stored === 'enabled';
       setAvailability(nextAvailability);

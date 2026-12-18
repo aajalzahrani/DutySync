@@ -1,3 +1,4 @@
+import { subscribeScheduleSignals } from './versionedScheduleReader';
 import { doc, onSnapshot } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
@@ -50,6 +51,13 @@ export function scheduleChangeAffectsEmployee(
   const normalizedEmployeeId = normalizeRosterEmployeeId(employeeId);
   if (!normalizedEmployeeId) return false;
   if (signal.affectedEmployeeIds.includes(normalizedEmployeeId)) return true;
+  // Roster imports may change both the trainee's base assignment and the
+  // trainer's roster pool. Refresh all open Home projections for affected
+  // dates instead of guessing a bounded list of prior/new trainer IDs.
+  if (signal.type === 'roster_import') {
+    const date = String(options.date || '').trim();
+    return !!date && signal.affectedDates.includes(date);
+  }
   if (!options.includeOrienteeReviewFallback || signal.orienteeReviewCount <= 0) return false;
   const date = String(options.date || '').trim();
   return !date || signal.affectedDates.includes(date);
@@ -60,8 +68,8 @@ export function subscribeToScheduleChanges(
   onError?: (error: unknown) => void,
 ) {
   let lastRevision = '';
-  return onSnapshot(
-    doc(db, 'systemSignals', 'scheduleChanges'),
+  return subscribeScheduleSignals(
+    db,
     (snapshot) => {
       if (!snapshot.exists()) return;
       const signal = normalizeScheduleChangeSignal(snapshot.data());

@@ -12,8 +12,9 @@ const policy = require("./shared/domain/manpowerNeededPolicy");
 const cycle = require("./shared/domain/manpowerOperationalCycle");
 const importedWorkweek = require("./shared/domain/manpowerImportedWorkweek");
 const statsAuthority = require('./loadStatsMutation');
+const direct = require('./manpowerDirectEntry');
 const AREA_SERVICE = Object.freeze({cc:"critical_care",gc:"general_care",er:"ambulatory_er"});
-const MAX_READ_DOCUMENTS = 11; // principal + 3 Load Stats + 3 attestations + up to 3 NIGHT requests or 1 DAY clinic request.
+const MAX_READ_DOCUMENTS = 15; // bounded: DAY 10 exact reads, NIGHT 14 (incl. verified identity).
 
 function cleanDateShift(payload) {
   const dateKey = payload?.dateKey;
@@ -136,6 +137,12 @@ async function runRead({db,payload,context,now = new Date()}) {
   const requestDocs = plan.needsRequests
     ? await Promise.all(plan.requestIds.map((id) => db.collection(cycle.requestsCollection).doc(id).get()))
     : [];
+  // DAY staffing need is always derived from verified Load Stats. No DAY
+  // Chair documents are fetched or consulted; NIGHT Chair entries remain official.
+  const directDocs = slot.shift === "NIGHT"
+    ? await Promise.all(Object.values(AREA_SERVICE).map(service =>
+      db.collection(direct.COLLECTION).doc(policy.createTarget({service,
+        dateKey:slot.dateKey,shift:slot.shift}).id).get())) : [];
   const areas = {};
   for (const [i, [area,service]] of Object.entries(AREA_SERVICE).entries()) {
     const target = policy.createTarget({service,dateKey:slot.dateKey,shift:slot.shift});
@@ -145,10 +152,13 @@ async function runRead({db,payload,context,now = new Date()}) {
     const projected = plan.requestDate
       ? cycle.projectNeed({target,requestDate:plan.requestDate,calendar,request,loadStats,now})
       : projectedDayWithoutReply(target,loadStats,calendar,slot.dateKey);
+    const officialChairNeed=slot.shift === "NIGHT"
+      ? direct.directProjectedNeed({entry:directDocs[i]?.exists
+        ? directDocs[i].data() || {} : null,target,calendar,now}) : null;
     const hours = policy.validateLoadStats(target,loadStats);
     // An attested workload can be shown provisionally without inventing an
     // official calendar or accepting an uncertified Chairperson response.
-    areas[area] = {...projected,...(hours.valid?{hoursValue:hours.staff}:{})};
+    areas[area] = {...(officialChairNeed || projected),...(hours.valid?{hoursValue:hours.staff}:{})};
   }
   // DAY reads may serve a single Clinics target on that calendar date.
   // NIGHT reads keep their original read budget and unchanged response shape.
@@ -157,7 +167,11 @@ async function runRead({db,payload,context,now = new Date()}) {
     const target = policy.createTarget({service:"ambulatory_clinics",dateKey:slot.dateKey,shift:"CLINIC"});
     const clinicSnapshot = await db.collection(cycle.requestsCollection).doc(target.id).get();
     const clinicRequest = clinicSnapshot.exists ? clinicSnapshot.data() || {} : null;
-    clinicNeed = projectedClinicResponse({target,request:clinicRequest,calendar,now});
+    const directSnap=await db.collection(direct.COLLECTION).doc(target.id).get();
+    const officialClinic=direct.directProjectedNeed({entry:directSnap.exists
+      ? directSnap.data() || {} : null,target,calendar,now});
+    clinicNeed=officialClinic ? {dateKey:target.dateKey,...officialClinic}
+      : projectedClinicResponse({target,request:clinicRequest,calendar,now});
   }
   return Object.freeze({dateKey:slot.dateKey,shift:slot.shift,
     calendarStatus:plan.workday === null ? "unknown" : plan.workday ? "workday" : "non_workday",

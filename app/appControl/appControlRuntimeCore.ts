@@ -253,6 +253,7 @@ export function evaluateAppControlRuntime(
     // App Control v2 deliberately does not use requiredUpdateId equality as an
     // admission gate. This prevents every normal OTA publish from invalidating
     // the currently running app simply because EAS assigned a new UUID.
+    if (isBelowMinimum(native,environment)) return {kind:'mandatory_store',policy,reason:'minimum_release_required',message:policyMessage(policy!),storeUrl:native.storeUrl||''};
     const constraint = otaConstraintFor(native);
     const hasFloor = constraint.minimumOtaCreatedAt > 0;
     const hasBlockedIds = constraint.blockedUpdateIds.size > 0;
@@ -260,14 +261,12 @@ export function evaluateAppControlRuntime(
     if (!hasFloor && !hasBlockedIds) return allow(policy, 'up_to_date');
 
     if (native.requiredRuntimeVersion && native.requiredRuntimeVersion !== environment.runtimeVersion) {
-      return native.storeUrl
-        ? { kind: 'mandatory_store', policy, reason: 'runtime_incompatible', message: policyMessage(policy!), storeUrl: native.storeUrl }
-        : allow(policy, 'up_to_date');
+      return {kind:'mandatory_store',policy,reason:'runtime_incompatible',message:policyMessage(policy!),storeUrl:native.storeUrl||''};
     }
 
     // Never let a policy lock the app while expo-updates is already running
     // its native emergency recovery path.
-    if (environment.emergencyLaunch) return allow(policy, 'emergency_launch_recovery');
+    if (environment.emergencyLaunch) return {kind:'mandatory_store',policy,reason:'emergency_launch_recovery',message:policyMessage(policy!),storeUrl:native.storeUrl||''};
 
     const currentUpdateId = normalizedUpdateId(environment.updateId);
     if (currentUpdateId && constraint.blockedUpdateIds.has(currentUpdateId)) {
@@ -276,9 +275,9 @@ export function evaluateAppControlRuntime(
 
     if (hasFloor) {
       const currentCreatedAt = Number(environment.updateCreatedAt || 0);
-      // Availability wins over unverifiable metadata. An explicit blocklist is
+      // Missing metadata cannot prove a mandatory security update. A blocklist is
       // still enforced because it can be evaluated without a timestamp.
-      if (!currentCreatedAt) return allow(policy, 'ota_metadata_unavailable');
+      if (!currentCreatedAt) return {kind:'mandatory_ota',policy,reason:'ota_metadata_unavailable',message:policyMessage(policy!),storeUrl:native.storeUrl||''};
       if (currentCreatedAt < constraint.minimumOtaCreatedAt) {
         return { kind: 'mandatory_ota', policy, reason: 'minimum_ota_required', message: policyMessage(policy!), storeUrl: native.storeUrl || '' };
       }

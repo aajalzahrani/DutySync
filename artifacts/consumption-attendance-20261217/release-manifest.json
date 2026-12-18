@@ -1,0 +1,36 @@
+{
+  "status": "PRODUCTION_RELEASE_VERIFIED_MEASUREMENT_PENDING",
+  "productionVerified": true,
+  "verifiedReleaseUtc": "2026-12-17T10:45:17.070340+00:00",
+  "targetService": "traineeattendanceapi",
+  "activeRevision": "traineeattendanceapi-con-report-18fac15b",
+  "trafficPercent": 100,
+  "candidateImage": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/traineeattendanceapi-consumption@sha256:b26ef4ada233afb2eb7840f74dfd289200811c7c6d7de53a8c522973a51db275",
+  "sourceSHA256": "18fac15be30e19100f44374679d1dac9550ecb259401c78aad53402983ab491f",
+  "activation": {
+    "requestedUtc": "2026-12-17T10:45:02.588736+00:00",
+    "confirmedUtc": "2026-12-17T10:45:09.057877+00:00",
+    "result": [
+      null
+    ],
+    "commandReturnedUtc": "2026-12-17T10:45:09.057877+00:00",
+    "traffic100ObservedUtc": "2026-12-17T10:45:17.070340+00:00",
+    "precisionNote": "UTC times recorded for request, command completion and observed100% traffic; first-packet switching instant is not asserted."
+  },
+  "configurationAndIAMParity": true,
+  "unauthenticatedCallableSmoke": {
+    "status": 401,
+    "body": "{\"error\":{\"message\":\"Authentication is required.\",\"status\":\"UNAUTHENTICATED\"}}"
+  },
+  "rollbackRevision": "traineeattendanceapi-ed138-45c74c66",
+  "changedSource": "traineeAttendance.js: attendance_report_day only; mutation bodies/exports unchanged",
+  "tests": "emulator-final.log, source-delta-review.json, overlay-proof.json, successful candidate-image Node24 tests",
+  "productionSavingsMeasured": false,
+  "measurementAnchorUtc": "2026-12-17T11:00:00Z",
+  "existingEducationHubAnchorUtc": "2026-12-17T10:00:00Z",
+  "overlappingWindowWarning": "Project-wide document operations reflect both releases during overlapping periods; do not attribute aggregate changes independently or add overlapping totals.",
+  "localCommit": "95853c87f447cc223fa3fb98f0cafdb51052d0bb",
+  "sourceDeltaWorktree": "C:\\Users\\abdul\\.codex\\worktrees\\consumption-attendance-report-20261217\\DutySync",
+  "gitBlobMatchesDeployedFile": true,
+  "worktreeScope": "Single-file source delta plus tests only; do not deploy the whole reference checkout."
+}

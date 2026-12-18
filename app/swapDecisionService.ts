@@ -124,7 +124,21 @@ export async function validateSmartSwapCandidates(input: ValidateSmartSwapCandid
     })),
   });
   const data: any = response.data || {};
-  return Array.isArray(data.eligibleKeys) ? data.eligibleKeys.map((key: any) => String(key || '').trim()).filter(Boolean) : [];
+  if (data.ok !== true || !Array.isArray(data.eligibleKeys) || data.eligibleKeys.some((key: unknown) => typeof key !== 'string' || !key.trim())) {
+    throw new Error('Invalid Smart Swap discovery response');
+  }
+  if (data.requesterRestriction != null) {
+    const restriction = data.requesterRestriction;
+    if (restriction.code !== 'requester_personnel_blocked' || data.eligibleKeys.length ||
+        !Array.isArray(restriction.reasons) || !restriction.reasons.length ||
+        restriction.reasons.some((reason: unknown) => typeof reason !== 'string' || !/^personnel_(expired|missing|expiring):[a-z0-9_]+$/.test(reason))) {
+      throw new Error('Invalid Smart Swap eligibility response');
+    }
+    throw Object.assign(new Error('Your Personnel File requires attention before Smart Swap.'), {
+      requesterRestriction: restriction.reasons as string[],
+    });
+  }
+  return data.eligibleKeys.map((key: string) => key.trim());
 }
 
 export async function createSwapRequest(input: CreateSwapRequestInput) {

@@ -140,9 +140,9 @@ if (!rules.includes("collectionId != 'traineeEventTrainerCoverage'")) {
   require('./helpers/r3-rules-consistency-review.cjs')(
     Buffer.from(rules), fs.readFileSync(path.join(root, 'security/firestore.final-closure-candidate.rules')),
   );
-  assert(rules.includes('match /{document=**} {\n      allow read, write: if false;'));
+  assert.match(rules,/match \/\{document=\*\*\} \{\r?\n\s*allow read, write: if false;/);
 }
-console.log("PASS polished UX + step-scoped preview + no replacement notification + bounded server-only authority");
+console.log("PASS polished UX + step-scoped preview + reviewed coverage notification pipeline + bounded server-only authority");
 
 const indexSource = fs.readFileSync(path.join(root, "functions", "index.js"), "utf8");
 const reviewedIndexesBytes = fs.readFileSync(path.join(root, "firestore.indexes.json"));
@@ -170,10 +170,27 @@ assert((contract.expectedFunctions || []).some((item) => item.name === "technica
 assert((contract.expectedFunctions || []).some((item) => item.name === "processTraineeAttendanceAutoCheckoutTask" && item.version === "v1" && item.trigger === "taskQueue" && item.runtime === "nodejs22"));
 const preserved47 = require('./helpers/v7-release-compat.cjs').historicalIndexes(reviewedIndexesBytes);
 require('./helpers/index-evolution-contract.cjs')(JSON.parse(preserved47.toString('utf8')));
-assert.equal(indexes.indexes.length, 50, 'original 47 + exactly three reviewed v5 Events indexes');
+assert.equal(indexes.indexes.length, 52, 'original 47 + three v5 Events indexes + two SHA-proven B137 search indexes');
+assert.equal(JSON.parse(require('./helpers/v7-release-compat.cjs').historicalIndexes(reviewedIndexesBytes)).indexes.length,50,'Historical v5 index snapshot is exact');
 assert.equal((indexes.indexes || []).filter((item) => item.collectionGroup === "traineeAttendance" && item.fields?.[0]?.fieldPath === "traineeEmployeeId" && item.fields?.[1]?.fieldPath === "date").length, 1);
 assert(indexSource.includes("exports.claimCurrentDeviceAccountBinding"));
-assert(!indexSource.includes("eventTraineeCoverage"));
+// Event coverage notifications are now an intentional, separately reviewed
+// extension. The old invariant that index.js must never mention Event coverage
+// is replaced by positive orchestration, recipient, idempotency and security
+// checks. All other historical regression assertions remain unchanged.
+const coverageNotificationSource = fs.readFileSync(path.join(root, "functions", "eventTraineeCoverageNotifications.js"), "utf8");
+assert(indexSource.includes("require('./eventTraineeCoverageNotifications')"), "Event coverage notification planner must be explicitly imported");
+assert(indexSource.includes('await notifyEventTraineeCoverageChanges(eventId, before, after);'), "Event trigger must process creation, amendment and cancellation");
+assert(indexSource.includes('if (previous === next) return;'), "Unchanged coverage including later Approval must not notify again");
+assert(indexSource.includes('coverageRowsFingerprint(currentSnapshot.data() || {}, ACTIVE_EVENT_STATUSES) !== next'), "Outdated trigger deliveries must be ignored");
+assert(indexSource.includes('db.collection("traineeEventTrainerCoverage").doc(plan.coverageDocumentId).get()'), "Committed server-only Event coverage must be checked");
+assert(indexSource.includes('await createNotificationOnce({'), "Deduplicated notification creation must be used");
+assert(indexSource.includes('if (result?.reason === "recipient_unverified")'), "Unverified recipients must remain quarantined");
+assert(indexSource.includes('await sendEventNotifications(eventId, after, "created");'), "Original Event notifications must remain active");
+assert(coverageNotificationSource.includes("crypto.createHash('sha256')"), "Notification event keys must remain deterministic");
+assert(coverageNotificationSource.includes('if (!isActive(event, activeStatuses)) return [];'), "Inactive Event coverage must not generate assignments");
+assert(!coverageNotificationSource.includes('sendPush('), "Coverage planner must not bypass the trusted push pipeline");
+assert(rules.includes('match /traineeEventTrainerCoverage/{document=**}'), "Coverage authority must remain server-only");
 assert(rules.includes("match /deviceAccountBindings/{document=**}"));
 assert(attendance.includes("LATE_CHECK_IN_THRESHOLD_MS = 60 * 1000"));
 assert(attendance.includes('latenessReviewStatus: capturedLateness.isLate ? "PENDING" : "NOT_LATE"'));

@@ -1,0 +1,6 @@
+'use strict';
+const assert=require('node:assert/strict');const {productionFunction}=require('./helpers/production-source-harness.cjs');
+const codes=require('../functions/shared/domain/scheduleCodes');
+async function scenario(days,ambiguous=false){let reads=0;const actor={uid:'synthetic',id:'doc',employeeId:'701',todayDateKey:'2026-12-18'};const view={links:async()=>({size:ambiguous?2:1,docs:[{id:'doc',data:()=>({authUid:'synthetic'})}]})};
+const load=productionFunction('functions/educatorHub.js','loadWeekendEducation9DEligibility',{clean:x=>x,normalizeRole:x=>x,educationWeekendWorkweekDateKeys:codes.educationWeekendWorkweekDateKeys,EDUCATION_WEEKEND_MIN_9D_DAYS:3,loadEffectiveEducation9DIds:async(date,pinned)=>{assert.equal(pinned,view);reads++;return new Set(reads<=days?['701']:[]);}});return {result:await load(actor,view),reads};}
+(async()=>{assert.equal((await scenario(2)).result.eligible,false);assert.equal((await scenario(3)).result.eligible,true);assert.equal((await scenario(5)).reads,5);const denied=await scenario(5,true);assert.equal(denied.result.eligible,false);assert.equal(denied.reads,0);console.log('PASS actual weekend helper: 2/5 denied, 3/5 allowed, five reads share one view, ambiguous UID denied before coverage');})().catch(e=>{console.error(e);process.exitCode=1;});

@@ -98,21 +98,6 @@ const OWNER_OPERATION_ACTION_TYPES = EVENT_TYPE_OPTIONS
   .map((item) => item.key as string)
   .filter((eventType) => eventType !== 'absence');
 
-function chunkIds(values: string[], size = 30) {
-  const chunks: string[][] = [];
-  for (let index = 0; index < values.length; index += size) {
-    chunks.push(values.slice(index, index + size));
-  }
-  return chunks;
-}
-
-function normalizedIdChunks(values: string[]) {
-  const normalized = Array.from(new Set(
-    values.map(normalizeEmployeeId).filter(Boolean)
-  )).sort();
-  return chunkIds(normalized, 30);
-}
-
 // Reject fuzzy input at the planner boundary. Non-ID searches remain local
 // to loaded pages until a separately indexed full-text contract exists.
 export function normalizeExactEmployeeSearch(value: unknown): string {
@@ -173,81 +158,34 @@ export function createPendingReviewQueryPlans(input: Omit<ScopedEventLoad, 'rang
   const exactEmployeeId = normalizeIndexedEmployeeSearchId(input.exactEmployeeId);
   const employeeFilter: EventQueryFilter[] = exactEmployeeId
     ? [{ field: 'employeeIdNormalized', operator: '==', value: exactEmployeeId }] : [];
-  if (input.role === 'owner' || input.role === 'operation') {
-    const reviewPlan: EventQueryPlan = {
-      id: 'pending:operation',
-      purpose: 'pending_operation',
-      filters: [
-        ...employeeFilter,
-        { field: 'status', operator: '==', value: 'pending_operation_review' },
-        { field: 'eventType', operator: 'in', value: OWNER_OPERATION_ACTION_TYPES },
-      ],
-      order: pendingOrder(),
-    };
-    if (input.role === 'owner') return [reviewPlan];
-    // Both completion stages share the existing status/eventType/createdAt index.
-    // Date readiness is verified by the client and independently by the server.
-    return [reviewPlan, ...[
-      'approved_schedule_pending_update',
-      'schedule_updated_pending_operation_closure',
-    ].map((status): EventQueryPlan => ({
-      id: `pending:operation-close:${status}`,
-      purpose: 'pending_operation_close',
+  if (input.role !== 'owner' && input.role !== 'operation' && input.role !== 'line_manager') return [];
+  const allOperationalRoles = input.role === 'operation' || input.role === 'line_manager';
+  const plans: EventQueryPlan[] = [];
+  function lane(id: string, purpose: EventQueryPlan['purpose'], status: string, types: string[]) {
+    plans.push({
+      id,
+      purpose,
       filters: [
         ...employeeFilter,
         { field: 'status', operator: '==', value: status },
-        { field: 'eventType', operator: 'in', value: ['overtime', 'time_owing'] },
+        // Reuses the deployed status/eventType/createdAt and exact-ID composite indexes.
+        { field: 'eventType', operator: 'in', value: types },
       ],
       order: pendingOrder(),
-    }))];
+    });
   }
-
-  if (input.role !== 'line_manager') return [];
-
-  const plans: EventQueryPlan[] = [];
-  // For Line Manager, exact-ID pending searches must still intersect the
-  // *authoritative* managed scope. A global read never expands action scope.
-  const permittedIds = (input.managedEmployeeIds || []).filter((id) =>
-    !exactEmployeeId || normalizeEmployeeId(id) === exactEmployeeId);
-  normalizedIdChunks(permittedIds).forEach((ids, chunkIndex) => {
-    plans.push({
-      id: `pending:leave:${chunkIndex}:${ids.join(',')}`,
-      purpose: 'pending_leave',
-      filters: [
-        { field: 'employeeIdNormalized', operator: 'in', value: ids },
-        { field: 'status', operator: '==', value: 'pending_line_manager_approval' },
-      ],
-      order: pendingOrder(),
-    });
-    plans.push({
-      id: `pending:absence:${chunkIndex}:${ids.join(',')}`,
-      purpose: 'pending_absence',
-      filters: [
-        { field: 'employeeIdNormalized', operator: 'in', value: ids },
-        { field: 'status', operator: '==', value: 'pending_operation_review' },
-        { field: 'eventType', operator: '==', value: 'absence' },
-      ],
-      order: pendingOrder(),
-    });
-    plans.push({
-      id: `pending:followup:${chunkIndex}:${ids.join(',')}`,
-      purpose: 'pending_followup',
-      filters: [
-        { field: 'employeeIdNormalized', operator: 'in', value: ids },
-        { field: 'status', operator: '==', value: 'schedule_updated_pending_line_manager_followup' },
-      ],
-      order: pendingOrder(),
-    });
-    plans.push({
-      id: `pending:closure:${chunkIndex}:${ids.join(',')}`,
-      purpose: 'pending_closure',
-      filters: [
-        { field: 'employeeIdNormalized', operator: 'in', value: ids },
-        { field: 'status', operator: '==', value: 'schedule_updated_pending_line_manager_closure' },
-      ],
-      order: pendingOrder(),
-    });
-  });
+  lane('pending:operation', 'pending_operation', 'pending_operation_review', OWNER_OPERATION_ACTION_TYPES);
+  if (!allOperationalRoles) return plans;
+  lane('pending:absence', 'pending_absence', 'pending_operation_review', ['absence']);
+  lane('pending:leave', 'pending_leave', 'pending_line_manager_approval',
+    ['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave']);
+  lane('pending:followup', 'pending_followup', 'schedule_updated_pending_line_manager_followup',
+    ['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave', 'absence']);
+  lane('pending:closure', 'pending_closure', 'schedule_updated_pending_line_manager_closure',
+    ['early_leave', 'late_coming']);
+  for (const status of ['approved_schedule_pending_update', 'schedule_updated_pending_operation_closure']) {
+    lane(`pending:operation-close:${status}`, 'pending_operation_close', status, ['overtime', 'time_owing']);
+  }
   return plans;
 }
 

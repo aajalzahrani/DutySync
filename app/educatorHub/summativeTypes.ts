@@ -221,6 +221,7 @@ export type SubmitSummativeInput = {
   clientRequestId: string;
   directoryId: string;
   dateKey: string;
+  scheduleId: string;
   shift: string;
   section: string;
   category: string;

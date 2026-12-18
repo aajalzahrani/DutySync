@@ -1,6 +1,6 @@
 "use strict";
 const {principalHasCurrentAccess} = require("./employeeDirectoryRead");
-const {evaluateEmployeeAccess,todayIsoRiyadh} = require("./employeeIdentity");
+const {evaluateEmployeeAccess,todayIsoRiyadh,canonicalEmployeeId} = require("./employeeIdentity");
 const {historicalBindingConflict} = require('./notificationIdentityConsistency');
 const text = value => typeof value === "string" ? value.trim() : "";
 const exact = value => text(value).normalize("NFKC").replace(/\s+/g, "").toUpperCase();
@@ -14,6 +14,19 @@ async function loadInboxReader(db, uid, now = Date.now(), includeLegacy = true, 
   if (!principalHasCurrentAccess(p,uid,new Date(now).getTime())) fail("permission-denied");
   const reader={uid,documentId:text(p.employeeDocumentId),exactId:exact(p.employeeIdExact || p.employeeId),
     legacyId:text(p.employeeId),legacyUnique:false};
+  reader.assertCurrent=(at=Date.now())=>{if(!principalHasCurrentAccess(p,uid,at))fail("permission-denied");};
+  if (!reader.documentId || reader.documentId.includes('/')) fail('permission-denied');
+  const personSnap=await read(db.collection('employees').doc(reader.documentId));
+  const person=personSnap.exists?personSnap.data():null;
+  const {normalizeRole}=require('./roles');
+  try {
+    if (!person || text(person.authUid)!==uid
+      || !evaluateEmployeeAccess(person,todayIsoRiyadh(new Date(now))).allowed
+      || normalizeRole(person.role)!==normalizeRole(p.role)
+      || !canonicalEmployeeId(p.employeeId)
+      || canonicalEmployeeId(person.employeeIdNormalized||person.employeeId)!==canonicalEmployeeId(p.employeeId)
+      || exact(person.employeeIdExact||person.employeeIdRaw||person.employeeId)!==reader.exactId) fail('permission-denied');
+  } catch { fail('permission-denied'); }
   if (includeLegacy) {
     const identities=await read(db.collection("employeeNotificationIdentities")
       .where("employeeIdNormalized","==",reader.legacyId).limit(3));
@@ -27,9 +40,11 @@ async function loadInboxReader(db, uid, now = Date.now(), includeLegacy = true, 
 }
 
 function ownsInboxNotification(row, reader) {
-  // R3 UID-only quarantine: current alias uniqueness is NOT per-row authorship proof.
-  // Explicit immutable-bound recipient UID plus conflict checks are required.
+  // A UID without a document/exact-ID binding cannot survive employee rebound.
+  // Quarantine incomplete legacy rows; never infer their owner from current aliases.
   if (historicalBindingConflict(row, reader)) return false;
-  return !!text(row.recipientAuthUid) && text(row.recipientAuthUid) === reader.uid;
+  return !!text(row.recipientAuthUid) && text(row.recipientAuthUid) === reader.uid
+    && text(row.recipientEmployeeDocumentId)===reader.documentId
+    && exact(row.recipientEmployeeIdExact)===reader.exactId;
 }
 module.exports = {loadInboxReader,ownsInboxNotification};

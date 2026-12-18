@@ -9,6 +9,7 @@ const ROOT=path.resolve(__dirname,'../..');
 const manifest=require('../reviewed-m13-source-manifest.json');
 const release=require('../reviewed-m13-production-release.json');
 const sha=b=>crypto.createHash('sha256').update(b).digest('hex').toUpperCase();
+const incident=require('./reviewed-hanin-faisal-coverage-delta.cjs');
 const PROMOTED=Object.freeze(['issueManpowerNeededAt1300','reconcileManpowerBookingOnWrite','submitManpowerNeededResponse']);
 const PROMOTED_DEFERRED_PINS=Object.freeze({
  issueManpowerNeededAt1300:'23C31A5DFF4424BE9B6278CB8B714B9B2626E06DF52C2516C79AAA3B9F831095',
@@ -22,7 +23,8 @@ function verifyOneDriveLink(bytes){
  // functions/index.js; other callers already provide its Phase4A preimage.
  // Only the EXACT byte-pinned reviewed Phase4A source may be inverted here.
  // The original R5.1 OneDrive SHA remains mandatory in every code path.
- const source=sha(bytes)===P4A_INDEX_SHA ? originalPhase4aIndex(bytes) : bytes;
+ const incidentBefore=sha(bytes)===PRE_P4A_INDEX_SHA ? bytes : incident.undo('functions/index.js',bytes);
+ const source=sha(incidentBefore)===P4A_INDEX_SHA ? originalPhase4aIndex(incidentBefore) : incidentBefore;
  let text=source.toString('utf8');
  const replacements=[
   ["const { needsOneDriveCertificationImport } = require('./shared/domain/manpowerOneDriveCertificationGate');\n",''],
@@ -70,8 +72,23 @@ function reviewedRoutingSource(bytes) {
 const DISPATCHER_SOURCE = 'functions/manpowerOperationalDispatcher.js';
 const DISPATCHER_EXACT_SHA = '7B17202620366EA0A4BE128256B43804473C329F076EFF71D9981EE9A329FD7D';
 const DISPATCHER_INVERSE_HUNKS = Object.freeze([["async function boundedQuery(tx,query) { return docsOf(await tx.get(query.limit(QUERY_LIMIT+1))); }\n/**\n * Exact identity must come from the verified employee record, not the\n * normalized employee number used by the operational roster and grants.\n * Keep the two IDs distinct: 0007 and 7 represent the same employee for\n * staffing decisions but are NOT interchangeable in UID-bound Push history.\n * There is no extra Firestore read: employees were fetched in this transaction.\n */\nfunction verifiedRecipientExactId(recipient, employee) {\n  if (!recipient || !employee || typeof employee.authUid !== \"string\"\n      || employee.authUid.trim() !== recipient.authUid) return \"\";\n  const source = employee.employeeIdExact || employee.employeeIdRaw || employee.employeeId;\n  if (typeof source !== \"string\" && !(typeof source === \"number\" && Number.isSafeInteger(source))) return \"\";\n  const exact = String(source).trim().normalize(\"NFKC\").replace(/\\s+/g, \"\").toUpperCase();\n  // The current employee ID matches the operational ID; the historical exact\n  // representation may legitimately include leading zeros or different formatting.\n  if (!exact || exact.length > 160\n      || !safety.sameEmployee(employee.employeeIdNormalized || employee.employeeId, recipient.employeeId)) return \"\";\n  return exact;\n}\n", "async function boundedQuery(tx,query) { return docsOf(await tx.get(query.limit(QUERY_LIMIT+1))); }\n"], ["    const resolved = safety.resolveDepartment({config,department,dateKey:requestDate,\n      coverageDocs,events,bookings,grants,employees,principals,now:resolutionNow});\n    if (![\"chairperson\",\"acting\"].includes(resolved.kind)) {\n      recipients[department] = resolved;\n      continue;\n    }\n    // The already verified employee document, UID and principal are the only\n    // source of the exact identifier used by notificationIdentityConsistency.\n    const employee = employees[resolved.employeeDocumentId];\n    const exactId = verifiedRecipientExactId(resolved, employee);\n    recipients[department] = exactId ? {...resolved,employeeIdExact:exactId}\n      : {kind:\"recipient_exact_identity_unverified\",employeeId:null};\n", "    recipients[department] = safety.resolveDepartment({config,department,dateKey:requestDate,\n      coverageDocs,events,bookings,grants,employees,principals,now:resolutionNow});\n"], ["  // Even a direct caller cannot fabricate an Exact ID from a normalized roster ID.\n  // The verified employee record is required for every new M13 Push binding.\n  if (typeof recipient.employeeIdExact !== \"string\" || !recipient.employeeIdExact.trim()\n      || recipient.employeeIdExact.length > 160) {\n    return {id,document:null};\n  }\n  return {id,document:buildNotificationDocument({admin,notificationId:id,eventKey,\n    recipientEmployeeId:recipient.employeeId,type:\"manpower_needed\",title,body,pushBody:body,\n", "  return {id,document:buildNotificationDocument({admin,notificationId:id,eventKey,\n    recipientEmployeeId:recipient.employeeId,type:\"manpower_needed\",title,body,pushBody:body,\n"], ["      recipientEmployeeIdExact:recipient.employeeIdExact,recipientIdentitySchemaVersion:2,\n", "      recipientEmployeeIdExact:recipient.employeeId,recipientIdentitySchemaVersion:2,\n"], ["module.exports = {QUERY_LIMIT,COVERAGE_GROUPS,REQUEST_TITLES,docsOf,verifiedRecipientExactId,\n  loadDispatchAuthority,requestDocument,notificationForRequest,issueRequests};\n", "module.exports = {QUERY_LIMIT,COVERAGE_GROUPS,REQUEST_TITLES,docsOf,\n  loadDispatchAuthority,requestDocument,notificationForRequest,issueRequests};\n"]]);
+// Patch 01+02 direct-entry overlay: require the exact new source digest,
+// reverse ONLY the seven approved lines, then prove the already reviewed
+// historical Exact-ID dispatcher is reconstructed before its own M13 inverse.
+// Do not modify M13 source manifests or accept a generalized hash rebase.
+const DISPATCHER_DIRECT_ENTRY_SHA = 'AEF7582098B963C2DCD17023DAC44A9968586FAF253A42452319F9CF5CE1ECEE';
+const DISPATCHER_DIRECT_ENTRY_INSERT = "      const priorDirect=await tx.get(db.collection(\"manpowerNeededDirectEntries\").doc(slot.target.id));\n      if (priorDirect.exists) {\n        // Direct submission can precede the scheduled notification. Never\n        // create a redundant request when a protected direct record exists.\n        results.push({targetId:slot.target.id,state:\"direct_response_exists\"});\n        continue;\n      }\n";
 function reviewedDispatcherSource(bytes) {
-  const digest=sha(bytes);
+  let digest=sha(bytes);
+  if(digest===DISPATCHER_DIRECT_ENTRY_SHA){
+    const current=bytes.toString('utf8');
+    assert.equal(current.split(DISPATCHER_DIRECT_ENTRY_INSERT).length,2,
+      'Direct-entry dispatcher hunk is missing or duplicated');
+    bytes=Buffer.from(current.replace(DISPATCHER_DIRECT_ENTRY_INSERT,''),'utf8');
+    digest=sha(bytes);
+    assert.equal(digest,DISPATCHER_EXACT_SHA,
+      'Direct-entry dispatcher overlay does not reconstruct approved Exact-ID source');
+  }
   if(digest===manifest.new[DISPATCHER_SOURCE])return bytes;
   assert.equal(digest,DISPATCHER_EXACT_SHA,'Unreviewed M13 Push dispatcher bytes');
   let restored=bytes.toString('utf8');
@@ -131,8 +148,27 @@ const READ_MODEL_INVERSE_HUNKS = Object.freeze([
   "module.exports = {AREA_SERVICE,MAX_READ_DOCUMENTS,cleanDateShift,readPlan,projectedDayWithoutReply,runRead,createManpowerOperationalReadModelHandler};\n"
  ]
 ]);
+// Premium Patch01+02: only the exact DAY-derived/NIGHT-direct/Clinics-direct
+// read-model overlay is accepted here. Its six reviewed replacement hunks
+// must reconstruct the byte-pinned previously reviewed Dashboard viewer source
+// BEFORE the existing viewer -> Clinics -> M13 history proofs execute.
+// Do not revise the M13 receipt or weaken other historical release guards.
+const READ_MODEL_DIRECT_ENTRY_SHA = '38EB3904036F2936DD8FCD2EDE1B5F9767417A6C73CCF9202B738016D40FBFF3';
+const READ_MODEL_DIRECT_ENTRY_INVERSE_HUNKS = Object.freeze([["const direct = require('./manpowerDirectEntry');\n", ""], ["const MAX_READ_DOCUMENTS = 15; // bounded: DAY 10 exact reads, NIGHT 14 (incl. verified identity).\n", "const MAX_READ_DOCUMENTS = 11; // principal + 3 Load Stats + 3 attestations + up to 3 NIGHT requests or 1 DAY clinic request.\n"], ["  // DAY staffing need is always derived from verified Load Stats. No DAY\n  // Chair documents are fetched or consulted; NIGHT Chair entries remain official.\n  const directDocs = slot.shift === \"NIGHT\"\n    ? await Promise.all(Object.values(AREA_SERVICE).map(service =>\n      db.collection(direct.COLLECTION).doc(policy.createTarget({service,\n        dateKey:slot.dateKey,shift:slot.shift}).id).get())) : [];\n", ""], ["    const officialChairNeed=slot.shift === \"NIGHT\"\n      ? direct.directProjectedNeed({entry:directDocs[i]?.exists\n        ? directDocs[i].data() || {} : null,target,calendar,now}) : null;\n", ""], ["    areas[area] = {...(officialChairNeed || projected),...(hours.valid?{hoursValue:hours.staff}:{})};\n", "    areas[area] = {...projected,...(hours.valid?{hoursValue:hours.staff}:{})};\n"], ["    const directSnap=await db.collection(direct.COLLECTION).doc(target.id).get();\n    const officialClinic=direct.directProjectedNeed({entry:directSnap.exists\n      ? directSnap.data() || {} : null,target,calendar,now});\n    clinicNeed=officialClinic ? {dateKey:target.dateKey,...officialClinic}\n      : projectedClinicResponse({target,request:clinicRequest,calendar,now});\n", "    clinicNeed = projectedClinicResponse({target,request:clinicRequest,calendar,now});\n"]]);
 function reviewedDashboardReadModelSource(bytes) {
   let reviewed=bytes;
+  if(sha(reviewed)===READ_MODEL_DIRECT_ENTRY_SHA){
+    let restored=reviewed.toString('utf8');
+    for(const [approved,old] of READ_MODEL_DIRECT_ENTRY_INVERSE_HUNKS){
+      const at=restored.indexOf(approved);
+      assert.ok(at>=0 && restored.indexOf(approved,at+approved.length)<0,
+        'Read-model direct-entry inverse hunk missing or duplicated');
+      restored=restored.slice(0,at)+old+restored.slice(at+approved.length);
+    }
+    reviewed=Buffer.from(restored,'utf8');
+    assert.equal(sha(reviewed),READ_MODEL_VIEWER_SHA,
+      'Read-model direct-entry overlay cannot reconstruct the exact reviewed Dashboard viewer');
+  }
   if(sha(reviewed)===READ_MODEL_VIEWER_SHA){
     let restored=reviewed.toString('utf8');
     for(const [approved,old] of READ_MODEL_VIEWER_INVERSE_HUNKS){
@@ -169,6 +205,7 @@ const P4A_INDEX_SHA='CC1BADA633FAF5A005D3213B91BC0D5069BE22C5477625419127F5CAEF9
 const PRE_P4A_INDEX_SHA='6545700EC78DAD2DFA812FDE3F9A6C6388101F228CCB0D74340120848EA9C8BE';
 const P4A_INDEX_INSERTS=Object.freeze(["const historicalAdministrativeClosureReadHandler = require('./historicalAdministrativeClosure')\n  .createAdministrativeClosureReadHandler({\n    db,\n    resolveAuthenticatedEmployee,\n    normalizeRole,\n    canonicalEmployeeId,\n    HttpsError: functions.https.HttpsError,\n  });\n\n","// Phase 4A READ ONLY: server validates immutable source updateTime before\n// reporting an administrative History overlay. No closure writer is exported.\nexports.readShiftEventAdministrativeClosures = functions.https.onCall(async (requestOrData, responseOrContext) => {\n  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);\n  return historicalAdministrativeClosureReadHandler(payload, context);\n});\n\n"]);
 function originalPhase4aIndex(bytes){
+ bytes=incident.undo('functions/index.js',bytes);
  if(sha(bytes)===PRE_P4A_INDEX_SHA)return bytes;
  assert.equal(sha(bytes),P4A_INDEX_SHA,'Unreviewed Phase4A index source');
  let value=bytes.toString('utf8');
@@ -189,14 +226,52 @@ function reviewedSource(rel, bytes) {
   return rel===ROUTING_SOURCE?reviewedRoutingSource(bytes):bytes;
 }
 
+// Premium 01/02 exact historical source compatibility. The two changed backend
+// files below remain immutable in the original Node22 corpus. Only the reviewed
+// new byte sequence can be inversely reconstructed to its PRE-PATCH byte-pinned
+// state. No bypass, broad path exclusion, or weakening of the original Node22 test.
+const PREMIUM_NODE22_HISTORICAL_SOURCE = Object.freeze({"functions/manpowerOperationalResponse.js":{"after":"12A4444E1AF400964257AC22053270B392C1395E4FAD3E6CD8732F6AED008EDC","before":"6D05FD9E45009C4185EAD23A52ABF30FAE9DBBCA1D6DE6F8E0E6646F44115BD0","inverse":[["const direct = require(\"./manpowerDirectEntry\");\n",""],["    // A direct Chair submission and a notification reply share the same\n    // authoritative target. Never permit a later Push action to overwrite it.\n    const directSnap = await tx.get(db.collection(direct.COLLECTION).doc(requestId));\n    if (directSnap.exists) {\n      const accepted = direct.visibleEntry(directSnap.data(),target,saved.requestDate,now);\n      if (!accepted) fail(\"direct_entry_conflict\");\n      if (directSnap.data().recipientAuthUid===uid\n          && directSnap.data().recipientEmployeeDocumentId===saved.recipientEmployeeDocumentId\n          && JSON.stringify(cycle.strictResponse(target,accepted.value))===JSON.stringify(value)) {\n        return {ok:true,changed:false,state:\"already_accepted\",requestId};\n      }\n      fail(\"response_already_recorded\");\n    }\n",""],["    try {\n      if (payload?.action === \"direct_status\" || payload?.action === \"direct_submit\") {\n        return await direct.runDirect({db,context,payload,enabled});\n      }\n      return await submitResponse({db,admin,context,payload,enabled});\n    }\n","    try { return await submitResponse({db,admin,context,payload,enabled}); }\n"],["      const category = (payload?.action === \"direct_status\" || payload?.action === \"direct_submit\")\n        ? direct.rejectionCategory(code)\n        : code === \"unauthenticated\" ? \"unauthenticated\"\n","      const category = code === \"unauthenticated\" ? \"unauthenticated\"\n"]]},"functions/traineeAttendance.js":{"after":"3B95FB2CF818357CB0A58F3E1A64780131FC24BC36D5EBE9853475FFD9E15F10","before":"5483D9D70BAE2AE05AD63E876485C4E742D58B077612F8D934121F644D0BC9DB","inverse":[["const { resolveActingSupervisorEffectiveAccess, slotAllowed } = require(\"./actingSupervisorAccess\");\n",""],["    const managementRole = MANAGEMENT_ASSIGNMENT_ROLES.has(currentActor.role);\n    if (!managementRole && (currentActor.role !== \"employee\" || payload?.dashboardAction !== true)) {\n      throw new HttpsError(\"permission-denied\", \"Preceptor assignment requires verified Dashboard authority.\");\n    }\n","    if (!MANAGEMENT_ASSIGNMENT_ROLES.has(currentActor.role)) throw new HttpsError(\"permission-denied\", \"Preceptor assignment requires an operational management role.\");\n"],["    if (!managementRole) {\n      const access = await resolveActingSupervisorEffectiveAccess({\n        db, employeeId: currentActor.employeeId, employeeName: currentActor.name, now: new Date(now()),\n      });\n      if (!slotAllowed(access, {\n        targetDate: dateKey,\n        targetShift: normalizeShift(entry.context.targetShift).toUpperCase(),\n        targetArea: normalizeArea(entry.context.targetArea),\n      })) throw new HttpsError(\"permission-denied\", \"This preceptor assignment is outside the current Acting Supervisor shift.\");\n    }\n",""]]}});
+function reviewedPremiumNode22Before(rel,bytes) {
+ bytes=incident.undo(rel,bytes);
+ const verified = PREMIUM_NODE22_HISTORICAL_SOURCE[rel];
+ if(!verified)return bytes;
+ const actual=sha(bytes);
+ if(actual===verified.before)return bytes;
+ assert.equal(actual,verified.after,'Unreviewed Premium backend bytes: '+rel);
+ let old=bytes.toString('utf8');
+ for(const [current,previous] of verified.inverse){
+   assert.ok(current && old.indexOf(current)>=0
+     && old.indexOf(current)===old.lastIndexOf(current),
+     'Premium inverse anchor missing or ambiguous: '+rel);
+   old=old.replace(current,previous);
+ }
+ const restored=Buffer.from(old,'utf8');
+ assert.equal(sha(restored),verified.before,
+   'Premium inverse must reconstruct historical exact backend source: '+rel);
+ return restored;
+}
 function before(rel){rel=normalized(rel);assert.ok(Object.hasOwn(manifest.base,rel),'Unknown M13 preimage path: '+rel);
  const data=fs.readFileSync(path.join(ROOT,'scripts/reviewed-m13-preimages',rel.replaceAll('/','__')+'.txt'));
  assert.equal(sha(data),manifest.base[rel],'M13 base preimage tampered: '+rel);return data;}
-function original(rel,bytes){rel=normalized(rel);if(!Object.hasOwn(manifest.base,rel))return bytes;
+function original(rel,bytes){rel=normalized(rel);bytes=incident.undo(rel,bytes);if(!Object.hasOwn(manifest.base,rel))return reviewedPremiumNode22Before(rel,bytes);
  assert.equal(sha(reviewedSource(rel,bytes)),manifest.new[rel],'Unreviewed current M13 source: '+rel);
  if(rel==='functions/index.js')verifyOneDriveLink(originalPhase4aIndex(bytes));
  return before(rel);}
-function isAdded(rel){return added.has(normalized(rel));}
+// A single new direct-entry implementation was introduced after the M13
+// historical baseline. The old corpus receipt must NOT include this file,
+// but exclusion is permitted only for its byte-for-byte reviewed source.
+// Other unrecognized backend modules still reach the immutable corpus check.
+function isAdded(rel){
+ rel=normalized(rel);
+ if(incident.isAdded(rel))return true;
+ if(rel==='functions/manpowerDirectEntry.js'){
+  assert.equal(sha(fs.readFileSync(path.join(ROOT,rel))),
+   'C7EB264AFD854C454D6C8E60D98720F81E6888778A59A3983FF6F9416CAA2B39',
+   'Unreviewed direct-entry backend cannot be omitted from historical Node22 corpus');
+  return true;
+ }
+ return added.has(rel);
+}
 function historicalDeferred(contract){
  // A read-only R3 snapshot projection, never the active deployment inventory.
  assert.deepEqual(contract.deferredFunctions.map(row=>row.name).sort(),
@@ -251,4 +326,4 @@ function verifyContract(contract){
  for(const label of expectedChecks)assert.ok(contract.requiredSmokeChecks.some(x=>x.label===label && x.command==='node'),'Missing M13 live source regression: '+label);
  return historical;
 }
-module.exports={before,original,originalPhase4aIndex,isAdded,historicalDeferred,verifyOneDriveLink,verifySource,verifyContract,PROMOTED,release,sha};
+module.exports={before,original,reviewedPremiumNode22Before,originalPhase4aIndex,isAdded,historicalDeferred,verifyOneDriveLink,verifySource,verifyContract,PROMOTED,release,sha};

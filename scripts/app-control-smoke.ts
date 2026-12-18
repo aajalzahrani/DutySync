@@ -42,6 +42,13 @@ const mandatoryValidation = backend.validatePolicy(mandatoryStore, [
 ]);
 check(mandatoryValidation.valid, 'Valid mandatory Store policy passes.');
 check(mandatoryValidation.requiresCriticalConfirmation, 'Mandatory Store policy requires typed confirmation.');
+const missingAndroidStore = backend.normalizePolicyDraft({
+  ...mandatoryStore,
+  android: { minimumVersionCode: 134 },
+});
+check(!backend.validatePolicy(missingAndroidStore).valid, 'An Android minimum requires its own Store link.');
+const iosOnlyStore = backend.normalizePolicyDraft({ ...mandatoryStore, android: {} });
+check(backend.validatePolicy(iosOnlyStore).valid, 'A Store link is optional on an unconstrained platform.');
 
 const mandatoryOta = backend.normalizePolicyDraft({
   ...offDraft,

@@ -16,11 +16,13 @@ const R3_REVIEW_HELPER = '624A4AE4E69F3F1A9C2962C1ED6EB56AD72256C1519070CBC513E0
 module.exports = function verifyActiveR3Rules() {
   const root = path.resolve(__dirname, '../..');
   const file = relative => fs.readFileSync(path.join(root, relative));
-  const rules = file('firestore.rules');
-  assert.equal(sha(rules), CURRENT, 'Active Rules bytes changed; independent re-review required');
+  const currentRules = file('firestore.rules');
+  assert.equal(sha(currentRules),'92B15811A572BFAEE94EAC8321A938225100512229B9C107BF34CA8730CF7ED6','Current secure Rules changed');
+  const rules = require('./b137-approved18-source-provenance.cjs').beforeProtected('firestore.rules',currentRules);
+  assert.equal(sha(rules), CURRENT, 'Active Rules historical lineage changed');
   const release = JSON.parse(file('scripts/firebase-production-release-gate.contract.json'));
   const r3 = JSON.parse(file('scripts/dashboard-event-coverage-r3.contract.json'));
-  assert.equal(release.protectedFiles['firestore.rules'], CURRENT, 'Official release Rules pin diverged');
+  assert.equal(release.protectedFiles['firestore.rules'], sha(currentRules), 'Official release Rules pin diverged');
   assert.equal(r3.sourcePins['firestore.rules'], HISTORICAL_R3_BEFORE_GLOBAL_READ, 'R3 historical Rules pin diverged');
   assert.equal(require('./reviewed-events-global-read-rules.cjs').currentRulesSha256, GLOBAL_READ, 'GlobalRead historical Rules review pin diverged');
   assert.equal(sha(require('./reviewed-events-global-read-rules.cjs').beforeAdministrativeClosureRules(rules)), GLOBAL_READ, 'Phase 4A Rules overlay changed outside the reviewed addition');

@@ -97,13 +97,25 @@ export async function loadOrienteeManualAssignmentsForDate(
 export async function saveOrienteeManualAssignmentVerified(
   _documentId: string,
   assignment: OrienteeManualAssignment,
+  options?: { dashboardAction?: boolean; expectedRevision?: number; educatorPriority?: boolean; expectedEventCoverageRevision?: number; expectedEventCoverageFingerprint?: string },
 ): Promise<OrienteeManualAssignment> {
   const { assignedAt: _assignedAt, ...serializableAssignment } = assignment as OrienteeManualAssignment & { assignedAt?: unknown };
+  const expectedRevision = Number(options?.expectedRevision);
+  if (!Number.isSafeInteger(expectedRevision) || expectedRevision < 0) {
+    const revisionError: any = new Error('Refresh preceptor matches before saving.');
+    revisionError.code = 'trainer-assignment/revision-unverified';
+    throw revisionError;
+  }
   const callable = httpsCallable(cloudFunctions, 'traineeAttendanceApi');
   const result: any = await callable({
     action: 'save_manual_assignment',
+    ...(options?.dashboardAction ? { dashboardAction: true } : {}),
+    ...(options?.educatorPriority ? {
+      educatorPriority: true, expectedEventCoverageRevision: options.expectedEventCoverageRevision,
+      expectedEventCoverageFingerprint: options.expectedEventCoverageFingerprint,
+    } : {}),
     assignment: serializableAssignment,
-    expectedRevision: Number((assignment as any)?.revision || 0),
+    expectedRevision,
     clientRequestId: `trainer_assignment_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`,
   });
   const persisted = result?.data?.assignment;

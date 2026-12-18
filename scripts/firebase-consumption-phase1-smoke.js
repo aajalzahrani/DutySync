@@ -43,7 +43,9 @@ assert.equal(experience.includes("pendingRequests"), false, "Dashboard hero must
 assert.equal(experience.includes('label="Requests"'), false, "Dashboard hero must not render a Request signal.");
 assert.match(dashboard, /title="Operational Signals"/);
 assert.match(dashboard, /subtitle="Schedule freshness and publishing tools"/);
-assert.match(dashboard, /doc\(db, 'systemSignals', 'scheduleChanges'\)/, "Schedule-change invalidation remains for schedule/coverage freshness.");
+assert.match(dashboard, /return subscribeScheduleSignals\(/, 'Dashboard delegates schedule invalidation to the version-aware service.');
+assert.match(read('app/versionedScheduleReader.ts'), /doc\(db, 'systemSignals', 'scheduleChanges'\)/, 'Shared service retains legacy schedule signals.');
+require('./consumption-schedule-invalidation-behavior.cjs');
 
 for (const forbidden of [
   "DASHBOARD_SUMMARY_REF",

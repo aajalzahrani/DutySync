@@ -1,6 +1,7 @@
 const functions = require('firebase-functions');
 const functionsV1 = require('firebase-functions/v1');
 const { onCall, onRequest } = require('firebase-functions/v2/https');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 const crypto = require('crypto');
 const admin = require('firebase-admin');
 const { getFunctions } = require('firebase-admin/functions');
@@ -47,6 +48,7 @@ const {
   isValidExpoPushToken,
   maskPushToken,
   notificationEligibility,
+  notificationDocumentId,
   registerDevice,
   updateOwnedDevice,
 } = require('./notificationReliability');
@@ -114,7 +116,25 @@ const { createPlanBaselineService } = require('./planBaselineService');
 const { createLoadStatsReminderFunctions } = require('./loadStatsReminder');
 const { createNotificationHealthHandler } = require('./notificationHealth');
 const { createActingSupervisorAccessHandler } = require('./actingSupervisorAccess');
-const { createShiftEventMutationHandler, processDueEventLifecycle } = require('./shiftEventMutation');
+const { createShiftEventMutationHandler, processDueEventLifecycle, ACTIVE_EVENT_STATUSES } = require('./shiftEventMutation');
+// P01+P02 staged operational bridge. Secrets are NOT generated or deployed by this patch.
+const {principalHasCurrentAccess} = require('./employeeDirectoryRead');
+const {createNewEventSearchAuthority} = require('./newEventSearchAuthority');
+const {createNewEventEmployeeSearch} = require('./newEventEmployeeSearch');
+const {createNewEventSelectionTransactionGuard} = require('./newEventSelectionTransactionGuard');
+const {createNewEventEffectiveDutyAdapter} = require('./newEventEffectiveDutyAdapter');
+const {
+  keyFromEnv, invalidateOnImport,recordTrustedImport,createTrustedIndexOrchestrator,
+} = require('./newEventTrustedImportPipeline');
+const NEW_EVENT_SOURCE_BRIDGE_ENABLED = process.env.DUTYSYNC_NEW_EVENT_SOURCE_BRIDGE_ENABLED === 'true';
+// Capture real import provenance even while client search is closed. This
+// cannot enable Event search or auto-check OneDrive; only the existing trusted
+// import callback can write verified receipts. An emergency capture kill switch
+// remains available without altering any user's OneDrive check setting.
+const NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED =
+  process.env.DUTYSYNC_NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_DISABLED !== 'true';
+
+const { buildEventTraineeCoverageNotificationPlan, coverageRowsFingerprint } = require('./eventTraineeCoverageNotifications');
 const { createTimeBalanceFunctions } = require('./timeBalance');
 const { runDailyPersonnelNotifications } = require('./personnelNotifications');
 const { createRcaChallengesHandler } = require('./rcaChallenges');
@@ -204,6 +224,8 @@ const educatorHubHandler = createEducatorHubHandler({
   todayIsoRiyadh,
   isEducation9DCode,
   scheduleDailyProgressTimeoutTask: enqueueDailyClinicalProgressTimeoutTask,
+  loadEffectivePreceptorAuthority: (dateKey) => traineeAttendanceHandler.loadEffectivePreceptorAuthority(dateKey),
+  assertEffectivePreceptorAuthority: (transaction, relationship) => traineeAttendanceHandler.assertEffectivePreceptorAuthority(transaction, relationship),
 });
 
 const educationalActivityFunctions = createEducationalActivitiesFunctions({
@@ -268,6 +290,7 @@ const traineeAttendanceHandler = createTraineeAttendanceHandler({
   createNotificationOnce,
   scheduleAutoCheckoutTask: enqueueTraineeAttendanceAutoCheckoutTask,
   scheduleBreakTimeoutTask: enqueueTraineeAttendanceBreakTimeoutTask,
+  verifyEducatorHubReadAccess: (context) => educatorHubHandler({ action: "access" }, context),
 });
 const traineeAttendanceCallable = createTraineeAttendanceCallable({
   handler: traineeAttendanceHandler,
@@ -286,6 +309,7 @@ const educatorSummativeHandler = createEducatorSummativeHandler({
   canonicalEmployeeId,
   evaluateEmployeeAccess,
   isEducation9DCode,
+  verifyEducatorHubAccess: (context) => educatorHubHandler({ action: "access" }, context),
 });
 const educatorSummativeCallable = createEducatorSummativeCallable({
   handler: educatorSummativeHandler,
@@ -363,6 +387,21 @@ const historicalAdministrativeClosureReadHandler = require('./historicalAdminist
     HttpsError: functions.https.HttpsError,
   });
 
+// The same transaction-bound adapter is used by search and Event save.
+// Direct SDK fallbacks, client-provided roles, and unsigned import flags are forbidden.
+const readNewEventEffectiveDuty = createNewEventEffectiveDutyAdapter({db,canonicalId:canonicalEmployeeId});
+const verifyNewEventSelection = createNewEventSelectionTransactionGuard({
+  db,principalCurrent:principalHasCurrentAccess,
+  personCurrent:(person)=>evaluateEmployeeAccess(person,todayIsoRiyadh()).allowed === true,
+  normalizeRole,canonicalId:canonicalEmployeeId,readEffectiveDuty:readNewEventEffectiveDuty,
+});
+const resolveNewEventAuthority = createNewEventSearchAuthority({
+  db,HttpsError:functions.https.HttpsError,normalizeRole,principalHasCurrentAccess,
+  evaluateEmployeeAccess,todayIsoRiyadh,canonicalEmployeeId,
+  // Acting is excluded: no verified date/shift-bound Acting resolver was supplied.
+  resolveActing:null,
+});
+
 const mutateShiftEventOperationalHandler = createShiftEventMutationHandler({
   functions,
   admin,
@@ -370,6 +409,9 @@ const mutateShiftEventOperationalHandler = createShiftEventMutationHandler({
   resolveAuthenticatedEmployee,
   normalizeRole,
   canonicalEmployeeId,
+  verifyNewEventSelection:NEW_EVENT_SOURCE_BRIDGE_ENABLED ? verifyNewEventSelection
+    : async()=>{throw Error('source_bridge_disabled');},
+  requireVerifiedEventSelection:false, // legacy migration remains explicitly gated
 });
 
 const mutateEmployeeDirectoryHandler = createEmployeeAuthorityMutationHandler({
@@ -381,6 +423,15 @@ const mutateEmployeeDirectoryHandler = createEmployeeAuthorityMutationHandler({
   todayIsoRiyadh,
   HttpsError: functions.https.HttpsError,
   releaseDeviceAccountBindingsForAuthUid,
+  invalidateNewEventDirectoryInTransaction:NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED ? async(transaction)=>{
+    const ref=db.collection('newEventSearchSourceState').doc('event_global');
+    // Read before writing to participate in the transaction retry protocol.
+    await transaction.get(ref);
+    transaction.set(ref,{status:'pending_certification',
+      generation:require('node:crypto').randomBytes(16).toString('hex'),
+      invalidatedAt:admin.firestore.FieldValue.serverTimestamp(),
+      reason:'employee_directory_changed'}, {merge:true});
+  } : undefined,
 });
 
 const readEmployeeDirectoryHandler = createEmployeeDirectoryReadHandler({
@@ -493,7 +544,7 @@ exports.getNotificationHealth = functions.https.onCall(async (requestOrData, res
   return notificationHealthHandler(payload, context);
 });
 
-const notificationHistoryHandler = require('./notificationHistory').createNotificationHistoryHandler({db,functions});
+const notificationHistoryHandler = require('./notificationHistory').createNotificationHistoryHandler({db,functions,auth});
 const loadStatsMutationHandler = require('./loadStatsMutation').createLoadStatsMutationHandler({db,admin,functions});
 // Protected Load Stats save. This export never sends reminders or Manpower requests.
 // Deployment is deliberately separate from local patch installation.
@@ -525,6 +576,58 @@ Object.assign(exports, require('./dashboardCoverageInvalidation').createDashboar
 exports.readShiftEventAdministrativeClosures = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   return historicalAdministrativeClosureReadHandler(payload, context);
+});
+
+// Dedicated indexed search callable. The secret must be 32 random bytes encoded
+// as 64 hex characters; absent secrets fail closed (not a directory scan).
+// An internal scheduled retry carries the SEAL secret (v1 queue workers do
+// not have an authenticated secret binding). It is disabled by default and
+// never accepts a client payload or self-asserted ready flags.
+exports.certifyNewEventEmployeeSearchIndex = onSchedule({
+  serviceAccount: 'dutysync-event-certifier@staff-request-app.iam.gserviceaccount.com',region:'us-central1',schedule:'every 30 minutes',
+  secrets:['DUTYSYNC_NEW_EVENT_IMPORT_SEAL_KEY'],timeoutSeconds:300,memory:'1GiB'},async()=>{
+  if(!NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED && !NEW_EVENT_SOURCE_BRIDGE_ENABLED)return;
+  // Never generate missing source records; inspect only an already recorded
+  // trusted import state before attempting a private certification.
+  const current=await db.collection('newEventSearchSourceState').doc('event_global').get();
+  if(!current.exists || !['pending_certification','ready'].includes(current.data()?.status))return;
+  const key=keyFromEnv('DUTYSYNC_NEW_EVENT_IMPORT_SEAL_KEY');
+  if(!key){console.warn('New Event index seal key unavailable.');return;}
+  try {await createTrustedIndexOrchestrator({db,sealKey:key}).certifyAndPublish();}
+  catch(error){console.warn('New Event index remains HOLD:',String(error?.code||'source_not_certified').slice(0,80));}
+});
+
+exports.searchNewEventEmployees = onCall({
+  serviceAccount: 'dutysync-event-search@staff-request-app.iam.gserviceaccount.com',
+  invoker: 'public', // Firebase callable transport; requires separately signed IAM approval.
+  region:'us-central1',secrets:['DUTYSYNC_NEW_EVENT_SEARCH_CURSOR_KEY'],
+  timeoutSeconds:60,memory:'512MiB'}, async (requestOrData,responseOrContext)=>{
+  const {payload,context}=normalizeCallableInvocation(requestOrData,responseOrContext);
+  if(!NEW_EVENT_SOURCE_BRIDGE_ENABLED)throw new functions.https.HttpsError('failed-precondition','Employee search is unavailable.');
+  const cursorKey=keyFromEnv('DUTYSYNC_NEW_EVENT_SEARCH_CURSOR_KEY');
+  if(!cursorKey)throw new functions.https.HttpsError('failed-precondition','Employee search is unavailable.');
+  const search=createNewEventEmployeeSearch({db,HttpsError:functions.https.HttpsError,
+    resolveAuthority:resolveNewEventAuthority,cursorKey,
+    readDuty:async(identityKey,form,authority,row)=>{
+      try {
+        return await db.runTransaction(async transaction=>{
+          const manifestSnap=await transaction.get(db.collection('newEventEmployeeSearchManifests').doc(authority.scopeKey));
+          const employeeSnap=await transaction.get(db.collection('employees').doc(identityKey));
+          if(!manifestSnap.exists||!employeeSnap.exists)return {identityCurrent:false,status:'UNKNOWN',complete:false,fresh:false};
+          const person=employeeSnap.data()||{};
+          const currentId=canonicalEmployeeId(person.employeeIdNormalized||person.employeeId);
+          const identityCurrent=Boolean(currentId&&currentId===row?.employeeIdCanonical
+            &&String(person.fullName||person.employeeName||'').trim()===row?.displayName
+            &&evaluateEmployeeAccess(person,todayIsoRiyadh()).allowed===true);
+          if(!identityCurrent)return {identityCurrent:false,status:'UNKNOWN',complete:false,fresh:false};
+          const duty=await readNewEventEffectiveDuty({transaction,identityKey,
+            employeeId:person.employeeIdNormalized||person.employeeId,form,manifest:manifestSnap.data()});
+          return {...duty,identityCurrent:true};
+        });
+      }catch{return {status:'UNKNOWN',complete:false,fresh:false};}
+    },
+  });
+  return search(payload,context);
 });
 
 exports.mutateShiftEventOperational = functions.https.onCall(async (requestOrData, responseOrContext) => {
@@ -1171,7 +1274,7 @@ exports.setSwapAutoApprovalEnabled = functions.https.onCall(async (requestOrData
   };
 });
 
-exports.createSwapRequest = functions.https.onCall(async (requestOrData, responseOrContext) => {
+exports.createSwapRequest = onCall({ memory: '512MiB', concurrency: 4, cpu: 1, timeoutSeconds: 60, maxInstances: 20, minInstances: 0 }, async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const requestShape = String(payload.requestShape || 'single').trim().toLowerCase();
   const discoveryOnly = payload.discoveryOnly === true;
@@ -1933,69 +2036,10 @@ async function createNotificationForUserIfNotRecentDuplicate(userId, title, mess
   await createNotificationForUser(cleanUserId, title, message, data);
 }
 
-exports.markNotificationRead = functions.https.onCall(async (requestOrData, responseOrContext) => {
-  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
-  const notificationId = String(payload.notificationId || payload.alertId || "").trim();
-  if (!notificationId || notificationId.length > 1500 || notificationId.includes('/') || notificationId === '.' || notificationId === '..') {
-    throw new functions.https.HttpsError("invalid-argument", "notificationId is required.");
-  }
-
-  let uid = context?.auth?.uid || "";
-  (normalizeEmail(context?.auth?.token?.email));
-  let tokenTenant = context?.auth?.token?.firebase?.tenant || "";
-  const suppliedToken = String(payload.idToken || payload.authToken || "").trim();
-
-  if (!uid && suppliedToken) {
-    try {
-      const decoded = await auth.verifyIdToken(suppliedToken);
-      uid = decoded.uid || "";
-      normalizeEmail(decoded.email);
-      tokenTenant = decoded.firebase?.tenant || "";
-    } catch (error) {
-      console.log("markNotificationRead token verification failed:", error?.code || error?.message || error);
-    }
-  }
-
-  if (!uid) {
-    throw new functions.https.HttpsError("unauthenticated", "Authentication is required.");
-  }
-  if (tokenTenant) {
-    throw new functions.https.HttpsError("permission-denied", "Employee access is unavailable.");
-  }
-
-  const {loadInboxReader,ownsInboxNotification} = require('./notificationInboxAccess');
-
-  const notifRef = db.collection("notifications").doc(notificationId);
-  const result = await db.runTransaction(async (tx) => {
-    const latest = await tx.get(notifRef);
-    if (!latest.exists) return { skipped: true, reason: "not_found" };
-    const row = latest.data() || {};
-    const now = Date.now();
-    // UID-less historical rows are never authorized for acknowledgment.
-    let reader;
-    try { reader = await loadInboxReader(db,uid,now,false,tx); }
-    catch  { throw new functions.https.HttpsError("permission-denied", "Employee access is unavailable."); }
-    // Shared UID + identity-conflict policy governs history, cache and acknowledgment.
-    const canAccess = ownsInboxNotification(row,reader);
-    if (!canAccess) {
-      throw new functions.https.HttpsError("permission-denied", "You cannot update this notification.");
-    }
-
-    const alreadyRead = row.isRead === true || row.read === true;
-    if (!alreadyRead) {
-      tx.update(notifRef, {
-        isRead: true,
-        read: true,
-        // The Functions Emulator wraps admin.firestore as a bound function,
-        // which can drop its static FieldValue property. Modular API is stable
-        // in both real runtime and Emulator; timestamp semantics are identical.
-        readAt: require('firebase-admin/firestore').FieldValue.serverTimestamp(),
-      });
-    }
-    return { skipped: alreadyRead, reason: alreadyRead ? "already_read" : "marked_read" };
-  });
-
-  return { ok: true, ...result };
+const notificationAckHandler=require('./notificationServerAck').createNotificationAckHandler({db,auth,functions});
+exports.markNotificationRead = functions.https.onCall(async (requestOrData,responseOrContext)=>{
+ const {payload,context}=normalizeCallableInvocation(requestOrData,responseOrContext);
+ return notificationAckHandler(payload,context);
 });
 
 async function loadBroadcastAudience(targetScope) {
@@ -2342,7 +2386,7 @@ exports.processScheduledBroadcastTask = functionsV1.tasks.taskQueue({
 
 
 
-exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData, responseOrContext) => {
+exports.sendBroadcastNotification = onCall({ region: 'us-central1' }, async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const owner = await assertOwner(context, payload);
 
@@ -2988,11 +3032,54 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
     if (!after || String(after.status || "active").toLowerCase() === "inactive") return null;
 
     const before = change.before.exists ? (change.before.data() || {}) : {};
-    const beforeTrainerKey = normalizeTrainerAssignmentText(before.trainerEmployeeIdNormalized || before.trainerEmployeeId || before.trainerName).toLowerCase();
+    // A confirmed weekend request commits the Orientee notification with the
+    // assignment itself. Verify that evidence before suppressing a duplicate.
+    const requestId = String(after.preceptorChangeRequestId || '');
+    if (/^pcr_[a-f0-9]{40}$/.test(requestId)) {
+      const key = `preceptor-change:${requestId}:approved`;
+      const [request, notice] = await Promise.all([
+        db.collection('educatorHub').doc('preceptorChanges').collection('requests').doc(requestId).get(),
+        db.collection('notifications').doc(notificationDocumentId(key)).get(),
+      ]);
+      const r = request.data() || {}, n = notice.data() || {};
+      if (r.status === 'approved' && r.assignmentDocumentId === context.params.assignmentId && r.assignmentRevision === after.revision &&
+          r.replacementEmployeeId === after.trainerEmployeeIdNormalized && r.traineeEmployeeId === after.orienteeEmployeeIdNormalized &&
+          notice.exists && n.eventKey === key && n.recipientEmployeeId === r.traineeEmployeeId) {
+        // The earlier Preceptor and new Preceptor receive a separate, deduplicated
+        // notice. Use the established notification authority rather than aliases.
+        const current = await db.collection('orienteeManualAssignments').doc(context.params.assignmentId).get();
+        if (!current.exists || current.data()?.revision !== after.revision) return null;
+        for (const target of [{ id: r.preceptorEmployeeId, assigned: false }, { id: r.replacementEmployeeId, assigned: true }]) {
+          if (!target.id || target.id === r.traineeEmployeeId) continue;
+          const recipient = await getEmployeeForPush(target.id);
+          if (!recipient || !isEligibleNotificationRecipient(recipient.data || {}, new Date())) continue;
+          const title = target.assigned ? 'New Preceptor Assignment' : 'Preceptor Assignment Updated';
+          const body = target.assigned ? `You have a new Orientee assignment for ${r.date}. Check your current assignments.` : `An Orientee assignment for ${r.date} has changed. Check your current assignments.`;
+          await createNotificationOnce({ db, admin, eventKey: `preceptor-change:${requestId}:${target.assigned ? 'assigned' : 'released'}:${target.id}`,
+            recipientEmployeeId: target.id, type: 'trainer_updated', title, body, pushTitle: title, pushBody: body,
+            entityType: 'orientee_manual_assignment', entityId: context.params.assignmentId, targetRoute: 'Alerts',
+            data: { assignmentId: context.params.assignmentId, relatedId: context.params.assignmentId, category: 'orientee', eventDate: r.date,
+              delivery: { inApp: true, push: true }, shouldPush: true, priority: 'normal' } });
+        }
+        return null;
+      }
+    }
+    const priorityIds = after.educatorPriorityVersion === 1
+      ? require('./eventTraineeCoverage').educatorSupersededCoverageEventIds(after) : null;
+    const priority = !!priorityIds?.size;
+    if (priority) {
+      // Retried/out-of-order trigger deliveries must not announce an obsolete choice.
+      const current = await db.collection("orienteeManualAssignments").doc(context.params.assignmentId).get();
+      if (!current.exists || current.data()?.status !== 'active'
+        || current.data()?.revision !== after.revision
+        || current.data()?.lastClientRequestId !== after.lastClientRequestId) return null;
+    }
+    const beforeTrainerKey = normalizeTrainerAssignmentText(priority ? after.educatorPreviousTrainerEmployeeId
+      : before.trainerEmployeeIdNormalized || before.trainerEmployeeId || before.trainerName).toLowerCase();
     const afterTrainerKey = normalizeTrainerAssignmentText(after.trainerEmployeeIdNormalized || after.trainerEmployeeId || after.trainerName).toLowerCase();
     if (!afterTrainerKey || beforeTrainerKey === afterTrainerKey) return null;
     const orienteeCode = normalizeTrainerAssignmentText(after.orienteeCode || after.shiftCode).toUpperCase();
-    if (!orienteeCode.startsWith('O')) return null;
+    if (!orienteeCode.startsWith('O') && !(priority && /^9O[LRSH]/.test(orienteeCode))) return null;
 
     const recipientId = await findOrienteeNotificationRecipient(after);
     if (!recipientId) {
@@ -3008,7 +3095,7 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
     await createNotificationOnce({
       db,
       admin,
-      eventKey: `trainer_updated:${recipientId}:${context.params.assignmentId}:${afterTrainerKey}`,
+      eventKey: `trainer_updated:${recipientId}:${context.params.assignmentId}:${priority ? `${after.revision}:` : ''}${afterTrainerKey}`,
       recipientEmployeeId: recipientId,
       type: 'trainer_updated',
       title: 'Preceptor Updated',
@@ -3032,6 +3119,33 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
         trainerName: newTrainerDisplayName,
       },
     });
+    if (priority) {
+      // Match the established Event coverage recipient pattern. Existing ordinary
+      // manual assignments keep their historical trainee-only notification path.
+      const date = normalizeDateString(after.date);
+      const trainerIds = [
+        { id: eventRecipientId(after.educatorPreviousTrainerEmployeeId), action: 'released' },
+        { id: eventRecipientId(after.trainerEmployeeIdNormalized || after.trainerEmployeeId), action: 'assigned' },
+      ];
+      for (const target of trainerIds) {
+        if (!target.id || target.id === recipientId) continue;
+        const targetRecipient = await getEmployeeForPush(target.id);
+        if (!targetRecipient || !isEligibleNotificationRecipient(targetRecipient.data || {}, new Date())) continue;
+        const title = target.action === 'assigned' ? 'New Preceptor Assignment' : 'Preceptor Assignment Updated';
+        const body = target.action === 'assigned'
+          ? `You have a new orientee assignment for ${date}. Check your current assignments.`
+          : `An orientee assignment for ${date} has changed. Check your current assignments.`;
+        await createNotificationOnce({
+          db, admin,
+          eventKey: `trainer_updated:${target.id}:${context.params.assignmentId}:${after.revision}:${target.action}`,
+          recipientEmployeeId: target.id, type: 'trainer_updated', title, body,
+          pushTitle: title, pushBody: body,
+          entityType: 'orientee_manual_assignment', entityId: context.params.assignmentId, targetRoute: 'Alerts',
+          data: { assignmentId: context.params.assignmentId, relatedId: context.params.assignmentId,
+            category: 'orientee', eventDate: date, delivery: { inApp: true, push: true }, shouldPush: true, priority: 'normal' },
+        });
+      }
+    }
     return null;
   });
 
@@ -3137,6 +3251,74 @@ async function sendEventNotifications(eventId, event, reason, options = {}) {
 // Reconciliation is awaited before normal Event notifications. Retry a failed
 // delivery rather than silently losing a committed Acting source change.
 // Both recipient transfer and notification creation use deterministic IDs.
+
+async function notifyEventTraineeCoverageChanges(eventId, before, after) {
+  const previous = coverageRowsFingerprint(before, ACTIVE_EVENT_STATUSES);
+  const next = coverageRowsFingerprint(after, ACTIVE_EVENT_STATUSES);
+  if (previous === next) return;
+  // Retried/out-of-order Firestore deliveries must not message obsolete assignees.
+  const currentSnapshot = await db.collection("shiftEvents").doc(eventId).get();
+  if (!currentSnapshot.exists || coverageRowsFingerprint(currentSnapshot.data() || {}, ACTIVE_EVENT_STATUSES) !== next) return;
+  const plans = buildEventTraineeCoverageNotificationPlan({ eventId, before, after, activeStatuses: ACTIVE_EVENT_STATUSES });
+  const coverageByDocument = new Map();
+  for (const plan of plans) {
+    // No new query or listener: reuse the committed coverage point read and
+    // consult the exact override assignment only when the server stored a pointer.
+    if (plan.coverageDocumentId) {
+      if (!coverageByDocument.has(plan.coverageDocumentId)) {
+        const coverageSnap = await db.collection("traineeEventTrainerCoverage").doc(plan.coverageDocumentId).get();
+        const state = coverageSnap.exists ? coverageSnap.data() || {} : {};
+        let suppressed = false;
+        const assignmentId = state.educatorPriorityAssignmentId;
+        if (typeof assignmentId === 'string' && /^[A-Za-z0-9_-]{1,180}$/.test(assignmentId)) {
+          const assignmentSnap = await db.collection("orienteeManualAssignments").doc(assignmentId).get();
+          const assignment = assignmentSnap.exists ? assignmentSnap.data() || {} : {};
+          suppressed = assignment.status === 'active' && assignment.date === state.date
+            && assignment.orienteeKey === state.orienteeKey
+            && canonicalEmployeeId(assignment.orienteeEmployeeIdNormalized || assignment.orienteeEmployeeId) === canonicalEmployeeId(state.traineeEmployeeId)
+            && require('./eventTraineeCoverage').educatorSupersededCoverageEventIds(assignment)?.has(eventId) === true
+            && !(Array.isArray(state.layers) && state.layers.some((layer) => layer?.sourceEventId === eventId
+              && Number.isSafeInteger(layer.educatorAssignmentRevision) && layer.educatorAssignmentRevision === assignment.revision));
+        }
+        coverageByDocument.set(plan.coverageDocumentId, { state, suppressed });
+      }
+      const { state, suppressed } = coverageByDocument.get(plan.coverageDocumentId);
+      if (suppressed) continue;
+      // Ensure active coverage was actually persisted by the authoritative Event transaction.
+      if (plan.action === "assigned" && !(Array.isArray(state.layers) && state.layers.some((layer) =>
+        String(layer.sourceEventId || "") === eventId
+        && String(layer.replacementTrainerEmployeeId || "") === plan.replacementTrainerEmployeeId))) {
+        throw new Error("event_trainee_coverage_commit_not_visible");
+      }
+    }
+    const result = await createNotificationOnce({
+      db, admin,
+      eventKey: plan.eventKey,
+      recipientEmployeeId: plan.recipientEmployeeId,
+      type: "trainer_updated",
+      title: plan.title,
+      body: plan.body,
+      pushTitle: plan.title,
+      pushBody: plan.body,
+      entityType: "event",
+      entityId: eventId,
+      targetRoute: "Alerts",
+      data: {
+        eventId,
+        relatedId: eventId,
+        eventDate: plan.date,
+        category: "orientee",
+        coverageAction: plan.action,
+        delivery: { inApp: true, push: true },
+        shouldPush: true,
+      },
+    });
+    if (result?.reason === "recipient_unverified") {
+      console.warn("EVENT_TRAINEE_COVERAGE_NOTIFICATION_QUARANTINED", plan.action);
+    }
+  }
+}
+
 exports.syncEventNotificationsOnWrite = functionsV1
   .runWith({failurePolicy: true})
   .firestore.document("shiftEvents/{eventId}")
@@ -3149,14 +3331,13 @@ exports.syncEventNotificationsOnWrite = functionsV1
 
     const before = change.before.exists ? (change.before.data() || {}) : null;
     const after = change.after.data() || {};
-    if (before) return null;
-
-    const eventType = normalizeEventType(after.eventType);
-    if (!eventType) return null;
-
-    if (EVENT_LEAVE_TYPES.has(eventType) || eventType === "absence" || EVENT_SUPPORT_TYPES.has(eventType)) {
-      await sendEventNotifications(eventId, after, "created");
+    if (!before) {
+      const eventType = normalizeEventType(after.eventType);
+      if (eventType && (EVENT_LEAVE_TYPES.has(eventType) || eventType === "absence" || EVENT_SUPPORT_TYPES.has(eventType))) {
+        await sendEventNotifications(eventId, after, "created");
+      }
     }
+    await notifyEventTraineeCoverageChanges(eventId, before, after);
     return null;
   });
 
@@ -4085,6 +4266,10 @@ async function importOneDriveSupportedFile({
   }
 
   const cleanFileName = classification.fileName || fileName;
+  // Invalidating before any source write prevents an old READY index being used
+  // while a new Roster/Directory import is only partially committed.
+  const sourceGeneration=NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED
+    ? await invalidateOnImport(db,{source,type:classification.rosterType}) : null;
   const payload = {
     fileName: cleanFileName,
     fileContentBase64,
@@ -4096,19 +4281,17 @@ async function importOneDriveSupportedFile({
     onProgress,
   };
 
+  let result;
   if (classification.rosterType === PERSONNEL_FILE_ROSTER_TYPE) {
-    return await importPersonnelFileFromBase64({ admin, db }, payload);
+    result=await importPersonnelFileFromBase64({ admin, db }, payload);
+  } else if (classification.rosterType === STAFF_DATA_ROSTER_TYPE) {
+    result=await importStaffDataFromBase64({ admin, db }, payload);
+  } else if (classification.rosterType === ORIENTEE_DATA_ROSTER_TYPE) {
+    result=await importOrienteeDataFromBase64({ admin, db }, payload);
+  } else {
+    result=await runImportWithRetry({ctx:{admin,db},payload},source==="onedrive"?3:2);
   }
-  if (classification.rosterType === STAFF_DATA_ROSTER_TYPE) {
-    return await importStaffDataFromBase64({ admin, db }, payload);
-  }
-  if (classification.rosterType === ORIENTEE_DATA_ROSTER_TYPE) {
-    return await importOrienteeDataFromBase64({ admin, db }, payload);
-  }
-  return await runImportWithRetry({
-    ctx: { admin, db },
-    payload,
-  }, source === "onedrive" ? 3 : 2);
+  return {...result,newEventSourceGeneration:sourceGeneration};
 }
 
 async function getOneDriveSyncSettings() {
@@ -4547,6 +4730,26 @@ async function processOneDriveQueueJob(jobRef, jobData) {
       rosterTypeHint: rosterType,
       result,
     });
+
+    // Import success is not a certificate. It is one trusted receipt; the
+    // publisher independently reads back all six imports and all roster areas.
+    if (NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED && result.newEventSourceGeneration) {
+      // OneDrive import success is independent of new-Event source certification.
+      // A concurrent import or changed directory keeps the new search closed,
+      // but must not reclassify a valid, already-completed original import as failed.
+      try {
+        await recordTrustedImport({db,source:'onedrive',type:rosterType,
+          contentHash,result,importId:makeRosterImportId(rosterType,contentHash),
+          sourceWorkbookSha256:require('node:crypto').createHash('sha256')
+            .update(Buffer.from(fileContentBase64,'base64')).digest('hex'),
+          sourceGeneration:result.newEventSourceGeneration});
+        const sealKey=keyFromEnv('DUTYSYNC_NEW_EVENT_IMPORT_SEAL_KEY');
+        if (sealKey) await createTrustedIndexOrchestrator({db,sealKey}).certifyAndPublish();
+      } catch(error) {
+        console.warn('New Event index unavailable until trusted source review.',
+          String(error?.code||'source_not_certified').slice(0,80));
+      }
+    }
 
     await jobRef.set({
       status: "done",

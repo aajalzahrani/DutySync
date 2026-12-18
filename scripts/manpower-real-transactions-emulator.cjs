@@ -147,7 +147,19 @@ async function main() {
     await raw.doc('employeeAccessPrincipals/uid301').update({manuallyDisabled:true});await assert.rejects(()=>submit('uid301',`${DATE}_NIGHT_ambulatory_er`,3),e=>e.code==='inactive_recipient');assert.equal(activeMetric.committedWrites,0);
   });
   await test('Roster reimport invalidates stale recipient proof',async()=>{
-    await raw.doc(`rosterDailyCoverage/${DATE}_gc`).update({onDutyStaffDay:[]});await assert.rejects(()=>submit('uid201',`${DATE}_NIGHT_general_care`,2),e=>e.code==='recipient_authority_changed');assert.equal(activeMetric.committedWrites,0);
+    const rosterId=`${DATE}_gc`;
+    const current=(await raw.doc(`rosterDailyCoverage/${rosterId}`).get()).data();
+    // A verified OneDrive reimport removes the Chair code-9 evidence. Merely
+    // clearing onDutyStaffDay (already empty) cannot revoke a coverageStaff code 9.
+    const updated={...current,
+      onDutyStaffDay:current.onDutyStaffDay.filter(row=>String(row.employeeIdNormalized)!=='201'),
+      coverageStaff:current.coverageStaff.filter(row=>String(row.employeeIdNormalized)!=='201')};
+    await raw.doc(`rosterDailyCoverage/${rosterId}`).set(updated);
+    await raw.doc(`manpowerRosterAttestations/${rosterId}`).set(
+      rosterAuthority.attestationForRoster(updated,rosterId,'synthetic-server-reimport'));
+    await assert.rejects(()=>submit('uid201',`${DATE}_NIGHT_general_care`,2),
+      e=>e.code==='recipient_authority_changed');
+    assert.equal(activeMetric.committedWrites,0);
   });
   await resetDispatch();
   await test('Injected precommit failure leaves no partial request or notification',async()=>{

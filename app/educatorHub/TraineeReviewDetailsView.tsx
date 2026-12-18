@@ -133,6 +133,10 @@ function DailyClinicalContent({ content, readOnly, onDone }: { content: DailyCli
     <PremiumCard style={s.contextCard}>
       <View style={s.cardTop}><View style={{flex:1,minWidth:0}}><Text style={s.cardKicker}>DAILY STATISTICS AND EVALUATION</Text><Text style={s.cardTitle}>{label} · {formatDate(content.dateKey)}</Text><Text style={s.cardMeta}>{[content.shiftCode, content.unit, content.section].filter(Boolean).join(' · ')}</Text></View><View style={s.dailyStatus}><Text style={s.dailyStatusText}>{content.status === 'returned_to_trainer' ? 'RE-REVIEW' : 'PENDING'}</Text></View></View>
       <DailyClinicalIdentityStrip orienteeName={content.traineeName || 'Orientee'} preceptorName={content.trainerName || 'Preceptor'} assignedEducatorName={content.assignedEducatorName || ''} requiresTrainer={content.requiresTrainer} />
+      {Number(content.firstTraineeSubmittedAtMs || 0) > 0 ? <Fact label="First submitted" value={new Date(content.firstTraineeSubmittedAtMs!).toLocaleString('en-GB', { timeZone: 'Asia/Riyadh' })} /> : null}
+      {Number(content.lastTraineeResubmittedAtMs || 0) > 0 ? <Fact label="Last resubmitted" value={new Date(content.lastTraineeResubmittedAtMs!).toLocaleString('en-GB', { timeZone: 'Asia/Riyadh' })} /> : null}
+      {Number(content.traineeSubmissionDueAtMs || 0) > 0 ? <Fact label="Shift due" value={new Date(content.traineeSubmissionDueAtMs!).toLocaleString('en-GB', { timeZone: 'Asia/Riyadh' })} /> : null}
+      {content.lateEntryVerified && content.lateEntry ? <Text style={s.dailyReturnText}>Late Entry · First submission was after the original shift ended</Text> : null}
       {content.actionDueAtMs > Date.now() ? <View style={s.preceptorDue}><Ionicons name="timer-outline" size={15} color={appearance.color("#6651C7", 'info')}/><Text style={s.preceptorDueText}>{content.status === 'returned_to_trainer' ? 'Correction reminder in about ' : 'About '}{Math.max(0,Math.ceil((content.actionDueAtMs-Date.now())/3600000))}h{content.status === 'returned_to_trainer' ? '' : ' remaining'}</Text></View> : null}
     </PremiumCard>
     <PreceptorInsights insight={insight} />

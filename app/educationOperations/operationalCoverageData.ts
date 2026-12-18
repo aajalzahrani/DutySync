@@ -1,3 +1,4 @@
+import { openScheduleReadForCurrentMode } from '../versionedScheduleReader';
 import { doc, getDoc } from 'firebase/firestore';
 
 import { db } from '../firebaseConfig';
@@ -48,11 +49,12 @@ export function selectOperationalRosterCoverage(
 }
 
 export async function loadOperationalCoverageDocsByDates(dates: string[]) {
+  const reads = await openScheduleReadForCurrentMode(db);
   const uniqueDates = Array.from(new Set(dates.filter(Boolean)));
   const snaps = await Promise.all(
     uniqueDates.flatMap((date) =>
       OPERATIONAL_COVERAGE_TYPES.map((type) =>
-        getDoc(doc(db, 'rosterDailyCoverage', `${date}_${type}`)),
+        reads.readDocument('rosterDailyCoverage', `${date}_${type}`),
       ),
     ),
   );

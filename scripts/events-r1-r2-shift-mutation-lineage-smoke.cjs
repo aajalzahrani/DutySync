@@ -3,13 +3,16 @@ const assert=require('node:assert/strict'),crypto=require('node:crypto'),fs=requ
 const root=path.resolve(__dirname,'..'),sha=b=>crypto.createHash('sha256').update(b).digest('hex').toUpperCase();
 const read=p=>fs.readFileSync(path.join(root,p));
 const lineage=require('./helpers/reviewed-events-shift-mutation-r1-r2.cjs');
+const incident=require('./helpers/reviewed-hanin-faisal-coverage-delta.cjs');
 const current=read('functions/shiftEventMutation.js');
-assert.equal(sha(current),lineage.pins.afterPhase4A);
+assert.equal(sha(current),require('./helpers/b137-approved18-source-provenance.cjs').files['functions/shiftEventMutation.js'].currentSHA256);
+const phase4a=incident.undo('functions/shiftEventMutation.js',current);
+assert.equal(sha(phase4a),lineage.pins.afterPhase4A);
 assert.notEqual(lineage.pins.afterR2,lineage.pins.afterPhase4A);
 assert.equal(sha(read('scripts/reviewed-events-shift-mutation-r1.txt')),lineage.pins.afterR1);
-assert.equal(sha(lineage.originalShiftEventMutation(current)),lineage.pins.beforeR1);
+assert.equal(sha(lineage.originalShiftEventMutation(phase4a)),lineage.pins.beforeR1);
 const tampered=Buffer.from(current);tampered[100]^=1;
-assert.throws(()=>lineage.originalShiftEventMutation(tampered));
+assert.throws(()=>incident.undo('functions/shiftEventMutation.js',tampered));
 console.log('PASS R1/R2 backend source provenance and unauthorized mutation rejection');
 const release=JSON.parse(read('scripts/firebase-production-release-gate.contract.json'));
 for(const name of ['scripts/helpers/reviewed-events-shift-mutation-r1-r2.cjs','scripts/reviewed-events-shift-mutation-pre-r1.txt','scripts/reviewed-events-shift-mutation-r1.txt','scripts/events-r1-r2-shift-mutation-lineage-smoke.cjs','scripts/node-runtime-22-smoke.js','scripts/dashboard-universal-history-smoke.cjs'])

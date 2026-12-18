@@ -15,6 +15,7 @@ export type ScheduleCodeClassification = {
   isNineDuty: boolean;
   isEducationDuty: boolean;
   displayLabel: string;
+  timingPolicy?: 'variable' | 'fixed' | 'marker';
   orientee?: ParsedCanonicalOrienteeCode;
 };
 

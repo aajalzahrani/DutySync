@@ -50,7 +50,7 @@ export function createNotificationHistoryPager(readPage: PageReader) {
       queuedRefresh = queued;
       try {return await queued;} finally {if (queuedRefresh === queued) queuedRefresh = null;}
     }
-    if (loaded && !cursor && !refresh) return result();
+    if (loaded && !cursor) refresh = true; // Revalidate at the server, even at EOF.
     const requestGeneration = generation;
     const task = (async () => {
       const page = await readPage(refresh ? null : cursor);
@@ -81,23 +81,9 @@ export function createServerNotificationHistoryPager() {
   const read = httpsCallable<{ version: number; cursor: NotificationHistoryCursor | null }, HistoryPage>(
     cloudFunctions, 'getMyNotificationHistory',
   );
-  let uidReader: ReturnType<typeof import('./notificationUidHistoryFallback')['createUidNotificationHistoryReader']> | null = null;
-  return createNotificationHistoryPager(async cursor => {
-    if (cursor?.startsWith('uid-history:v1:')) {
-      if (!uidReader) throw new Error('Notifications are unavailable.');
-      return uidReader(cursor);
-    }
-    try { return (await read({ version: 1, cursor })).data; }
-    catch (error: any) {
-      // Missing additive endpoint is different from denied/revoked access,
-      // transient errors, or unavailable cursor secrets: those still fail closed.
-      if (!['functions/not-found', 'functions/unimplemented'].includes(String(error?.code || ''))) throw error;
-      if (cursor !== null) throw error; // Never reinterpret a server cursor.
-      const fallback = await import('./notificationUidHistoryFallback');
-      uidReader ||= fallback.createUidNotificationHistoryReader();
-      return uidReader(null);
-    }
-  });
+  // No direct Firestore fallback: it would re-open F-03/F-06 for older or
+  // partially deployed backends. Missing server capability fails closed.
+  return createNotificationHistoryPager(async cursor => (await read({ version: 1, cursor })).data);
 }
 
 /** Bounded server-owned legacy tap lookup; never a client alias LIST. */
@@ -105,13 +91,9 @@ export async function resolveNotificationResponseRecord(notificationId: string):
   const read = httpsCallable<{version:2;notificationId:string},{version:number;item:any|null}>(
     cloudFunctions, 'getMyNotificationHistory',
   );
-  let result: {version:number;item:any|null};
-  try { result = (await read({version:2,notificationId})).data; }
-  catch (error: any) {
-    if (!['functions/not-found', 'functions/unimplemented'].includes(String(error?.code || ''))) throw error;
-    const fallback = await import('./notificationUidHistoryFallback');
-    return fallback.resolveUidNotificationRecord(notificationId);
-  }
+  // A missing callable is a deployment mismatch, never authorization to read
+  // the raw notifications collection from a mobile SDK.
+  const result = (await read({version:2,notificationId})).data;
   if (result.version !== 2 || (result.item !== null && result.item?.id !== notificationId)) {
     throw new Error('Notifications are unavailable.');
   }

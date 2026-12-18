@@ -1,3 +1,4 @@
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
 import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
 import { useScreenAppearance } from './appearance/premiumScreenAppearance';
 import { premiumScreenSlots } from './appearance/premiumScreenSlots';
@@ -137,6 +138,7 @@ import {
   createEventDeepLinkGuard,
   initialEventWorkflowState,
   isActionableEvent,
+  isOwnerOrOperation,
   resolveDeepLinkedEvent,
   selectActionableEvents,
 } from './events/eventWorkflow';
@@ -172,6 +174,8 @@ import {
   type BulkEventMutationItem,
 } from './events/shiftEventMutation';
 import { EventDetailsModal } from './events/components/EventDetailsModal';
+import NewEventEmployeeSearch from './events/components/NewEventEmployeeSearch';
+import ExistingEventEmployeeDirectorySearch from './events/components/ExistingEventEmployeeDirectorySearch';
 import { EventsFilterModal } from './events/components/EventsFilterModal';
 import { EventsPeriodSelector } from './events/components/EventsPeriodSelector';
 import {
@@ -281,6 +285,10 @@ function buildOperationalTimelineRows(
   return output;
 }
 
+// Emergency recovery of the already-live employee-directory selection path.
+// This does NOT enable the unproven certified-search bridge or change imports.
+const B137_EXISTING_EVENT_DIRECTORY_RECOVERY = true;
+
 export default function EventsScreen({ navigation, route }: any) {
   const appearanceColor = useAppearanceColor();
   const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
@@ -339,14 +347,14 @@ export default function EventsScreen({ navigation, route }: any) {
   const [nameSearchMessage, setNameSearchMessage] = useState('');
   const [filtersVisible, setFiltersVisible] = useState(false);
   const [loading, setLoading] = useState(canOpenEvents);
-  const [pendingLoading, setPendingLoading] = useState(initialSection === 'pending' && canOpenEvents);
-  const [pendingLoaded, setPendingLoaded] = useState(false);
+  const [pendingLoading, setPendingLoading] = useState(initialSection === 'pending' && canOpenEvents && isOwnerOrOperation(currentRole));
+  const [pendingLoaded, setPendingLoaded] = useState(canOpenEvents && !isOwnerOrOperation(currentRole));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [pendingError, setPendingError] = useState('');
   const [scopeError, setScopeError] = useState('');
   const [managedEmployeeIds, setManagedEmployeeIds] = useState<string[]>([]);
-  const [scopeReady, setScopeReady] = useState(currentRole !== 'line_manager');
+  const [scopeReady, setScopeReady] = useState(true);
   const [rangeCanLoadMore, setRangeCanLoadMore] = useState(false);
   const [pendingCanLoadMore, setPendingCanLoadMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -446,7 +454,6 @@ export default function EventsScreen({ navigation, route }: any) {
   }, [operationalContext.serviceDate, rangePreset]);
 
   useEffect(() => {
-    let active = true;
     const sessionIdentity = [
       currentRole,
       normalizeCanonicalEmployeeId(user?.employeeId),
@@ -481,30 +488,17 @@ export default function EventsScreen({ navigation, route }: any) {
     setRangeEvents([]);
     setTodayCache({ events: [], authoritative: false });
     setPendingEvents([]);
-    setPendingLoaded(false);
-    setPendingLoading(defaultEventSectionForRole(currentRole) === 'pending' && canOpenEvents);
+    setPendingLoaded(canOpenEvents && !isOwnerOrOperation(currentRole));
+    setPendingLoading(defaultEventSectionForRole(currentRole) === 'pending' && canOpenEvents && isOwnerOrOperation(currentRole));
+    setPendingError('');
     setRangeCanLoadMore(false);
     setPendingCanLoadMore(false);
     setScopeError('');
-    if (currentRole !== 'line_manager' || demo) {
-      setManagedEmployeeIds([]);
-      setScopeReady(true);
-      return () => { active = false; };
-    }
-    setScopeReady(false);
-    loadManagedEmployeeIds(user, true)
-      .then((ids) => {
-        if (!active) return;
-        setManagedEmployeeIds(ids);
-        setScopeReady(true);
-      })
-      .catch(() => {
-        if (!active) return;
-        setManagedEmployeeIds([]);
-        setScopeError('Could not load your managed employee scope.');
-        setScopeReady(true);
-      });
-    return () => { active = false; };
+    // Global operational read scope remains independent of action authority.
+    // Do not make the pending Event feed depend on separate Directory hierarchy.
+    setManagedEmployeeIds([]);
+    setScopeReady(true);
+
   }, [currentRole, demo, user?.employeeId]);
 
   useEffect(() => {
@@ -742,9 +736,22 @@ export default function EventsScreen({ navigation, route }: any) {
   }
 
   async function loadPendingDataset(asRefresh = false, mode: 'reset' | 'more' = 'reset') {
-    if (!canOpenEvents || currentRole === 'supervisor') {
+    function clearPendingDataset() {
+      pendingLoadSequenceRef.current += 1;
       setPendingEvents([]);
+      setPendingCanLoadMore(false);
+      setPendingLoaded(canOpenEvents);
+      setPendingError('');
       setPendingLoading(false);
+      setLoadingMore(false);
+    }
+    // Preserve the explicit access/Supervisor boundary, then enforce action authority.
+    if (!canOpenEvents || currentRole === 'supervisor') {
+      clearPendingDataset();
+      return;
+    }
+    if (!isOwnerOrOperation(currentRole)) {
+      clearPendingDataset();
       return;
     }
     if (demo) {
@@ -904,8 +911,8 @@ export default function EventsScreen({ navigation, route }: any) {
         updateEventDetailsRoute(item.id, {
           event: updatedEvent,
           canReview: false,
-          canCancel: canCancelProductionEvent(updatedEvent as any, currentRole),
-          canAmend: canAmendProductionEvent(updatedEvent as any, currentRole),
+          canCancel: canCancelProductionEvent(updatedEvent as any, currentRole, user?.employeeId),
+          canAmend: canAmendProductionEvent(updatedEvent as any, currentRole, user?.employeeId),
           actionMessage: 'Event updated.',
           actionOutcome: 'success',
         });
@@ -961,8 +968,8 @@ export default function EventsScreen({ navigation, route }: any) {
       updateEventDetailsRoute(item.id, {
         event: updatedEvent,
         canReview: !demo && !session.isViewAsActive && isActionableEvent(updatedEvent as any, currentRole) && canTakeEventAction(updatedEvent, currentRole, user?.employeeId, managedEmployeeIds),
-        canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole),
-        canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole),
+        canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole, user?.employeeId),
+        canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole, user?.employeeId),
         canCompleteFollowUp: !demo && !session.isViewAsActive && canCompleteEventFollowUp(updatedEvent as any, currentRole) && canTakeEventAction(updatedEvent, currentRole, user?.employeeId, managedEmployeeIds),
         actionMessage: 'Event updated.',
         actionOutcome: 'success',
@@ -1063,8 +1070,8 @@ export default function EventsScreen({ navigation, route }: any) {
         updateEventDetailsRoute(item.id, {
           event: updatedEvent,
           canReview: false,
-          canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole),
-          canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole),
+          canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole, user?.employeeId),
+          canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole, user?.employeeId),
           canCompleteFollowUp: false,
           actionMessage: attendanceClosure ? 'Event closed.' : 'Follow-up complete.',
           actionOutcome: 'success',
@@ -1186,7 +1193,7 @@ export default function EventsScreen({ navigation, route }: any) {
   }
 
   function openAmendEvent(item: ShiftEvent) {
-    if (demo || session.isViewAsActive || !canAmendProductionEvent(item as any, currentRole)) return;
+    if (demo || session.isViewAsActive || !canAmendProductionEvent(item as any, currentRole, user?.employeeId)) return;
     setSelectedEvent(null);
     setOpenedFromNotification(false);
     setActionMessage('');
@@ -1204,11 +1211,11 @@ export default function EventsScreen({ navigation, route }: any) {
       registerEventDetailsRoute({
         event: item,
         canReview: !demo && !session.isViewAsActive && isActionableEvent(item as any, currentRole) && canTakeEventAction(item, currentRole, user?.employeeId, managedEmployeeIds),
-        canCancel: !demo && !session.isViewAsActive && canCancelProductionEvent(item as any, currentRole),
-        canAmend: !demo && !session.isViewAsActive && canAmendProductionEvent(item as any, currentRole),
+        canCancel: !demo && !session.isViewAsActive && canCancelProductionEvent(item as any, currentRole, user?.employeeId),
+        canAmend: !demo && !session.isViewAsActive && canAmendProductionEvent(item as any, currentRole, user?.employeeId),
         canCompleteFollowUp: !demo && !session.isViewAsActive && canTakeEventAction(item, currentRole, user?.employeeId, managedEmployeeIds) && canCompleteEventFollowUp(item as any, currentRole),
         canOperationClose: !demo && !session.isViewAsActive && canOperationCloseEvent(item, currentRole),
-        reviewMode: currentRole === 'line_manager' ? 'line_manager' : 'operation',
+        reviewMode: String(item.status || '') === 'pending_line_manager_approval' ? 'line_manager' : 'operation',
         openedFromNotification: fromNotification,
         runDecision: (latestEvent, decision) => performDecision(latestEvent, decision),
         runFollowUp: (latestEvent) => performFollowUpCompletion(latestEvent),
@@ -1421,7 +1428,9 @@ export default function EventsScreen({ navigation, route }: any) {
     filters.duration !== 'all',
     filters.includeCancelled,
   ].filter(Boolean).length;
-  const emptySubtitle = filters.search || filters.eventType !== 'all' || filters.presentationStatus !== 'all' || filters.duration !== 'all'
+  const emptySubtitle = section === 'pending' && !isOwnerOrOperation(currentRole)
+    ? 'Review and closure are handled by Owner or Operation. View Events in Live, Upcoming or History.'
+    : filters.search || filters.eventType !== 'all' || filters.presentationStatus !== 'all' || filters.duration !== 'all'
     ? 'No Events match the current filters.'
     : section === 'pending'
       ? pendingCanLoadMore ? 'Load more to check additional events.' : 'Nothing currently needs your action.'
@@ -1804,8 +1813,8 @@ export default function EventsScreen({ navigation, route }: any) {
         visible={!!selectedEvent}
         item={selectedEvent}
         canReview={!demo && !session.isViewAsActive && !!selectedEvent && isActionableEvent(selectedEvent as any, currentRole) && canTakeEventAction(selectedEvent, currentRole, user?.employeeId, managedEmployeeIds)}
-        canCancel={!demo && !session.isViewAsActive && !!selectedEvent && canCancelProductionEvent(selectedEvent as any, currentRole)}
-        canAmend={!demo && !session.isViewAsActive && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole)}
+        canCancel={!demo && !session.isViewAsActive && !!selectedEvent && canCancelProductionEvent(selectedEvent as any, currentRole, user?.employeeId)}
+        canAmend={!demo && !session.isViewAsActive && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole, user?.employeeId)}
         canCompleteFollowUp={!demo && !session.isViewAsActive && !!selectedEvent && canTakeEventAction(selectedEvent, currentRole, user?.employeeId, managedEmployeeIds) && canCompleteEventFollowUp(selectedEvent as any, currentRole)}
         canOperationClose={!demo && !session.isViewAsActive && !!selectedEvent && canOperationCloseEvent(selectedEvent, currentRole)}
         actionInProgress={selectedEvent?.id === actionInProgress}
@@ -1829,7 +1838,7 @@ export default function EventsScreen({ navigation, route }: any) {
         onOperationClose={performOperationClose}
         onDiagnosticsEnabledChange={changeEventDiagnosticsEnabled}
         onDiagnosticTrace={recordEventDiagnostic}
-        reviewMode={currentRole === 'line_manager' ? 'line_manager' : 'operation'}
+        reviewMode={String(selectedEvent?.status || '') === 'pending_line_manager_approval' ? 'line_manager' : 'operation'}
       />}
 
       <EventsFilterModal
@@ -1905,6 +1914,7 @@ function NewEventModal({
   const [suggestions, setSuggestions] = useState<EmployeeOption[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [selectedEmployee, setSelectedEmployee] = useState<EmployeeOption | null>(null);
+  const [verifiedSearchChoice, setVerifiedSearchChoice] = useState<{ scopeKey:string;epoch:string;identityKey:string;employeeId:string;formKey:string } | null>(null);
   const manpowerRuntime = useManpowerRuntimeRelease(visible);
   const chairpersonFormAllowed = manpowerRuntime.configurationAvailable && MANPOWER_ACTING_FORM_ENABLED && !demo && ['owner','operation'].includes(roleKey(user?.role)) && visible;
   const { config: chairpersonConfig, loading: chairpersonLoading, error: chairpersonError } = useChairpersonAssignments(chairpersonFormAllowed);
@@ -2061,6 +2071,7 @@ function NewEventModal({
     const prefillEmployeeId = String(prefill.employeeId || '').trim();
     const prefillEmployeeName = String(prefill.employeeName || prefillEmployeeId || 'Employee').trim();
     const prefillCode = String(prefill.code || '').trim();
+    const prefillOriginalArea = normalizeEventAreaKey(prefill.originalArea || prefill.area);
     const prefillEventType = String(prefill.eventType || '').trim().toLowerCase();
     const prefillHours = String(prefill.hours || '').trim();
     const prefillAccess = resolveEventPrefillAccess({
@@ -2072,6 +2083,7 @@ function NewEventModal({
     if (!prefillAccess.allowed) {
       setStep(2);
       setSelectedEmployee(null);
+      setVerifiedSearchChoice(null);
       setEmployeeLookup(prefillEmployeeName === 'Employee' ? '' : prefillEmployeeName);
       setShowEmployeeSearch(true);
       setLookupWarning(prefillAccess.message);
@@ -2084,19 +2096,21 @@ function NewEventModal({
     setDurationDays('1');
     setShift(prefillShift);
     setArea(prefillArea);
+    setVerifiedSearchChoice(null);
     setSelectedEmployee({
       employeeId: prefillEmployeeId,
       employeeName: prefillEmployeeName,
       shiftCode: prefillCode,
-      area: prefillArea,
+      area: prefillOriginalArea,
       sourceDate: toIsoDate(prefillDate),
       sourceShift: prefillShift,
-      sourceLabel: String(prefill.source || '').trim().toLowerCase() === 'education_hub' ? 'Education Hub' : 'Dashboard',
+      sourceLabel: String(prefill.source || '').trim().toLowerCase().startsWith('education_hub') ? 'Education Hub' : 'Dashboard',
       scheduleAssignment: String(prefill.scheduleAssignment || prefillCode || '').trim(),
     });
     setEmployeeLookup('');
     setShowEmployeeSearch(false);
     setOriginalShiftCode(prefillCode);
+    if (prefillEventType === 'code_change') setNewShiftCode(String(prefill.newShiftCode || '').trim().toUpperCase());
     if (prefillHours) setHours(prefillHours);
     setReason(String(prefill.reason || '').trim());
     setNotes(String(prefill.notes || '').trim());
@@ -2117,6 +2131,7 @@ function NewEventModal({
     setDurationDays(String(Math.max(1, Number(amendEvent.durationDays) || 1)));
     setShift(amendShift);
     setArea(amendArea);
+    setVerifiedSearchChoice(null);
     setSelectedEmployee({
       employeeId: String(amendEvent.employeeId || '').trim(),
       employeeName: String(amendEvent.employeeName || amendEvent.employeeId || 'Employee').trim(),
@@ -2348,7 +2363,9 @@ function NewEventModal({
         setSuggestions([]);
         return;
       }
-      const cacheKey = `${startIso}|${shift}|${area}`;
+      const scheduleRead = await openScheduleReadForCurrentMode(db);
+      const generation = scheduleRead.pin?.sequence ?? 'legacy';
+      const cacheKey = `${generation}|${startIso}|${shift}|${area}`;
       let options = suggestionCacheRef.current.get(cacheKey);
       if (!options) {
         options = await coalesceRequest(
@@ -2359,13 +2376,13 @@ function NewEventModal({
             shift,
             area,
           }, async (date, rosterType) => {
-            const coverageKey = `${date}:${rosterType}`;
+            const coverageKey = `${generation}:${date}:${rosterType}`;
             if (coverageDocumentCacheRef.current.has(coverageKey)) {
               return coverageDocumentCacheRef.current.get(coverageKey) || null;
             }
             const coverage = await coalesceRequest(
               `create-coverage:${createCacheIdentityRef.current}:${coverageKey}`,
-              () => getCoverageDoc(date, rosterType),
+              () => getCoverageDoc(date, rosterType, scheduleRead),
             );
             setBoundedLocalCache(coverageDocumentCacheRef.current, coverageKey, coverage || null, 24);
             return coverage || null;
@@ -2386,8 +2403,8 @@ function NewEventModal({
     }
   }
 
-  async function lookupEmployee() {
-    const key = normalizeCanonicalEmployeeId(employeeLookup);
+  async function lookupEmployee(explicitEmployeeId?: string) {
+    const key = normalizeCanonicalEmployeeId(explicitEmployeeId || employeeLookup);
     if (!key) {
       Alert.alert('Employee ID required', 'Enter an Employee ID first.');
       return;
@@ -2418,6 +2435,7 @@ function NewEventModal({
       }
       const alreadySuggested = suggestions.some((item) => normalizeCanonicalEmployeeId(item.employeeId) === normalizeCanonicalEmployeeId(found.employeeId));
       const foundArea = normalizeEventAreaKey(found.area);
+      setVerifiedSearchChoice(null);
       setSelectedEmployee({
         ...found,
         area: foundArea,
@@ -2532,6 +2550,18 @@ function NewEventModal({
 
     try {
       setSaving(true);
+      // The legacy server contract is still live. Re-resolve the exact
+      // directory identity before every emergency Event create; never trust
+      // an unverified name/employee ID or use a stale search result.
+      if (B137_EXISTING_EVENT_DIRECTORY_RECOVERY && !isAmendMode && !actingSupervisorAccess) {
+        const wanted = normalizeCanonicalEmployeeId(validation.normalized.employeeId);
+        const refreshed = await findEmployeeById(validation.normalized.employeeId);
+        const allowed = !Array.isArray(allowedEmployeeIds) ||
+          allowedEmployeeIds.some(id => normalizeCanonicalEmployeeId(id) === wanted);
+        if (!wanted || !refreshed || normalizeCanonicalEmployeeId(refreshed.employeeId) !== wanted || !allowed) {
+          throw new Error('EVENT_DIRECTORY_REVALIDATION_FAILED');
+        }
+      }
       const eventAreaAtSave = area === 'all'
         ? normalizeEventAreaKey(selectedEmployee?.area || 'other')
         : area;
@@ -2656,7 +2686,15 @@ function NewEventModal({
             event: payload,
             ...(actingEligibleEvent && actingChairperson ? {actingEmployeeDocumentId: actingChairperson.documentId} : {}),
           })
-        : await createOperationalShiftEvent(payload, !!actingSupervisorAccess, actingEligibleEvent ? actingChairperson?.documentId || '' : '');
+        : await createOperationalShiftEvent(
+            payload, !!actingSupervisorAccess, actingEligibleEvent ? actingChairperson?.documentId || '' : '',
+            verifiedSearchChoice
+              && verifiedSearchChoice.formKey === JSON.stringify([startIso,shift,area,eventType,effectiveDurationDays])
+              && normalizeCanonicalEmployeeId(verifiedSearchChoice.employeeId) === normalizeCanonicalEmployeeId(validation.normalized.employeeId)
+              ? {scopeKey:verifiedSearchChoice.scopeKey,epoch:verifiedSearchChoice.epoch,identityKey:verifiedSearchChoice.identityKey,employeeId:verifiedSearchChoice.employeeId}
+              : undefined,
+            !actingSupervisorAccess && !B137_EXISTING_EVENT_DIRECTORY_RECOVERY, // Legacy server write path remains enabled; principal and acting grants stay enforced.
+          );
       const savedEvent = normalizeEvent(result.eventId, result.event as any);
       resetForm();
       onSaved?.(savedEvent);
@@ -2671,6 +2709,8 @@ function NewEventModal({
           setMutationConflict(err);
           setStep(4);
         }
+      } else if (err instanceof Error && err.message === 'EVENT_DIRECTORY_REVALIDATION_FAILED') {
+        Alert.alert('Employee details changed', 'Search for this employee again before saving.');
       } else if (err instanceof Error && err.message === 'ACTING_SUPERVISOR_ACCESS_DENIED') {
         Alert.alert('Supervisor access ended', 'This event is outside your assigned/current or immediate next supervisor shift, or the access window has ended.');
       } else {
@@ -2694,6 +2734,7 @@ function NewEventModal({
     setArea('all');
     setSuggestions([]);
     setSelectedEmployee(null);
+    setVerifiedSearchChoice(null);
     setEmployeeLookup('');
     setLookupWarning('');
     setShowEmployeeSearch(true);
@@ -2833,9 +2874,6 @@ function NewEventModal({
   }
 
   function goToStep(nextStep: number) {
-    if (nextStep === 2 && step !== 2 && visible && !demo) {
-      void loadSuggestions();
-    }
     setStep(nextStep);
   }
 
@@ -3003,46 +3041,72 @@ function NewEventModal({
 
                 {showEmployeeSearch && (
                   <>
-                    <PremiumCard style={s.lookupCard}>
-                      <Text style={s.cardMiniTitle}>Find employee</Text>
-                      <TextInput
-                        style={s.input}
-                        value={employeeLookup}
-                        onChangeText={(value) => {
-                          employeeLookupSequenceRef.current += 1;
-                          setEmployeeLookup(value);
-                        }}
-                        placeholder="Employee ID"
-                        placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
-                        keyboardType="default"
-                      />
-                      <TouchableOpacity style={s.secondaryButton} onPress={lookupEmployee} disabled={lookupLoading} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
-                        {lookupLoading ? <ActivityIndicator color={appearanceColor(colors.navy, 'text')} /> : <Text style={s.secondaryButtonText}>Find Employee</Text>}
-                      </TouchableOpacity>
-                      {!!lookupWarning && <Text style={s.warningText}>{lookupWarning}</Text>}
-                    </PremiumCard>
-
-                    <View style={s.suggestionHead}>
-                      <Text style={s.cardMiniTitle}>Suggested employees</Text>
-                      {loadingSuggestions && <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" />}
-                    </View>
-                    {suggestions.length === 0 && !loadingSuggestions ? (
-                      <EmptyBox title="No suggestions" subtitle={isSupportEvent ? 'Use employee search for this event.' : 'Try another date, shift, or area.'} />
-                    ) : (
-                      suggestions.map((item) => (
-                        <EmployeeOptionRow
-                          key={`${item.employeeId}-${item.sourceDate}-${item.sourceShift}-${item.shiftCode}`}
-                          item={item}
-                          active={selectedEmployee?.employeeId === item.employeeId}
-                          onPress={() => {
-                            setSelectedEmployee(item);
-                            const itemArea = normalizeEventAreaKey(item.area);
-                            if (itemArea !== 'all') setArea(itemArea);
-                            setOriginalShiftCode(item.shiftCode || '');
-                            setShowEmployeeSearch(false);
-                          }}
+                    {actingSupervisorAccess ? (
+                      <View>
+                        <Text style={s.inputLabel}>Employee ID</Text>
+                        <TextInput
+                          value={employeeLookup}
+                          onChangeText={setEmployeeLookup}
+                          placeholder="Enter the employee ID"
+                          style={s.input}
+                          keyboardType="default"
+                          autoCapitalize="characters"
+                          editable={!lookupLoading && visible && !isAmendMode}
                         />
-                      ))
+                        <TouchableOpacity style={s.secondaryButton} onPress={() => void lookupEmployee()}
+                          disabled={lookupLoading || !employeeLookup.trim()}>
+                          <Text style={s.secondaryButtonText}>{lookupLoading ? 'Checking employee...' : 'Find employee'}</Text>
+                        </TouchableOpacity>
+                        {!!lookupWarning && <Text style={s.warningText}>{lookupWarning}</Text>}
+                      </View>
+                    ) : (
+                    B137_EXISTING_EVENT_DIRECTORY_RECOVERY ? (
+                    <ExistingEventEmployeeDirectorySearch
+                      query={employeeLookup}
+                      onQueryChange={setEmployeeLookup}
+                      allowedEmployeeIds={allowedEmployeeIds}
+                      disabled={demo || isAmendMode || !visible}
+                      styles={s}
+                      textColor={appearanceColor(colors.text, 'text')}
+                      mutedColor={appearanceColor(colors.mutedText, 'secondary')}
+                      onSelect={(result) => {
+                        setEmployeeLookup(result.employeeId);
+                        void lookupEmployee(result.employeeId);
+                      }}
+                    />
+                    ) : (
+                    <NewEventEmployeeSearch
+                      query={employeeLookup}
+                      onQueryChange={setEmployeeLookup}
+                      form={{ date: startIso, shift, area, eventType, durationDays: effectiveDurationDays }}
+                      allowedEmployeeIds={allowedEmployeeIds}
+                      disabled={demo || isAmendMode || !visible}
+                      styles={s}
+                      textColor={appearanceColor(colors.text, 'text')}
+                      mutedColor={appearanceColor(colors.mutedText, 'secondary')}
+                      onSelect={(result) => {
+                        if (isAmendMode) return;
+                        const resultArea = normalizeEventAreaKey(area);
+                        setVerifiedSearchChoice({
+                          scopeKey: result.scopeKey, epoch: result.epoch, identityKey: result.identityKey,
+                          employeeId: result.employeeId,
+                          formKey: JSON.stringify([startIso,shift,area,eventType,effectiveDurationDays]),
+                        });
+                        setSelectedEmployee({
+                          employeeId: result.employeeId,
+                          employeeName: result.employeeName,
+                          area: resultArea,
+                          shiftCode: result.duty === 'ON_DUTY' ? result.shiftCode : '',
+                          warning: result.duty === 'UNKNOWN'
+                            ? 'Duty could not be verified. Schedule review is required before saving.'
+                            : result.duty === 'OFF_DUTY'
+                              ? 'Not scheduled on this shift. Review event eligibility before saving.' : '',
+                        });
+                        setOriginalShiftCode(result.duty === 'ON_DUTY' ? result.shiftCode : '');
+                        setShowEmployeeSearch(false);
+                      }}
+                    />
+                    )
                     )}
                     <InlineFieldError message={fieldError('employeeId')} />
                   </>
@@ -3577,12 +3641,16 @@ function OperationalMutationConflictCard({ error }: { error: ShiftEventOperation
   const details = error.details || ({} as any);
   const slot = [details.date, details.shift ? capitalize(details.shift) : ''].filter(Boolean).join(' · ');
   const target = [details.code, details.group ? String(details.group).toUpperCase() : ''].filter(Boolean).join(' · ');
+  const title = error.mutationCode === 'code_slot_conflict' ? 'That shift code is already in use'
+    : error.mutationCode === 'scope_denied' ? 'Access to this duty is restricted'
+      : error.mutationCode === 'stale_revision' ? 'This Event was updated'
+        : 'The Event could not be saved';
   return (
     <View style={s.mutationConflictCard} accessibilityLiveRegion="assertive">
       <View style={s.mutationConflictIcon}><Ionicons name="shield-outline" size={22} color={appearanceColor(colors.coral, 'accent')} /></View>
       <View style={{ flex: 1, minWidth: 0 }}>
-        <Text style={s.mutationConflictKicker}>OPERATIONAL CONFLICT</Text>
-        <Text style={s.mutationConflictTitle}>This shift changed before you saved</Text>
+        <Text style={s.mutationConflictKicker}>EVENT NEEDS ATTENTION</Text>
+        <Text style={s.mutationConflictTitle}>{title}</Text>
         <Text style={s.mutationConflictText}>{error.message}</Text>
         {!!slot && <Text style={s.mutationConflictMeta}>{slot}</Text>}
         {!!target && <Text style={s.mutationConflictMeta}>{target}</Text>}
@@ -3717,13 +3785,17 @@ function setBoundedLocalCache<T>(cache: Map<string, T>, key: string, value: T, l
 
 async function loadScopedEmployeeSuggestions(
   { eventType, startDate, shift, area }: { eventType: string; startDate: string; shift: ShiftKey; area: AreaKey },
-  loadCoverage: (date: string, rosterType: string) => Promise<any | null> = getCoverageDoc,
+  loadCoverage?: (date: string, rosterType: string) => Promise<any | null>,
 ) {
+  const read = loadCoverage ?? await (async () => {
+    const pinned = await openScheduleReadForCurrentMode(db);
+    return (date: string, rosterType: string) => getCoverageDoc(date, rosterType, pinned);
+  })();
   const targetSlots = [{ date: startDate, shift, sourceLabel: 'Selected shift' }];
 
   const rows: EmployeeOption[] = [];
   for (const slot of targetSlots) {
-    const docs = await Promise.all(rosterTypesForArea(area).map((rosterType) => loadCoverage(slot.date, rosterType)));
+    const docs = await Promise.all(rosterTypesForArea(area).map((rosterType) => read(slot.date, rosterType)));
     docs.forEach((coverage: any) => {
       const sourceRosterType = String(coverage?.rosterType || '').trim().toLowerCase();
       const staff = getCoverageStaffForSlot(coverage, slot.shift);
@@ -3751,8 +3823,8 @@ async function loadScopedEmployeeSuggestions(
   return dedupeEmployees(rows).slice(0, 80);
 }
 
-async function getCoverageDoc(date: string, rosterType: string) {
-  const snap = await getDoc(doc(db, 'rosterDailyCoverage', `${date}_${rosterType}`));
+async function getCoverageDoc(date: string, rosterType: string, reads: Awaited<ReturnType<typeof openScheduleReadForCurrentMode>>) {
+  const snap = await reads.readDocument('rosterDailyCoverage', `${date}_${rosterType}`);
   return snap.exists() ? snap.data() : null;
 }
 
@@ -3939,7 +4011,10 @@ function makeEventPrefillKey(prefill: any) {
     prefill.shift || '',
     prefill.code || '',
     prefill.area || '',
+    prefill.originalArea || '',
     prefill.eventType || '',
+    prefill.newShiftCode || '',
+    prefill.reason || '',
     prefill.hours || '',
     prefill.coverageClaimId || '',
   ].join('|');

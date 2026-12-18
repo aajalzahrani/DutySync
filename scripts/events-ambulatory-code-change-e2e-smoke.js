@@ -142,7 +142,7 @@ check('shiftEvents global operational read preserves self-read and denies direct
     'No other permissions can be introduced inside shiftEvents');
   assert.doesNotMatch(eventRules, /rehearsalOperationalReader\(\)/,
     'Old operational reader is not the approved global-read authority');
-  assert.ok(rules.includes('match /{document=**} {\n      allow read, write: if false;'),
+  assert.ok(/match \/\{document=\*\*\} \{\r?\n\s*allow read, write: if false;/.test(rules),
     'The fallback must deny unknown collections');
   assert.ok(rules.includes("collectionId != 'shiftEvents'")
     || require('./helpers/r3-rules-consistency-review.cjs').excludesCollection(rules, 'shiftEvents'));

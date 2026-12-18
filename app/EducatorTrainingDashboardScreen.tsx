@@ -9,7 +9,7 @@ import AdaptiveGrid from './components/AdaptiveGrid';
 import { EmptyBox, PremiumCard, useDutySyncUI } from './DutySyncUI';
 import Ionicons from './icons/DutySyncIonicons';
 import { formatSummativePercentage, SUMMATIVE_TEMPLATE_V1, summativePercentageFromLegacy } from './educatorHub/summativeTemplateV1';
-import { loadSummativeDashboard } from './educatorHub/summativeService';
+import { loadSummativeDashboard, loadSummativeEducatorHistory } from './educatorHub/summativeService';
 import { loadTraineeEventDayStatus } from './educatorHub/educatorHubService';
 import { matchTraineeEvent, TraineeEventBadge } from './educatorHub/TraineeEventBadge';
 import { riyadhDateKey } from './events/eventDateRange';
@@ -103,7 +103,7 @@ export default function EducatorTrainingDashboardScreen({ navigation, route }: a
 
             {trainees.length ? trainees.map((item) => {
               const key = item.traineeKey || item.directoryId;
-              return <ProgressRow key={key} item={item} expanded={expandedKey === key} onToggle={() => setExpandedKey((current) => current === key ? '' : key)} />;
+              return <ProgressRow key={key} item={item} onOpenEvaluation={(evaluationId) => navigation.navigate('EducatorEvaluationDetails', { user, evaluationId })} expanded={expandedKey === key} onToggle={() => setExpandedKey((current) => current === key ? '' : key)} />;
             }) : <EmptyBox title="No evaluations yet" subtitle="Active evaluations will appear here." />}
           </>}
         </View>
@@ -118,7 +118,10 @@ function HeroMetric({ value, label }: { value: number; label: string }) {
   return <View style={s.heroMetric}><Text style={s.heroMetricValue}>{value}</Text><Text style={s.heroMetricLabel}>{label}</Text></View>;
 }
 
-function ProgressRow({ item, expanded, onToggle }: { item: SummativeTraineeSummary; expanded: boolean; onToggle: () => void }) {
+function ProgressRow({ item, expanded, onToggle, onOpenEvaluation }: { item: SummativeTraineeSummary; expanded: boolean; onToggle: () => void; onOpenEvaluation: (id: string) => void }) {
+  const [history, setHistory] = useState<Awaited<ReturnType<typeof loadSummativeEducatorHistory>>['items']>([]);
+  const [historyLoading, setHistoryLoading] = useState(false); const [historyError, setHistoryError] = useState(false);
+  useEffect(() => { if (!expanded) return; let active = true; setHistoryLoading(true); setHistoryError(false); setHistory([]); loadSummativeEducatorHistory(item.directoryId).then(result => { if (active) setHistory(result.items || []); }).catch(() => { if (active) setHistoryError(true); }).finally(() => { if (active) setHistoryLoading(false); }); return () => { active = false; }; }, [expanded, item.directoryId]);
   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.trainingDashboard);
   const s = appearance.styles;
   const performance = item.performance;
@@ -150,6 +153,8 @@ function ProgressRow({ item, expanded, onToggle }: { item: SummativeTraineeSumma
     {expanded ? <View style={s.expanded}>
       <View style={s.expandedTitleRow}><View><Text style={s.cardKicker}>PERFORMANCE INSIGHTS</Text><Text style={s.cardTitle}>Finalized evaluations</Text></View><Text style={s.finalizedMeta}>{item.finalizedCount} finalized</Text></View>
       {performance && performance.finalizedCount > 0 ? <PerformanceInsights performance={performance} /> : <Text style={s.emptyInsight}>Performance insights appear after the first finalized evaluation.</Text>}
+      <Text style={s.cardTitle}>Individual evaluations</Text>
+      {historyLoading ? <ActivityIndicator color={appearance.color(colors.purple, 'info')}/> : historyError ? <Text style={s.emptyInsight}>Could not load evaluations. Collapse and expand to retry.</Text> : !history.length ? <Text style={s.emptyInsight}>No evaluations recorded.</Text> : history.map(entry => <TouchableOpacity key={entry.id} accessibilityRole="button" style={{minHeight:48,justifyContent:'center'}} onPress={()=>onOpenEvaluation(entry.id)}><Text style={s.progressName}>{entry.dateKey} · {entry.statusLabel}</Text><Text style={s.progressMeta}>{entry.evaluatorName}</Text></TouchableOpacity>)}
       {pending > 0 ? <View style={s.attention}><Ionicons name="time-outline" size={17} color={appearance.color("#6651C7", 'info')} /><Text style={s.attentionText}>{pending} evaluation{pending === 1 ? '' : 's'} still in progress.</Text></View> : null}
     </View> : null}
   </View>;

@@ -83,7 +83,7 @@ check(
   'Access Request review remains wired through the centralized callable normalizer',
 );
 check(
-  /exports\.markNotificationRead = functions\.https\.onCall\(async \(requestOrData, responseOrContext\) => \{[\s\S]*?normalizeCallableInvocation\(requestOrData, responseOrContext\)/m.test(index),
+  /exports\.markNotificationRead\s*=\s*functions\.https\.onCall\(async \(requestOrData\s*,\s*responseOrContext\)\s*=>\s*\{[\s\S]*?normalizeCallableInvocation\(requestOrData\s*,\s*responseOrContext\)[\s\S]*?notificationAckHandler\(payload\s*,\s*context\)/m.test(index),
   'Notification read mutation remains wired through the centralized callable normalizer',
 );
 check(

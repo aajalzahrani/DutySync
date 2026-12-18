@@ -91,9 +91,11 @@ function mutationMessage(code: string, fallback: string) {
   if (code === 'target_shift_mismatch') return 'The selected shift code belongs to a different Day/Night period.';
   if (code === 'target_code_invalid') return 'Select a shift code from the available operational code list.';
   if (code === 'mutation_too_large') return 'This Event is too long for one atomic save. Split it into smaller Events.';
+  if (code === 'selection_not_verified' || code === 'stale_selection') return 'The employee selection has changed. Search and select the employee again.';
   if (code === 'trainee_coverage_required') return 'Choose a preceptor for every affected orientee day before saving.';
   if (code === 'replacement_trainer_unavailable') return 'A selected preceptor is no longer available. Choose another preceptor and try again.';
   if (code === 'trainee_coverage_scope_too_large') return 'Orientee coverage could not be checked for the selected day. Try again.';
+  if (code === 'trainee_coverage_roster_missing') return 'The roster is incomplete for this date. Orientee coverage cannot be verified. Please retry after the roster is updated.';
   return fallback || 'The operational Event could not be saved.';
 }
 
@@ -196,8 +198,13 @@ export async function previewOperationalTraineeCoverage(input: {
   }
 }
 
-export function createOperationalShiftEvent(event: Record<string, any>, actingSupervisor = false, actingEmployeeDocumentId = '') {
-  return callMutation({ action: 'create', event, actingSupervisor, ...(actingEmployeeDocumentId ? { manpowerActingEmployeeDocumentId: actingEmployeeDocumentId } : {}) });
+export type NewEventVerifiedSelection = Readonly<{ scopeKey:string; epoch:string; identityKey:string; employeeId:string }>;
+
+export function createOperationalShiftEvent(event: Record<string, any>, actingSupervisor = false, actingEmployeeDocumentId = '', selection?: NewEventVerifiedSelection, requireSearchProof = false) {
+  return callMutation({ action: 'create', event, actingSupervisor,
+    ...(selection ? {newEventSelection:selection} : {}),
+    ...(requireSearchProof ? {newEventClientContract:'verified_search_v1'} : {}),
+    ...(actingEmployeeDocumentId ? { manpowerActingEmployeeDocumentId: actingEmployeeDocumentId } : {}) });
 }
 
 export function amendOperationalShiftEvent(input: {

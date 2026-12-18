@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '..');
+// Use the actual production shift deadline policy in the isolated VM.
+const { canonicalShiftEnd } = require(path.join(ROOT, 'functions/educationTimingPolicy.js'));
 const domain = require(path.join(ROOT, 'functions/shared/domain/dailyClinicalProgress'));
 const matching = require(path.join(ROOT, 'functions/orienteeMatching'));
 const backend = fs.readFileSync(path.join(ROOT, 'functions/educatorHub.js'), 'utf8');
@@ -40,6 +42,7 @@ const sandbox={
   resolveTargetContext:matching.resolveTargetContext,
   findUniqueTrainerMatch:matching.findUniqueTrainerMatch,
   trainerMatchesShift:matching.trainerMatchesShift,
+  canonicalShiftEnd,
   normalizeDailyClinicalArea:domain.normalizeDailyClinicalArea,
   normalizeDailyClinicalCode:domain.normalizeDailyClinicalCode,
   resolveDailyProgressAmbulatoryTrack:domain.resolveAmbulatoryTrack,

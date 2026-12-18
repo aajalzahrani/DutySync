@@ -3,15 +3,15 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
 const project=process.env.GCLOUD_PROJECT,host=process.env.FIRESTORE_EMULATOR_HOST,authHost=process.env.FIREBASE_AUTH_EMULATOR_HOST;
 if(!/^demo-/.test(project||'')||![host,authHost].every(x=>/^127\.0\.0\.1:\d+$/.test(x||'')))throw Error('Loopback demo emulators required');
 const admin=require('../functions/node_modules/firebase-admin'),apps=require('firebase/app'),auth=require('firebase/auth'),sdk=require('firebase/firestore');
-const {readHistory}=require('../functions/notificationHistory'),{repairIdentity}=require('../functions/notificationIdentityRepair'),{productionTrigger}=require('./helpers/production-source-harness.cjs'),{normalizeCallableInvocation}=require('../functions/callableInvocation');
+const {readHistory}=require('../functions/notificationHistory'),{repairIdentity}=require('../functions/notificationIdentityRepair'),{provision,createRealMark}=require('./helpers/b137-secure-inbox-fixture.cjs');
 const app=admin.initializeApp({projectId:project},'cross-conflict'),db=app.firestore(),results=[],clients=[];
 require('./helpers/firestore-production-settings.cjs')(db);
-const rulesFile=process.env.DUTYSYNC_CONFLICT_RULES_FILE||path.resolve(__dirname,'../security/firestore.final-closure-candidate.rules'),rules=fs.readFileSync(rulesFile,'utf8');
+const rulesFile=process.env.DUTYSYNC_TEST_RULES_FILE||path.resolve(__dirname,'../firestore.rules'),rules=fs.readFileSync(rulesFile,'utf8');
 class HttpsError extends Error{constructor(code,message){super(message);this.code=code;}}
 // Preserve real SDK transactions while crossing the source harness VM realm.
 const plain=x=>Array.isArray(x)?Array.from(x,plain):x&&x.constructor?.name==='Object'?Object.fromEntries(Object.entries(x).map(([k,v])=>[k,plain(v)])):x;
 const transactionDb={collection:n=>db.collection(n),runTransaction:callback=>db.runTransaction(async tx=>callback({get:r=>tx.get(r),update:(ref,data)=>tx.update(ref,plain(data))}))};
-const mark=productionTrigger('functions/index.js','markNotificationRead',{db:transactionDb,admin,functions:{https:{HttpsError}},normalizeCallableInvocation,normalizeEmail:v=>String(v||'').toLowerCase(),require:createRequire(path.resolve(__dirname,'../functions/index.js'))});
+const mark=createRealMark({db:transactionDb,admin,app});
 async function test(name,fn){try{await fn();results.push({name,pass:true});}catch(e){results.push({name,pass:false,code:e.code||'ASSERTION',error:e.message});}}
 async function main(){
  const response=await fetch('http://'+host+'/emulator/v1/projects/'+project+':securityRules',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({rules:{files:[{name:'candidate.rules',content:rules}]}})});assert(response.ok,await response.text());
@@ -20,12 +20,12 @@ async function main(){
  for(const role of roles){
   const client=apps.initializeApp({projectId:project,apiKey:'synthetic'},role+'-'+process.pid);clients.push(client);const session=auth.getAuth(client);auth.connectAuthEmulator(session,'http://'+authHost,{disableWarnings:true});
   const uid=(await auth.createUserWithEmailAndPassword(session,role+'-'+process.pid+'@example.test','SyntheticOnly123!')).user.uid;
-  const context={auth:{uid}},documentId='synthetic-'+role;
-  await db.doc('employeeAccessPrincipals/'+uid).set({uid,employeeDocumentId:documentId,employeeId:'701',employeeIdExact:'000701',role,isActive:true,accessApproved:true,sourceAccessRequired:false,legacyAccessAllowed:true});
+  const decoded=await admin.auth(app).verifyIdToken(await session.currentUser.getIdToken()),context={auth:{uid,token:decoded}},documentId='synthetic-'+role;
+  const binding=await provision({db,uid,documentId,employeeId:'701',employeeIdExact:'000701',role:['chairperson','acting','educator','preceptor'].includes(role)?'employee':role});
   const good='good-'+role,bad='bad-'+role;
-  for(const[id,userId]of [[good,'701'],[bad,'999']])await db.doc('notifications/'+id).set({recipientAuthUid:uid,recipientEmployeeDocumentId:documentId,recipientEmployeeIdExact:'000701',userId,isRead:false,createdAt:admin.firestore.FieldValue.serverTimestamp()});
+  for(const[id,userId]of [[good,'701'],[bad,'999']])await db.doc('notifications/'+id).set({...binding,userId,isRead:false,createdAt:admin.firestore.FieldValue.serverTimestamp()});
   const local=sdk.getFirestore(client),[h,port]=host.split(':');sdk.connectFirestoreEmulator(local,h,Number(port));
-  await test(role+' consistent GET remains allowed',()=>sdk.getDocFromServer(sdk.doc(local,'notifications',good)));
+  await test(role+' direct GET is denied even for the exact owner binding',()=>assert.rejects(()=>sdk.getDocFromServer(sdk.doc(local,'notifications',good)),e=>e.code==='permission-denied'));
   await test(role+' contradictory GET denied',()=>assert.rejects(()=>sdk.getDocFromServer(sdk.doc(local,'notifications',bad)),e=>e.code==='permission-denied'));
   await test(role+' contradictory direct ACK denied',()=>assert.rejects(()=>sdk.updateDoc(sdk.doc(local,'notifications',bad),{isRead:true}),e=>e.code==='permission-denied'));
   await test(role+' cross-user GET denied',()=>assert.rejects(()=>sdk.getDocFromServer(sdk.doc(local,'notifications','foreign-only')),e=>e.code==='permission-denied'));

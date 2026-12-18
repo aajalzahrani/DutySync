@@ -1,3 +1,4 @@
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
 import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
 import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
 import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
@@ -719,7 +720,8 @@ function fuzzyOnCallMatchesUser(onCallName: string, user: any) {
 async function isCurrentOnCallUser(user: any) {
   try {
     const today = todayIso();
-    const snap = await getDoc(doc(db, 'onCallDaily', today));
+    const reads = await openScheduleReadForCurrentMode(db);
+    const snap = await reads.readDocument('onCallDaily', today);
     const onCallName = snap.exists() ? String((snap.data() as any)?.onCallName || '') : '';
     return {
       allowed: !!onCallName && fuzzyOnCallMatchesUser(onCallName, user),

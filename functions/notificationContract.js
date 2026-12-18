@@ -87,7 +87,7 @@ const ALLOWED_ROUTES_BY_TYPE = Object.freeze({
   event: ["Events"],
   educational_activity: ["EducationalActivityDetails"],
   educational_session_reminder: ["EducationalActivityDetails"],
-  attendance: ["EducationalActivityDetails"],
+  attendance: ["EducationalActivityDetails", "PreceptorChangeRequest"],
   time_balance: ["TimeBalance"],
   trainer_updated: ["Alerts"],
   orientee_matching: ["Alerts"],

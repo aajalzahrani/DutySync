@@ -166,6 +166,17 @@ export default function AlertsScreen({ navigation, route }: any) {
 
   async function openAlert(item: AlertItem) {
     if (!isAlertSessionCurrent(alertSessionKey)) return;
+    if (!session.isDemo && !session.isViewAsActive && !session.isShowcaseActive) {
+      try {
+        const record=await resolveNotificationResponseRecord(item.id);
+        if (!isAlertSessionCurrent(alertSessionKey)) return;
+        if (!record) {setOpenMessage('This item is no longer available.');return;}
+        item=record;
+      } catch {
+        if (isAlertSessionCurrent(alertSessionKey)) setOpenMessage('Could not open this item. Please try again.');
+        return;
+      }
+    }
     const request = manpowerRuntime.operational && MANPOWER_OPERATIONAL_UI_ENABLED && !session.isViewAsActive
       ? safeManpowerRequest(item) : null;
     if (request) {
@@ -191,20 +202,6 @@ export default function AlertsScreen({ navigation, route }: any) {
   async function openRelated(item: AlertItem, resolvedTarget?: ReturnType<typeof resolveNotificationRoute>) {
     const requestedSession = alertSessionKey;
     if (!isAlertSessionCurrent(requestedSession)) return;
-    // Cached legacy history can outlive the recovery window. Recheck on the
-    // server before opening a related entity; a cached alias is not authority.
-    if (!item.recipientAuthUid && !session.isDemo && !session.isViewAsActive && !session.isShowcaseActive) {
-      try {
-        const record = await resolveNotificationResponseRecord(item.id);
-        if (!isAlertSessionCurrent(requestedSession)) return;
-        if (!record) {setOpenMessage('This item is no longer available.');return;}
-        item = record;
-        resolvedTarget = undefined;
-      } catch {
-        if (isAlertSessionCurrent(requestedSession)) setOpenMessage('Could not open this item. Please try again.');
-        return;
-      }
-    }
     const target = resolvedTarget || resolveNotificationRoute(
       item,
       roleKey(user?.role),

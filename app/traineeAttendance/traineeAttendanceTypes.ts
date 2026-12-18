@@ -172,11 +172,20 @@ export type TraineeAttendanceTrainerHome = {
   sessions: TraineeAttendanceSession[];
 };
 
+export type PreceptorChangeRequest = {
+  id: string; date: string; area: string; shift: string; traineeName: string;
+  preceptorName: string; preceptorEmployeeId: string; supervisorName: string;
+  reason: string; status: 'available' | 'pending' | 'approved' | 'declined' | 'changed'; decisionReason: string; replacementName: string;
+};
+export type PreceptorChangeDetails = { request: PreceptorChangeRequest; canDecide: boolean; requiresEventAction?: boolean; eventId?: string;
+  candidates: { employeeId: string; employeeName: string; shiftCode: string; shift: string; area: string }[] };
+
 export type TraineeAttendanceTraineeHome = {
   dateKey: string;
   serverNowMs: number;
   verificationSettings: AttendanceVerificationSettings;
   session: TraineeAttendanceSession;
+  preceptorChange?: PreceptorChangeRequest | null;
 };
 
 export type TraineeAttendanceQrBundle = {

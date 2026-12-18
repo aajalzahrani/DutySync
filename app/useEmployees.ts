@@ -1,3 +1,4 @@
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
 // app/useEmployees.ts
 import { useEffect, useState, useMemo } from 'react';
 import {
@@ -123,14 +124,15 @@ export async function loadScheduleLookupEmployeesOnce(maxEmployeeResults = 500, 
   const safeEmployeeLimit = Math.min(Math.max(Number(maxEmployeeResults) || 500, 1), 500);
   const safeRosterLimit = Math.min(Math.max(Number(maxRosterResultsPerYear) || 1200, 200), 2000);
   const employeePromise = loadEmployeesOnce(true, safeEmployeeLimit).catch(() => [] as Employee[]);
-  const currentUploads = await loadCurrentRosterUploads();
+  const reads = await openScheduleReadForCurrentMode(db);
+  const currentUploads = await loadCurrentRosterUploads(new Date(), false, reads);
   const currentUploadKeys = getCurrentRosterUploadKeys(currentUploads);
   const today = new Date();
   const currentPeriod = getPeriodForDate(today);
   const nextPeriod = getPeriodForDate(new Date(currentPeriod.endDate.getTime() + 24 * 60 * 60 * 1000));
   const nextUploadDocs = await Promise.all(
     ['admin', 'cc', 'gc', 'ambulatory'].map((rosterType) =>
-      getDoc(doc(db, 'rosterUploads', `${rosterType}_${nextPeriod.year}_p${nextPeriod.period}`)),
+      reads.readDocument('rosterUploads', `${rosterType}_${nextPeriod.year}_p${nextPeriod.period}`),
     ),
   );
   const relevantUploadKeys = Array.from(new Set([
@@ -141,7 +143,7 @@ export async function loadScheduleLookupEmployeesOnce(maxEmployeeResults = 500, 
       .filter(Boolean),
   ]));
   const rosterPromise = relevantUploadKeys.length
-    ? getDocs(query(collection(db, 'employeeRosters'), where('uploadKey', 'in', relevantUploadKeys), limit(safeRosterLimit)))
+    ? reads.readQuery('employeeRosters', where('uploadKey', 'in', relevantUploadKeys), limit(safeRosterLimit))
     : Promise.resolve({ docs: [] } as any);
 
   const [employeeRows, rosterSnap] = await Promise.all([employeePromise, rosterPromise]);

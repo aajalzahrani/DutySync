@@ -1,0 +1,9 @@
+{
+  "parentImage": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/traineeattendanceapi@sha256:863a1febce915663604112d1208963a77c603a967cd05cbd28b9a5514c91988e",
+  "parentRevision": "traineeattendanceapi-ed138-45c74c66",
+  "candidateTag": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/traineeattendanceapi-consumption:18fac15be30e1910",
+  "sourceSHA256": "18fac15be30e19100f44374679d1dac9550ecb259401c78aad53402983ab491f",
+  "status": "BUILD_PREPARED",
+  "scope": "Read-only attendance_report_day snapshot; coverage and exact approved lock query reuse only; no mutation or cross-request cache",
+  "candidateImage": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/traineeattendanceapi-consumption@sha256:b26ef4ada233afb2eb7840f74dfd289200811c7c6d7de53a8c522973a51db275"
+}

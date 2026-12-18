@@ -5,6 +5,7 @@ import type {
   MyEvaluationSummary,
   SubmitSummativeInput,
   SummativeCenterData,
+  SummativeCenterItem,
   SummativeDashboardData,
   SummativeDecision,
   SummativeEducatorDetailsResult,
@@ -65,6 +66,10 @@ export async function respondToMyEvaluation(evaluationId: string, decision: Summ
   return result;
 }
 
+export async function planSummativeDate(directoryId: string, plannedDateKey: string) {
+  return callSummative<{ scheduleId: string; plannedDateKey: string; minDateKey: string; maxDateKey: string }>('plan_date', { directoryId, plannedDateKey });
+}
+
 export async function loadSummativeDutyContext(directoryId: string, dateKey: string) {
   return callSummativeRead<{ context: import('./educatorHubTypes').EducatorDutyContext }>(`duty_context:${directoryId}:${dateKey}`, 'duty_context', { directoryId, dateKey });
 }
@@ -88,6 +93,7 @@ export async function searchSummativePreceptors(query: string) {
 }
 
 export async function loadSummativeCenter() { return callSummativeRead<SummativeCenterData>('center', 'center'); }
+export async function loadSummativeEducatorHistory(directoryId: string) { return callSummative<{ items: SummativeCenterItem[] }>('educator_history', { directoryId }); }
 export async function loadSummativeDashboard() { return callSummativeRead<SummativeDashboardData>('dashboard', 'dashboard'); }
 export async function loadSummativeEducatorDetails(evaluationId: string) { return callSummativeRead<SummativeEducatorDetailsResult>(`details:${evaluationId}`, 'details', { evaluationId }); }
 export async function submitSummativeEvaluation(input: SubmitSummativeInput) { return callSummative<{ ok: true; evaluationId: string; duplicate: boolean }>('submit', input as any); }

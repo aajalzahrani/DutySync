@@ -1,11 +1,4 @@
-import {
-  collection,
-  limit,
-  orderBy,
-  query,
-  where,
-  type Firestore,
-} from 'firebase/firestore';
+import type { Firestore } from 'firebase/firestore';
 
 export const CANONICAL_NOTIFICATION_PAGE_SIZE = 50;
 export const CANONICAL_NOTIFICATION_RECIPIENT_FIELD = 'recipientEmployeeId';
@@ -62,37 +55,12 @@ export function hasUniqueNotificationIdentityProof(
     && exactNotificationEmployeeId(active[0].data().employeeIdExact) === identity.employeeIdExact;
 }
 
-export function buildCanonicalNotificationQuery(
-  db: Firestore,
-  identityOrEmployeeId: NotificationIdentityContext | string,
-  pageLimit: number,
-) {
-  if (typeof identityOrEmployeeId === 'string') {
-    return query(
-      collection(db, 'notifications'),
-      where(CANONICAL_NOTIFICATION_RECIPIENT_FIELD, '==', identityOrEmployeeId),
-      orderBy(CANONICAL_NOTIFICATION_TIMESTAMP_FIELD, 'desc'),
-      limit(pageLimit),
-    );
-  }
-  const identity = identityOrEmployeeId;
-  // Identity aliases are not a safe Firestore LIST authorization boundary.
-  // Historical aliases are resolved by getMyNotificationHistory against the
-  // protected principal, never by a client-selected OR query.
-  if (text(identity.authUid)) {
-    return buildAuthenticatedNotificationQuery(db, identity.authUid, pageLimit);
-  }
-  throw new Error('Sign in required to load notifications.');
+// Retired raw query APIs. Old call sites fail closed rather than read aliases.
+export function buildCanonicalNotificationQuery(_db: Firestore,_identity: NotificationIdentityContext|string,_pageLimit: number): never {
+  throw new Error('Please update DutySync to continue.');
 }
-
-export function buildAuthenticatedNotificationQuery(db: Firestore, authUid: string, pageLimit: number) {
-  if (!text(authUid)) throw new Error('Notification identity is unavailable.');
-  return query(
-    collection(db, 'notifications'),
-    where('recipientAuthUid', '==', text(authUid)),
-    orderBy(CANONICAL_NOTIFICATION_TIMESTAMP_FIELD, 'desc'),
-    limit(pageLimit),
-  );
+export function buildAuthenticatedNotificationQuery(_db: Firestore,_authUid: string,_pageLimit: number): never {
+  throw new Error('Please update DutySync to continue.');
 }
 
 export function notificationMatchesIdentity(

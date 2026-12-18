@@ -1,0 +1,11 @@
+{
+  "status": "PASS",
+  "parentImage": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/traineeattendanceapi@sha256:863a1febce915663604112d1208963a77c603a967cd05cbd28b9a5514c91988e",
+  "candidateImage": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/traineeattendanceapi-consumption@sha256:b26ef4ada233afb2eb7840f74dfd289200811c7c6d7de53a8c522973a51db275",
+  "parentLayerCount": 9,
+  "candidateLayerCount": 10,
+  "unchangedParentLayerPrefix": true,
+  "changedModuleSHA256": "18fac15be30e19100f44374679d1dac9550ecb259401c78aad53402983ab491f",
+  "overlayBuildSource": "education-reuse-cloudbuild.json",
+  "note": "One COPY layer on exact serving image; original deployed dependency closure retained."
+}

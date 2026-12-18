@@ -66,3 +66,50 @@ export async function submitProtectedManpowerReply(requestId: string, value: Man
   }
   return {ok:true,changed:data.changed===true,state:data.state,requestId};
 }
+
+/** Server-derived Chair or Acting Chair demand; no client-selected department,
+ * employee, calendar authority, or Firestore writes. Workload hours are separate.
+ */
+export type ManpowerDirectChoice = Readonly<{
+  service: ManpowerService;
+  targetId: string;
+  dateKey: string;
+  shift: 'NIGHT' | 'CLINIC';
+  state: 'open' | 'accepted';
+  value?: ManpowerReply;
+}>;
+function assertManpowerDirectContext() {
+  if (!MANPOWER_OPERATIONAL_UI_ENABLED || !auth.currentUser
+    || isViewAsActive() || isExecutiveShowcaseRuntimeActive()) {
+    throw new Error('Staffing needs are unavailable.');
+  }
+}
+export async function readManpowerDirectChoices(): Promise<readonly ManpowerDirectChoice[]> {
+  assertManpowerDirectContext();
+  const call=httpsCallable(cloudFunctions,'submitManpowerNeededResponse');
+  const result=await call({action:'direct_status'});
+  const data=result.data as any;
+  if (data?.ok !== true || !Array.isArray(data.targets)) {
+    throw new Error('Staffing needs are unavailable.');
+  }
+  // Defense in depth while older backend revisions may still be circulating.
+  return (data.targets as readonly ManpowerDirectChoice[]).filter(
+    row => row && (row.shift === 'NIGHT' || row.shift === 'CLINIC'));
+}
+export async function submitManpowerDirectChoice(input: {
+  targetId: string; value: ManpowerReply;
+}): Promise<'accepted' | 'already_accepted'> {
+  assertManpowerDirectContext();
+  // No DAY manual entry, even if an obsolete UI holds an old target.
+  if (!/^\d{4}-\d{2}-\d{2}_(NIGHT|CLINIC)_/.test(input.targetId)) {
+    throw new Error('Manual Day staffing entry is unavailable.');
+  }
+  const call=httpsCallable(cloudFunctions,'submitManpowerNeededResponse');
+  const result=await call({action:'direct_submit',targetId:input.targetId,value:input.value});
+  const data=result.data as any;
+  if (data?.ok !== true || data.targetId !== input.targetId
+      || !['accepted','already_accepted'].includes(data?.state)) {
+    throw new Error('Could not save staffing needs.');
+  }
+  return data.state;
+}

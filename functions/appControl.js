@@ -114,9 +114,9 @@ function normalizePolicyDraft(input) {
       ar: text(raw.message?.ar, 600),
     },
     effectiveAt,
-    expiresAt,
-    gracePeriodMinutes: finiteInteger(raw.gracePeriodMinutes, "grace_period_minutes") || 0,
-    allowOfflineGrace: raw.allowOfflineGrace === true,
+    expiresAt: mode==='mandatory_ota'?null:expiresAt,
+    gracePeriodMinutes: mode==='mandatory_ota'?0:(finiteInteger(raw.gracePeriodMinutes, "grace_period_minutes") || 0),
+    allowOfflineGrace: mode==='mandatory_ota'?false:raw.allowOfflineGrace === true,
   };
 }
 
@@ -194,7 +194,7 @@ function legacyVersionControlFromPolicy(policy, revision, updatedAt) {
     80,
   );
   return {
-    forceUpdate: policy?.mode === "mandatory_store",
+    forceUpdate: policy?.mode === "mandatory_store" || policy?.mode === "mandatory_ota",
     minimumIosBuildNumber: safeNonNegativeInteger(policy?.ios?.minimumBuildNumber),
     minimumAndroidVersionCode: safeNonNegativeInteger(policy?.android?.minimumVersionCode),
     iosStoreUrl: nullableText(policy?.ios?.storeUrl, 1000),
@@ -212,6 +212,15 @@ function validatePolicy(policy, knownReleases = []) {
   const warnings = [];
   if ((policy.mode === "mandatory_store" || policy.mode === "recommended") && !policy.ios.storeUrl && !policy.android.storeUrl) {
     errors.push("A Store URL is required for Store update policies.");
+  }
+  if (policy.mode === "mandatory_store") {
+    for (const platform of ["ios", "android"]) {
+      const native = policy[platform];
+      const minimumBuild = native.minimumBuildNumber ?? native.minimumVersionCode;
+      if ((native.minimumApplicationVersion || minimumBuild) && !native.storeUrl) {
+        errors.push(`${platform.toUpperCase()} requires a Store URL when a minimum release is configured.`);
+      }
+    }
   }
   if (policy.mode === "mandatory_ota") {
     let constrainedPlatforms = 0;
@@ -478,6 +487,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
 
   async function publishPolicy(payload, context) {
     const actor = await assertOwner(context, payload);
+    const expectedRuntimeRevision=payload?.expectedRuntimeRevision===undefined?null:finiteInteger(payload.expectedRuntimeRevision,'expected_runtime_revision');
     const expectedDraftRevision = finiteInteger(payload?.expectedDraftRevision, "expected_draft_revision") || 0;
     const confirmation = text(payload?.confirmation, 100);
     const knownReleases = await loadKnownReleases();
@@ -496,6 +506,7 @@ function createAppControlHandlers({ functions, admin, db, normalizeRole, evaluat
         throw new functions.https.HttpsError("failed-precondition", `Type ${POLICY_CONFIRMATION} to publish this policy.`);
       }
       const previous = runtimeSnapshot.exists ? runtimeSnapshot.data() : null;
+      if(expectedRuntimeRevision!==null&&Number(previous?.revision||0)!==expectedRuntimeRevision)throw new functions.https.HttpsError("aborted","The update policy changed. Reload and try again.");
       const revision = Number(previous?.revision || 0) + 1;
       const published = {
         ...policy,

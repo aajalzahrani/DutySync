@@ -20,6 +20,7 @@ import type {
   SelectedCoverageTile,
 } from '../dashboard/coverage/coverageTypes';
 import type { EducatorDutyContext, EducatorOnDutyTraineeOption } from '../educatorHub/educatorHubTypes';
+import type { VerifiedEducationTrainerCandidate } from './educationEffectiveTrainerView';
 
 export type EducationTrainerCandidate = OnDutyStaffMember & {
   __suggestedTrainer?: boolean;
@@ -433,10 +434,17 @@ export function buildEducationSummativeOnDutyOptions(tile: SelectedCoverageTile 
 export function selectAvailableEducationTrainersForOrientee(
   row: OrienteeDetailRow | null,
   tile: SelectedCoverageTile | null,
+  verifiedTrainers: readonly VerifiedEducationTrainerCandidate[] | null,
 ): EducationTrainerCandidate[] {
-  if (!row || !tile) return [];
+  const verifiedRow = row as (OrienteeDetailRow & {
+    authorityVerified?: boolean; eventCoverageActive?: boolean; educatorCanOverrideEvent?: boolean;
+    selfAttendanceAllowed?: boolean; attendanceExpected?: boolean;
+  }) | null;
+  if (!row || !tile || !verifiedTrainers || verifiedRow?.authorityVerified !== true
+    || (verifiedRow.eventCoverageActive === true && verifiedRow.educatorCanOverrideEvent !== true) || verifiedRow.selfAttendanceAllowed === true
+    || verifiedRow.attendanceExpected === false) return [];
   const trainerPersonKey = (member: any) =>
-    String(member?.employeeIdNormalized || member?.employeeId || member?.employeeName || '').trim().toLowerCase();
+    String(member?.employeeIdNormalized || member?.employeeId || '').trim().toLowerCase();
   const currentTrainerKeys = new Set(
     [row.trainerEmployeeId, row.trainerName === 'Not assigned' ? '' : row.trainerName]
       .map((value) => String(value || '').trim().toLowerCase())
@@ -451,7 +459,19 @@ export function selectAvailableEducationTrainersForOrientee(
     return memberKeys.some((key) => currentTrainerKeys.has(key));
   };
 
-  const all = getEducationTrainerPoolForTile(tile);
+  // IDs, codes and shifts come exclusively from the same server result
+  // which the save transaction validates. Dashboard staff adjustments are
+  // display-only and cannot silently grant clinical trainer authority.
+  const all: OnDutyStaffMember[] = verifiedTrainers.map((member) => ({
+    employeeId: member.employeeId,
+    employeeIdNormalized: member.employeeId,
+    employeeName: member.employeeName,
+    shiftCode: member.shiftCode,
+    shift: member.shift,
+    rosterType: member.area,
+    category: member.area,
+    area: member.area,
+  }));
   const orienteeCandidate: OrienteeStaffMember = {
     employeeName: row.orienteeName,
     orienteeCode: row.orienteeCode,
@@ -464,19 +484,11 @@ export function selectAvailableEducationTrainersForOrientee(
   };
   const targetShift = normalizeOrienteeShiftKey(row.targetShift || getEducationTileDefaultShift(tile));
   const targetArea = normalizeOrienteeAreaKey(row.targetArea || row.sourceArea || tile.area);
+  // The server always authorizes by canonical employee ID and an exact duty
+  // shift. Never offer a name-only or shift-code-guess candidate as verified.
   const sameShiftAvailable = all.filter((member) => {
-    const memberKey = trainerPersonKey(member);
-    if (!memberKey) return false;
-
-    const memberCode = normalizeOrienteeCode(member.shiftCode);
-    const memberShift = normalizeOrienteeShiftKey(member.shift);
-    const shiftMatches = targetShift
-      ? trainerMatchesOrienteeShift(member, targetShift)
-        || (targetShift === 'day' && !!memberCode && !/^N\d+/.test(memberCode) && !memberCode.includes('NIGHT') && memberShift !== 'night')
-        || (targetShift === 'night' && (memberShift === 'night' || /^N\d+/.test(memberCode) || memberCode.includes('NIGHT')))
-      : true;
-    if (!shiftMatches) return false;
-    return true;
+    if (!trainerPersonKey(member)) return false;
+    return !targetShift || trainerMatchesOrienteeShift(member, targetShift);
   });
 
   const withSuggestionFlag: EducationTrainerCandidate[] = sameShiftAvailable.map((member) => {

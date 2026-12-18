@@ -1,10 +1,12 @@
 "use strict";
+const { createRosterOperationScope } = require('./rosterOperationScope.cjs');
 const {FieldValue} = require('firebase-admin/firestore');
 const {createHash} = require('node:crypto');
 const {assertNoAdministrativeClosure} = require('./historicalAdministrativeClosure');
+const {verifyCreateSelectionInTransaction} = require('./newEventSaveSelectionBridge');
 
 const { classifyScheduleCode, getAmbulatoryOperationalAssignments, normalizeScheduleCode } = require("./shared/domain/scheduleCodes");
-const { resolveActingSupervisorEffectiveAccess, slotAllowed } = require("./actingSupervisorAccess");
+const { resolveActingSupervisorEffectiveAccess, resolveActingSupervisorInTransaction, slotAllowed } = require("./actingSupervisorAccess");
 const { effectiveTrainerPool, resolveRelationships } = require("./traineeAttendance");
 const { prepareEventActingMutation } = require("./shared/domain/manpowerEventActingMutation");
 const {
@@ -68,13 +70,14 @@ const SUPERVISOR_TARGETS_BY_GROUP = Object.freeze({
   gc: Object.freeze({ day: new Set(["DS", "GDS"]), night: new Set(["NS", "GNS"]) }),
 });
 const CREATE_ROLES = new Set(["owner", "operation", "line_manager", "supervisor"]);
-const AMEND_ROLES = new Set(["owner", "operation"]);
+const AMEND_ROLES = new Set(["owner", "operation", "line_manager", "supervisor"]);
+const EVENT_OPERATIONS_ROLES = new Set(["owner", "operation"]);
 // Bulk remains a single authenticated callable request. Every selected Event
 // receives its own server-authoritative transaction, revision and audit record.
 const BULK_ACTIONS = new Set(["approve", "reject", "complete_follow_up", "close_early_late", "operation_close"]);
 const BULK_MAX_EVENTS = 25;
 const BULK_CONCURRENCY = 2;
-const BULK_ACTOR_ROLES = new Set(["owner", "operation", "line_manager"]);
+const BULK_ACTOR_ROLES = new Set(["owner", "operation"]);
 const MANAGER_REFERENCE_FIELDS = ["lineManagerId", "lineManagerEmployeeId", "lineManager"];
 const LOCK_COLLECTION = "shiftEventOperationalLocks";
 const COVERAGE_CLAIM_COLLECTION = "coverageClaims";
@@ -248,7 +251,7 @@ function operationCloseDueAt(event) {
 
 function assertOperationCloseAllowed(event, role, nowMs) {
   const status = normalizeStatus(event?.status);
-  if (role !== 'operation' || !ADD_EVENT_TYPES.has(normalizeEventType(event?.eventType))
+  if (!EVENT_OPERATIONS_ROLES.has(role) || !ADD_EVENT_TYPES.has(normalizeEventType(event?.eventType))
     || !['approved_schedule_pending_update', 'schedule_updated_pending_operation_closure'].includes(status)) {
     throw new ShiftEventMutationError('not_allowed', 'You cannot close this Event.');
   }
@@ -607,7 +610,8 @@ function normalizeBookingKey(value) {
 function isApprovedBookingStatus(value) {
   const key = normalizeBookingKey(value);
   if (!key || BLOCKED_BOOKING_STATUSES.has(key)) return false;
-  return APPROVED_BOOKING_STATUSES.has(key) || key.includes("approved") || key.includes("confirmed");
+  // Exact approved states only: "unconfirmed" / "not approved" are not leave.
+  return APPROVED_BOOKING_STATUSES.has(key);
 }
 
 function normalizeDateValue(value) {
@@ -1014,7 +1018,6 @@ function sanitizeAmendEvent(current, raw, actor, serverTimestamp, canonicalEmplo
   const next = {
     ...current,
     ...amendPatch,
-    id: undefined,
     employeeId: cleanText(current.employeeId),
     employeeIdNormalized: currentNormalized,
     eventType: requestedType,
@@ -1022,6 +1025,8 @@ function sanitizeAmendEvent(current, raw, actor, serverTimestamp, canonicalEmplo
     createdBy: current.createdBy,
     createdByName: current.createdByName,
   };
+  // Document identity belongs to the reference, not an undefined Firestore field.
+  delete next.id;
   const shift = normalizeShift(next.shift);
   const draftDates = canonicalDraftDates(next, requestedType);
   const affectedDates = draftDates.affectedDates;
@@ -1107,37 +1112,37 @@ function sanitizeAmendEvent(current, raw, actor, serverTimestamp, canonicalEmplo
   };
 }
 
-function decisionNextStatus(event, role, decision) {
+function sameEventCreator(event, actor, canonicalEmployeeId) {
+  const normalize = (value) => cleanText(canonicalEmployeeId ? canonicalEmployeeId(value) : value);
+  const creator = normalize(event?.createdBy);
+  const employee = normalize(actor?.employeeId);
+  return !!creator && !!employee && creator === employee;
+}
+
+function decisionNextStatus(event, role, decision, actor, canonicalEmployeeId) {
   const status = normalizeStatus(event.status);
   const type = normalizeEventType(event.eventType);
   if (decision === "cancel") {
-    if (!AMEND_ROLES.has(role) || ["cancelled", "canceled"].includes(status)) {
-      throw new ShiftEventMutationError("not_allowed", "You no longer have permission to cancel this Event.");
+    if (!EVENT_OPERATIONS_ROLES.has(role) || ["cancelled", "canceled"].includes(status)) {
+      throw new ShiftEventMutationError("not_allowed", "You do not have permission to cancel this Event.");
     }
     return "cancelled";
   }
-  const operationActionable = role === "owner" || role === "operation";
-  const lineManagerActionable = role === "line_manager";
+  const operationsActionable = EVENT_OPERATIONS_ROLES.has(role);
+  const managerLeaveTypes = ["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave"];
   if (decision === "approve") {
-    if (operationActionable && status === "pending_operation_review" && type !== "absence") {
-      if (role === "owner") return "approved_schedule_pending_update";
-      return ["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave"].includes(type)
-        ? "pending_line_manager_approval"
-        : "approved_schedule_pending_update";
-    }
-    if (lineManagerActionable && status === "pending_operation_review" && type === "absence") return "approved_schedule_pending_update";
-    if (lineManagerActionable && status === "pending_line_manager_approval" && ["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave"].includes(type)) return "line_manager_approved";
+    if (operationsActionable && status === "pending_operation_review") return "approved_schedule_pending_update";
+    if (operationsActionable && status === "pending_line_manager_approval" && managerLeaveTypes.includes(type)) return "line_manager_approved";
   }
   if (decision === "reject") {
-    if (operationActionable && status === "pending_operation_review" && type !== "absence") return "rejected_schedule_pending_update";
-    if (lineManagerActionable && status === "pending_line_manager_approval") return "line_manager_rejected";
-    if (lineManagerActionable && status === "pending_operation_review" && type === "absence") return "line_manager_rejected";
+    if (operationsActionable && status === "pending_operation_review") return type === "absence" ? "line_manager_rejected" : "rejected_schedule_pending_update";
+    if (operationsActionable && status === "pending_line_manager_approval" && managerLeaveTypes.includes(type)) return "line_manager_rejected";
   }
   throw new ShiftEventMutationError("not_allowed", "This Event is no longer actionable for your role.");
 }
 
-function decisionPatch(event, role, decision, actor, serverTimestamp) {
-  const status = decisionNextStatus(event, role, decision);
+function decisionPatch(event, role, decision, actor, serverTimestamp, canonicalEmployeeId) {
+  const status = decisionNextStatus(event, role, decision, actor, canonicalEmployeeId);
   const patch = {
     status,
     updatedAt: serverTimestamp,
@@ -1373,6 +1378,9 @@ function coverageMembersForShift(coverageDocuments, shift) {
     const primary = shift === "night" ? coverageDocument?.onDutyStaffNight : coverageDocument?.onDutyStaffDay;
     const lists = [Array.isArray(primary) ? primary : [], Array.isArray(coverageDocument?.coverageStaff) ? coverageDocument.coverageStaff : []];
     lists.flat().forEach((member) => {
+      // The client, dashboard and trainer matching exclude non-duty members.
+      // Keep this server-side occupancy check on the same effective base roster.
+      if (member?.isExcluded === true) return;
       const identity = coverageMemberIdentity(member, coverageDocument);
       if (identity.shift !== shift || !identity.code || !identity.group) return;
       const employeeId = cleanText(member?.employeeIdNormalized || member?.employeeId);
@@ -1911,6 +1919,17 @@ async function loadTraineeCoverageAuthorityForDate({ db, dateKey, canonicalEmplo
   if (eventCoverageSnapshot.size > TRAINEE_EVENT_COVERAGE_STATE_LIMIT) {
     throw new ShiftEventMutationError("trainee_coverage_scope_too_large", "Orientee coverage could not be checked for this day.");
   }
+  // Absence of a daily coverage document is unknown roster authority, NOT a
+  // verified day with zero affected orientees. Preview and commit share this
+  // reader, including transaction reads: never fail open on a missing day/type.
+  const missingRosterTypes = ROSTER_COVERAGE_TYPES.filter((_, index) => !coverageSnapshots[index]?.exists);
+  if (missingRosterTypes.length) {
+    throw new ShiftEventMutationError(
+      "trainee_coverage_roster_missing",
+      "Orientee coverage cannot be verified because the roster is incomplete.",
+      { date: dateKey, missingRosterTypes },
+    );
+  }
   const coverageDocs = coverageSnapshots.filter((item) => item.exists).map((item) => ({ id: item.id, ...(item.data() || {}) }));
   const manualAssignments = assignmentSnapshot.docs
     .map((item) => ({ id: item.id, ...(item.data() || {}) }))
@@ -2175,6 +2194,10 @@ function mapMutationError(functions, error) {
       "trainee_coverage_required",
       "replacement_trainer_unavailable",
       "trainee_coverage_scope_too_large",
+      "trainee_coverage_roster_missing",
+      "selection_not_verified",
+      "stale_selection",
+      "not_ready",
       "historical_admin_closed",
     ]);
     const code = error.code === "not_allowed" || error.code === "scope_denied" ? "permission-denied"
@@ -2186,7 +2209,56 @@ function mapMutationError(functions, error) {
   return error;
 }
 
-function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenticatedEmployee, normalizeRole, canonicalEmployeeId }) {
+// SECURITY CLOSURE: a valid employee profile is NOT sufficient authority.
+// Read the UID principal and linked employee in the SAME Firestore transaction
+// before *any* Event mutation writes, regardless of legacy selection mode.
+async function assertCurrentEventPrincipal({db, transaction, employee, context, role, actor, normalizeRole, canonicalEmployeeId}) {
+  const uidFromContext = cleanText(context?.auth?.uid);
+  const uidFromResolver = cleanText(employee?.callerUid);
+  const uid = uidFromContext || uidFromResolver;
+  const docId = cleanText(employee?.id);
+  const deny = () => { throw new ShiftEventMutationError("not_allowed", "Your Event access could not be verified."); };
+  if (!uid || uid.includes("/") || !docId || docId.includes("/")
+    || (uidFromContext && uidFromResolver && uidFromContext !== uidFromResolver)
+    || context?.auth?.token?.firebase?.tenant != null
+    || !transaction || typeof transaction.get !== "function") deny();
+  const {principalHasCurrentAccess} = require("./employeeDirectoryRead");
+  const identity = require("./employeeIdentity");
+  // A document read in a transaction participates in Firestore conflict detection:
+  // if the principal is revoked/rebound concurrently, a commit cannot use stale authority.
+  const principalSnap = await transaction.get(db.collection("employeeAccessPrincipals").doc(uid));
+  const principal = principalSnap.exists ? principalSnap.data() : null;
+  if (!principalHasCurrentAccess(principal, uid, Date.now())
+    || cleanText(principal?.employeeDocumentId) !== docId
+    || normalizeRole(principal?.role) !== role) deny();
+  const actorSnap = await transaction.get(db.collection("employees").doc(docId));
+  const latest = actorSnap.exists ? actorSnap.data() : null;
+  if (!latest || cleanText(latest.authUid) !== uid || normalizeRole(latest.role) !== role
+    || !identity.evaluateEmployeeAccess(latest, identity.todayIsoRiyadh(new Date())).allowed) deny();
+  const normalizeId = value => {
+    try { return cleanText(canonicalEmployeeId(value)); } catch { return ""; }
+  };
+  const expectedId = cleanText(actor?.employeeIdNormalized);
+  const personId = normalizeId(latest.employeeIdNormalized || latest.employeeId);
+  const principalId = normalizeId(principal.employeeId);
+  const principalExact = principal.employeeIdExact == null ? principalId : normalizeId(principal.employeeIdExact);
+  const principalNormalized = principal.employeeIdNormalized == null ? principalId : normalizeId(principal.employeeIdNormalized);
+  if (!expectedId || !personId || personId !== expectedId
+      || principalId !== expectedId || principalExact !== expectedId
+      || principalNormalized !== expectedId) deny();
+  return latest;
+}
+
+function createShiftEventMutationHandler(dependencies) {
+  const { db, functions } = dependencies;
+  const scope = createRosterOperationScope({ db, unavailable: () => new functions.https.HttpsError(
+    'aborted', 'The official roster changed during the Event operation.',
+  ) });
+  return (payload, context) => scope.bindCollections(['employeeRosters', 'rosterDailyCoverage'], scopedDb =>
+    createScopedShiftEventMutationHandler({ ...dependencies, db: scopedDb })(payload, context));
+}
+
+function createScopedShiftEventMutationHandler({ functions, admin, db, resolveAuthenticatedEmployee, normalizeRole, canonicalEmployeeId, verifyNewEventSelection, requireVerifiedEventSelection = false }) {
   return async function mutateShiftEventOperational(payload = {}, context = {}) {
     try {
       const employee = await resolveAuthenticatedEmployee(context, payload);
@@ -2269,6 +2341,12 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
         };
       }
       if (action === "trainer_coverage_preview") {
+        // Preview is read-only but must not return trainee information to a revoked principal.
+        // Check before resolving any coverage; repeat immediately before returning.
+        const recheckPreviewActor = () => db.runTransaction((transaction) => assertCurrentEventPrincipal({
+          db, transaction, employee, context, role, actor, normalizeRole, canonicalEmployeeId,
+        }));
+        await recheckPreviewActor();
         const previewEvent = coveragePreviewEvent(payload.event || {}, canonicalEmployeeId);
         await assertActorCanCreate({
           db,
@@ -2284,6 +2362,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           canonicalEmployeeId,
           excludeEventId: cleanText(payload.excludeEventId),
         });
+        await recheckPreviewActor();
         return {
           ok: true,
           required: preview.required,
@@ -2308,7 +2387,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
             })
         : null;
       if (action === "amend" && !AMEND_ROLES.has(role)) {
-        throw new ShiftEventMutationError("not_allowed", "Only Owner or Operation can amend an applied Event.");
+        throw new ShiftEventMutationError("not_allowed", "This role cannot edit Events.");
       }
 
       // A bulk retry is proven against the immutable revision audit document,
@@ -2335,49 +2414,60 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
       } : null;
       const serverTimestamp = (admin?.firestore?.FieldValue || FieldValue).serverTimestamp();
       const result = await db.runTransaction(async (transaction) => {
-        // Global creation/preview is the established Education Hub initiation
-        // contract. Manager decisions/follow-up remain scope-restricted.
-        const managerScope = role === "line_manager" && action !== "create" && action !== "trainer_coverage_preview"
-          ? await (async () => {
-          // Pin both the actor and the directory hierarchy to the same commit.
-          // A preflight role/scope check alone can race revocation or reassignment.
-          const latestActor = await transaction.get(db.collection("employees").doc(employee.id));
-          const latest = latestActor.exists ? latestActor.data() : null;
-          const identity = require("./employeeIdentity");
-          // callerUid comes only from the verified server resolver, including
-          // the supported legacy idToken/authToken request body contract.
-          const authenticatedUid = cleanText(employee.callerUid || context?.auth?.uid);
-          if (!authenticatedUid || !latest || latest.authUid !== authenticatedUid || (normalizeRole ? normalizeRole(latest.role) : cleanText(latest.role).toLowerCase()) !== role
-            || !identity.evaluateEmployeeAccess(latest, identity.todayIsoRiyadh(new Date())).allowed
-            || cleanText(canonicalEmployeeId ? canonicalEmployeeId(latest.employeeIdNormalized || latest.employeeId) : (latest.employeeIdNormalized || latest.employeeId)) !== actor.employeeIdNormalized) {
-            throw new ShiftEventMutationError("not_allowed", "Your Event access could not be verified.");
-          }
-          const wrap = (query) => ({where:(...args)=>wrap(query.where(...args)),limit:(n)=>wrap(query.limit(n)),get:()=>transaction.get(query)});
-          return resolveManagerScope({collection:name=>wrap(db.collection(name))},actor.employeeId,canonicalEmployeeId);
-        })() : null;
+        // Every mutation, including supervisor-owned cancellation and creation, must
+        // verify the same currently active authenticated actor INSIDE the transaction.
+        // Concurrent role changes/revocations trigger a retry, rather than a stale write.
+        await assertCurrentEventPrincipal({
+          db, transaction, employee, context, role, actor, normalizeRole, canonicalEmployeeId,
+        });
+        // Explicit Acting compatibility: a scoped legacy client is permitted only
+        // after the current assignment is re-read inside this transaction.
+        let verifiedActingCreateAccess=actingCreateAccess;
+        if(action==='create'&&actingCreateAccess) {
+          const latest=await resolveActingSupervisorInTransaction({db,transaction,
+            employeeId:actor.employeeIdNormalized,employeeName:actor.name,now:new Date()});
+          if(!latest || latest.area!==actingCreateAccess.area
+              ||latest.code!==actingCreateAccess.code
+              ||latest.assignment.dateKey!==actingCreateAccess.assignment.dateKey
+              ||latest.assignment.shift!==actingCreateAccess.assignment.shift
+              ||!eventAffectedDates(payload.event||{}).every(date=>slotAllowed(latest,{
+                targetDate:date,targetShift:normalizeShift(payload.event?.shift).toUpperCase(),
+                targetArea:normalizeGroup(payload.event?.area),
+              })))throw new ShiftEventMutationError('scope_denied','This Event is outside your current assignment.');
+          verifiedActingCreateAccess=latest;
+        }
         let current = null;
         let nextEvent = null;
         let revision = 1;
         let mutationType = action;
+        let verifiedCreationSelection = null;
 
         if (action === "create") {
           nextEvent = sanitizeCreateEvent(payload.event || {}, actor, serverTimestamp, canonicalEmployeeId);
+          // Search selection is re-authorized within the SAME Firestore transaction.
+          // Default enforcement remains off for legacy clients until migration is proven.
+          // Even with legacy mode, an explicitly supplied selection NEVER bypasses verification.
+          verifiedCreationSelection = await verifyCreateSelectionInTransaction({
+            transaction, selection: payload.newEventSelection,
+            requireSelection: requireVerifiedEventSelection || payload.newEventClientContract === 'verified_search_v1', verifyNewEventSelection,
+            event: nextEvent, actor, context, dates: eventAffectedDates(nextEvent),
+            canonicalEmployeeId, errorType: ShiftEventMutationError,
+          });
         } else {
           const snap = await transaction.get(eventRef);
           if (!snap.exists) throw new ShiftEventMutationError("not_found", "This Event is no longer available.");
           current = { id: snap.id, ...(snap.data() || {}) };
+          // Owner and Operation may edit any Event. Line Manager and Supervisor
+          // may edit only their own original entries. The creator is read from
+          // the current document inside the same authoritative transaction.
+          if (action === "amend" && role !== "owner" && role !== "operation"
+              && !sameEventCreator(current, actor, canonicalEmployeeId)) {
+            throw new ShiftEventMutationError("not_allowed", "You can edit only your own Event entries.");
+          }
           // Guard all individual, bulk, retry and old-client mutations before
           // the revision replay path and before ANY write can be planned.
           // Any marker (even stale/corrupt) is a HOLD, never implicit reopening.
           await assertNoAdministrativeClosure(transaction, db, eventRef.id, ShiftEventMutationError);
-          if (role === "line_manager") {
-            const targetEmployee = cleanText(canonicalEmployeeId
-              ? canonicalEmployeeId(current.employeeIdNormalized || current.employeeId)
-              : (current.employeeIdNormalized || current.employeeId));
-            if (!targetEmployee || !managerScope?.has(targetEmployee)) {
-              throw new ShiftEventMutationError("scope_denied", "This Event is outside your managed employee scope.");
-            }
-          }
           const currentRevision = Math.max(1, Number(current.operationalRevision) || 1);
           const expectedRevision = Math.max(1, Number(payload.expectedRevision) || currentRevision);
           if (bulkProof) {
@@ -2468,7 +2558,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
               && currentStatus === "schedule_updated_pending_line_manager_followup";
             const completingAttendanceClosure = ATTENDANCE_CLOSURE_EVENT_TYPES.has(currentType)
               && currentStatus === "schedule_updated_pending_line_manager_closure";
-            if (role !== "line_manager" || (!completingHrFollowUp && !completingAttendanceClosure)) {
+            if (!EVENT_OPERATIONS_ROLES.has(role) || (!completingHrFollowUp && !completingAttendanceClosure)) {
               throw new ShiftEventMutationError("not_allowed", "This Event action is no longer available for your role.");
             }
             revision = currentRevision + 1;
@@ -2515,7 +2605,7 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
                 currentStatus: normalizeStatus(current.status),
               });
             }
-            const patch = decisionPatch(current, role, decision, actor, serverTimestamp);
+            const patch = decisionPatch(current, role, decision, actor, serverTimestamp, canonicalEmployeeId);
             revision = Math.max(1, Number(current.operationalRevision) || 1) + 1;
             nextEvent = { ...current, ...patch, operationalRevision: revision };
             mutationType = decision;
@@ -2611,14 +2701,44 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
 
         let currentKind = current ? eventKind(current.eventType) : "neutral";
         let nextKind = eventKind(nextEvent.eventType);
-        const needsBaseAssignment = currentKind !== "neutral" || nextKind !== "neutral" || !!actingCreateAccess;
+        // Notes-only amendments and lifecycle closure preserve the original Event.
+        // Creating or moving an attendance record requires current working duty,
+        // including legacy clients without a verified-search selection.
+        const attendanceSlotChanged = action === "create" || (action === "amend" && [
+          "employeeIdNormalized", "startDate", "endDate", "shift", "area", "eventType",
+        ].some((key) => cleanText(current?.[key]) !== cleanText(nextEvent[key])));
+        const requiresAttendanceDuty = attendanceSlotChanged
+          && ATTENDANCE_CLOSURE_EVENT_TYPES.has(normalizeEventType(nextEvent.eventType));
+        const needsBaseAssignment = currentKind !== "neutral" || nextKind !== "neutral"
+          || !!verifiedActingCreateAccess || requiresAttendanceDuty;
         const rosterDocs = needsBaseAssignment
           ? await loadEmployeeRosterDocsForMutation(transaction, db, cleanText(nextEvent.employeeId || current?.employeeId), employeeIdNormalized)
           : [];
 
-        if (action === "create" && actingCreateAccess) {
+        if (requiresAttendanceDuty && verifiedCreationSelection?.verified !== true) {
+          // Legacy clients use the current server roster in this transaction.
+          // Verified search already checked certified duty in this SAME transaction.
+          const dailyCoverage = await loadCoverageDocumentsForDates(transaction, db, nextDates);
+          for (const date of nextDates) {
+            const legacyBase = baseAssignmentForOperationalSlot(rosterDocs, date, normalizeShift(nextEvent.shift));
+            const members = coverageMembersForShift(dailyCoverage.get(date) || [], normalizeShift(nextEvent.shift))
+              .filter((member) => cleanText(canonicalEmployeeId(member.employeeId)) === employeeIdNormalized);
+            // An ambiguous daily assignment is never resolved by choosing one.
+            const base = members.length === 1 ? members[0].identity : members.length > 1
+              ? codeIdentity("", "") : legacyBase;
+            const duty = buildEmployeeSlotState(withoutCurrent, employeeIdNormalized,
+              date, normalizeShift(nextEvent.shift), base);
+            if (duty.hasConflict || duty.removeEvent || !duty.effectiveReservedCode
+                || normalizeGroup(duty.effectiveReservedGroup) !== normalizeGroup(nextEvent.area)) {
+              throw new ShiftEventMutationError("employee_unavailable",
+                "This employee is unavailable for this attendance Event. Refresh and try again.");
+            }
+          }
+        }
+
+        if (action === "create" && verifiedActingCreateAccess) {
           assertActingSupervisorTargetEmployeeScope({
-            access: actingCreateAccess,
+            access: verifiedActingCreateAccess,
             event: nextEvent,
             existingEvents: withoutCurrent,
             rosterDocs,
@@ -2702,7 +2822,8 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
         }
 
         const plannedTransactionWrites = lockPlans.reduce((total, plan) => total + estimatedLockPlanWrites(plan), 0)
-          + traineeCoverageMutation.writeCount + manpowerActingMutation.writeCount + 6 + (coverageLinkContext ? 1 : 0);
+          + traineeCoverageMutation.writeCount + (traineeCoverageMutation.writeCount ? 1 : 0)
+          + manpowerActingMutation.writeCount + 6 + (coverageLinkContext ? 1 : 0);
         if (plannedTransactionWrites > MAX_TRANSACTION_WRITES) {
           throw new ShiftEventMutationError(
             "mutation_too_large",
@@ -2719,6 +2840,22 @@ function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenti
           serverTimestamp,
         }));
         applyTraineeCoverageWritePlans(transaction, traineeCoverageMutation.writePlans);
+        if (traineeCoverageMutation.writeCount > 0) {
+          const coverageAffected = [...existingCoverageAssignments(current), ...existingCoverageAssignments(nextEvent)];
+          const changedEmployees = [...new Set(coverageAffected.flatMap((row) => [
+            row.traineeEmployeeId, row.displacedTrainerEmployeeId, row.replacementTrainerEmployeeId,
+          ]).filter(Boolean).map((value) => cleanText(canonicalEmployeeId ? canonicalEmployeeId(value) : value)).filter(Boolean))];
+          const changedDates = [...new Set(coverageAffected.map((row) => cleanText(row.date)).filter(Boolean))];
+          transaction.set(db.collection("systemSignals").doc("scheduleChanges"), {
+            type: "event_trainee_coverage",
+            swapId: `event_trainee_coverage_${eventRef.id}_${revision}`,
+            affectedDates: changedDates,
+            affectedEmployeeIds: changedEmployees,
+            orienteeReviewCount: 1,
+            updatedAtIso: new Date().toISOString(),
+            updatedAt: serverTimestamp,
+          }, { merge: true });
+        }
         manpowerActingMutation.apply(transaction);
 
         if (action === "create") {
@@ -2878,4 +3015,7 @@ module.exports = {
   isAssignableOperationalTarget,
   mutationConflictForCandidate,
   periodLabelForDate,
+  // Read-only business-domain helpers for the trusted Event/Booking duty adapter.
+  loadActiveEventsForDates,
+  loadConfirmedBookingLeaveEvents,
 };

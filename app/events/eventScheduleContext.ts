@@ -1,3 +1,4 @@
+import { openScheduleReadForCurrentMode } from '../versionedScheduleReader';
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 
 import { loadConfirmedBookingLeaveImpactMap, loadConfirmedBookingLeaveImpactMapStrict, normalizeBookingLeaveImpacts } from '../bookingScheduleImpact';
@@ -59,7 +60,8 @@ function normalizeEventImpact(id: string, raw: any): DashboardEventImpact {
 }
 
 async function loadCoverageDocs(dates: string[]) {
-  const snaps = await Promise.all(dates.flatMap((date) => COVERAGE_TYPES.map((type) => getDoc(doc(db, 'rosterDailyCoverage', `${date}_${type}`)))));
+  const reads = await openScheduleReadForCurrentMode(db);
+  const snaps = await Promise.all(dates.flatMap((date) => COVERAGE_TYPES.map((type) => reads.readDocument('rosterDailyCoverage', `${date}_${type}`))));
   const result: Record<string, any[]> = {};
   dates.forEach((date, dateIndex) => {
     result[date] = COVERAGE_TYPES.map((type, typeIndex) => {
@@ -147,17 +149,17 @@ function assignmentFromMember(date: string, member: OnDutyStaffMember): Effectiv
 }
 
 function assignmentFromRoster(date: string, row: any): EffectiveEmployeeAssignment {
-  if (!row) return { date, code: '', label: 'Schedule unavailable', area: '', shift: '', isWorking: false, isOff: false, source: 'missing' };
+  if (!row || !String(row.code ?? '').trim()) return { date, code: '', label: 'Schedule unavailable', area: '', shift: '', isWorking: false, isOff: false, source: 'missing' };
   const code = normalizeScheduleCode(row.code);
   const classified = classifyScheduleCode(code, { rosterType: row.rosterType });
   return {
     date,
-    code: code || 'OFF',
-    label: row.label || getDisplayLabelForCode(code, { rosterType: row.rosterType }) || (code ? code : 'OFF'),
+    code,
+    label: row.label || getDisplayLabelForCode(code, { rosterType: row.rosterType }) || code,
     area: String(classified.area || row.rosterType || '').trim().toLowerCase(),
     shift: classified.shift === 'night' ? 'night' : classified.shift === 'day' ? 'day' : '',
     isWorking: classified.isWorking === true,
-    isOff: !code || classified.classification === 'off',
+    isOff: classified.classification === 'off',
     source: 'employee_roster',
   };
 }
@@ -168,12 +170,13 @@ function unavailableEventForEmployee(events: DashboardEventImpact[], employeeId:
 }
 
 async function loadEmployeeRosterDocs(employeeId: string, dates: string[], accessMode: 'operational' | 'managed' = 'operational') {
+  const reads = await openScheduleReadForCurrentMode(db);
   // For a managed employee, probing deterministic IDs across roster types is
   // not a permitted way to test missing documents. Firestore rules evaluate
   // resource.data for each GET, and a missing document is not a valid scope proof.
   // Querying a single indexed identity is authorized only for that employee.
   if (accessMode === 'managed') {
-    const snap = await getDocs(query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', employeeId), limit(61)));
+    const snap = await reads.readQuery('employeeRosters', where('employeeIdNormalized', '==', employeeId), limit(61));
     if (snap.size >= 61) throw new Error('Employee roster could not be fully verified.');
     const docs = snap.docs.map((entry) => entry.data());
     if (docs.some((row) => normalizeEmployeeId(row?.employeeIdNormalized) !== employeeId)) {
@@ -186,7 +189,7 @@ async function loadEmployeeRosterDocs(employeeId: string, dates: string[], acces
     return [`${period.year}|${period.period}`, period] as const;
   })).values());
   const directIds = periods.flatMap((period) => COVERAGE_TYPES.map((type) => `${type}_${employeeId}_${period.year}_p${period.period}`));
-  const directSnaps = await Promise.all(directIds.map((id) => getDoc(doc(db, 'employeeRosters', id))));
+  const directSnaps = await Promise.all(directIds.map((id) => reads.readDocument('employeeRosters', id)));
   const docsById = new Map<string, any>();
   directSnaps.forEach((snap, index) => {
     if (snap.exists()) docsById.set(directIds[index], snap.data());
@@ -196,7 +199,7 @@ async function loadEmployeeRosterDocs(employeeId: string, dates: string[], acces
   const missingDate = dates.some((date) => !rosterCodeForDate(directDocs, date));
   if (!missingDate) return directDocs;
 
-  const fallbackSnap = await getDocs(query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', employeeId), limit(60)));
+  const fallbackSnap = await reads.readQuery('employeeRosters', where('employeeIdNormalized', '==', employeeId), limit(60));
   fallbackSnap.docs.forEach((entry) => {
     if (!docsById.has(entry.id)) docsById.set(entry.id, entry.data());
   });
@@ -231,7 +234,7 @@ async function loadManagedEventScheduleContext(employeeId: string, employeeIdRaw
   ]));
   const [rosterDocs, projection, eventSnap, bookingSnap] = await Promise.all([
     loadEmployeeRosterDocs(employeeId, dates, 'managed'),
-    loadDashboardCoverageProjection(slots, true),
+    loadDashboardCoverageProjection(slots, true, 'events'),
     getDocs(query(collection(db, 'shiftEvents'), where('employeeIdNormalized', '==', employeeId), limit(501))),
     getDocs(query(collection(db, 'bookings'), where('employeeId', '==', employeeIdRaw), limit(81))),
   ]);

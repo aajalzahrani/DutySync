@@ -2,6 +2,8 @@ import { httpsCallable } from '../viewAs/guardedFunctions';
 import { cloudFunctions } from '../firebaseConfig';
 import type {
   AttendanceControlTraineeSearchResult,
+  PreceptorChangeRequest,
+  PreceptorChangeDetails,
   AttendanceVerificationMode,
   AttendanceVerificationSettings,
   TraineeAttendanceAction,
@@ -27,9 +29,20 @@ export function loadTrainerAttendanceHome(dateKey = '') {
   return callAttendance<TraineeAttendanceTrainerHome>('trainer_home', dateKey ? { dateKey } : {});
 }
 
-export function loadTraineeAttendanceHome(dateKey = '') {
-  return callAttendance<TraineeAttendanceTraineeHome>('trainee_home', dateKey ? { dateKey } : {});
+export function loadTraineeAttendanceHome(dateKey = '', preceptorChange = false) {
+  return callAttendance<TraineeAttendanceTraineeHome>('trainee_home', { ...(dateKey ? { dateKey } : {}), ...(preceptorChange ? { preceptorChangeContract: 1 } : {}) });
 }
+
+export function submitPreceptorChangeRequest(input: { dateKey: string; sessionId: string; reason: string }) {
+  return callAttendance<{ ok: true; request: PreceptorChangeRequest; idempotent: boolean }>('preceptor_change_create', input);
+}
+export function loadPreceptorChangeDetails(requestId: string) {
+  return callAttendance<PreceptorChangeDetails>('preceptor_change_details', { requestId });
+}
+export function decidePreceptorChange(input: { requestId: string; decision: 'approve' | 'decline'; trainerEmployeeId?: string; reason?: string }) {
+  return callAttendance<{ ok: true }>('preceptor_change_decide', input);
+}
+
 
 export function submitSelfTraineeAttendance(input: {
   dateKey: string;

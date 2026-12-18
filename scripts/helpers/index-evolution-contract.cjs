@@ -21,6 +21,13 @@ module.exports = function verifyIndexEvolution(actual) {
   const expectedKeys = [...baseline.indexes, pending, history].map(indexKey).sort();
   const actualKeys = actual.indexes.map(indexKey).sort();
   assert.equal(new Set(actualKeys).size, actualKeys.length, 'No duplicate index');
+  if (actual.indexes.length === 52) {
+    const originalBytes = fs.readFileSync(path.resolve(__dirname, '../../firestore.indexes.json'));
+    assert.deepEqual(actual,JSON.parse(originalBytes),'Current index argument differs from approved source');
+    const historic50=historicalIndexes(originalBytes);
+    assert.deepEqual(JSON.parse(historic50).indexes,actual.indexes.slice(0,50),'Indexes 1-50 must remain identical');
+    actual=JSON.parse(historicalIndexes(historic50));
+  }
   if (actual.indexes.length === 50) {
     // The original Education/Booking receipt covers 47 indexes. The v5 Events
     // stage appended three reviewed indexes. Prove the complete exact source
@@ -28,9 +35,12 @@ module.exports = function verifyIndexEvolution(actual) {
     // No broader index addition or mutation is accepted.
     const currentBytes = fs.readFileSync(path.resolve(__dirname, '../../firestore.indexes.json'));
     const digest = createHash('sha256').update(currentBytes).digest('hex').toUpperCase();
-    assert.equal(digest, REVIEWED_V5_INDEX_SHA, 'Only the exact reviewed 50-index v5 source is allowed');
-    assert.deepEqual(actual, JSON.parse(currentBytes.toString('utf8')), 'The reviewed index argument must match current source');
-    actual = JSON.parse(historicalIndexes(currentBytes).toString('utf8'));
+    const reviewed50 = digest === REVIEWED_V5_INDEX_SHA ? currentBytes
+      : historicalIndexes(currentBytes); // full 52-index proof is SHA pinned in the historical bridge
+    assert.equal(createHash('sha256').update(reviewed50).digest('hex').toUpperCase(), REVIEWED_V5_INDEX_SHA,
+      'Only the exact reviewed 50-index v5 preimage is allowed');
+    assert.deepEqual(actual, JSON.parse(reviewed50.toString('utf8')), 'The reviewed index argument must match source');
+    actual = JSON.parse(historicalIndexes(reviewed50).toString('utf8'));
     assert.equal(actual.indexes.length, 47, 'The original 47-index receipt must remain complete');
   }
   const reviewedKeys = actual.indexes.map(indexKey).sort();

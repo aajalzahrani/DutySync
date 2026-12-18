@@ -30,6 +30,7 @@ function exactInverse(bytes, sourceSha, originalSha, pairs, name) {
 }
 function beforeAdministrativeClosureRules(bytes) {
   assert(Buffer.isBuffer(bytes), 'Phase 4A Rules must be a buffer');
+  bytes=require('./b137-approved18-source-provenance.cjs').beforeProtected('firestore.rules',bytes);
   const digest=sha(bytes);
   if(digest===RULES_AFTER)return bytes;
   assert.equal(digest,PHASE4A_AFTER,'Unreviewed Phase 4A Rules bytes');

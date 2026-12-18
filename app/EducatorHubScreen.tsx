@@ -28,6 +28,7 @@ import TraineeReviewsWorkspace from './educatorHub/TraineeReviewsWorkspace';
 import ClinicalProgressWorkspace from './dailyClinicalProgress/ClinicalProgressWorkspace';
 import TraineeEventsWorkspace from './educatorHub/TraineeEventsWorkspace';
 import EducationQualityReportsWorkspace from './educatorHub/EducationQualityReportsWorkspace';
+import DailyPreceptorMonitoringWorkspace from './educatorHub/DailyPreceptorMonitoringWorkspace';
 import TraineeAttendanceControlPanelScreen from './TraineeAttendanceControlPanelScreen';
 import {
   loadEducatorHubHistory,
@@ -59,12 +60,13 @@ export default function EducatorHubScreen(props: any) {
   const user = props?.route?.params?.user || {};
   useAndroidNoHistoryBackFallback(
     props?.navigation,
-    routeMode === 'spotCheck' || routeMode === 'traineeEvents' || routeMode === 'traineeReviews' || routeMode === 'clinicalProgress' || routeMode === 'qualityReports' || routeMode === 'attendanceControl'
+    routeMode === 'spotCheck' || routeMode === 'traineeEvents' || routeMode === 'traineeReviews' || routeMode === 'clinicalProgress' || routeMode === 'qualityReports' || routeMode === 'preceptorMonitoring' || routeMode === 'attendanceControl'
       ? { name: 'EducatorHub', params: { user } }
       : APP_HOME_FALLBACK,
   );
   if (routeMode === 'traineeReviews') return <TraineeReviewsWorkspace {...props} />;
   if (routeMode === 'clinicalProgress') return <ClinicalProgressWorkspace {...props} />;
+  if (routeMode === 'preceptorMonitoring') return <DailyPreceptorMonitoringWorkspace navigation={props.navigation} />;
   if (routeMode === 'qualityReports') return <EducationQualityReportsWorkspace {...props} />;
   if (routeMode === 'traineeEvents') return <TraineeEventsWorkspace {...props} />;
   if (routeMode === 'attendanceControl') return <TraineeAttendanceControlPanelScreen {...props} />;
@@ -413,6 +415,10 @@ function EducatorHubWorkspace({ navigation, route }: any) {
                 </TouchableOpacity>
               </View> : null}
 
+              {!viewAsPreview ? <View style={s.toolSection}>
+                <SectionHeading title="Daily Preceptor Monitoring" subtitle="Monthly achievement and monitoring" icon="ribbon-outline" />
+                <TouchableOpacity style={s.operationsToggle} onPress={() => navigation.navigate('EducatorHub', { user, mode: 'preceptorMonitoring' })} accessibilityRole="button"><View style={s.operationsIcon}><Ionicons name="ribbon-outline" size={20} color={appearanceColor('#6651C7', 'violet')} /></View><View style={s.operationsCopy}><Text style={s.operationsTitle}>Monthly Monitoring</Text><Text style={s.operationsMeta}>Ranking · Quality · Points log</Text></View><Ionicons name="chevron-forward" size={19} color={appearanceColor(colors.mutedText, 'secondary')} /></TouchableOpacity>
+              </View> : null}
               <View style={s.toolSection}>
                 <SectionHeading title="Education Operations" subtitle="9D coverage and preceptor assignment" icon="briefcase-outline" />
                 <TouchableOpacity style={s.operationsToggle} onPress={() => setOperationsOpen((value) => !value)} activeOpacity={0.86} accessibilityRole="button" accessibilityState={{ expanded: operationsOpen }}>

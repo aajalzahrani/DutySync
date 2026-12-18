@@ -10,7 +10,8 @@ const sha = x => crypto.createHash('sha256').update(x).digest('hex').toUpperCase
 const bridge = require('./helpers/reviewed-events-global-read-rules.cjs');
 const current = read('firestore.rules');
 const previous = bridge.originalRules(current);
-assert.equal(sha(current), '48D859D46A977978244C004631B03FC432DAE0F370E64FAE9B601EBEFD5C395D');
+require('./helpers/b137-approved18-source-provenance.cjs').verify();
+assert.equal(sha(current), '92B15811A572BFAEE94EAC8321A938225100512229B9C107BF34CA8730CF7ED6');
 assert.equal(sha(bridge.beforeAdministrativeClosureRules(current)),'3882B5E05F4A7133A31BDFB8CA50A4EDDE7CC52696D09F95320A81508F76425E');
 assert.equal(sha(previous), 'DC8DBF7EF7DCD844BB4C5E3890F2E5A37ADABE3C778DB0513ADF8C0022B6DB81');
 console.log('PASS GlobalRead exact reviewed bytes and inverse of original 28 Oct Rules');

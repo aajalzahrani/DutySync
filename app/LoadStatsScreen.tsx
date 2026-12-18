@@ -10,6 +10,7 @@ import SemanticTextInput from './components/SemanticTextInput';
 import AdaptiveGrid from './components/AdaptiveGrid';
 import { LoadSignalTile, LoadStatsHero } from './components/OperationalPremiumVisuals';
 import { doc, getDoc } from 'firebase/firestore';
+import ManpowerDirectEntryCard from './manpower/ManpowerDirectEntryCard';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
@@ -228,6 +229,19 @@ export default function LoadStatsScreen({ route, navigation }: any) {
     });
     return unsubscribe;
   }, [navigation, routeContextActive]);
+
+  // Chair access is a separate server-authorized action, not generic Load Stats
+  // editing. The Home entry routes here without revealing the manager form.
+  if (route?.params?.directManpower === true && !managementCanEdit && !actingSupervisorRequested) {
+    return (
+      <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+        <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={[ui.scroll, s.scrollContent]}>
+          <AppHeader title="Manpower Needed" user={user} navigation={navigation} showBack />
+          <ManpowerDirectEntryCard isDemo={demoMode.isDemoMode} />
+        </ScrollView>
+      </SafeAreaView>
+    );
+  }
 
   if (actingSupervisorRequested && (actingRosterLoading || !actingSupervisorAccess || !actingSelectionAllowed)) {
     return (
@@ -497,6 +511,8 @@ export default function LoadStatsScreen({ route, navigation }: any) {
           loading={loading}
           error={readStatus === 'error'}
         />
+
+        <ManpowerDirectEntryCard isDemo={demoMode.isDemoMode} />
 
         <AdaptiveGrid minItemWidth={104} maxColumns={3} gap={10} style={s.signalGrid} testID="load-stats-signal-grid">
           <LoadSignalTile label={group === 'clinics' ? 'Entered' : 'Ready'} value={readyAreaCount} icon="checkmark-circle-outline" tone="sage" />

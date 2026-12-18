@@ -8,6 +8,8 @@ const {
   autoApprovalDecision,
   loadLinkedSwapValidationContext,
   loadSwapValidationContext,
+  normalizeSwapAutoApprovalSettings,
+  personnelFileAllowsSwap,
 } = require("./swapAutoApproval");
 const {
   DERIVED_SYNC_VERSION,
@@ -1014,6 +1016,20 @@ async function validateSmartSwapDiscovery({ db, actor: rawActor, payload = {}, n
   if (candidates.length > SMART_DISCOVERY_BATCH_LIMIT) {
     throw new SwapDecisionError("invalid-argument", `Smart discovery accepts up to ${SMART_DISCOVERY_BATCH_LIMIT} candidates per check.`);
   }
+
+  // Requester-only gate. Never reuse these snapshots for final validation.
+  const restriction = await db.runTransaction(async (tx) => {
+    const settingsSnap = await tx.get(db.collection("systemSettings").doc("swapAutoApproval"));
+    const settings = normalizeSwapAutoApprovalSettings(settingsSnap.exists ? settingsSnap.data() || {} : {});
+    if (!settings.requirePersonnelFileCompliance) return null;
+    const [policy, file] = await Promise.all([
+      tx.get(db.collection("settings").doc("personnelFile")),
+      tx.get(db.collection("personnelFiles").doc(actor.id)),
+    ]);
+    const result = personnelFileAllowsSwap(file.exists ? file.data() || {} : null, policy.exists ? policy.data() || {} : {});
+    return result.allowed ? null : { code: "requester_personnel_blocked", reasons: result.reasons };
+  });
+  if (restriction) return { ok: true, requestShape, eligibleKeys: [], requesterRestriction: restriction };
 
   const results = new Array(candidates.length).fill("");
   let cursor = 0;

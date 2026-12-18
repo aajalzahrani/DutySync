@@ -1,6 +1,7 @@
 "use strict";
 
 const { canonicalEmployeeId } = require("./employeeIdentity");
+const { createRosterOperationScope } = require('./rosterOperationScope.cjs');
 const {
   createNotificationOnce,
   notificationEligibility,
@@ -256,12 +257,22 @@ function buildRunSummary(context) {
   };
 }
 
-async function runLoadStatsReminder({ db, admin, runKey, now = new Date(), logger = console, createNotification = createNotificationOnce, eligibilityForEmployee = notificationEligibility }) {
+function runLoadStatsReminder(options) {
+  const scope = createRosterOperationScope({ db: options.db });
+  return scope.run(() => runLoadStatsReminderForRoster(options, scope));
+}
+
+async function runLoadStatsReminderForRoster({ db, admin, runKey, now = new Date(), logger = console, createNotification = createNotificationOnce, eligibilityForEmployee = notificationEligibility }, scope) {
   const calendarDate = riyadhCalendarDate(now);
   const context = resolveReminderContext(runKey, calendarDate);
   const summary = buildRunSummary(context);
   const settingsSnap = await db.doc("settings/coverage").get();
   const settings = settingsSnap.exists ? settingsSnap.data() || {} : null;
+  const notificationDb = new Proxy(db, { get(target, key) {
+    if (key === 'runTransaction') return scope.runTransaction;
+    const value = Reflect.get(target, key, target);
+    return typeof value === 'function' ? value.bind(target) : value;
+  } });
 
   for (const group of GROUPS) {
     const documentId = loadStatsDocumentId(context.targetDate, context.targetShift, group);
@@ -290,8 +301,9 @@ async function runLoadStatsReminder({ db, admin, runKey, now = new Date(), logge
       sourceGroup,
       rosterId: `${context.rosterServiceDate}_${sourceGroup.toLowerCase()}`,
     }));
+    const coverage = await scope.read('rosterDailyCoverage');
     const rosterSnapshots = await Promise.all(
-      rosterIds.map(({ rosterId }) => db.collection("rosterDailyCoverage").doc(rosterId).get()),
+      rosterIds.map(({ rosterId }) => coverage.doc(rosterId).get()),
     );
     const rosterDocuments = rosterSnapshots
       .map((snapshot, index) => ({
@@ -341,7 +353,7 @@ async function runLoadStatsReminder({ db, admin, runKey, now = new Date(), logge
         employeeId: recipient.employeeId,
       });
       const result = await createNotification({
-        db,
+        db: notificationDb,
         admin,
         eventKey,
         recipientEmployeeId: recipient.employeeId,

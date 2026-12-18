@@ -199,8 +199,12 @@ function collectTrainerPool(coverageDocs, date) {
       if (!member || member.isExcluded || isOrienteeCode(member.shiftCode)) continue;
       const area = normalizeArea(member.rosterType || member.category || member.area);
       if (area === "admin") continue;
-      const key = personKey(member.employeeIdNormalized || member.employeeId || member.employeeName) + `|${normalizeCode(member.shiftCode)}`;
-      if (!key || seen.has(key)) continue;
+      const identity = personKey(member.employeeIdNormalized || member.employeeId || member.employeeName);
+      if (!identity) continue;
+      const shift = normalizeShift(member.shift || member.sourceShift)
+        || (trainerMatchesShift(member, "night") ? "night" : "day");
+      const key = `${identity}|${shift}|${normalizeCode(member.shiftCode)}|${area}`;
+      if (seen.has(key)) continue;
       seen.add(key);
       result.push(member);
     }

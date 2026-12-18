@@ -1,9 +1,12 @@
 import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
 import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TextInput } from '../components/AppearanceTextInput';
 import {
   ActivityIndicator,
+  Alert,
+  InteractionManager,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -23,7 +26,8 @@ import { loadViewAsEmployeeDirectory } from '../employeeAuthorityService';
 import { colors, shadow } from '../theme';
 import type { Employee } from '../useEmployees';
 import type { CanonicalRole } from '../roles';
-import { useAppSession } from '../session/AppSessionContext';
+import { useAppSession, type ViewAsStartResult } from '../session/AppSessionContext';
+import { resolveViewAsEmployeeSelection } from './viewAsSelectionPolicy';
 
 const ROLE_OPTIONS: Array<{ role: CanonicalRole; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
   { role: 'employee', label: 'Employee', icon: 'person-outline' },
@@ -182,12 +186,86 @@ function useViewAsEmployees() {
   return { employees, loading, error };
 }
 
+type StartPreview = () => ViewAsStartResult;
+
+/** Keep the native Modal mounted until its dismissal completes. Resetting the
+ * navigation stack while the native picker is still open can strand the sheet.
+ * No preview identity or mutation guard changes until that dismissal finishes.
+ */
 export default function ViewAsSheet({ visible, onClose }: Props) {
-  if (!visible) return null;
-  return <ViewAsSheetContent onClose={onClose} />;
+  const pendingStartRef = useRef<StartPreview | null>(null);
+  const [closingForPreview, setClosingForPreview] = useState(false);
+
+  const finishDismissal = useCallback(() => {
+    const start = pendingStartRef.current;
+    if (!start) return;
+    pendingStartRef.current = null; // At most one activation per dismissal.
+    setClosingForPreview(false);
+    try {
+      const result = start();
+      if (result.ok === false) Alert.alert('View As unavailable', result.message);
+    } catch {
+      Alert.alert('View As unavailable', 'Please reopen View As and try again.');
+    }
+  }, []);
+
+  const requestPreview = useCallback((start: StartPreview) => {
+    if (pendingStartRef.current || !visible) return;
+    pendingStartRef.current = start;
+    setClosingForPreview(true);
+    Keyboard.dismiss();
+    onClose();
+  }, [onClose, visible]);
+
+  useEffect(() => {
+    if (visible || !closingForPreview || Platform.OS === 'ios') return;
+    // React Native's Modal.onDismiss is iOS-only. Android must finish the
+    // close interaction before activating the viewer and resetting navigation.
+    let cancelled = false;
+    let frameOne = 0;
+    let frameTwo = 0;
+    let closeDelay: ReturnType<typeof setTimeout> | null = null;
+    const task = InteractionManager.runAfterInteractions(() => {
+      if (cancelled) return;
+      // Android has no onDismiss callback. Allow the native fade-out to
+      // complete before navigating; unlike the Owner selector, this only
+      // delays the preview transition, never changes its authorization.
+      closeDelay = setTimeout(() => {
+        if (cancelled) return;
+        frameOne = requestAnimationFrame(() => {
+          frameTwo = requestAnimationFrame(() => {
+            if (!cancelled) finishDismissal();
+          });
+        });
+      }, 350);
+    });
+    return () => {
+      cancelled = true;
+      task.cancel();
+      if (closeDelay !== null) clearTimeout(closeDelay);
+      if (frameOne) cancelAnimationFrame(frameOne);
+      if (frameTwo) cancelAnimationFrame(frameTwo);
+    };
+  }, [closingForPreview, finishDismissal, visible]);
+
+  // On iOS this must remain mounted with visible=false for onDismiss to fire.
+  if (!visible && !closingForPreview) return null;
+  return (
+    <ViewAsSheetContent
+      visible={visible}
+      onClose={onClose}
+      onModalDismissed={finishDismissal}
+      requestPreview={requestPreview}
+    />
+  );
 }
 
-function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
+type ContentProps = Props & {
+  onModalDismissed: () => void;
+  requestPreview: (start: StartPreview) => void;
+};
+
+function ViewAsSheetContent({ visible, onClose, onModalDismissed, requestPreview }: ContentProps) {
   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.viewAs);
   const s = appearance.styles;
   const insets = useSafeAreaInsets();
@@ -202,29 +280,34 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
   }, [employees, searchQuery]);
 
   function activateRole(role: CanonicalRole) {
-    const result = session.startViewAsRole(role);
-    if (result.ok === false) { setActivationError(result.message); return; }
     setActivationError('');
-    onClose();
+    requestPreview(() => session.startViewAsRole(role));
   }
 
   function activateEmployee(employee: ViewAsEmployee) {
     const access = evaluateEffectiveEmployeeAccess(employee);
-    if (!access.allowed) { setActivationError('This employee is not available for preview.'); return; }
+    if (!access.allowed) {
+      const status = accessPresentation(employee);
+      setActivationError(`Cannot preview this employee: ${status.label}.`);
+      return;
+    }
+    if (!resolveViewAsEmployeeSelection(employee)) {
+      setActivationError('This employee record has a missing or conflicting employee ID and cannot be previewed.');
+      return;
+    }
     const sourceView = getEmployeeSourceView(employee);
-    const result = session.startViewAsEmployee({
+    const previewTarget = {
       ...employee,
       fullName: sourceView.effectiveFullName || employee.fullName || employee.employeeName,
       employeeName: sourceView.effectiveFullName || employee.employeeName || employee.fullName,
       email: sourceView.effectiveEmail || employee.email,
-    });
-    if (result.ok === false) { setActivationError(result.message); return; }
+    };
     setActivationError('');
-    onClose();
+    requestPreview(() => session.startViewAsEmployee(previewTarget));
   }
 
   return (
-    <Modal visible transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose} onDismiss={onModalDismissed}>
       <KeyboardAvoidingView style={s.modalRoot} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <Pressable style={s.backdrop} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close View As preview" />
         <View style={[s.sheet, { paddingBottom: Math.max(insets.bottom, 18) + 8 }]}>
@@ -351,12 +434,11 @@ function ViewAsSheetContent({ onClose }: Omit<Props, 'visible'>) {
                       <View key={employee.employeeDocumentId}>
                         <TouchableOpacity
                           style={[s.employeeRow, !access.allowed && s.employeeRowDisabled]}
-                          activeOpacity={access.allowed ? 0.86 : 1}
+                          activeOpacity={0.86}
                           onPress={() => activateEmployee(employee)}
-                          disabled={!access.allowed}
                           accessibilityRole="button"
-                          accessibilityLabel={`${access.allowed ? 'View as' : 'Unavailable preview for'} ${name}. ${status.label}`}
-                          accessibilityState={{ disabled: !access.allowed }}
+                          accessibilityLabel={`${access.allowed ? 'View as' : 'Why preview is unavailable for'} ${name}. ${status.label}`}
+                          accessibilityHint={access.allowed ? 'Opens a read-only employee preview' : 'Shows why preview is unavailable'}
                         >
                           <View style={[s.avatar, sourceLabel.includes('ORIENTEE') && s.avatarOrientee]}><Text style={s.avatarText}>{getInitials(name)}</Text></View>
                           <View style={s.employeeCopy}>

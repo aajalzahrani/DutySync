@@ -109,6 +109,33 @@ export function isOrienteeShiftCode(value: any) {
   return isCanonicalOrienteeCode(value);
 }
 
+/**
+ * Display-only override for a VERIFIED active preceptor/orientee link.
+ * No roster or assignment keys are rewritten. The source schedule code remains
+ * authoritative for historical events, attendance and scheduling mutations.
+ * Route prefixes are deliberately preserved (OC/OG, ONC/ONG, OCN/OGN).
+ */
+export function linkedOrienteeDisplayCode(
+  rosterOrienteeCode: unknown,
+  activeTrainerCode: unknown,
+  verifiedActiveLink: boolean,
+): string {
+  const original = String(rosterOrienteeCode || '').trim();
+  if (!verifiedActiveLink) return original;
+  const orientee = original.toUpperCase();
+  const trainer = String(activeTrainerCode || '').trim().toUpperCase();
+  const orienteeMatch = /^(O|OC|OG|ONC|ONG|OCN|OGN)(\d{1,3})$/.exec(orientee);
+  const trainerMatch = /^([DN])(\d{1,3})$/.exec(trainer);
+  if (!orienteeMatch || !trainerMatch) return original;
+  const prefix = orienteeMatch[1];
+  const nightCode = prefix === 'ONC' || prefix === 'ONG' || prefix === 'OCN' || prefix === 'OGN';
+  // Never project a daytime preceptor code onto a night-specific trainee code.
+  if (nightCode && trainerMatch[1] !== 'N') return original;
+  if (!nightCode && prefix !== 'O' && trainerMatch[1] !== 'D') return original;
+  return `${prefix}${trainerMatch[2]}`;
+}
+
+
 export function parseOrienteeCode(value: any, sourceArea?: any, currentShift?: any): ParsedOrienteeCode {
   const parsed = parseCanonicalOrienteeCode(value, {
     sourceArea: normalizeOrienteeAreaKey(sourceArea),

@@ -1,0 +1,7 @@
+{
+  "status": "RESOLVED_VALIDATION_ERROR",
+  "error": "traffic tag and service name together exceeded46 characters",
+  "oldTag": "consumption-report-candidate",
+  "newTag": "con-report",
+  "noTrafficActivationAttempted": true
+}

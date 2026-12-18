@@ -40,6 +40,7 @@ export type TraineeEventItem = {
   area: string;
   code: string;
   hours: number;
+  lateMinutes?: number;
   reason: string;
   notes: string;
   createdAtMs: number;
@@ -92,6 +93,7 @@ export type TraineeEventOverviewRow = {
   trainee: OrienteeHubRecord;
   trainingMonths: number;
   eventCount: number;
+  lateMinutes?: number;
   typeTotals: Record<string, number>;
 };
 
@@ -125,6 +127,7 @@ export type SaveTraineeEventInput = {
   newShift?: 'day' | 'night' | string;
   code?: string;
   hours?: number;
+  lateMinutes?: number;
   reason?: string;
   notes?: string;
 };
@@ -307,6 +310,7 @@ export type SubmitSpotCheckInput = {
   clientRequestId: string;
   directoryId: string;
   dateKey: string;
+  scheduleId: string;
   shift: string;
   section: string;
   category: string;

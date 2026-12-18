@@ -37,6 +37,7 @@ export const NOTIFICATION_ROUTE_ALLOWLIST = [
   'Events',
   'EducationalActivityDetails',
   'TraineeAttendance',
+  'PreceptorChangeRequest',
   'TimeBalance',
   'EmployeeManagement',
   'RequestDetails',
@@ -391,6 +392,13 @@ export function resolveNotificationRoute(raw: Partial<PendingNotificationRespons
       authorized: true,
       canonicalType,
     };
+  }
+
+  if (canonicalType === 'attendance' && data.entityType === 'preceptor_change_request') {
+    const requestId = firstId(data.entityId, data.requestId, data.relatedId);
+    if (!/^pcr_[a-f0-9]{40}$/.test(requestId)) return alertFallback(data, canonicalType, 'This request is no longer available.');
+    // The callable rechecks both requester identity and the live Supervisor duty.
+    return { route: 'PreceptorChangeRequest', params: { requestId }, sensitive: true, authorized: true, canonicalType };
   }
 
   if (canonicalType === 'attendance' && data.entityType === 'trainee_attendance') {

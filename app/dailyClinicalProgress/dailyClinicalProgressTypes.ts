@@ -136,6 +136,13 @@ export type DailyClinicalProgressRecord = {
   lastActionByName: string;
   lastActionType: string;
   preceptorAutoProcessed?: boolean;
+  preceptorAutoProcessedAtMs?: number;
+  firstTraineeSubmittedAtMs?: number;
+  lastTraineeResubmittedAtMs?: number;
+  traineeSubmissionDueAtMs?: number;
+  traineeSubmissionDueSource?: string;
+  lateEntry?: boolean;
+  lateEntryVerified?: boolean;
   revision: number;
   createdAtMs: number;
   updatedAtMs: number;
@@ -234,6 +241,7 @@ export type DailyClinicalProgressProfile = {
 };
 
 export type DailyClinicalDashboardData = {
+  viewerEmployeeId?: string;
   summary: {
     draft: number;
     returnedToTrainee: number;

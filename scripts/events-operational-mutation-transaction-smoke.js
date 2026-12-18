@@ -254,12 +254,20 @@ const canonicalEmployeeId = (value) => {
   return text.replace(/^0+(?=\d)/, '');
 };
 const actors = {
-  owner: { id: 'owner-doc', data: { employeeId: '0001', fullName: 'Owner', role: 'owner' } },
+  owner: { id: 'owner-doc', data: { employeeId: '0001', fullName: 'Owner', role: 'owner', authUid:'synthetic-owner', isActive:true, staffActive:true } },
   manager: { id: 'manager-doc', data: { employeeId: '2001', fullName: 'Line Manager', role: 'line_manager', authUid:'synthetic-manager-2001', isActive:true } },
 };
 // Production now verifies the authenticated Manager again inside the commit.
 // Model the existing verified identity faithfully; expectations below stay intact.
+db.store.set('employees/owner-doc',actors.owner.data);
 db.store.set('employees/manager-doc',actors.manager.data);
+const trustPrincipal=(uid,docId,employeeId,role)=>({
+  uid,employeeDocumentId:docId,employeeId,employeeIdExact:employeeId,
+  employeeIdNormalized:employeeId,role,isActive:true,accessApproved:true,
+  sourceAccessRequired:true,sourceRecordEligible:true,
+});
+db.store.set('employeeAccessPrincipals/synthetic-owner',trustPrincipal('synthetic-owner','owner-doc','1','owner'));
+db.store.set('employeeAccessPrincipals/synthetic-manager-2001',trustPrincipal('synthetic-manager-2001','manager-doc','2001','line_manager'));
 let activeActor = actors.owner;
 const serverHandler = createShiftEventMutationHandler({
   functions,
@@ -379,6 +387,15 @@ async function main() {
     'No notification documents are manufactured by the lifecycle fixture');
 
   // Base-roster truth used by the callable must match the client eligibility/availability contract.
+  // Isolated fixture: fully seeded daily authority for every date exercised.
+  // Production remains fail-closed when any area lacks its roster snapshot.
+  for (let day = Date.parse('2026-08-17T00:00:00Z'); day <= Date.parse('2026-09-30T00:00:00Z'); day += 86400000) {
+    const date = new Date(day).toISOString().slice(0,10);
+    for (const rosterType of ['admin','cc','gc','ambulatory']) {
+      const key = `rosterDailyCoverage/${date}_${rosterType}`;
+      if (!db.store.has(key)) db.store.set(key, {date,rosterType,onDutyStaffDay:[],onDutyStaffNight:[],coverageStaff:[]});
+    }
+  }
   seedBaseRoster('00123', 'N12');
   seedBaseRoster('00456', 'N22');
   seedBaseRoster('00789', 'N30');
@@ -388,6 +405,15 @@ async function main() {
   seedBaseRoster('00601', 'N34');
   seedBaseRoster('00602', 'N36');
   seedBaseRoster('00603', 'N37');
+  seedBaseRoster('00604', 'N38');
+  seedBaseRoster('00605', 'N39');
+  seedBaseRoster('00580', 'D17', 'cc', '2026-09-10', 'day');
+  seedBaseRoster('00581', 'D18', 'cc', '2026-09-10', 'day');
+  db.store.get('rosterDailyCoverage/2026-09-10_cc').orienteeStaff = [{
+    employeeId:'00590', employeeIdNormalized:'590',employeeName:'Orientee Test',
+    sourceRosterType:'cc',rosterType:'cc',orienteeCode:'O17',shiftCode:'O17',
+    sourceShift:'day',targetShift:'day', date:'2026-09-10',
+  }];
 
   equal(periodLabelForDate('2026-08-17'), 'Period 6 2026', 'server booking-period resolver matches the current roster period contract');
 
@@ -722,6 +748,7 @@ async function main() {
   db.store.set('employees/second-level', { employeeId: '000777', isActive: true, lineManagerId: '00123' });
   const managerFixture={id:'lm-doc',data:{employeeId:'LM01',fullName:'Line Manager',role:'line_manager',isActive:true,authUid:'synthetic-lm01'}};
   db.store.set('employees/lm-doc',managerFixture.data);
+  db.store.set('employeeAccessPrincipals/synthetic-lm01',trustPrincipal('synthetic-lm01','lm-doc','LM01','line_manager'));
   const lineManagerServerHandler = createShiftEventMutationHandler({
     functions,
     admin,
@@ -752,14 +779,18 @@ async function main() {
     employeeIdNormalized: '777',
     operationalRevision: 1,
   });
-  const managedDecision = await lineManagerHandler({
-    action: 'decision',
-    eventId: 'lm-managed-decision',
-    expectedStatus: 'pending_line_manager_approval',
-    expectedRevision: 1,
-    decision: 'approve',
-  }, {});
-  equal(managedDecision.event.status, 'line_manager_approved', 'Line Manager can decide an in-scope Event through the server mutation boundary');
+  let managedManagerDecisionDenied=null;
+  try { await lineManagerHandler({
+    action:'decision',eventId:'lm-managed-decision',
+    expectedStatus:'pending_line_manager_approval',expectedRevision:1,decision:'approve',
+  },{}); } catch(error){managedManagerDecisionDenied=error;}
+  equal(managedManagerDecisionDenied?.details?.mutationCode,'not_allowed','Line Manager cannot approve even own managed Event');
+  equal(db.store.get('shiftEvents/lm-managed-decision')?.status,'pending_line_manager_approval','denied Line Manager decision produces no Event writes');
+  const managedDecision=await handler({
+    action:'decision',eventId:'lm-managed-decision',
+    expectedStatus:'pending_line_manager_approval',expectedRevision:1,decision:'approve',
+  },{});
+  equal(managedDecision.event.status,'line_manager_approved','Owner alone may approve the pending Line Manager phase');
 
   db.store.set('shiftEvents/lm-outside-decision', {
     ...eventPayload('00888', 'annual_leave'),
@@ -783,7 +814,7 @@ async function main() {
   } catch (error) {
     outsideDecision = error;
   }
-  equal(outsideDecision?.details?.mutationCode, 'scope_denied', 'Line Manager cannot decide an out-of-scope Event through the callable');
+  equal(outsideDecision?.details?.mutationCode, 'not_allowed', 'Line Manager cannot decide any Event through the callable');
   equal(db.store.get('shiftEvents/lm-outside-decision')?.status, 'pending_line_manager_approval', 'failed out-of-scope decision leaves the Event unchanged');
 
   const reviewable = await handler({
@@ -901,6 +932,64 @@ async function main() {
   }
   equal(baseOccupied?.details?.mutationCode, 'code_slot_conflict', 'server rejects a target occupied in rosterDailyCoverage');
   equal(baseOccupied?.details?.source, 'rosterDailyCoverage', 'base-roster conflict identifies its authoritative source');
+
+  // Excluded roster rows are not on-duty occupants. The client picker already
+  // excludes these rows; server must use the exact same occupancy rule.
+  const excludedCoverage = db.store.get('rosterDailyCoverage/2026-08-17_cc');
+  for (const field of ['onDutyStaffNight', 'coverageStaff']) {
+    for (const member of excludedCoverage[field] || []) {
+      if (member.employeeIdNormalized === '605') member.isExcluded = true;
+    }
+  }
+  const excludedFreeTarget = await handler({
+    action: 'create',
+    event: eventPayload('00604', 'code_change', { originalShiftCode: 'N38', newShiftCode: 'N39' }),
+  }, {});
+  equal(excludedFreeTarget.event.newShiftCode, 'N39',
+    'isExcluded base roster members do not falsely block a free code in the server transaction');
+
+  // A staff Event for a trainer with an orientee MUST first preview the
+  // authoritative affected training days, then atomically commit the selected
+  // replacement. No client can omit or invent coverage for this transaction.
+  const trainerEvent = eventPayload('00580', 'code_change', {
+    startDate:'2026-09-10',endDate:'2026-09-10',affectedDates:['2026-09-10'],
+    shift:'day',area:'cc',originalShiftCode:'D17',newShiftCode:'D19',
+  });
+  const trainerPreview = await handler({action:'trainer_coverage_preview',event:trainerEvent},{});
+  equal(trainerPreview.required, true, 'trainer change previews affected orientee from authoritative roster');
+  equal(trainerPreview.items.length, 1, 'one affected orientee-day is discovered');
+  equal(trainerPreview.items[0].currentTrainerEmployeeId, '580', 'preview identifies original trainer');
+  ok(trainerPreview.items[0].candidates.some((item)=>item.employeeId==='581'),
+    'replacement trainer is a verified candidate from the same day');
+  let omittedCoverageError=null;
+  try {
+    await handler({action:'create',event:trainerEvent},{});
+  } catch(error) { omittedCoverageError=error; }
+  equal(omittedCoverageError?.details?.mutationCode, 'trainee_coverage_required',
+    'missing per-orientee replacement is rejected before commit');
+  const assignedTrainerEvent = await handler({action:'create',event:{
+    ...trainerEvent,
+    traineeCoveragePlan:trainerPreview.items.map((item)=>({
+      itemKey:item.itemKey,date:item.date,orienteeKey:item.orienteeKey,
+      traineeEmployeeId:item.traineeEmployeeId,replacementTrainerEmployeeId:'581',
+    })),
+  }},{});
+  equal(assignedTrainerEvent.event.traineeCoverageAssignments?.length,1,
+    'trainer change commits one linked coverage assignment');
+  const persistedRow=assignedTrainerEvent.event.traineeCoverageAssignments[0];
+  equal(persistedRow.displacedTrainerEmployeeId,'580','Event records original trainer');
+  equal(persistedRow.replacementTrainerEmployeeId,'581','Event records replacement trainer');
+  const layered=db.store.get(`traineeEventTrainerCoverage/${persistedRow.coverageDocumentId}`);
+  ok(layered?.layers?.some((item)=>item.sourceEventId===assignedTrainerEvent.eventId && item.replacementTrainerEmployeeId==='581'),
+    'same transaction materializes trainer coverage layer for Home authority');
+  const cancelledTrainerEvent=await handler({
+    action:'decision', eventId:assignedTrainerEvent.eventId,
+    expectedStatus:assignedTrainerEvent.event.status,
+    expectedRevision:assignedTrainerEvent.event.operationalRevision,decision:'cancel',
+  },{});
+  equal(cancelledTrainerEvent.event.status,'cancelled','cancel restores trainer coverage workflow');
+  ok(!db.store.get(`traineeEventTrainerCoverage/${persistedRow.coverageDocumentId}`),
+    'cancellation removes Event-owned trainer layer in the authoritative transaction');
 
   const leave600 = await handler({ action: 'create', event: eventPayload('00600', 'sick_leave') }, {});
   ok(leave600.ok, 'Leave can release a base-roster code without needing a prior Code Change');
@@ -1081,14 +1170,20 @@ async function main() {
     isActive: true,
   });
   activeActor = actors.manager;
+  let deniedManagerFollowUp=null;
+  try { await handler({action:'follow_up_complete',eventId:'wave2-leave-followup',expectedRevision:dueLeave.operationalRevision},{}); }
+  catch(error){ deniedManagerFollowUp=error; }
+  equal(deniedManagerFollowUp?.details?.mutationCode,'not_allowed','Line Manager cannot finalize due follow-up');
+  equal(db.store.get('shiftEvents/wave2-leave-followup')?.operationalRevision,dueLeave.operationalRevision,'denied completion commits no revision');
+  activeActor=actors.owner;
   const completedFollowUp = await handler({
     action: 'follow_up_complete',
     eventId: 'wave2-leave-followup',
     expectedRevision: dueLeave.operationalRevision,
   }, {});
-  equal(completedFollowUp.event.status, 'line_manager_followup_completed', 'Line Manager completes due follow-up through the canonical Event mutation callable');
+  equal(completedFollowUp.event.status, 'line_manager_followup_completed', 'Owner completes due follow-up through the canonical Event mutation callable');
   equal(completedFollowUp.event.followUpStatus, 'completed', 'completed follow-up persists an explicit completion status');
-  equal(completedFollowUp.event.followUpCompletedByName, 'Line Manager', 'follow-up completion records the human actor');
+  equal(completedFollowUp.event.followUpCompletedByName, 'Owner', 'follow-up completion records the authorized human actor');
   equal(completedFollowUp.event.operationalRevision, 6, 'human follow-up completion advances operational revision');
   ok(db.store.has('shiftEvents/wave2-leave-followup/revisions/000006'), 'human follow-up completion writes an immutable revision record');
 
@@ -1116,8 +1211,8 @@ async function main() {
     eventId: 'wave3-early-closure',
     expectedRevision: dueEarlyClosure.operationalRevision,
   }, {});
-  equal(completedAttendanceClosure.event.status, 'line_manager_closed', 'Line Manager closes due Early Leave through the canonical Event mutation callable');
-  equal(completedAttendanceClosure.event.lineManagerClosedByName, 'Line Manager', 'attendance closure records the human Line Manager actor');
+  equal(completedAttendanceClosure.event.status, 'line_manager_closed', 'Owner closes due Early Leave through the canonical Event mutation callable');
+  equal(completedAttendanceClosure.event.lineManagerClosedByName, 'Owner', 'attendance closure records the authorized human actor');
   equal(completedAttendanceClosure.event.operationalRevision, 4, 'attendance closure advances operational revision exactly once');
   ok(db.store.has('shiftEvents/wave3-early-closure/revisions/000004'), 'attendance closure writes an immutable revision record');
 
@@ -1140,6 +1235,7 @@ async function main() {
     employeeIdNormalized: '992',
     operationalRevision: 2,
   });
+  activeActor=actors.manager;
   let outOfScopeFollowUp = null;
   try {
     await handler({
@@ -1150,7 +1246,7 @@ async function main() {
   } catch (error) {
     outOfScopeFollowUp = error;
   }
-  equal(outOfScopeFollowUp?.details?.mutationCode, 'scope_denied', 'Line Manager cannot complete follow-up outside managed employee scope');
+  equal(outOfScopeFollowUp?.details?.mutationCode, 'not_allowed', 'Line Manager cannot complete follow-up irrespective of managed scope');
   equal(db.store.get('shiftEvents/wave2-out-of-scope-followup')?.status, 'schedule_updated_pending_line_manager_followup', 'scope denial leaves Event unchanged atomically');
   activeActor = actors.owner;
 

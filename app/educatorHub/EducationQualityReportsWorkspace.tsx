@@ -136,6 +136,7 @@ export default function EducationQualityReportsWorkspace({ navigation, route }: 
                     <Text style={s.metricLabel}>Late Preceptor Processing</Text>
                     <Text style={s.qualityValue}>{item.lateProcessing.autoProcessed} auto-processed</Text>
                     <Text style={s.meta}>{item.lateProcessing.justified} justified · {item.lateProcessing.unjustified} unjustified · {item.lateProcessing.notRecorded} without review</Text>
+                    <Text style={s.meta}>{item.lateProcessing.technicalMissed || 0} technical missed · {item.lateProcessing.missed || 0} missed · {item.lateProcessing.unclassified || 0} historical unclassified</Text>
                   </View> : null}
                   {CRITERIA.map((criterion) => {
                     const metric=item.quality[criterion.key];

@@ -205,32 +205,31 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['requestId', 'action', 'fromStatus', 'toStatus', 'managerId', 'managerName', 'changedAt', 'note', 'changes']);
       allow update, delete: if false;
     }
-    match /notifications/{notificationId} {
-      allow get: if rehearsalNotificationOwner();
-      // A LIST must prove the authenticated UID for every possible result.
-      // Historical alias queries require the separate migration before release.
-      allow list: if rehearsalAccess() && resource.data.recipientAuthUid == request.auth.uid;
-      allow update: if rehearsalNotificationOwner()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])
-        && request.resource.data.isRead == true;
-      // Existing Request/Booking writers retain their source-linked path.
-      // getAfter also validates the Booking created in the same client batch.
-      allow create: if rehearsalAccess()
-        && request.resource.data.type in ['request', 'booking']
-        && request.resource.data.keys().hasOnly(['userId', 'employeeId',
-          'recipientEmployeeId', 'recipientAuthUid', 'recipientEmployeeDocumentId',
-          'recipientEmployeeIdExact', 'recipientIdentitySchemaVersion', 'type',
-          'title', 'message', 'body', 'status', 'entityType', 'entityId', 'targetType',
-          'targetId', 'targetRoute', 'relatedId', 'requestId', 'bookingId', 'swapId',
-          'eventId', 'activityId', 'sessionId', 'read', 'isRead', 'hiddenFromAlerts', 'shouldPush', 'delivery', 'createdAt'])
-        && r3ClientLinkedNotification();
-      allow delete: if false;
+    // Phase 1: server-owned inbox. No compatibility exception may reopen it.
+    // A recursive match also closes subcollection and collection-group reads.
+    match /notifications/{notificationPath=**} {
+      allow read, write: if false;
+    }
+    // Server-owned cutover record. A missing record preserves today's legacy
+    // operation. Draining preserves legacy reads, and versioned retires them.
+    function scheduleImportMode() {
+      let cutover = /databases/$(database)/documents/scheduleImportCutover/current;
+      return exists(cutover) ? get(cutover).data.mode : 'legacy';
+    }
+    function legacyScheduleRead() {
+      return scheduleImportMode() in ['legacy', 'draining'];
+    }
+    function legacyScheduleWrite() {
+      let gate = /databases/$(database)/documents/googleDriveScheduleSync/legacyProtectedRelease;
+      return scheduleImportMode() == 'legacy'
+        && (!exists(gate) || (get(gate).data.get('enabled', false) != true
+          && get(gate).data.get('legacyWritersFenced', false) != true));
     }
     match /rosterDailyCoverage/{coverageId} {
-      allow read: if rehearsalAccess();
+      allow read: if rehearsalAccess() && legacyScheduleRead();
       // Preserve the existing management importer, not employee writes.
       // A client coverage document is still NOT a protected roster attestation.
-      allow create, update: if rehearsalAccess()
+      allow create, update: if rehearsalAccess() && legacyScheduleWrite()
         && currentAccessPrincipal().data.role in ['owner', 'operation']
         && request.resource.data.date is string
         && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
@@ -276,9 +275,9 @@ service cloud.firestore {
       allow write: if false;
     }
     match /employeeRosters/{rosterId} {
-      allow read: if rehearsalOperationalReader()
-        || rehearsalManagedOrSelf(resource.data.get('employeeIdNormalized', resource.data.get('employeeId', '')));
-      allow create, update: if rehearsalAccess()
+      allow read: if legacyScheduleRead() && (rehearsalOperationalReader()
+        || rehearsalManagedOrSelf(resource.data.get('employeeIdNormalized', resource.data.get('employeeId', ''))));
+      allow create, update: if rehearsalAccess() && legacyScheduleWrite()
         && currentAccessPrincipal().data.role in ['owner', 'operation'];
       allow delete: if false;
     }
@@ -397,7 +396,7 @@ service cloud.firestore {
     }
 
     match /personnelFiles/{employeeId} {
-      allow read: if canReadPersonnelFile(employeeId);
+      allow read: if canReadPersonnelFile(employeeId) && legacyScheduleRead();
       allow write: if false;
     }
 
@@ -435,6 +434,7 @@ service cloud.firestore {
     match /settings/{settingId} {
       // Secrets cannot share the employee-readable settings policy.
       allow read: if rehearsalAccess()
+        && (!(settingId in ['staffDataDirectory']) || legacyScheduleRead())
         && (settingId != 'oneDriveScheduleSync'
           || currentAccessPrincipal().data.role in ['owner', 'operation']);
       // Only these reviewed legacy operational writers are preserved here.
@@ -445,12 +445,12 @@ service cloud.firestore {
           'resource_rcaDirectory', 'resource_leaveCommunication', 'resource_about'];
       allow create: if rehearsalAccess()
         && currentAccessPrincipal().data.role in ['owner', 'operation']
-        && settingId == 'oneDriveScheduleSync'
+        && settingId == 'oneDriveScheduleSync' && legacyScheduleWrite()
         && request.resource.data.keys().hasOnly(['enabled', 'folderUrl', 'folderName',
           'webhookSecret', 'lastStatus', 'updatedAt', 'updatedBy', 'updatedByName']);
       allow update: if rehearsalAccess()
         && currentAccessPrincipal().data.role in ['owner', 'operation']
-        && settingId == 'oneDriveScheduleSync'
+        && settingId == 'oneDriveScheduleSync' && legacyScheduleWrite()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'enabled', 'folderUrl', 'folderName', 'webhookSecret', 'lastStatus',
           'updatedAt', 'updatedBy', 'updatedByName']);
@@ -769,20 +769,26 @@ service cloud.firestore {
       return rehearsalAccess() && currentAccessPrincipal().data.role in ['owner', 'operation'];
     }
     match /{operationalCollection}/{recordId} {
-      allow read: if rehearsalAccess() && operationalCollection in [
+      allow read: if rehearsalAccess()
+        && (!(operationalCollection in ['onCallDaily', 'rosterUploads', 'swapAvailabilityIndex']) || legacyScheduleRead())
+        && operationalCollection in [
         'onCallDaily', 'rosterUploads', 'swapAvailabilityIndex',
         'respiratoryEquipmentDeviceTypes', 'respiratoryEquipmentStatuses',
         'respiratoryEquipmentLocations', 'respiratoryEquipmentSoiledRooms',
         'respiratoryEquipmentStores'
       ];
-      allow create, update: if closureManager() && operationalCollection in [
+      allow create, update: if closureManager()
+        && (!(operationalCollection in ['onCallDaily', 'rosterUploads', 'rosterUploadDailyLimits', 'swapAvailabilityIndex', 'oneDriveScheduleSyncEvents']) || legacyScheduleWrite())
+        && operationalCollection in [
         'onCallDaily', 'rosterUploads', 'rosterUploadDailyLimits', 'swapAvailabilityIndex',
         'officialScheduleExports', 'oneDriveScheduleSyncEvents',
         'respiratoryEquipmentDeviceTypes', 'respiratoryEquipmentStatuses',
         'respiratoryEquipmentLocations', 'respiratoryEquipmentSoiledRooms',
         'respiratoryEquipmentStores'
       ];
-      allow get, list: if closureManager() && operationalCollection in [
+      allow get, list: if closureManager()
+        && (operationalCollection != 'rosterUploadDailyLimits' || legacyScheduleRead())
+        && operationalCollection in [
         'rosterUploadDailyLimits', 'officialScheduleExports', 'oneDriveScheduleSyncEvents'
       ];
       allow delete: if false;
@@ -836,6 +842,37 @@ service cloud.firestore {
           'isOpen', 'closedAt', 'reopenAt', 'closedBy', 'closedByName', 'reason'
         ]) && request.resource.data.isOpen is bool;
       allow list, delete: if false;
+    }
+    match /scheduleImportClientMode/{modeId} {
+      allow get: if modeId == 'current' && rehearsalAccess();
+      allow list, write: if false;
+    }
+    // Published generation metadata is server-owned. The client projection
+    // contains only a monotonically increasing sequence and opaque version IDs.
+    function publishedScheduleGeneration(version, dataset) {
+      let family = dataset == 'personnelFiles' ? 'personnel' : 'roster';
+      let generation = get(/databases/$(database)/documents/scheduleDatasets/$(version));
+      let view = get(/databases/$(database)/documents/scheduleImportClientViews/current);
+      return generation.data.status == 'committed' && generation.data.family == family
+        && view.data.versions.get(family, '') == version && scheduleImportMode() == 'versioned';
+    }
+    match /scheduleImportClientMode/{modeId} {
+      allow get: if modeId == 'current' && rehearsalAccess();
+      allow list, write: if false;
+    }
+    match /scheduleImportClientViews/{viewId} {
+      allow get: if viewId == 'current' && rehearsalAccess() && scheduleImportMode() == 'versioned';
+      allow list, write: if false;
+    }
+    match /scheduleDatasets/{version}/{dataset}/{recordId} {
+      allow get, list: if rehearsalAccess() && publishedScheduleGeneration(version, dataset)
+        && (dataset in ['rosterDailyCoverage', 'rosterUploads', 'onCallDaily', 'swapAvailabilityIndex']
+          || (dataset == 'employeeRosters' && (rehearsalOperationalReader()
+            || rehearsalManagedOrSelf(resource.data.get('employeeIdNormalized', resource.data.get('employeeId', '')))))
+          || (dataset == 'personnelFiles' && canReadPersonnelFile(recordId)));
+      allow get: if rehearsalAccess() && publishedScheduleGeneration(version, dataset)
+        && dataset == 'systemSignals' && recordId == 'scheduleChanges';
+      allow write: if false;
     }
     match /{document=**} {
       allow read, write: if false;

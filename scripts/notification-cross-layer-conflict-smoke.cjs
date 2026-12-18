@@ -26,7 +26,12 @@ const cases=[
  ['orphan',{},false],
 ];
 for(const[name,row,allowed]of cases){
- test('Backend '+name,()=>assert.equal(backend.ownsInboxNotification(row,r),allowed));
+ // Backend history requires immutable full binding; client/cache matching is
+ // supplemental filtering of already server-authorized rows. Legacy aliases
+ // and a UID alone never grant backend access.
+ const backendAllowed=allowed && row.recipientAuthUid===r.uid
+   && row.recipientEmployeeDocumentId===r.documentId && row.recipientEmployeeIdExact===r.exactId;
+ test('Backend '+name,()=>assert.equal(backend.ownsInboxNotification(row,r),backendAllowed));
  test('Client '+name,()=>assert.equal(query.notificationMatchesIdentity(row,c),allowed));
  test('Cache '+name,()=>{const envelope=cache.createNotificationCache([{id:'synthetic-note',...row}],r.uid,'synthetic-key',true,Date.now(),c);assert.equal(cache.readNotificationCache(envelope,r.uid,'synthetic-key',c).length,Number(allowed));});
 }

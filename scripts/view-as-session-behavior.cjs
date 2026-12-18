@@ -23,9 +23,26 @@ async function main(){
  check('All six role previews remain read-only',()=>{for(const role of ['employee','orientee','supervisor','line_manager','operation','owner']){a.equal(s.startViewAsRole(role).ok,true);s=h.render();a.equal(s.viewerCanonicalRole,role);a.throws(()=>runtime.assertViewAsMutationAllowed(),e=>e.code==='view-as/read-only')}});
  check('Real account change clears preview before async revalidation',()=>{h.auth.currentUser={uid:'other-auth',email:'other@example.invalid'};h.authListener(h.auth.currentUser);s=h.render();a.equal(s.isViewAsActive,false);a.equal(s.currentUser,null);a.equal(runtime.isViewAsActive(),false);a.equal(s.startViewAsEmployee({id:'x',employeeId:'1001'}).ok,false)});
  await Promise.resolve();
- const pending=[];let calls=0;const sdk={httpsCallable:()=>{const fn=()=>{calls++;return new Promise(resolve=>pending.push(resolve))};fn.stream=()=>{calls++;return{}};return fn}};
+ const pending=[],received=[];let calls=0;const sdk={httpsCallable:()=>{const fn=data=>{calls++;received.push(data);return new Promise(resolve=>pending.push(resolve))};fn.stream=()=>{calls++;return{}};return fn}};
  const guards=compile('app/viewAs/guardedFunctions.ts',{'firebase/functions':sdk,'./viewAsRuntime':runtime,'../showcase/executiveShowcaseRuntime':{assertExecutiveShowcaseProductionAllowed:()=>{},isExecutiveShowcaseRuntimeActive:()=>false}});
  const preview=(id)=>runtime.setViewAsRuntimeState({active:true,mode:'employee',role:'employee',employeeDocumentId:id,employeeId:id,label:'Synthetic'});
+ // Only one exact reviewed read-action extension is allowed.
+ const crypto=require('node:crypto'),hash=b=>crypto.createHash('sha256').update(b).digest('hex').toUpperCase();
+ const nowSource=fs.readFileSync(root+'/app/viewAs/guardedFunctions.ts','utf8');
+ const after="const TRAINEE_ATTENDANCE_VIEW_AS_READ_ACTIONS = new Set([\n  'trainer_home', 'trainee_home', 'home_coverage',\n]);",before="const TRAINEE_ATTENDANCE_VIEW_AS_READ_ACTIONS = new Set([\n  'trainer_home', 'trainee_home',\n]);";
+ function inverseGuard(text){a.equal(hash(text),'E4B7D090557C6FD1F87EF77452F3DF5D46F56EB4F7E4AA7FB060390F15ADF1CB');a.equal(text.split(after).length,2);const old=text.replace(after,before);a.equal(hash(old),'1B8F4BF8897A5BC1B106E6DA5C1A06BE017E58A8370A41EBBFCE9AB557B7C70E');return old;}
+ check('Exact guard inverse preserves complete historical source and rejects tampering',()=>{inverseGuard(nowSource);a.throws(()=>inverseGuard(nowSource+'// forged'));});
+ for(const action of ['trainer_home','trainee_home','home_coverage']){
+  preview('A');const result=guards.httpsCallable({},'traineeAttendanceApi')({action,viewAsPreview:{mode:'employee',employeeDocumentId:'FORGED'}});
+  check('Scoped Attendance read '+action+' uses selected employee and ignores forged preview',()=>a.equal(received.at(-1).viewAsPreview.employeeDocumentId,'A'));
+  pending.shift()({data:{ok:true}});await result;
+ }
+ preview('A');const homePending=guards.httpsCallable({},'traineeAttendanceApi')({action:'home_coverage'}),homeRejected=a.rejects(homePending,e=>e.code==='view-as/read-only');preview('B');pending.shift()({data:{employee:'A'}});await homeRejected;passed++;console.log('PASS stale home_coverage response rejected after employee switch');
+ const actions=[...fs.readFileSync(root+'/functions/traineeAttendance.js','utf8').matchAll(/action === "([^"]+)"/g)].map(m=>m[1]);
+ check('All non-allowlisted Attendance actions remain blocked before transport',()=>{a.ok(actions.length>20);preview('A');for(const action of new Set([...actions,'save_manual_assignment','assignment_save','confirm','attendance_manual_correction'])){if(['trainer_home','trainee_home','home_coverage'].includes(action))continue;const prior=calls;a.throws(()=>guards.httpsCallable({},'traineeAttendanceApi')({action}),e=>e.code==='view-as/read-only');a.equal(calls,prior);}});
+ runtime.setViewAsRuntimeState({active:true,mode:'role',role:'owner',employeeDocumentId:'',employeeId:'',label:'Synthetic'});
+ check('Role-only preview cannot gain home_coverage employee access',()=>a.throws(()=>guards.httpsCallable({},'traineeAttendanceApi')({action:'home_coverage'}),e=>e.code==='view-as/read-only'));
+ runtime.setViewAsRuntimeState(null);const ownPayload={action:'home_coverage'},own=guards.httpsCallable({},'traineeAttendanceApi')(ownPayload);a.equal(received.at(-1),ownPayload);pending.shift()({data:{ok:true}});await own;passed++;console.log('PASS real-user home_coverage is unchanged without preview metadata');
  for(const name of ['mutateLoadStatsShift','r3MutateClientWorkflow','previewBroadcastRecipients','createSwapRequest','deleteEmployee']){preview('A');check('Invocation-time mutation guard blocks cached '+name,()=>{const before=calls;a.throws(()=>guards.httpsCallable({},name)({}),e=>e.code==='view-as/read-only');a.equal(calls,before)})}
  preview('A');const read=guards.httpsCallable({},'loadMyTimeBalance'),old=read({});const rejected=a.rejects(old,e=>e.code==='view-as/read-only');preview('B');pending.shift()({data:{employee:'A'}});await rejected;passed++;console.log('PASS pending A response cannot enter B viewer');
  preview('A');const cycle=read({}),cycleReject=a.rejects(cycle,e=>e.code==='view-as/read-only');preview('B');preview('A');pending.shift()({data:{employee:'old A'}});await cycleReject;passed++;console.log('PASS A-B-A invalidates old generation even with identical employee key');
@@ -42,7 +59,7 @@ async function main(){
  // Execute the actual coordinator effect with a navigation mock, no copied navigation policy.
  const src=fs.readFileSync(root+'/App.tsx','utf8'),tree=ts.createSourceFile('App.tsx',src,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),decl=tree.statements.find(n=>ts.isFunctionDeclaration(n)&&n.name?.text==='ViewAsNavigationCoordinator');a.ok(decl);let navSession={viewAsKey:'real-user',currentUser:owner,verificationStatus:'verified'},ref,reset=[];
  const js=ts.transpileModule(decl.getText(tree),{compilerOptions:{target:ts.ScriptTarget.ES2022,module:ts.ModuleKind.CommonJS}}).outputText;
- const coordinator=new Function('React','useAppSession','navigationRef',js+';return ViewAsNavigationCoordinator;')({useRef:key=>ref||(ref={current:key}),useLayoutEffect:fn=>fn()},()=>navSession,{isReady:()=>true,reset:r=>reset.push(r)});
+ const coordinator=new Function('React','useAppSession','navigationRef',js+';return ViewAsNavigationCoordinator;')({useRef:key=>ref||(ref={current:key}),useLayoutEffect:fn=>fn()},()=>navSession,{isReady:()=>true,reset:()=>{throw new Error('Nested RESET is forbidden for View As')},resetRoot:r=>reset.push(r)});
  coordinator();check('Normal navigation is not reset',()=>a.equal(reset.length,0));
  for(const key of ['view-as:employee:A:employee','view-as:employee:B:supervisor','real-user']){navSession={...navSession,viewAsKey:key};coordinator();check('Transition '+key+' resets full history to Home',()=>{a.equal(reset.at(-1).routes.length,1);a.equal(reset.at(-1).routes[0].name,'MainTabs');a.equal(reset.at(-1).routes[0].params.screen,'HomeTab')})}
  navSession={...navSession,viewAsKey:'view-as:employee:C:employee'};coordinator();navSession={viewAsKey:'real-user',currentUser:null,verificationStatus:'loading'};coordinator();check('Account switch cannot leave an old private subpage visible',()=>a.equal(reset.at(-1).routes[0].name,'Login'));

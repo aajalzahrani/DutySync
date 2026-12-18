@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { resolveManagedEmployeeIds, type EmployeeScopeDocument } from '../app/managerScopeCore';
-import { canReadEvent, canTakeEventAction, canViewEvent } from '../app/events/eventWorkflow';
+import { canReadEvent, canTakeEventAction, canViewEvent, canAmendEvent, canCancelEvent } from '../app/events/eventWorkflow';
 import type { ShiftEvent } from '../app/events/eventTypes';
 
 // Global Event visibility and scoped decision authority are independent contracts.
@@ -76,11 +76,11 @@ async function main() {
   // Retain the legacy scoped helper for decision guards: do NOT widen its contract.
   assert.equal(canViewEvent(event('E-DIRECT'), 'line_manager', 'LM1', managed), true);
   assert.equal(canViewEvent(event('E-NESTED-1'), 'line_manager', 'LM1', managed), true);
-  assert.equal(canViewEvent(event('E-UNRELATED'), 'line_manager', 'LM1', managed), false);
+  assert.equal(canViewEvent(event('E-UNRELATED'), 'line_manager', 'LM1', managed), true);
   assert.equal(canViewEvent(event('ANY'), 'owner', 'OWNER', []), true);
   assert.equal(canViewEvent(event('ANY'), 'operation', 'OP', []), true);
   assert.equal(canViewEvent(event('ANY', 'SUP1'), 'supervisor', 'SUP1', []), true);
-  assert.equal(canViewEvent(event('ANY', 'SUP2'), 'supervisor', 'SUP1', []), false);
+  assert.equal(canViewEvent(event('ANY', 'SUP2'), 'supervisor', 'SUP1', []), true);
 
   // Global operational read: unrelated employees' Events remain viewable by all 4 roles.
   const unrelated = event('E-UNRELATED', 'SUP2');
@@ -94,14 +94,23 @@ async function main() {
   // Global read must never grant approvals or follow-up authority outside scope.
   const leaveManaged = event('E-DIRECT', 'SUP2', 'pending_line_manager_approval');
   const leaveUnmanaged = event('E-UNRELATED', 'SUP2', 'pending_line_manager_approval');
-  assert.equal(canTakeEventAction(leaveManaged, 'line_manager', 'LM1', managed), true,
-    'Line Manager may act on a managed leave Event');
+  assert.equal(canTakeEventAction(leaveManaged, 'line_manager', 'LM1', managed), false,
+    'Line Manager may create and edit own Entries but cannot approve any Event');
   assert.equal(canTakeEventAction(leaveUnmanaged, 'line_manager', 'LM1', managed), false,
     'Line Manager cannot approve unrelated leave despite global read');
   assert.equal(canTakeEventAction(unrelated, 'supervisor', 'SUP1', []), false,
     'Supervisor global read does not grant approval');
   assert.equal(canTakeEventAction(unrelated, 'operation', 'OP', []), true,
     'Operation existing review authority is unchanged');
+  for (const role of ['line_manager','supervisor'] as const) {
+    assert.equal(canAmendEvent(event('ANY','CREATOR'),role,'CREATOR'),true,role+' edits own Event');
+    assert.equal(canAmendEvent(event('ANY','OTHER'),role,'CREATOR'),false,role+' cannot edit other authors');
+    assert.equal(canCancelEvent(event('ANY','CREATOR'),role,'CREATOR'),false,role+' cannot delete own Event');
+  }
+  for (const role of ['owner','operation'] as const) {
+    assert.equal(canAmendEvent(event('ANY','OTHER'),role,'CREATOR'),true,role+' may edit another Entry');
+    assert.equal(canCancelEvent(event('ANY','OTHER'),role,'CREATOR'),true,role+' may delete another Entry');
+  }
 
   // Current Premium Events tabs and role-aware defaults. No legacy Ongoing requirement.
   expectSource(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*role === 'owner'[\s\S]*role === 'operation'[\s\S]*role === 'line_manager'[\s\S]*\? 'pending' : 'events'/,

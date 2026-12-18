@@ -15,6 +15,7 @@ const ORIENTEE_FIELDS=['employeeId','employeeIdNormalized','employeeName','roste
 const hash=v=>crypto.createHash('sha256').update(JSON.stringify(v)).digest('hex');
 const role=v=>{const k=String(v||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'');return Object.keys(aliases).find(r=>aliases[r].includes(k))||'';};
 const dateNow=d=>new Date(d.getTime()+10800000).toISOString().slice(0,10);
+const {readSchedulePin}=require('./scheduleOperationGuard.cjs');
 function id(v){try{return canonicalEmployeeId(v);}catch{return '';}}
 function validDate(v){if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const d=new Date(v+'T12:00:00Z');return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===v;}
 function readVersion(t){return String(t?.seconds||t?._seconds||0).padStart(16,'0')+':'+String(t?.nanoseconds||t?._nanoseconds||0).padStart(9,'0');}
@@ -28,9 +29,25 @@ function createDashboardCoverageReadHandler({db,admin,HttpsError,now=()=>new Dat
   if(!Array.isArray(payload.slots)||!payload.slots.length||payload.slots.length>16)fail('invalid-argument');
   const seen=new Set(),today=dateNow(now());const slots=payload.slots.map(s=>{if(!s||Object.keys(s).some(k=>!['date','shift','area'].includes(k))||!validDate(s.date)||!['DAY','NIGHT'].includes(s.shift)||!['all','cc','gc'].includes(s.area)||Math.abs(Date.parse(s.date)-Date.parse(today))>7*86400000)fail('invalid-argument');const key=[s.date,s.shift,s.area].join('|');if(seen.has(key))fail('invalid-argument');seen.add(key);return{date:s.date,shift:s.shift,area:s.area};});if(new Set(slots.map(s=>s.date)).size>8)fail('invalid-argument');return slots;
  }
- function boundedFacade(transaction,cost){
+ async function rosterReadPin(database){
+  try {
+   return await readSchedulePin(database,{get:ref=>ref.get()},['roster']);
+  } catch(error) {
+   if(['SCHEDULE_MODE_UNAVAILABLE','SCHEDULE_GENERATION_UNAVAILABLE'].includes(error?.code))fail('failed-precondition');
+   throw error;
+  }
+ }
+ function boundedFacade(transaction,cost,pin=null){
   const wrap=(target,bound)=>new Proxy(target,{get(t,k){if(k==='get')return async()=>{if(!bound||cost.reserved+bound>2500)fail('resource-exhausted');cost.reserved+=bound;const snap=await transaction.get(t);cost.requests++;cost.documents+=Array.isArray(snap.docs)?snap.docs.length:(snap.exists?1:0);if(Array.isArray(snap.docs)&&snap.size>=bound)fail('resource-exhausted');return snap;};if(['collection','doc','where','limit','orderBy'].includes(k))return(...args)=>wrap(t[k](...args),k==='doc'?1:k==='limit'?Number(args[0]):bound);return typeof t[k]==='function'?t[k].bind(t):t[k];}});
-  return wrap(db,null);
+  const source=wrap(db,null);
+  if(pin?.mode!=='versioned')return source;
+  const rosterCollections=new Set(['rosterDailyCoverage','employeeRosters','rosterUploads','onCallDaily',
+    'swapAvailabilityIndex','manpowerRosterAttestations']);
+  return new Proxy(source,{get(target,key){
+    if(key==='collection')return name=>target.collection(
+      rosterCollections.has(name)?'scheduleDatasets/'+pin.versions.roster+'/'+name:name);
+    return target[key];
+  }});
  }
  async function linkedById(database,employeeId){const q=await database.collection('employees').where('employeeIdNormalized','==',employeeId).limit(2).get();if(q.size===1){if(identity(q.docs[0].data(),q.docs[0].id)!==employeeId)fail();return{id:q.docs[0].id,data:q.docs[0].data()||{}};}if(q.size>1)fail();const d=await database.collection('employees').doc(employeeId).get();return d.exists&&identity(d.data(),d.id)===employeeId?{id:d.id,data:d.data()||{}}:null;}
  async function actor(database,context,payload,slots){const uid=context?.auth?.uid;if(typeof uid!=='string'||!uid||uid.length>128||context.auth.token?.firebase?.tenant!=null)fail('unauthenticated');
@@ -59,7 +76,8 @@ function createDashboardCoverageReadHandler({db,admin,HttpsError,now=()=>new Dat
  }
  async function read(payload,context){const slots=validate(payload),cost={reserved:0,requests:0,documents:0};
   const result=await db.runTransaction(async tx=>{
-   const database=boundedFacade(tx,cost),who=await actor(database,context,payload,slots),dates=[...new Set(slots.map(s=>s.date))].sort(),sources=[],versions={},rosters={},events={},bookings=new Map();
+   const pin=await rosterReadPin(boundedFacade(tx,cost));
+   const database=boundedFacade(tx,cost,pin),who=await actor(database,context,payload,slots),dates=[...new Set(slots.map(s=>s.date))].sort(),sources=[],versions={},rosters={},events={},bookings=new Map();
    // R5.1: Independent, read-only Firestore calls run concurrently in bounded
    // two-date waves. Promise.all preserves date/type order for rosterVersion.
    // All reads still belong to the SAME consistent read-only transaction.
@@ -106,18 +124,21 @@ function createDashboardCoverageReadHandler({db,admin,HttpsError,now=()=>new Dat
     out.onDutyStaffDay=slot.shift==='DAY'||!who.acting||slot.area==='all'?await rows(day.onDutyStaffDay):[];out.onDutyStaffNight=slot.shift==='NIGHT'||!who.acting||slot.area==='all'?await rows(day.onDutyStaffNight):[];out.coverageStaff=await rows(day.coverageStaff);out.orienteeStaff=await rows(day.orienteeStaff,true);coverage.push({slot,day:out});
     if(['onDutyStaffDay','onDutyStaffNight','coverageStaff','orienteeStaff'].some(key=>out[key].length>1000))fail('resource-exhausted');
    }
-   return{schemaVersion:1,scopeKey:who.scopeKey,authorizedSlots:slots,rosterVersion:hash(sources),eventRevision:versions,sourceReadTime:who.readAt,generatedAt:now().toISOString(),completeness:'complete',coverage,validUntil:who.validUntil,_actor:who,_detailChecks:[...detailProofs.entries()]};
+   return{schemaVersion:1,scopeKey:who.scopeKey,authorizedSlots:slots,rosterVersion:hash(pin.mode==='versioned'?[pin,sources]:sources),_scheduleReadPin:pin,eventRevision:versions,sourceReadTime:who.readAt,generatedAt:now().toISOString(),completeness:'complete',coverage,validUntil:who.validUntil,_actor:who,_detailChecks:[...detailProofs.entries()]};
   },{readOnly:true});
   // Check live access again after the consistent source snapshot, before output.
   let writes=0;
-  await db.runTransaction(async tx=>{const database=boundedFacade(tx,cost),a=await actor(database,context,payload,slots),checks=new Map();for(const [target,allowed]of result._detailChecks)if(await managerCanName(database,a,target,checks)!==allowed)fail();
+  await db.runTransaction(async tx=>{
+   const pin=await rosterReadPin(boundedFacade(tx,cost));
+   if(hash(pin)!==hash(result._scheduleReadPin))fail('failed-precondition');
+   const database=boundedFacade(tx,cost,pin),a=await actor(database,context,payload,slots),checks=new Map();for(const [target,allowed]of result._detailChecks)if(await managerCanName(database,a,target,checks)!==allowed)fail();
    if(a.scopeKey!==result.scopeKey||a.principalVersion!==result._actor.principalVersion)fail();
    if(cost.reserved+1>2500)fail('resource-exhausted');cost.reserved++;
    const ref=db.collection('dashboardCoverageActorGrants').doc(a.uid),prior=await tx.get(ref);cost.requests++;cost.documents+=prior.exists?1:0;
    const grant={schemaVersion:1,employeeId:a.realId,revoked:false,dates:a.acting&&!a.preview?[...new Set(slots.map(s=>s.date))].sort():[],expiresAt:a.acting&&!a.preview?Timestamp.fromDate(new Date(a.acting.expiresAtIso)):null};
    if(!prior.exists||hash(prior.data())!==hash(grant)){tx.set(ref,grant,{merge:false});writes=1;}
   });
-  delete result._actor;delete result._detailChecks;result.readBudget={...cost};result.writeBudget=writes;return result;
+  delete result._actor;delete result._detailChecks;delete result._scheduleReadPin;result.readBudget={...cost};result.writeBudget=writes;return result;
  }
  return read;
 }

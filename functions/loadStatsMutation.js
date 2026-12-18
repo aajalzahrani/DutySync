@@ -1,4 +1,5 @@
 'use strict';
+const { createRosterOperationScope } = require('./rosterOperationScope.cjs');
 const {FieldValue} = require('firebase-admin/firestore');
 const crypto=require('node:crypto');
 const {principalHasCurrentAccess}=require('./employeeDirectoryRead');
@@ -72,10 +73,11 @@ function mergeLoadStatsRows({group, current, input, previousVerified}) {
   };
 }
 async function actingAccess(tx,db,principal,employeeName,now){
+  const schedule = await createRosterOperationScope({ db }).transactionCollections(tx);
   const docs=[];const dates=[...new Set(acting.activeWindowSlots(now).map(s=>s.dateKey))];
   for(const date of dates)for(const group of ['cc','gc','admin']){
-    const id=date+'_'+group;const raw=await tx.get(db.collection('rosterDailyCoverage').doc(id));
-    const proof=await tx.get(db.collection(rosterAuthority.COLLECTION).doc(id));
+    const id=date+'_'+group;const raw=await tx.get(schedule('rosterDailyCoverage').doc(id));
+    const proof=await tx.get(schedule(rosterAuthority.COLLECTION).doc(id));
     const row=raw.exists?raw.data():null;
     if(!rosterAuthority.verifiedRoster(row,proof.exists?proof.data():null,id))continue;
     // Only fields covered by the current protected roster digest are authority.

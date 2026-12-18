@@ -22,9 +22,10 @@ module.exports=function verify(bytes,secureBytes){
 module.exports.excludesCollection=function(text,collection){
  assert.match(collection,/^[A-Za-z][A-Za-z0-9]*$/);
  const secure=require('fs').readFileSync(require('path').resolve(__dirname,'../../security/firestore.final-closure-candidate.rules'));
- module.exports(Buffer.from(text),secure);
+ const approved=require('./b137-approved18-source-provenance.cjs').beforeProtected('firestore.rules',Buffer.from(text));
+ module.exports(approved,secure);
  assert.ok(text.includes('match /'+collection+'/'));
  assert.ok(!text.includes('match /{collectionId}/'));
- assert.ok(text.includes('match /{document=**} {\n      allow read, write: if false;'));
+ assert.match(text,/match \/\{document=\*\*\} \{\r?\n\s*allow read, write: if false;/);
  return true;
 };

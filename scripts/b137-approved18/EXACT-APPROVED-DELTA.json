@@ -1,0 +1,405 @@
+{
+  "firestore.rules": {
+    "historicalSHA256": "48D859D46A977978244C004631B03FC432DAE0F370E64FAE9B601EBEFD5C395D",
+    "currentSHA256": "92B15811A572BFAEE94EAC8321A938225100512229B9C107BF34CA8730CF7ED6",
+    "normalizeNewlines": true,
+    "edits": [
+      {
+        "offset": 10503,
+        "before": "    match /notifications/{notificationId} {\n      allow get: if rehearsalNotificationOwner();\n      // A LIST must prove the authenticated UID for every possible result.\n      // Historical alias queries require the separate migration before release.\n      allow list: if rehearsalAccess() && resource.data.recipientAuthUid == request.auth.uid;\n      allow update: if rehearsalNotificationOwner()\n        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'readAt'])\n        && request.resource.data.isRead == true;\n      // Existing Request/Booking writers retain their source-linked path.\n      // getAfter also validates the Booking created in the same client batch.\n      allow create: if rehearsalAccess()\n        && request.resource.data.type in ['request', 'booking']\n        && request.resource.data.keys().hasOnly(['userId', 'employeeId',\n          'recipientEmployeeId', 'recipientAuthUid', 'recipientEmployeeDocumentId',\n          'recipientEmployeeIdExact', 'recipientIdentitySchemaVersion', 'type',\n          'title', 'message', 'body', 'status', 'entityType', 'entityId', 'targetType',\n          'targetId', 'targetRoute', 'relatedId', 'requestId', 'bookingId', 'swapId',\n          'eventId', 'activityId', 'sessionId', 'read', 'isRead', 'hiddenFromAlerts', 'shouldPush', 'delivery', 'createdAt'])\n        && r3ClientLinkedNotification();\n      allow delete: if false;\n",
+        "after": "    // Phase 1: server-owned inbox. No compatibility exception may reopen it.\n    // A recursive match also closes subcollection and collection-group reads.\n    match /notifications/{notificationPath=**} {\n      allow read, write: if false;\n"
+      }
+    ]
+  },
+  "functions/index.js": {
+    "historicalSHA256": "6FA89B32C572AF3CFA2221F82BA1C245EA99CE9FABB367DDF466B7225F19E979",
+    "currentSHA256": "5E1AA065FE56700E3C25A5E0F056FA5F6C9CCC19838B04B9FB5E7F2804AB213C",
+    "normalizeNewlines": true,
+    "edits": [
+      {
+        "offset": 173,
+        "before": "",
+        "after": "const { onSchedule } = require('firebase-functions/v2/scheduler');\n"
+      },
+      {
+        "offset": 5015,
+        "before": "",
+        "after": "// P01+P02 staged operational bridge. Secrets are NOT generated or deployed by this patch.\nconst {principalHasCurrentAccess} = require('./employeeDirectoryRead');\nconst {createNewEventSearchAuthority} = require('./newEventSearchAuthority');\nconst {createNewEventEmployeeSearch} = require('./newEventEmployeeSearch');\nconst {createNewEventSelectionTransactionGuard} = require('./newEventSelectionTransactionGuard');\nconst {createNewEventEffectiveDutyAdapter} = require('./newEventEffectiveDutyAdapter');\nconst {\n  keyFromEnv, invalidateOnImport,recordTrustedImport,createTrustedIndexOrchestrator,\n} = require('./newEventTrustedImportPipeline');\nconst NEW_EVENT_SOURCE_BRIDGE_ENABLED = process.env.DUTYSYNC_NEW_EVENT_SOURCE_BRIDGE_ENABLED === 'true';\n// Capture real import provenance even while client search is closed. This\n// cannot enable Event search or auto-check OneDrive; only the existing trusted\n// import callback can write verified receipts. An emergency capture kill switch\n// remains available without altering any user's OneDrive check setting.\nconst NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED =\n  process.env.DUTYSYNC_NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_DISABLED !== 'true';\n\n"
+      },
+      {
+        "offset": 15027,
+        "before": "",
+        "after": "// The same transaction-bound adapter is used by search and Event save.\n// Direct SDK fallbacks, client-provided roles, and unsigned import flags are forbidden.\nconst readNewEventEffectiveDuty = createNewEventEffectiveDutyAdapter({db,canonicalId:canonicalEmployeeId});\nconst verifyNewEventSelection = createNewEventSelectionTransactionGuard({\n  db,principalCurrent:principalHasCurrentAccess,\n  personCurrent:(person)=>evaluateEmployeeAccess(person,todayIsoRiyadh()).allowed === true,\n  normalizeRole,canonicalId:canonicalEmployeeId,readEffectiveDuty:readNewEventEffectiveDuty,\n});\nconst resolveNewEventAuthority = createNewEventSearchAuthority({\n  db,HttpsError:functions.https.HttpsError,normalizeRole,principalHasCurrentAccess,\n  evaluateEmployeeAccess,todayIsoRiyadh,canonicalEmployeeId,\n  // Acting is excluded: no verified date/shift-bound Acting resolver was supplied.\n  resolveActing:null,\n});\n\n"
+      },
+      {
+        "offset": 16106,
+        "before": "",
+        "after": "  verifyNewEventSelection:NEW_EVENT_SOURCE_BRIDGE_ENABLED ? verifyNewEventSelection\n    : async()=>{throw Error('source_bridge_disabled');},\n  requireVerifiedEventSelection:false, // legacy migration remains explicitly gated\n"
+      },
+      {
+        "offset": 16599,
+        "before": "",
+        "after": "  invalidateNewEventDirectoryInTransaction:NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED ? async(transaction)=>{\n    const ref=db.collection('newEventSearchSourceState').doc('event_global');\n    // Read before writing to participate in the transaction retry protocol.\n    await transaction.get(ref);\n    transaction.set(ref,{status:'pending_certification',\n      generation:require('node:crypto').randomBytes(16).toString('hex'),\n      invalidatedAt:admin.firestore.FieldValue.serverTimestamp(),\n      reason:'employee_directory_changed'}, {merge:true});\n  } : undefined,\n"
+      },
+      {
+        "offset": 21465,
+        "before": "const notificationHistoryHandler = require('./notificationHistory').createNotificationHistoryHandler({db,functions});\n",
+        "after": "const notificationHistoryHandler = require('./notificationHistory').createNotificationHistoryHandler({db,functions,auth});\n"
+      },
+      {
+        "offset": 23685,
+        "before": "",
+        "after": "});\n\n// Dedicated indexed search callable. The secret must be 32 random bytes encoded\n// as 64 hex characters; absent secrets fail closed (not a directory scan).\n// An internal scheduled retry carries the SEAL secret (v1 queue workers do\n// not have an authenticated secret binding). It is disabled by default and\n// never accepts a client payload or self-asserted ready flags.\nexports.certifyNewEventEmployeeSearchIndex = onSchedule({\n  serviceAccount: 'dutysync-event-certifier@staff-request-app.iam.gserviceaccount.com',region:'us-central1',schedule:'every 30 minutes',\n  secrets:['DUTYSYNC_NEW_EVENT_IMPORT_SEAL_KEY'],timeoutSeconds:300,memory:'1GiB'},async()=>{\n  if(!NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED && !NEW_EVENT_SOURCE_BRIDGE_ENABLED)return;\n  // Never generate missing source records; inspect only an already recorded\n  // trusted import state before attempting a private certification.\n  const current=await db.collection('newEventSearchSourceState').doc('event_global').get();\n  if(!current.exists || !['pending_certification','ready'].includes(current.data()?.status))return;\n  const key=keyFromEnv('DUTYSYNC_NEW_EVENT_IMPORT_SEAL_KEY');\n  if(!key){console.warn('New Event index seal key unavailable.');return;}\n  try {await createTrustedIndexOrchestrator({db,sealKey:key}).certifyAndPublish();}\n  catch(error){console.warn('New Event index remains HOLD:',String(error?.code||'source_not_certified').slice(0,80));}\n});\n\nexports.searchNewEventEmployees = onCall({\n  serviceAccount: 'dutysync-event-search@staff-request-app.iam.gserviceaccount.com',\n  invoker: 'public', // Firebase callable transport; requires separately signed IAM approval.\n  region:'us-central1',secrets:['DUTYSYNC_NEW_EVENT_SEARCH_CURSOR_KEY'],\n  timeoutSeconds:60,memory:'512MiB'}, async (requestOrData,responseOrContext)=>{\n  const {payload,context}=normalizeCallableInvocation(requestOrData,responseOrContext);\n  if(!NEW_EVENT_SOURCE_BRIDGE_ENABLED)throw new functions.https.HttpsError('failed-precondition','Employee search is unavailable.');\n  const cursorKey=keyFromEnv('DUTYSYNC_NEW_EVENT_SEARCH_CURSOR_KEY');\n  if(!cursorKey)throw new functions.https.HttpsError('failed-precondition','Employee search is unavailable.');\n  const search=createNewEventEmployeeSearch({db,HttpsError:functions.https.HttpsError,\n    resolveAuthority:resolveNewEventAuthority,cursorKey,\n    readDuty:async(identityKey,form,authority,row)=>{\n      try {\n        return await db.runTransaction(async transaction=>{\n          const manifestSnap=await transaction.get(db.collection('newEventEmployeeSearchManifests').doc(authority.scopeKey));\n          const employeeSnap=await transaction.get(db.collection('employees').doc(identityKey));\n          if(!manifestSnap.exists||!employeeSnap.exists)return {identityCurrent:false,status:'UNKNOWN',complete:false,fresh:false};\n          const person=employeeSnap.data()||{};\n          const currentId=canonicalEmployeeId(person.employeeIdNormalized||person.employeeId);\n          const identityCurrent=Boolean(currentId&&currentId===row?.employeeIdCanonical\n            &&String(person.fullName||person.employeeName||'').trim()===row?.displayName\n            &&evaluateEmployeeAccess(person,todayIsoRiyadh()).allowed===true);\n          if(!identityCurrent)return {identityCurrent:false,status:'UNKNOWN',complete:false,fresh:false};\n          const duty=await readNewEventEffectiveDuty({transaction,identityKey,\n            employeeId:person.employeeIdNormalized||person.employeeId,form,manifest:manifestSnap.data()});\n          return {...duty,identityCurrent:true};\n        });\n      }catch{return {status:'UNKNOWN',complete:false,fresh:false};}\n    },\n  });\n  return search(payload,context);\n"
+      },
+      {
+        "offset": 86523,
+        "before": "exports.markNotificationRead = functions.https.onCall(async (requestOrData, responseOrContext) => {\n  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);\n  const notificationId = String(payload.notificationId || payload.alertId || \"\").trim();\n  if (!notificationId || notificationId.length > 1500 || notificationId.includes('/') || notificationId === '.' || notificationId === '..') {\n    throw new functions.https.HttpsError(\"invalid-argument\", \"notificationId is required.\");\n  }\n\n  let uid = context?.auth?.uid || \"\";\n  (normalizeEmail(context?.auth?.token?.email));\n  let tokenTenant = context?.auth?.token?.firebase?.tenant || \"\";\n  const suppliedToken = String(payload.idToken || payload.authToken || \"\").trim();\n\n  if (!uid && suppliedToken) {\n    try {\n      const decoded = await auth.verifyIdToken(suppliedToken);\n      uid = decoded.uid || \"\";\n      normalizeEmail(decoded.email);\n      tokenTenant = decoded.firebase?.tenant || \"\";\n    } catch (error) {\n      console.log(\"markNotificationRead token verification failed:\", error?.code || error?.message || error);\n    }\n  }\n\n  if (!uid) {\n    throw new functions.https.HttpsError(\"unauthenticated\", \"Authentication is required.\");\n  }\n  if (tokenTenant) {\n    throw new functions.https.HttpsError(\"permission-denied\", \"Employee access is unavailable.\");\n  }\n\n  const {loadInboxReader,ownsInboxNotification} = require('./notificationInboxAccess');\n\n  const notifRef = db.collection(\"notifications\").doc(notificationId);\n  const result = await db.runTransaction(async (tx) => {\n    const latest = await tx.get(notifRef);\n    if (!latest.exists) return { skipped: true, reason: \"not_found\" };\n    const row = latest.data() || {};\n    const now = Date.now();\n    // UID-less historical rows are never authorized for acknowledgment.\n    let reader;\n    try { reader = await loadInboxReader(db,uid,now,false,tx); }\n    catch  { throw new functions.https.HttpsError(\"permission-denied\", \"Employee access is unavailable.\"); }\n    // Shared UID + identity-conflict policy governs history, cache and acknowledgment.\n    const canAccess = ownsInboxNotification(row,reader);\n    if (!canAccess) {\n      throw new functions.https.HttpsError(\"permission-denied\", \"You cannot update this notification.\");\n    }\n\n    const alreadyRead = row.isRead === true || row.read === true;\n    if (!alreadyRead) {\n      tx.update(notifRef, {\n        isRead: true,\n        read: true,\n        // The Functions Emulator wraps admin.firestore as a bound function,\n        // which can drop its static FieldValue property. Modular API is stable\n        // in both real runtime and Emulator; timestamp semantics are identical.\n        readAt: require('firebase-admin/firestore').FieldValue.serverTimestamp(),\n      });\n    }\n    return { skipped: alreadyRead, reason: alreadyRead ? \"already_read\" : \"marked_read\" };\n  });\n\n  return { ok: true, ...result };\n",
+        "after": "const notificationAckHandler=require('./notificationServerAck').createNotificationAckHandler({db,auth,functions});\nexports.markNotificationRead = functions.https.onCall(async (requestOrData,responseOrContext)=>{\n const {payload,context}=normalizeCallableInvocation(requestOrData,responseOrContext);\n return notificationAckHandler(payload,context);\n"
+      },
+      {
+        "offset": 104777,
+        "before": "exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData, responseOrContext) => {\n",
+        "after": "exports.sendBroadcastNotification = onCall({ region: 'us-central1' }, async (requestOrData, responseOrContext) => {\n"
+      },
+      {
+        "offset": 184913,
+        "before": "",
+        "after": "  // Invalidating before any source write prevents an old READY index being used\n  // while a new Roster/Directory import is only partially committed.\n  const sourceGeneration=NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED\n    ? await invalidateOnImport(db,{source,type:classification.rosterType}) : null;\n"
+      },
+      {
+        "offset": 185429,
+        "before": "",
+        "after": "  let result;\n"
+      },
+      {
+        "offset": 185509,
+        "before": "    return await importPersonnelFileFromBase64({ admin, db }, payload);\n",
+        "after": "    result=await importPersonnelFileFromBase64({ admin, db }, payload);\n  } else if (classification.rosterType === STAFF_DATA_ROSTER_TYPE) {\n    result=await importStaffDataFromBase64({ admin, db }, payload);\n  } else if (classification.rosterType === ORIENTEE_DATA_ROSTER_TYPE) {\n    result=await importOrienteeDataFromBase64({ admin, db }, payload);\n  } else {\n    result=await runImportWithRetry({ctx:{admin,db},payload},source===\"onedrive\"?3:2);\n"
+      },
+      {
+        "offset": 185963,
+        "before": "  if (classification.rosterType === STAFF_DATA_ROSTER_TYPE) {\n    return await importStaffDataFromBase64({ admin, db }, payload);\n  }\n  if (classification.rosterType === ORIENTEE_DATA_ROSTER_TYPE) {\n    return await importOrienteeDataFromBase64({ admin, db }, payload);\n  }\n  return await runImportWithRetry({\n    ctx: { admin, db },\n    payload,\n  }, source === \"onedrive\" ? 3 : 2);\n",
+        "after": "  return {...result,newEventSourceGeneration:sourceGeneration};\n"
+      },
+      {
+        "offset": 202255,
+        "before": "",
+        "after": "\n    // Import success is not a certificate. It is one trusted receipt; the\n    // publisher independently reads back all six imports and all roster areas.\n    if (NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED && result.newEventSourceGeneration) {\n      // OneDrive import success is independent of new-Event source certification.\n      // A concurrent import or changed directory keeps the new search closed,\n      // but must not reclassify a valid, already-completed original import as failed.\n      try {\n        await recordTrustedImport({db,source:'onedrive',type:rosterType,\n          contentHash,result,importId:makeRosterImportId(rosterType,contentHash),\n          sourceWorkbookSha256:require('node:crypto').createHash('sha256')\n            .update(Buffer.from(fileContentBase64,'base64')).digest('hex'),\n          sourceGeneration:result.newEventSourceGeneration});\n        const sealKey=keyFromEnv('DUTYSYNC_NEW_EVENT_IMPORT_SEAL_KEY');\n        if (sealKey) await createTrustedIndexOrchestrator({db,sealKey}).certifyAndPublish();\n      } catch(error) {\n        console.warn('New Event index unavailable until trusted source review.',\n          String(error?.code||'source_not_certified').slice(0,80));\n      }\n    }\n"
+      }
+    ]
+  },
+  "functions/shiftEventMutation.js": {
+    "historicalSHA256": "CEF5DD34D43797753D6EE496DFA84E704075EE8BD7D82264085A6F2B63DE4636",
+    "currentSHA256": "8C017D687795C04830F1A7EDD4BB25F991647C21FE296A3F99150FBD9B703390",
+    "normalizeNewlines": false,
+    "edits": [
+      {
+        "offset": 3469,
+        "before": "const AMEND_ROLES = new Set([\"owner\", \"operation\", \"line_manager\"]);\r\nconst EVENT_OPERATIONS_ROLES = new Set([\"operation\", \"line_manager\"]);\r\n",
+        "after": "const AMEND_ROLES = new Set([\"owner\", \"operation\", \"line_manager\", \"supervisor\"]);\r\nconst EVENT_OPERATIONS_ROLES = new Set([\"owner\", \"operation\"]);\r\n"
+      },
+      {
+        "offset": 3952,
+        "before": "const BULK_ACTOR_ROLES = new Set([\"owner\", \"operation\", \"line_manager\"]);\r\n",
+        "after": "const BULK_ACTOR_ROLES = new Set([\"owner\", \"operation\"]);\r\n"
+      },
+      {
+        "offset": 49300,
+        "before": "    const supervisorOwn = role === \"supervisor\" && sameEventCreator(event, actor, canonicalEmployeeId);\r\n    if ((!AMEND_ROLES.has(role) && !supervisorOwn) || [\"cancelled\", \"canceled\"].includes(status)) {\r\n",
+        "after": "    if (!EVENT_OPERATIONS_ROLES.has(role) || [\"cancelled\", \"canceled\"].includes(status)) {\r\n"
+      },
+      {
+        "offset": 49538,
+        "before": "  const ownerActionable = role === \"owner\";\r\n",
+        "after": ""
+      },
+      {
+        "offset": 49751,
+        "before": "    if (ownerActionable && status === \"pending_operation_review\" && type !== \"absence\") return \"approved_schedule_pending_update\";\r\n    if (operationsActionable && status === \"pending_operation_review\") {\r\n      if (type === \"absence\") return \"approved_schedule_pending_update\";\r\n      return managerLeaveTypes.includes(type) ? \"pending_line_manager_approval\" : \"approved_schedule_pending_update\";\r\n    }\r\n",
+        "after": "    if (operationsActionable && status === \"pending_operation_review\") return \"approved_schedule_pending_update\";\r\n"
+      },
+      {
+        "offset": 50048,
+        "before": "    if (ownerActionable && status === \"pending_operation_review\" && type !== \"absence\") return \"rejected_schedule_pending_update\";\r\n",
+        "after": ""
+      },
+      {
+        "offset": 107981,
+        "before": "        throw new ShiftEventMutationError(\"not_allowed\", \"Only Owner, Operations or Line Manager can amend an applied Event.\");\r\n",
+        "after": "        throw new ShiftEventMutationError(\"not_allowed\", \"This role cannot edit Events.\");\r\n"
+      },
+      {
+        "offset": 112553,
+        "before": "",
+        "after": "          // Owner and Operation may edit any Event. Line Manager and Supervisor\r\n          // may edit only their own original entries. The creator is read from\r\n          // the current document inside the same authoritative transaction.\r\n          if (action === \"amend\" && role !== \"owner\" && role !== \"operation\"\r\n              && !sameEventCreator(current, actor, canonicalEmployeeId)) {\r\n            throw new ShiftEventMutationError(\"not_allowed\", \"You can edit only your own Event entries.\");\r\n          }\r\n"
+      }
+    ]
+  },
+  "app/EventsScreen.tsx": {
+    "historicalSHA256": "D3346A1444F7F41CFC959A8586763BDF12516325BDDA3D60B205603A9FBF96D4",
+    "currentSHA256": "4FD5C90F11C010A89CFBE7FE0CB9EE7C1581C0A07A3E1838B8468E9E2689E57E",
+    "normalizeNewlines": false,
+    "edits": [
+      {
+        "offset": 6372,
+        "before": "",
+        "after": "import NewEventEmployeeSearch from './events/components/NewEventEmployeeSearch';\nimport ExistingEventEmployeeDirectorySearch from './events/components/ExistingEventEmployeeDirectorySearch';\n"
+      },
+      {
+        "offset": 10534,
+        "before": "",
+        "after": "// Emergency recovery of the already-live employee-directory selection path.\n// This does NOT enable the unproven certified-search bridge or change imports.\nconst B137_EXISTING_EVENT_DIRECTORY_RECOVERY = true;\n\n"
+      },
+      {
+        "offset": 15065,
+        "before": "  const [scopeReady, setScopeReady] = useState(currentRole !== 'line_manager');\n",
+        "after": "  const [scopeReady, setScopeReady] = useState(true);\n"
+      },
+      {
+        "offset": 19665,
+        "before": "    let active = true;\n",
+        "after": ""
+      },
+      {
+        "offset": 21134,
+        "before": "    if (currentRole !== 'line_manager' || demo) {\n      setManagedEmployeeIds([]);\n      setScopeReady(true);\n      return () => { active = false; };\n    }\n    setScopeReady(false);\n    loadManagedEmployeeIds(user, true)\n      .then((ids) => {\n        if (!active) return;\n        setManagedEmployeeIds(ids);\n        setScopeReady(true);\n      })\n      .catch(() => {\n        if (!active) return;\n        setManagedEmployeeIds([]);\n        setScopeError('Could not load your managed employee scope.');\n        setScopeReady(true);\n      });\n    return () => { active = false; };\n",
+        "after": "    // Event-only global action scope follows Operations for Line Manager.\n    // Do not make the pending Event feed depend on separate Directory hierarchy.\n    setManagedEmployeeIds([]);\n    setScopeReady(true);\n\n"
+      },
+      {
+        "offset": 36256,
+        "before": "          canCancel: canCancelProductionEvent(updatedEvent as any, currentRole),\n          canAmend: canAmendProductionEvent(updatedEvent as any, currentRole),\n",
+        "after": "          canCancel: canCancelProductionEvent(updatedEvent as any, currentRole, user?.employeeId),\n          canAmend: canAmendProductionEvent(updatedEvent as any, currentRole, user?.employeeId),\n"
+      },
+      {
+        "offset": 39098,
+        "before": "        canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole),\n        canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole),\n",
+        "after": "        canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole, user?.employeeId),\n        canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole, user?.employeeId),\n"
+      },
+      {
+        "offset": 44317,
+        "before": "          canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole),\n          canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole),\n",
+        "after": "          canCancel: !demo && canCancelProductionEvent(updatedEvent as any, currentRole, user?.employeeId),\n          canAmend: !demo && canAmendProductionEvent(updatedEvent as any, currentRole, user?.employeeId),\n"
+      },
+      {
+        "offset": 50312,
+        "before": "    if (demo || session.isViewAsActive || !canAmendProductionEvent(item as any, currentRole)) return;\n",
+        "after": "    if (demo || session.isViewAsActive || !canAmendProductionEvent(item as any, currentRole, user?.employeeId)) return;\n"
+      },
+      {
+        "offset": 51106,
+        "before": "        canCancel: !demo && !session.isViewAsActive && canCancelProductionEvent(item as any, currentRole),\n        canAmend: !demo && !session.isViewAsActive && canAmendProductionEvent(item as any, currentRole),\n",
+        "after": "        canCancel: !demo && !session.isViewAsActive && canCancelProductionEvent(item as any, currentRole, user?.employeeId),\n        canAmend: !demo && !session.isViewAsActive && canAmendProductionEvent(item as any, currentRole, user?.employeeId),\n"
+      },
+      {
+        "offset": 51656,
+        "before": "        reviewMode: currentRole === 'line_manager' ? 'line_manager' : 'operation',\n",
+        "after": "        reviewMode: String(item.status || '') === 'pending_line_manager_approval' ? 'line_manager' : 'operation',\n"
+      },
+      {
+        "offset": 84706,
+        "before": "        canCancel={!demo && !session.isViewAsActive && !!selectedEvent && canCancelProductionEvent(selectedEvent as any, currentRole)}\n        canAmend={!demo && !session.isViewAsActive && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole)}\n",
+        "after": "        canCancel={!demo && !session.isViewAsActive && !!selectedEvent && canCancelProductionEvent(selectedEvent as any, currentRole, user?.employeeId)}\n        canAmend={!demo && !session.isViewAsActive && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole, user?.employeeId)}\n"
+      },
+      {
+        "offset": 86458,
+        "before": "        reviewMode={currentRole === 'line_manager' ? 'line_manager' : 'operation'}\n",
+        "after": "        reviewMode={String(selectedEvent?.status || '') === 'pending_line_manager_approval' ? 'line_manager' : 'operation'}\n"
+      },
+      {
+        "offset": 89511,
+        "before": "",
+        "after": "  const [verifiedSearchChoice, setVerifiedSearchChoice] = useState<{ scopeKey:string;epoch:string;identityKey:string;employeeId:string;formKey:string } | null>(null);\n"
+      },
+      {
+        "offset": 99671,
+        "before": "",
+        "after": "      setVerifiedSearchChoice(null);\n"
+      },
+      {
+        "offset": 100136,
+        "before": "",
+        "after": "    setVerifiedSearchChoice(null);\n"
+      },
+      {
+        "offset": 101672,
+        "before": "",
+        "after": "    setVerifiedSearchChoice(null);\n"
+      },
+      {
+        "offset": 114006,
+        "before": "  async function lookupEmployee() {\n    const key = normalizeCanonicalEmployeeId(employeeLookup);\n",
+        "after": "  async function lookupEmployee(explicitEmployeeId?: string) {\n    const key = normalizeCanonicalEmployeeId(explicitEmployeeId || employeeLookup);\n"
+      },
+      {
+        "offset": 115644,
+        "before": "",
+        "after": "      setVerifiedSearchChoice(null);\n"
+      },
+      {
+        "offset": 120378,
+        "before": "",
+        "after": "      // The legacy server contract is still live. Re-resolve the exact\n      // directory identity before every emergency Event create; never trust\n      // an unverified name/employee ID or use a stale search result.\n      if (B137_EXISTING_EVENT_DIRECTORY_RECOVERY && !isAmendMode && !actingSupervisorAccess) {\n        const wanted = normalizeCanonicalEmployeeId(validation.normalized.employeeId);\n        const refreshed = await findEmployeeById(validation.normalized.employeeId);\n        const allowed = !Array.isArray(allowedEmployeeIds) ||\n          allowedEmployeeIds.some(id => normalizeCanonicalEmployeeId(id) === wanted);\n        if (!wanted || !refreshed || normalizeCanonicalEmployeeId(refreshed.employeeId) !== wanted || !allowed) {\n          throw new Error('EVENT_DIRECTORY_REVALIDATION_FAILED');\n        }\n      }\n"
+      },
+      {
+        "offset": 128406,
+        "before": "        : await createOperationalShiftEvent(payload, !!actingSupervisorAccess, actingEligibleEvent ? actingChairperson?.documentId || '' : '');\n",
+        "after": "        : await createOperationalShiftEvent(\n            payload, !!actingSupervisorAccess, actingEligibleEvent ? actingChairperson?.documentId || '' : '',\n            verifiedSearchChoice\n              && verifiedSearchChoice.formKey === JSON.stringify([startIso,shift,area,eventType,effectiveDurationDays])\n              && normalizeCanonicalEmployeeId(verifiedSearchChoice.employeeId) === normalizeCanonicalEmployeeId(validation.normalized.employeeId)\n              ? {scopeKey:verifiedSearchChoice.scopeKey,epoch:verifiedSearchChoice.epoch,identityKey:verifiedSearchChoice.identityKey,employeeId:verifiedSearchChoice.employeeId}\n              : undefined,\n            !actingSupervisorAccess && !B137_EXISTING_EVENT_DIRECTORY_RECOVERY, // Legacy server write path remains enabled; principal and acting grants stay enforced.\n          );\n"
+      },
+      {
+        "offset": 130035,
+        "before": "",
+        "after": "      } else if (err instanceof Error && err.message === 'EVENT_DIRECTORY_REVALIDATION_FAILED') {\n        Alert.alert('Employee details changed', 'Search for this employee again before saving.');\n"
+      },
+      {
+        "offset": 131196,
+        "before": "",
+        "after": "    setVerifiedSearchChoice(null);\n"
+      },
+      {
+        "offset": 136474,
+        "before": "    if (nextStep === 2 && step !== 2 && visible && !demo) {\n      void loadSuggestions();\n    }\n",
+        "after": ""
+      },
+      {
+        "offset": 146920,
+        "before": "                    <PremiumCard style={s.lookupCard}>\n                      <Text style={s.cardMiniTitle}>Find employee</Text>\n                      <TextInput\n                        style={s.input}\n                        value={employeeLookup}\n                        onChangeText={(value) => {\n                          employeeLookupSequenceRef.current += 1;\n                          setEmployeeLookup(value);\n                        }}\n                        placeholder=\"Employee ID\"\n                        placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}\n                        keyboardType=\"default\"\n                      />\n                      <TouchableOpacity style={s.secondaryButton} onPress={lookupEmployee} disabled={lookupLoading} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>\n                        {lookupLoading ? <ActivityIndicator color={appearanceColor(colors.navy, 'text')} /> : <Text style={s.secondaryButtonText}>Find Employee</Text>}\n                      </TouchableOpacity>\n                      {!!lookupWarning && <Text style={s.warningText}>{lookupWarning}</Text>}\n                    </PremiumCard>\n\n                    <View style={s.suggestionHead}>\n                      <Text style={s.cardMiniTitle}>Suggested employees</Text>\n                      {loadingSuggestions && <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size=\"small\" />}\n                    </View>\n                    {suggestions.length === 0 && !loadingSuggestions ? (\n                      <EmptyBox title=\"No suggestions\" subtitle={isSupportEvent ? 'Use employee search for this event.' : 'Try another date, shift, or area.'} />\n",
+        "after": "                    {actingSupervisorAccess ? (\n                      <View>\n                        <Text style={s.inputLabel}>Employee ID</Text>\n                        <TextInput\n                          value={employeeLookup}\n                          onChangeText={setEmployeeLookup}\n                          placeholder=\"Enter the employee ID\"\n                          style={s.input}\n                          keyboardType=\"default\"\n                          autoCapitalize=\"characters\"\n                          editable={!lookupLoading && visible && !isAmendMode}\n                        />\n                        <TouchableOpacity style={s.secondaryButton} onPress={() => void lookupEmployee()}\n                          disabled={lookupLoading || !employeeLookup.trim()}>\n                          <Text style={s.secondaryButtonText}>{lookupLoading ? 'Checking employee...' : 'Find employee'}</Text>\n                        </TouchableOpacity>\n                        {!!lookupWarning && <Text style={s.warningText}>{lookupWarning}</Text>}\n                      </View>\n"
+      },
+      {
+        "offset": 148031,
+        "before": "                      suggestions.map((item) => (\n                        <EmployeeOptionRow\n                          key={`${item.employeeId}-${item.sourceDate}-${item.sourceShift}-${item.shiftCode}`}\n                          item={item}\n                          active={selectedEmployee?.employeeId === item.employeeId}\n                          onPress={() => {\n                            setSelectedEmployee(item);\n                            const itemArea = normalizeEventAreaKey(item.area);\n                            if (itemArea !== 'all') setArea(itemArea);\n                            setOriginalShiftCode(item.shiftCode || '');\n                            setShowEmployeeSearch(false);\n                          }}\n                        />\n                      ))\n",
+        "after": "                    B137_EXISTING_EVENT_DIRECTORY_RECOVERY ? (\n                    <ExistingEventEmployeeDirectorySearch\n                      query={employeeLookup}\n                      onQueryChange={setEmployeeLookup}\n                      allowedEmployeeIds={allowedEmployeeIds}\n                      disabled={demo || isAmendMode || !visible}\n                      styles={s}\n                      textColor={appearanceColor(colors.text, 'text')}\n                      mutedColor={appearanceColor(colors.mutedText, 'secondary')}\n                      onSelect={(result) => {\n                        setEmployeeLookup(result.employeeId);\n                        void lookupEmployee(result.employeeId);\n                      }}\n                    />\n                    ) : (\n                    <NewEventEmployeeSearch\n                      query={employeeLookup}\n                      onQueryChange={setEmployeeLookup}\n                      form={{ date: startIso, shift, area, eventType, durationDays: effectiveDurationDays }}\n                      allowedEmployeeIds={allowedEmployeeIds}\n                      disabled={demo || isAmendMode || !visible}\n                      styles={s}\n                      textColor={appearanceColor(colors.text, 'text')}\n                      mutedColor={appearanceColor(colors.mutedText, 'secondary')}\n                      onSelect={(result) => {\n                        if (isAmendMode) return;\n                        const resultArea = normalizeEventAreaKey(area);\n                        setVerifiedSearchChoice({\n                          scopeKey: result.scopeKey, epoch: result.epoch, identityKey: result.identityKey,\n                          employeeId: result.employeeId,\n                          formKey: JSON.stringify([startIso,shift,area,eventType,effectiveDurationDays]),\n                        });\n                        setSelectedEmployee({\n                          employeeId: result.employeeId,\n                          employeeName: result.employeeName,\n                          area: resultArea,\n                          shiftCode: result.duty === 'ON_DUTY' ? result.shiftCode : '',\n                          warning: result.duty === 'UNKNOWN'\n                            ? 'Duty could not be verified. Schedule review is required before saving.'\n                            : result.duty === 'OFF_DUTY'\n                              ? 'Not scheduled on this shift. Review event eligibility before saving.' : '',\n                        });\n                        setOriginalShiftCode(result.duty === 'ON_DUTY' ? result.shiftCode : '');\n                        setShowEmployeeSearch(false);\n                      }}\n                    />\n                    )\n"
+      }
+    ]
+  },
+  "app/events/eventQueryPagination.ts": {
+    "historicalSHA256": "9216B3BB88D3568F10B2E286C19D32CD3D36D9D4CDC7F73FB3A20791C3A52B96",
+    "currentSHA256": "4AACE2B51C3E9390453DD350C0CFEB31A2CD57F916D796795AB0AB91099487A6",
+    "normalizeNewlines": false,
+    "edits": [
+      {
+        "offset": 2852,
+        "before": "function chunkIds(values: string[], size = 30) {\n  const chunks: string[][] = [];\n  for (let index = 0; index < values.length; index += size) {\n    chunks.push(values.slice(index, index + size));\n  }\n  return chunks;\n}\n\nfunction normalizedIdChunks(values: string[]) {\n  const normalized = Array.from(new Set(\n    values.map(normalizeEmployeeId).filter(Boolean)\n  )).sort();\n  return chunkIds(normalized, 30);\n}\n\n",
+        "after": ""
+      },
+      {
+        "offset": 5346,
+        "before": "  if (input.role === 'owner' || input.role === 'operation') {\n    const reviewPlan: EventQueryPlan = {\n      id: 'pending:operation',\n      purpose: 'pending_operation',\n      filters: [\n        ...employeeFilter,\n        { field: 'status', operator: '==', value: 'pending_operation_review' },\n        { field: 'eventType', operator: 'in', value: OWNER_OPERATION_ACTION_TYPES },\n      ],\n      order: pendingOrder(),\n    };\n    if (input.role === 'owner') return [reviewPlan];\n    // Both completion stages share the existing status/eventType/createdAt index.\n    // Date readiness is verified by the client and independently by the server.\n    return [reviewPlan, ...[\n      'approved_schedule_pending_update',\n      'schedule_updated_pending_operation_closure',\n    ].map((status): EventQueryPlan => ({\n      id: `pending:operation-close:${status}`,\n      purpose: 'pending_operation_close',\n",
+        "after": "  if (input.role !== 'owner' && input.role !== 'operation' && input.role !== 'line_manager') return [];\n  const allOperationalRoles = input.role === 'operation' || input.role === 'line_manager';\n  const plans: EventQueryPlan[] = [];\n  function lane(id: string, purpose: EventQueryPlan['purpose'], status: string, types: string[]) {\n    plans.push({\n      id,\n      purpose,\n"
+      },
+      {
+        "offset": 5824,
+        "before": "        { field: 'eventType', operator: 'in', value: ['overtime', 'time_owing'] },\n      ],\n      order: pendingOrder(),\n    }))];\n  }\n\n  if (input.role !== 'line_manager') return [];\n\n  const plans: EventQueryPlan[] = [];\n  // For Line Manager, exact-ID pending searches must still intersect the\n  // *authoritative* managed scope. A global read never expands action scope.\n  const permittedIds = (input.managedEmployeeIds || []).filter((id) =>\n    !exactEmployeeId || normalizeEmployeeId(id) === exactEmployeeId);\n  normalizedIdChunks(permittedIds).forEach((ids, chunkIndex) => {\n    plans.push({\n      id: `pending:leave:${chunkIndex}:${ids.join(',')}`,\n      purpose: 'pending_leave',\n      filters: [\n        { field: 'employeeIdNormalized', operator: 'in', value: ids },\n        { field: 'status', operator: '==', value: 'pending_line_manager_approval' },\n",
+        "after": "        // Reuses the deployed status/eventType/createdAt and exact-ID composite indexes.\n        { field: 'eventType', operator: 'in', value: types },\n"
+      },
+      {
+        "offset": 6022,
+        "before": "    plans.push({\n      id: `pending:absence:${chunkIndex}:${ids.join(',')}`,\n      purpose: 'pending_absence',\n      filters: [\n        { field: 'employeeIdNormalized', operator: 'in', value: ids },\n        { field: 'status', operator: '==', value: 'pending_operation_review' },\n        { field: 'eventType', operator: '==', value: 'absence' },\n      ],\n      order: pendingOrder(),\n    });\n    plans.push({\n      id: `pending:followup:${chunkIndex}:${ids.join(',')}`,\n      purpose: 'pending_followup',\n      filters: [\n        { field: 'employeeIdNormalized', operator: 'in', value: ids },\n        { field: 'status', operator: '==', value: 'schedule_updated_pending_line_manager_followup' },\n      ],\n      order: pendingOrder(),\n    });\n    plans.push({\n      id: `pending:closure:${chunkIndex}:${ids.join(',')}`,\n      purpose: 'pending_closure',\n      filters: [\n        { field: 'employeeIdNormalized', operator: 'in', value: ids },\n        { field: 'status', operator: '==', value: 'schedule_updated_pending_line_manager_closure' },\n      ],\n      order: pendingOrder(),\n    });\n  });\n",
+        "after": "  }\n  lane('pending:operation', 'pending_operation', 'pending_operation_review', OWNER_OPERATION_ACTION_TYPES);\n  if (!allOperationalRoles) return plans;\n  lane('pending:absence', 'pending_absence', 'pending_operation_review', ['absence']);\n  lane('pending:leave', 'pending_leave', 'pending_line_manager_approval',\n    ['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave']);\n  lane('pending:followup', 'pending_followup', 'schedule_updated_pending_line_manager_followup',\n    ['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave', 'absence']);\n  lane('pending:closure', 'pending_closure', 'schedule_updated_pending_line_manager_closure',\n    ['early_leave', 'late_coming']);\n  for (const status of ['approved_schedule_pending_update', 'schedule_updated_pending_operation_closure']) {\n    lane(`pending:operation-close:${status}`, 'pending_operation_close', status, ['overtime', 'time_owing']);\n  }\n"
+      }
+    ]
+  },
+  "app/events/shiftEventMutation.ts": {
+    "historicalSHA256": "D5B66DA966C3B237858158E7AC8742A857CFA3779C95D4A27C4603BBA2B5A925",
+    "currentSHA256": "AFABB8C158A008162CD82BC21A437D56DF216CA896329FE9DA60C0BD58D07E55",
+    "normalizeNewlines": false,
+    "edits": [
+      {
+        "offset": 4509,
+        "before": "",
+        "after": "  if (code === 'selection_not_verified' || code === 'stale_selection') return 'The employee selection has changed. Search and select the employee again.';\n"
+      },
+      {
+        "offset": 5062,
+        "before": "",
+        "after": "  if (code === 'trainee_coverage_roster_missing') return 'The roster is incomplete for this date. Orientee coverage cannot be verified. Please retry after the roster is updated.';\n"
+      },
+      {
+        "offset": 10339,
+        "before": "export function createOperationalShiftEvent(event: Record<string, any>, actingSupervisor = false, actingEmployeeDocumentId = '') {\n  return callMutation({ action: 'create', event, actingSupervisor, ...(actingEmployeeDocumentId ? { manpowerActingEmployeeDocumentId: actingEmployeeDocumentId } : {}) });\n",
+        "after": "export type NewEventVerifiedSelection = Readonly<{ scopeKey:string; epoch:string; identityKey:string; employeeId:string }>;\n\nexport function createOperationalShiftEvent(event: Record<string, any>, actingSupervisor = false, actingEmployeeDocumentId = '', selection?: NewEventVerifiedSelection, requireSearchProof = false) {\n  return callMutation({ action: 'create', event, actingSupervisor,\n    ...(selection ? {newEventSelection:selection} : {}),\n    ...(requireSearchProof ? {newEventClientContract:'verified_search_v1'} : {}),\n    ...(actingEmployeeDocumentId ? { manpowerActingEmployeeDocumentId: actingEmployeeDocumentId } : {}) });\n"
+      }
+    ]
+  },
+  "app/notifications/NotificationResponseCoordinator.tsx": {
+    "historicalSHA256": "3670206FBDC9D6884A1CB7A7FC5E9BAE0E47E6B9345DF36539AFE44DA70671C5",
+    "currentSHA256": "7DD6EE071F1E6628D575E4C156C043BB89BF17B5C5C1B554632A21909D8F3D78",
+    "normalizeNewlines": true,
+    "edits": [
+      {
+        "offset": 6488,
+        "before": "      const baseIdentity = buildNotificationIdentityContext(\n        currentUser,\n        authUid,\n        employeeId,\n        false,\n      );\n      let responseBelongsToUser = notificationMatchesIdentity(pending, baseIdentity);\n      // A local document/exact-ID match or schema label cannot bypass the\n      // server's rolling legacy window. Only explicit UID ownership stays local.\n      if (!pending.recipientAuthUid) {\n        const record = pending.notificationId\n          ? await resolveNotificationResponseRecord(pending.notificationId) : null;\n        if (!sessionCurrent()) return;\n        responseBelongsToUser = record !== null;\n        if (record) pending = normalizePendingNotification({...record,notificationId:record.id,\n          nativeActionIdentifier:pending.nativeActionIdentifier,nativeTextInput:pending.nativeTextInput},\n        {responseId:pending.responseId,createdAt:pending.createdAt,expiresAt:pending.expiresAt});\n      }\n      if (!responseBelongsToUser) {\n",
+        "after": "      // Push and disk payloads are navigation hints, never authorization.\n      const record=pending.notificationId\n        ? await resolveNotificationResponseRecord(pending.notificationId) : null;\n      if (!sessionCurrent()) return;\n      if (!record || String(record.recipientAuthUid||'')!==authUid) {\n"
+      },
+      {
+        "offset": 6853,
+        "before": "        await markResponseHandled(pending.responseId);\n        await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);\n",
+        "after": ""
+      },
+      {
+        "offset": 6877,
+        "before": "\n      // Old UID-bound Expo payloads were missing the audience/directory\n      // details even though the authenticated notification document has them.\n      // Recover only from the server's own recipient-scoped exact-ID read;\n      // never guess a recipient, trainee, or record from a push title.\n      const needsHistoricalContext = Boolean(pending.recipientAuthUid && pending.notificationId && (\n        (['daily_clinical_progress', 'daily_progress'].includes(pending.type) && !pending.dailyClinicalAudience)\n        || (pending.type === 'management' && pending.entityType === 'spot_check' && !pending.directoryId)\n      ));\n      if (needsHistoricalContext) {\n        const historical = await resolveNotificationResponseRecord(pending.notificationId).catch(() => null);\n        if (!sessionCurrent()) return;\n        if (!historical || String(historical.recipientAuthUid || '') !== authUid) {\n          navigationRef.navigate('Alerts', { notificationId: pending.notificationId,\n            safeMessage: 'Open your notifications to review this update.' });\n          await markResponseHandled(pending.responseId);\n          await removePendingIfResponse(pending.responseId);\n          await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);\n          return;\n        }\n        pending = normalizePendingNotification({ ...historical, notificationId: historical.id || pending.notificationId,\n          nativeActionIdentifier: pending.nativeActionIdentifier, nativeTextInput: pending.nativeTextInput },\n        { responseId: pending.responseId, createdAt: pending.createdAt, expiresAt: pending.expiresAt });\n      }\n\n",
+        "after": "      pending=normalizePendingNotification({...record,notificationId:record.id,\n        nativeActionIdentifier:pending.nativeActionIdentifier,nativeTextInput:pending.nativeTextInput},\n        {responseId:pending.responseId,createdAt:pending.createdAt,expiresAt:pending.expiresAt});\n"
+      }
+    ]
+  },
+  "functions/employeeAuthorityMutation.js": {
+    "historicalSHA256": "27E7895EEE36980E8FC980C5D915440E90E874AAE846FE5201E7323EF38F259A",
+    "currentSHA256": "2AD8B62CC5A1CB6DD332F7DF37B6C13D39122200B91974C6006050E853D25767",
+    "normalizeNewlines": false,
+    "edits": [
+      {
+        "offset": 447,
+        "before": "",
+        "after": "const SEARCH_RELEVANT_FIELDS = new Set(['employeeId','employeeIdNormalized','fullName','employeeName','role','isActive','staffActive','staffSourceActive','orienteeSourceActive','effectivePersonType','effectiveAccessStartDate','effectiveAccessEndDate','effectiveAccessActive','manualOverrides']);\n"
+      },
+      {
+        "offset": 7175,
+        "before": "function createEmployeeAuthorityMutationHandler({ admin, db, canonicalEmployeeId, normalizeRole, evaluateEmployeeAccess, todayIsoRiyadh, HttpsError, releaseDeviceAccountBindingsForAuthUid }) {\n",
+        "after": "function createEmployeeAuthorityMutationHandler({ admin, db, canonicalEmployeeId, normalizeRole, evaluateEmployeeAccess, todayIsoRiyadh, HttpsError, releaseDeviceAccountBindingsForAuthUid, invalidateNewEventDirectoryInTransaction }) {\n"
+      },
+      {
+        "offset": 17190,
+        "before": "",
+        "after": "      const relevantMutation = normalized.some(record => record.create\n        || Object.keys(record.fields).some(key=>SEARCH_RELEVANT_FIELDS.has(key)));\n      // Invalidate inside the SAME write transaction; never rely on a delayed\n      // trigger for identity, role, name or access changes.\n      if(relevantMutation && typeof invalidateNewEventDirectoryInTransaction==='function'){\n        await invalidateNewEventDirectoryInTransaction(transaction);\n      }\n"
+      }
+    ]
+  },
+  "functions/staffDirectorySync.js": {
+    "historicalSHA256": "4881E6970A5043F44F79C8049EC2CE3DCC5412DA66D273DDB1394A253D8AD402",
+    "currentSHA256": "8551C995CFC73ACD45063503DABA6678E8F334E919DC5A14C1AB3C8766CB0CA1",
+    "normalizeNewlines": false,
+    "edits": [
+      {
+        "offset": 34,
+        "before": "",
+        "after": "const {readDirectorySnapshot}=require(\"./newEventDirectoryFreshness\");\nconst {optionalSearchCertificationReadback}=require(\"./newEventOptionalSourceAudit\");\n"
+      },
+      {
+        "offset": 17398,
+        "before": "",
+        "after": "// Import source-to-DB readback for the server-only New Event certificate.\n// Never return raw IDs in the public import result; preserve leading zero IDs\n// in employee data and use canonical IDs for one-to-one duplicate detection.\nasync function verifyImportedDirectoryIdentityReadback(db, parsedRecords, kind) {\n  const isStaff = kind === STAFF_DATA_ROSTER_TYPE;\n  const ids = parsedRecords.map(record => isStaff ? record.employeeIdNormalized : record.orienteeId);\n  const canonical = ids.map(normalizeEmployeeId).filter(Boolean);\n  const sourceDuplicateCount = canonical.length - new Set(canonical).size;\n  const sorted = [...canonical].sort();\n  const sourceIdentityDigest = makeHash(sorted);\n  const lookedUp = Array.from(new Set(parsedRecords.flatMap(record => isStaff\n    ? [record.employeeIdNormalized, String(record.employeeIdRaw || \"\").trim()]\n    : [record.orienteeId, record.orienteeIdRaw]).filter(Boolean)));\n  const existing = await getExistingDocs(db, \"employees\", lookedUp);\n  const observed = [];\n  let mismatched = 0;\n  for (const record of parsedRecords) {\n    const id = isStaff ? record.employeeIdNormalized : record.orienteeId;\n    const raw = isStaff ? record.employeeIdRaw : record.orienteeIdRaw;\n    const located = selectExistingIdentityDocument(existing, id, raw, \"employees\");\n    const person = located.data || {};\n    const actual = normalizeEmployeeId(person.employeeIdNormalized || person.employeeId);\n    const expectedOrienteeHash = isStaff ? '' : makeHash({\n      email:record.kfmcEmail, staffActive:record.orienteeActive,\n      summary:{displayName:record.displayName,phoneNumber:record.phoneNumber,\n        kfmcEmail:record.kfmcEmail,startDate:record.startDate,finishDate:record.finishDate,level:record.level},\n    });\n    if (!actual || actual !== normalizeEmployeeId(id)\n      || (isStaff ? !person.staffDataHash || person.staffDataHash !== record.staffDataHash\n        : !person.orienteeDataHash || person.orienteeDataHash !== expectedOrienteeHash)) {\n      mismatched++; continue;\n    }\n    observed.push(actual);\n  }\n  const readbackIdentityDigest = makeHash(observed.sort());\n  return {sourceIdentityDigest,readbackIdentityDigest,sourceDuplicateCount,\n    sourceReadbackVerified:mismatched===0&&sourceDuplicateCount===0&&sourceIdentityDigest===readbackIdentityDigest};\n}\n\n"
+      },
+      {
+        "offset": 21946,
+        "before": "",
+        "after": "  // Search-index certification is optional and runs AFTER the original import\n  // commits. Its failure must not recast persisted Staff Data as a failed import.\n  const {identityReadback,sourceDirectory} = await optionalSearchCertificationReadback({\n    db,rows:parsed.records,kind:STAFF_DATA_ROSTER_TYPE,\n    verifyIdentity:verifyImportedDirectoryIdentityReadback,\n    readDirectory:readDirectorySnapshot,\n  });\n"
+      },
+      {
+        "offset": 22371,
+        "before": "",
+        "after": "    ...identityReadback,\n    directorySnapshotDigest: sourceDirectory?.digest || '',\n    directorySnapshotCount: sourceDirectory?.rows || 0,\n"
+      },
+      {
+        "offset": 28119,
+        "before": "",
+        "after": "  const {identityReadback,sourceDirectory} = await optionalSearchCertificationReadback({\n    db,rows:parsed.records,kind:ORIENTEE_DATA_ROSTER_TYPE,\n    verifyIdentity:verifyImportedDirectoryIdentityReadback,\n    readDirectory:readDirectorySnapshot,\n  });\n"
+      },
+      {
+        "offset": 28385,
+        "before": "",
+        "after": "    ...identityReadback,\n    directorySnapshotDigest: sourceDirectory?.digest || '',\n    directorySnapshotCount: sourceDirectory?.rows || 0,\n"
+      }
+    ]
+  }
+}

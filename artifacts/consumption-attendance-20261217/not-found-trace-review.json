@@ -1,0 +1,21 @@
+{
+  "requests": [
+    {
+      "timestamp": "2026-12-17T10:50:59.111089Z",
+      "traceEntryCount": 2,
+      "recognizedErrorCodes": [],
+      "reportActionMentioned": false,
+      "errorSeverityCount": 0,
+      "cause": "Not established from metadata if no recognized application error code; raw payloads excluded"
+    },
+    {
+      "timestamp": "2026-12-17T10:50:50.766822Z",
+      "traceEntryCount": 2,
+      "recognizedErrorCodes": [],
+      "reportActionMentioned": false,
+      "errorSeverityCount": 0,
+      "cause": "Not established from metadata if no recognized application error code; raw payloads excluded"
+    }
+  ],
+  "rawUserDataSaved": false
+}

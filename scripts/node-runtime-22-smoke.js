@@ -40,15 +40,20 @@ function reviewedFunctionSource(relative, bytes) {
   // Current source stays byte-pinned; recover the exact historical Dashboard
   // bytes before BOTH the per-file assertion and the complete corpus digest.
   const canonical = relative === 'functions/shiftEventMutation.js'
-    ? require('./helpers/reviewed-events-shift-mutation-r1-r2.cjs').originalShiftEventMutation(bytes)
+    ? require('./helpers/reviewed-events-shift-mutation-r1-r2.cjs').originalShiftEventMutation(require('./helpers/reviewed-hanin-faisal-coverage-delta.cjs').undo(relative, bytes))
     : relative === 'functions/dashboardCoverageRead.js'
     ? require('./helpers/reviewed-dashboard-universal-visibility-r1.cjs').originalCoverageRead(bytes)
     : bytes;
-  return m13Review.original(relative, canonical);
+  const reviewed=relative === 'functions/shiftEventMutation.js' ? canonical : m13Review.original(relative, canonical);
+  return require('./helpers/b137-approved18-source-provenance.cjs').originalNode22Backend(relative,reviewed);
 }
 
+const approvedB137Modules=require('./helpers/b137-approved18-new-modules.cjs');
+approvedB137Modules.verify();
 function functionJavaScriptDigest(replacement = null, reviewedViewAs = null) {
-  const files = walkJavaScript(path.join(root, "functions")).sort().filter(absolute=>{const rel=path.relative(root,absolute).replace(/\\/g,'/');return !m13Review.isAdded(rel) && !['functions/historicalAdministrativeClosure.js','functions/historicalCutoffClassifier.js'].includes(rel)
+  const files = walkJavaScript(path.join(root, "functions")).sort().filter(absolute=>{const rel=path.relative(root,absolute).replace(/\\/g,'/');return !m13Review.isAdded(rel) && !approvedB137Modules.files.includes(rel) && !['functions/historicalAdministrativeClosure.js','functions/historicalCutoffClassifier.js',
+    // Reviewed prospective Education helper: proved separately below; never part of historical baseline.
+    'functions/educationTimingPolicy.js'].includes(rel)
     && (!reviewedViewAs||!require('./helpers/reviewed-dashboard-coverage-r3.cjs').newSourceFiles.includes(rel));});
   const hash = crypto.createHash("sha256");
   files.forEach((absolute) => {
@@ -170,7 +175,8 @@ const r3FunctionPins = Object.freeze({
   "functions/educationCoverageCallable.js": "86DAF7C6DC8EF1FB5C21B80175CCA981B3CDF1920702529C6272E56445EA6F05",
   // 9D read-only action: additive helper + existing authorized dispatcher only.
   "functions/educationCoverageRead.js": "A248D4ED84F9A2E568117348C250F83A8118C65718AA1FAA7A775DDCD3C877F5",
-  "functions/educatorHub.js": "27A8AB85C1B6B9DA2FC9F777134D77EC986401637BD5F27D2D739DDA71C6A0B9",
+  "functions/educatorHub.js": "59F28A73D3820EF2CFD45249C4561B46A4F2B84128EC9F56013F980C2F8DC860",
+  "functions/educatorSummative.js": "E46FF82907BB0A87AF24BD0D4DD0905A336156C8EC3F4E3BDB05574535172BA1",
   "functions/operationsPulseReadModel.js": "9BD0F36C9F9332B89B3D8EAF3B2E5F3F963CDC98C35ECF4C953192EAF9E33511",
   "functions/employeeDirectoryRead.js": "A18D0C2757B8778B5543B0710710CACABC9116EABDE65E0FE7C93B110295AAD5",
   "functions/manpowerOperationalReadModel.js": "B2CD8B5D5339888AE501D5C41EDD50AA2F81107A8EC7A0CC7F9784B2A9210276",
@@ -214,11 +220,15 @@ check("Function implementation matches the immutable baseline plus reviewed R3 s
   assert.equal(sha256(pulseBefore),'3B03213995775C796AF8650AF5EDE9A6FF13FD29F3CDF93AE9BF099F765B96AB','Immutable View As operationsPulseReadModel.js preimage');
   const directoryBefore = read('scripts/reviewed-view-as-directory-before.txt');
   assert.equal(sha256(directoryBefore),'79B56A0FD34D7186EDF9BF8E1BE86E48854AD9B2C73F5192430B5BE5A88AE559','Immutable View As employeeDirectoryRead.js preimage');
+  // Exact October 30 pre-change Summative implementation for the immutable historical digest.
+  const summativeBefore = read('scripts/reviewed-education-timing-summative-before.txt');
+  assert.equal(sha256(summativeBefore), 'EB21133E43054CE80A53F22F1283918A1AE12784A52C9C63B24D16AEE4A20E83', 'Education timing historic Summative source must be pinned');
   const educatorBefore = read('scripts/reviewed-9d-weekend-before.txt');
   assert.equal(sha256(educatorBefore),'7BC55081A61016C452F0C5A8D882FCA21F90B9EB70F636744F8B03B0C44ADA0E',
     'Exact pre-9D-weekend source; new weekend authority is independently Emulator-tested');
   assert.equal(functionJavaScriptDigest(reviewedBefore, {
     'functions/educatorHub.js': educatorBefore,
+    'functions/educatorSummative.js': summativeBefore,
     'functions/index.js': require('./helpers/reviewed-notification-release-delta.cjs')('functions/index.js', dashboardReview.canonicalIndex(read('functions/index.js'))),
     'functions/operationsPulseReadModel.js': pulseBefore,
     'functions/employeeDirectoryRead.js': directoryBefore,
@@ -228,6 +238,10 @@ check("Function implementation matches the immutable baseline plus reviewed R3 s
     'The remaining 86 backend JS files plus four SHA-pinned preimages must match the original immutable runtime fingerprint');
   assert.notEqual(source.sha256, '7193A88827F66C68ED07EFAB87763C741D78A3FB479D99B7580407689691A694',
     'Reviewed Load Stats backend delta must be present');
+});
+
+check('Education timing helper matches independently reviewed SHA256', () => {
+  assert.equal(fileSha256('functions/educationTimingPolicy.js'), 'A0C699133A7732DC552AAC2B05D6CFD97131EF08B827E93297FFAD74A4985715');
 });
 
 check("Functions dependency declarations match the reviewed server document runtime", () => {
@@ -269,11 +283,18 @@ check("Storage Rules are byte-for-byte unchanged", () => {
 
 check("local index declarations retain exact SDK54 receipt plus three approved v5 Events indexes", () => {
   const current = read("firestore.indexes.json");
-  assert.equal(sha256(current), releaseV7.REVIEWED_V5_INDEX_SHA,
-    'Current reviewed indexes must match pinned v5 source exactly');
-  const historical = releaseV7.historicalIndexes(current);
+  // Reviewed B137 has exactly 52 indexes: the immutable v5 set of 50 plus
+  // two explicitly approved Events employee-search indexes.  Recover and
+  // verify BOTH historical receipts; never silently bless an extra index.
+  assert.equal(sha256(current), '8F3F62FF645E89F0F0FB89C1A2C292A4042DAEFF7A9FF4F8183E941615272CD0',
+    'Only the pinned B137 52-index file is approved');
+  require('./helpers/index-evolution-contract.cjs')(JSON.parse(current));
+  const reviewedV5 = releaseV7.historicalIndexes(current);
+  assert.equal(sha256(reviewedV5), releaseV7.REVIEWED_V5_INDEX_SHA,
+    'The exact reviewed 50-index v5 source must survive');
+  const historical = releaseV7.historicalIndexes(reviewedV5);
   assert.equal(sha256(historical), candidate.files['firestore.indexes.json'],
-    'Original SDK54 index receipt must remain unchanged');
+    'Original SDK54 47-index receipt must remain unchanged');
 });
 
 check("root client package manifests match the exact SDK54 internal candidate", () => {

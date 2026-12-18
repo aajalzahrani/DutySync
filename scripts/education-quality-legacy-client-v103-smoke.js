@@ -12,7 +12,7 @@ const endMarker = '// END EDUCATION QUALITY REPORT HELPERS v1.0.0';
 const start = backend.indexOf(startMarker);
 const end = backend.indexOf(endMarker, start);
 assert(start >= 0 && end > start, 'Actual quality helper source not found');
-const helpers = new Function(backend.slice(start, end) + '\nreturn {resolveEducationQualityApprovalContract, validateEducationQualityReview};')();
+const helpers = new Function("const DAILY_PROGRESS_STATUS={PENDING_EDUCATOR:'pending_educator'};\n" + backend.slice(start, end) + '\nreturn {resolveEducationQualityApprovalContract, validateEducationQualityReview, wasPreceptorAutoForwarded, hadPreceptorAutoForwarded};')();
 class HttpsError extends Error { constructor(code, message) { super(message); this.code = code; } }
 const valid = { assignmentQuality: 2, statisticsAccuracy: 1, preceptorComments: 'not_assessed', feedback: 'Statistics require careful verification.' };
 const V1 = 'daily_progress_educator_decide';
@@ -64,7 +64,8 @@ function runDecision(action, input = {}, recordPatch = {}) {
     sanitizeDailyCriterionComments: value => value || {},
     dailyProgressTemplateItemIds: () => [],
     resolveEducationQualityApprovalContract: resolve,
-    wasPreceptorAutoForwarded: () => false,
+    wasPreceptorAutoForwarded: helpers.wasPreceptorAutoForwarded,
+    hadPreceptorAutoForwarded: helpers.hadPreceptorAutoForwarded,
     HttpsError,
     db: { runTransaction: fn => fn({ ...tx, update: (doc, patch) => operations.push({ type: 'update', ref: doc.id, patch }) }) },
     applyDailyProgressTimeout: () => 0,

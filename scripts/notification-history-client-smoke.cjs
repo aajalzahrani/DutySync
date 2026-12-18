@@ -24,7 +24,7 @@ async function main(){
   await assert.rejects(()=>stale,/session changed/);
   gate=defer();const fresh=pager.load('synthetic-two');gate.resolve({version:1,items:[{id:'fresh'}],nextCursor:null,legacyStatus:'verified'});
   assert.equal((await fresh).rows.map(x=>x.id).join(','),'fresh');const count=calls;
-  assert.equal((await pager.load('synthetic-two')).hasMore,false);assert.equal(calls,count);
+  assert.equal((await pager.load('synthetic-two')).hasMore,false);assert.equal(calls,count+1,'Terminal page is revalidated at server instead of assuming a permanent stale cache');
   pager.markRead('fresh');assert.equal((await pager.load('synthetic-two',true)).rows[0].isRead,true,'Acknowledged read cannot be resurrected by a stale page');
   await assert.rejects(()=>pager.load(''),/Sign in/);
   console.log('History production pager: concurrency, pagination, terminal cache, account isolation and stale-result tests PASS. No Firebase operations.');

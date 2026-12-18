@@ -1,3 +1,4 @@
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MailComposer from 'expo-mail-composer';
 import * as Print from 'expo-print';
@@ -318,9 +319,10 @@ export async function emailOfficialExport(result: OfficialScheduleExportResult, 
 }
 
 async function loadImportedScheduleContextsByDates(dates: string[]) {
+  const reads = await openScheduleReadForCurrentMode(db);
   const uniqueDates = Array.from(new Set(dates.filter(Boolean)));
   const snaps = await Promise.all(
-    uniqueDates.flatMap((date) => ROSTER_CONTEXT_TYPES.map((type) => getDoc(doc(db, 'swapAvailabilityIndex', `${date}_${type}_context`)))),
+    uniqueDates.flatMap((date) => ROSTER_CONTEXT_TYPES.map((type) => reads.readDocument('swapAvailabilityIndex', `${date}_${type}_context`))),
   );
   const docsByDate: Record<string, any[]> = {};
   uniqueDates.forEach((date, dateIndex) => {

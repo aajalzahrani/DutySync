@@ -34,8 +34,9 @@ import {
   requestEarlyLeave,
   submitSelfTraineeAttendance,
   submitTraineeBreak,
+  submitPreceptorChangeRequest,
 } from './traineeAttendance/traineeAttendanceService';
-import type { AttendanceVerificationMode, AttendanceVerificationSettings, TraineeAttendanceAction, TraineeAttendanceSession } from './traineeAttendance/traineeAttendanceTypes';
+import type { PreceptorChangeRequest, AttendanceVerificationMode, AttendanceVerificationSettings, TraineeAttendanceAction, TraineeAttendanceSession } from './traineeAttendance/traineeAttendanceTypes';
 
 function verificationPolicyMode(settings: AttendanceVerificationSettings | null, action: 'check_in' | 'check_out'): AttendanceVerificationMode {
   const specific = action === 'check_in' ? settings?.checkInMode : settings?.checkOutMode;
@@ -71,6 +72,10 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [requestModalOpen, setRequestModalOpen] = useState(false);
+  const [change, setChange] = useState<PreceptorChangeRequest | null>(null);
+  const [changeOpen, setChangeOpen] = useState(false);
+  const [changeReason, setChangeReason] = useState('');
+  const [changeMessage, setChangeMessage] = useState('');
   const [reason, setReason] = useState('');
   const [selfLateModalOpen, setSelfLateModalOpen] = useState(false);
   const [selfLateReason, setSelfLateReason] = useState('');
@@ -84,7 +89,8 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
     setError('');
     try {
       if (mode === 'trainee') {
-        const result = await loadTraineeAttendanceHome();
+        const result = await loadTraineeAttendanceHome('', !viewAsPreview);
+        setChange(result.preceptorChange || null);
         setDateKey(result.dateKey);
         setServerOffsetMs(result.serverNowMs - Date.now());
         setLastServerSyncMs(result.serverNowMs);
@@ -104,7 +110,7 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
       setLoading(false);
       setRefreshing(false);
     }
-  }, [mode]);
+  }, [mode, viewAsPreview]);
 
   useEffect(() => {
     void load();
@@ -135,6 +141,16 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
     breakRefreshRef.current = key;
     void load(true);
   }, [load, mode, serverNowMs, sessions]);
+
+  async function sendChangeRequest() {
+    const session = sessions[0];
+    if (!session || !changeReason.trim() || mutationBusy || viewAsPreview || change?.status !== 'available') return;
+    setMutationBusy('preceptor_change'); setChangeMessage('');
+    try { const result = await submitPreceptorChangeRequest({ dateKey: session.date || dateKey, sessionId: session.sessionId, reason: changeReason.trim() });
+      setChange(result.request); setChangeOpen(false); setChangeReason('');
+    } catch { setChangeMessage('Could not verify the current Supervisor or assignment. Refresh and try again, or contact Education.'); }
+    finally { setMutationBusy(''); }
+  }
 
   function openQr(purpose: TraineeAttendanceAction, session?: TraineeAttendanceSession) {
     if (viewAsPreview) return;
@@ -444,7 +460,17 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
                 <Text style={styles.mutationErrorText}>{mutationError}</Text>
               </View>
             )}
-            <TraineePanel
+            {!change && !!sessions[0]?.trainerEmployeeId && !sessions[0].selfAttendanceAllowed && <View style={styles.notice}>
+              <Text style={styles.noticeTitle}>Assigned Preceptor</Text>
+              <Text style={styles.noticeCopy}>{sessions[0].trainerName} · ID {sessions[0].trainerEmployeeId}</Text>
+            </View>}
+            {!!change && !viewAsPreview && <View style={styles.notice}>
+              <Text style={styles.noticeTitle}>Preceptor change</Text>
+              <Text style={styles.noticeCopy}>{change.preceptorName} · ID {change.preceptorEmployeeId} · {change.area.toUpperCase()} {change.shift}</Text>
+              <Text style={styles.noticeCopy}>Supervisor On Duty: {change.supervisorName}</Text>
+              {change.status === 'available' ? <ActionButton label="Request Preceptor Change" secondary disabled={!!mutationBusy} onPress={() => { setChangeReason(''); setChangeMessage(''); setChangeOpen(true); }} /> : <ActionButton label={change.status === 'pending' ? 'View pending request' : 'View request'} secondary onPress={() => navigation.navigate('PreceptorChangeRequest', { requestId: change.id })} />}
+            </View>}
+            {sessions[0] && !sessions[0].selfAttendanceAllowed && (!sessions[0].trainerEmployeeId || sessions[0].authorityStatus === 'TRAINER_REASSIGNMENT_REQUIRED') ? <View style={styles.notice}><Text style={styles.noticeTitle}>Preceptor assignment required</Text><Text style={styles.noticeCopy}>{change ? 'Your Supervisor can help restore your assignment. Attendance will be available once the assignment is confirmed.' : 'Contact Education or your Supervisor to confirm your assignment.'}</Text><ActionButton label="Refresh assignment" onPress={() => void load(true)} secondary /></View> : <TraineePanel
               session={sessions[0]}
               serverNowMs={serverNowMs}
               readOnly={viewAsPreview}
@@ -458,10 +484,21 @@ export default function TraineeAttendanceScreen({ navigation, route }: any) {
               onSelfCheckOut={(session) => void submitSelfAttendance(session, 'check_out')}
               onRequest={() => { setMutationError(''); setReason(''); setRequestModalOpen(true); }}
               onCancelRequest={(session) => void cancelRequest(session)}
-            />
+            />}
           </>
         )}
       </ScrollView>
+
+      <Modal visible={changeOpen} transparent animationType="fade" onRequestClose={() => { if (!mutationBusy) setChangeOpen(false); }}>
+        <View style={styles.modalBackdrop}><View style={styles.modalCard}>
+          <Text style={styles.modalTitle}>Request Preceptor Change</Text>
+          <Text style={styles.noticeCopy}>Your request goes to the Supervisor On Duty for your Preceptor's roster. Your current assignment will not change until an authorized response.</Text>
+          <TextInput value={changeReason} onChangeText={setChangeReason} maxLength={500} multiline editable={!mutationBusy} placeholder="Reason for change (required)" accessibilityLabel="Reason for change" style={{ borderWidth: 1, borderColor: appearanceColor('#D8DCE7','border'), color: appearanceColor(colors.text,'text'), minHeight: 92, borderRadius: 14, padding: 12, marginVertical: 12 }} />
+          {!!changeMessage && <Text style={styles.modalError}>{changeMessage}</Text>}
+          <ActionButton label={mutationBusy === 'preceptor_change' ? 'Sending...' : 'Send request'} disabled={!!mutationBusy || !changeReason.trim()} onPress={() => void sendChangeRequest()} />
+          <ActionButton label="Cancel" secondary disabled={!!mutationBusy} onPress={() => setChangeOpen(false)} />
+        </View></View>
+      </Modal>
 
       <Modal
         visible={!!dailyProgressBlock}

@@ -130,7 +130,7 @@ function eventSubtitle(item: TraineeEventItem) {
   const range = item.startDate === item.endDate ? formatDate(item.startDate) : `${formatDate(item.startDate)} → ${formatDate(item.endDate)}`;
   const schedule = item.impactKind === 'code_change' && item.newShiftCode
     ? `${item.originalShiftCode || 'Schedule'} ${String(item.shift || '').toLowerCase() === 'night' ? 'Night' : 'Day'} → ${item.newShiftCode} ${String(item.newShift || item.shift || '').toLowerCase() === 'night' ? 'Night' : 'Day'}`
-    : item.hours > 0 ? `${item.hours}h` : `${item.durationDays} ${item.durationDays === 1 ? 'day' : 'days'}`;
+    : item.eventType === 'late_coming' ? `${item.lateMinutes ?? Math.round(item.hours * 60)} min` : item.hours > 0 ? `${item.hours}h` : `${item.durationDays} ${item.durationDays === 1 ? 'day' : 'days'}`;
   return `${range} · ${schedule}`;
 }
 
@@ -198,7 +198,7 @@ function TraineeOverviewCard({ row, width, onPress }: { row: TraineeEventOvervie
             <Text style={s.overviewTraineeMeta} numberOfLines={1}>{[row.trainee.orienteeId, row.trainee.level].filter(Boolean).join(' · ')}</Text>
           </View>
           <View style={s.trainingAgePill}><Text style={s.trainingAgeValue}>{trainingMonthsLabel(row)}</Text><Text style={s.trainingAgeLabel}>in training</Text></View>
-          <View style={s.totalPill}><Text style={s.totalPillValue}>{row.eventCount}</Text><Text style={s.totalPillLabel}>events</Text></View>
+          <View style={s.totalPill}><Text style={s.totalPillValue}>{row.eventCount}</Text><Text style={s.totalPillLabel}>events</Text><Text style={s.totalPillLabel}>{row.lateMinutes ?? 0} min late</Text></View>
           <Ionicons name="chevron-forward" size={17} color={appearanceColor(colors.mutedText, 'secondary')} />
         </View>
         <AdaptiveGrid minItemWidth={compact ? 118 : 102} maxColumns={columns} gap={7} style={s.overviewEventGrid}>
@@ -428,6 +428,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
           newShift: isCodeChange ? newShift : '',
           code: usesHours ? selectedEventMeta?.label || '' : '',
           hours: usesHours ? hours : 0,
+          ...(eventType === 'late_coming' ? { lateMinutes: Math.round(hours * 60) } : {}),
           reason,
           notes,
         });
@@ -582,7 +583,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
                     </View>
                   )}
 
-                  {usesHours && <Stepper label="Hours" value={hours.toFixed(2).replace(/\.00$/, '')} suffix="hours" onMinus={() => setHours((value) => Math.max(0.25, Math.round((value - 0.25) * 4) / 4))} onPlus={() => setHours((value) => Math.min(24, Math.round((value + 0.25) * 4) / 4))} disabled={saving} />}
+                  {eventType === 'late_coming' ? <Stepper label="Minutes" value={String(Math.round(hours * 60))} suffix="min" onMinus={() => setHours(v => Math.max(1, Math.round(v * 60) - 1) / 60)} onPlus={() => setHours(v => Math.min(1440, Math.round(v * 60) + 1) / 60)} disabled={saving} /> : usesHours && <Stepper label="Hours" value={hours.toFixed(2).replace(/\.00$/, '')} suffix="hours" onMinus={() => setHours((value) => Math.max(0.25, Math.round((value - 0.25) * 4) / 4))} onPlus={() => setHours((value) => Math.min(24, Math.round((value + 0.25) * 4) / 4))} disabled={saving} />}
 
                   <Text style={s.fieldLabel}>Reason <Text style={s.optional}>optional</Text></Text>
                   <TextInput value={reason} onChangeText={setReason} style={s.longInput} placeholder="Add context only when useful" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} multiline maxLength={4000} textAlignVertical="top" />

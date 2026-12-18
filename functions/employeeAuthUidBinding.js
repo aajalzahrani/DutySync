@@ -1,5 +1,6 @@
 "use strict";
 
+const crypto = require('node:crypto');
 const EMPLOYEE_AUTH_UID_BINDINGS_COLLECTION = "employeeAuthUidBindings";
 const EMPLOYEE_AUTH_UID_BINDING_SCHEMA_VERSION = 1;
 
@@ -111,6 +112,13 @@ async function claimEmployeeAuthUidBinding({
       throw bindingError("failed-precondition", "Employee is already linked to another Firebase account.", HttpsError);
     }
 
+    // A fresh UID binding changes directory provenance. Pin the source state
+    // in this SAME transaction; a delayed trigger is not sufficient.
+    // A no-op or registry-only adoption is not a change to employee.authUid.
+    const sourceRef = db.collection('newEventSearchSourceState').doc('event_global');
+    const sourceSnapshot = existingEmployeeUid === normalizedUid
+      ? null : await transaction.get(sourceRef);
+
     const legacyOwners = legacySnapshot.docs.map((document) => document.id);
     if (legacyOwners.length > 1 || legacyOwners.some((ownerId) => ownerId !== documentId)) {
       throw bindingError("already-exists", "This Firebase account is already linked to another employee.", HttpsError);
@@ -136,6 +144,14 @@ async function claimEmployeeAuthUidBinding({
         authUid: normalizedUid,
         updatedAt: serverTimestamp(admin),
       }, { merge: true });
+      if (sourceSnapshot && sourceSnapshot.exists) {
+        transaction.set(sourceRef, {
+          status: 'pending_certification',
+          generation: crypto.randomBytes(16).toString('hex'),
+          invalidatedAt: serverTimestamp(admin),
+          reason: 'employee_auth_uid_binding_changed',
+        }, { merge: true });
+      }
     }
 
     return { status, uid: normalizedUid, employeeDocumentId: documentId, employeeId };

@@ -16,6 +16,8 @@ const monotonicNow=()=>typeof performance!=='undefined'&&typeof performance.now=
 function withLease(data:DashboardCoverageProjection,elapsed:number):DashboardCoverageProjection{if(!data.validUntil)return data;const remaining=Date.parse(data.validUntil)-Date.parse(data.generatedAt)-Math.max(0,elapsed);if(remaining<=0)throw Object.assign(new Error('Dashboard data is temporarily unavailable.'),{code:'permission-denied'});return{...data,leaseDeadlineMonotonic:monotonicNow()+remaining};}
 export function dashboardProjectionLeaseRemaining(data:DashboardCoverageProjection){return data.leaseDeadlineMonotonic==null?0:Math.max(0,data.leaseDeadlineMonotonic-monotonicNow());}
 let epoch=0,previousUser=auth.currentUser;
+let activeDashboardIdentity = "";
+let activeViewAsGeneration = viewAsGeneration();
 const pending=new Map<string,Promise<DashboardCoverageProjection>>();
 const versions=new Map<string,{time:string;revisions:Record<string,number>}>();
 let interestedSlots: DashboardProjectionSlot[] = [];
@@ -23,7 +25,15 @@ let interestedKind = '';
 export function currentDashboardProjectionSlots(){return interestedSlots.map(slot=>({...slot}));}
 export function setDashboardProjectionInterest(slots:readonly DashboardProjectionSlot[],kind:string){if(previousUser!==auth.currentUser)resetDashboardProjectionSession();interestedSlots=slots.map(slot=>({...slot}));interestedKind=kind;}
 export function invalidateDashboardProjection(){epoch++;pending.clear();}
-export function resetDashboardProjectionSession(){invalidateDashboardProjection();versions.clear();interestedSlots=[];interestedKind='';previousUser=auth.currentUser;}
+export function resetDashboardProjectionSession(){invalidateDashboardProjection();versions.clear();interestedSlots=[];interestedKind='';previousUser=auth.currentUser;activeDashboardIdentity='';activeViewAsGeneration=viewAsGeneration();}
+/** Mounting a second Dashboard screen for the same verified viewer must not revoke in-flight work. */
+export function ensureDashboardProjectionSession(identity:string){
+ const generation=viewAsGeneration();
+ if(previousUser===auth.currentUser&&activeViewAsGeneration===generation&&activeDashboardIdentity===identity)return;
+ resetDashboardProjectionSession();
+ activeDashboardIdentity=identity;
+ activeViewAsGeneration=generation;
+}
 export class DashboardProjectionStaleError extends Error {code='dashboard/stale';constructor(){super('Dashboard data changed.');}}
 function invalid():never{throw new Error('Dashboard data is temporarily unavailable.');}
 const metrics=['dayShift','nightShift','ccDay','ccNight','gcDay','gcNight','erDay','erNight','ccStaff','gcStaff','erStaff','activePftClinic','activePrClinic','activeBronchoscopyClinic','activeAmbulatoryClinic','racdCoordinator','educator9D'];
@@ -43,24 +53,26 @@ export function validateDashboardProjection(raw:any,slots:readonly DashboardProj
  }
  if(raw.validUntil!==null&&(!Number.isFinite(Date.parse(raw.validUntil))||Date.parse(raw.validUntil)<=Date.parse(raw.generatedAt)))invalid();return raw;
 }
-export function loadDashboardCoverageProjection(slots:readonly DashboardProjectionSlot[],force=false):Promise<DashboardCoverageProjection>{
+export function loadDashboardCoverageProjection(slots:readonly DashboardProjectionSlot[],force=false,consumer:'dashboard'|'events'='dashboard'):Promise<DashboardCoverageProjection>{
  if(previousUser!==auth.currentUser)resetDashboardProjectionSession();
- if(force)invalidateDashboardProjection();const user=auth.currentUser,generation=viewAsGeneration(),captured=epoch;
+ // A forced Events read is independent; it must not cancel a Dashboard read.
+ // Identity/lease invalidation remains explicit through reset/invalidate.
+ const user=auth.currentUser,generation=viewAsGeneration(),captured=epoch;
  if(!user)return Promise.reject(Object.assign(new Error('Please sign in again.'),{code:'unauthenticated'}));
- const key=JSON.stringify([user.uid,generation,captured,slots]),existing=pending.get(key);if(existing)return existing;
+ const key=JSON.stringify([user.uid,generation,captured,consumer,slots]),existing=force?null:pending.get(key);if(existing)return existing;
  const startedAt=monotonicNow();
  const request=Promise.resolve(httpsCallable(cloudFunctions,'readDashboardEventCoverage')({slots})).then(response=>{
   if(user!==auth.currentUser||generation!==viewAsGeneration()||captured!==epoch)throw new DashboardProjectionStaleError();
-  const data=withLease(validateDashboardProjection(response.data,slots),monotonicNow()-startedAt),versionKey=[user.uid,generation,data.scopeKey].join('|'),prior=versions.get(versionKey);
+  const data=withLease(validateDashboardProjection(response.data,slots),monotonicNow()-startedAt),versionKey=[consumer,user.uid,generation,data.scopeKey].join('|'),prior=versions.get(versionKey);
   if(prior&&(data.sourceReadTime<prior.time||Object.keys(data.eventRevision).some(d=>data.eventRevision[d]<(prior.revisions[d]||0))))throw new DashboardProjectionStaleError();
   versions.set(versionKey,{time:data.sourceReadTime,revisions:{...prior?.revisions,...data.eventRevision}});return data;
- }).finally(()=>{if(pending.get(key)===request)pending.delete(key);});pending.set(key,request);return request;
+ }).finally(()=>{if(pending.get(key)===request)pending.delete(key);});if(!force)pending.set(key,request);return request;
 }
 export function acceptEmbeddedDashboardProjection(raw:unknown,requestElapsedMs=0):DashboardCoverageProjection{
  if(!auth.currentUser||!interestedSlots.length)throw new DashboardProjectionStaleError();
  const data=withLease(validateDashboardProjection(raw,interestedSlots),requestElapsedMs);
  if(data.coverage.some(item=>item.day.detailsScope!==interestedKind))throw new DashboardProjectionStaleError();
- const key=[auth.currentUser.uid,viewAsGeneration(),data.scopeKey].join('|'),prior=versions.get(key);
+ const key=['dashboard',auth.currentUser.uid,viewAsGeneration(),data.scopeKey].join('|'),prior=versions.get(key);
  if(prior&&(data.sourceReadTime<prior.time||Object.keys(data.eventRevision).some(d=>data.eventRevision[d]<(prior.revisions[d]||0))))throw new DashboardProjectionStaleError();
  invalidateDashboardProjection();versions.set(key,{time:data.sourceReadTime,revisions:{...prior?.revisions,...data.eventRevision}});return data;
 }

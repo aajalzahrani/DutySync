@@ -121,6 +121,7 @@ export function alertActionForRoute(route: unknown, typeValue: unknown) {
   if (routeName === 'TimeBalance') return { label: 'Open Time Balance', icon: 'time-outline' as const };
   if (routeName === 'LoadStats') return { label: 'Open Load Stats', icon: 'stats-chart-outline' as const };
   if (routeName === 'EmployeeManagement') return { label: 'Open Employee', icon: 'person-outline' as const };
+  if (routeName === 'PreceptorChangeRequest') return { label: 'View Preceptor Request', icon: 'school-outline' as const };
   if (routeName === 'DailyClinicalProgress') return { label: 'Open Progress', icon: 'school-outline' as const };
   if (routeName === 'MyEvaluationDetails') return { label: 'Review Progress', icon: 'school-outline' as const };
   if (routeName === 'EducatorHub') return { label: 'Open Statistics & Evaluation', icon: 'school-outline' as const };

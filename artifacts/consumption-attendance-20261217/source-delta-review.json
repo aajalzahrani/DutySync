@@ -1,0 +1,13 @@
+{
+  "status": "PASS",
+  "changedPrivateFunctions": [
+    "assertAttendanceControlAccess",
+    "attendanceReportCoverageReads",
+    "createTraineeAttendanceHandler",
+    "educationWeekendEligibility",
+    "handleAttendanceReportDay"
+  ],
+  "allOtherNamedFunctionsUnchanged": true,
+  "moduleExportBoundaryUnchanged": true,
+  "mutationHandlersUnchanged": true
+}

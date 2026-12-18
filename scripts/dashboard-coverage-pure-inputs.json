@@ -18,7 +18,7 @@
     },
     {
       "path": "app/events/eventTypes.ts",
-      "sha256": "6772B8D2AE50F9C5DEF61FDD1139B1BB43B95D0BB7EC3701CA2D19CDCFB9E57D"
+      "sha256": "DA71C0324BCA9780C96E69A23B2A5223D3F2631DD37F77B26DC969F070B5F907"
     },
     {
       "path": "app/events/operationalCodeCatalog.ts",
@@ -46,7 +46,7 @@
     },
     {
       "path": "app/orienteeUtils.ts",
-      "sha256": "89461CD29012BB5763C082E84E42C9CBFC50FD5B3DAD780FA7D8525F45427611"
+      "sha256": "C4F211C6B6BD0982AE36B44086A5EFB205CB1ABDF01BB3630B94E106EDF762C3"
     },
     {
       "path": "app/roles.ts",

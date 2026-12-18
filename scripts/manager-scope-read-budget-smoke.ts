@@ -231,8 +231,9 @@ async function main() {
   check(!/where\(['"]isActive['"],\s*['"]==['"],\s*true\)[\s\S]{0,80}limit\(700\)/.test(source), 'production manager scope has no active-employees limit-700 scan');
   check(!/limit\(700\)/.test(source), 'manager-scope limit 700 is removed');
   check(!/setInterval|setTimeout|AppState|onSnapshot|addDoc|setDoc|updateDoc|deleteDoc|writeBatch/.test(source), 'manager-scope adds no timers listeners AppState refresh or writes');
-  check(events.includes('loadManagedEmployeeIds(user, true)'), 'Events uses shared manager-scope load');
-  check(events.includes('refreshManagedEmployeeIds(user, true)'), 'Events retry is the explicit scope refresh path');
+  check(!events.includes('loadManagedEmployeeIds(user, true)'), 'Global Events reading does not pre-load manager-only scope');
+  check(events.includes('refreshManagedEmployeeIds(user, true)'), 'Explicit manager-scope retry remains available for actionable queue without blocking global reading');
+  check(events.includes("canAccess: (event) => canReadEvent(event, currentRole)"), 'Events deep links enforce authorized global read');
   check(!events.includes('manager-scope:${sessionIdentity}'), 'Events-specific manager-scope coalescing is removed');
   check(requests.includes('loadManagedEmployeeIds(user, true)'), 'Requests reuses shared manager-scope cache');
   check(bookings.includes('loadManagedEmployeeIds(user, true)'), 'Bookings reuses shared manager-scope cache');
