@@ -90,7 +90,7 @@ function desiredEnabledKey(user: any) {
   return `${DEVICE_ENABLED_PREFIX}:${String(user?.employeeId || user?.employeeIdNormalized || user?.id || '').trim()}`;
 }
 
-async function readDesiredEnabled(user: any) {
+export async function readDesiredEnabled(user: any) {
   const stored = await AsyncStorage.getItem(desiredEnabledKey(user)).catch(() => null);
   if (stored === 'enabled') return true;
   if (stored === 'disabled') return false;
