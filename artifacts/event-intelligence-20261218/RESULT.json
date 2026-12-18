@@ -16,7 +16,7 @@
     "change": "FakeTransaction.getAll implements current Firestore API with ordered parallel reads",
     "historicalIntermediateFailure": "After getAll correction, validation and several more suites pass; trainerHomeSuite now fails on missing current Preceptor assignment fixture. Not masked or published."
   },
-  "releaseDecision": "NOT_QUALIFIED: active B138 source provenance established, but release:verify fails an outdated NotificationProvider reviewed hash; Firebase protected-file gate and visual/device verification remain open. No OTA published.",
+  "releaseDecision": "NOT_QUALIFIED: exact active B138 source proven and final source exported, but protected OTA routing hash and Firebase offline gate fail; visual interaction unverified on Android emulator with grey framebuffer. No OTA published.",
   "productionSavingsMeasured": false,
   "measurementsOrDeployedRevisionsChanged": false,
   "additionalHarnessFix": {
@@ -24,12 +24,12 @@
     "finding": "Harness omitted newly imported versionedScheduleReader dependency",
     "result": "10/10 PASS after supplying subscription interface; production source untouched"
   },
-  "updatedUtc": "2026-12-18T20:26:47.872433+00:00",
+  "updatedUtc": "2026-12-18T20:58:09.470983+00:00",
   "designComplete": false,
   "productionModified": false,
   "currentDeltaPatch": "current-delta.patch",
   "originalBaselineStatus": "RELEASE_BLOCKED_BY_EIGHT_BASELINE_FAILURES at intake; all eight now locally PASS after current-contract/harness corrections; historical logs retained",
-  "status": "LOCAL_CANDIDATE_EXPORTS_PASS_OTA_NOT_QUALIFIED",
+  "status": "LOCAL_CANDIDATE_EXPORTED_RELEASE_GATES_BLOCKED",
   "historicalBaselineFailures": [
     {
       "name": "events-workflow-smoke.ts",
@@ -155,10 +155,10 @@
     }
   },
   "remainingBlockers": [
-    "Visual and interactive QA: no local browser access or Android simulator/device",
-    "NotificationProvider reviewed routing baseline hash mismatch in release:verify despite exact active B138 source provenance",
-    "Firebase protected-file gate remains unresolved; 13 query surfaces in older manifest",
-    "Additional legacy integration suites fail against current contracts or protected source provenance; see additionalIntegrationTests"
+    "Protected OTA NotificationProvider routing hash differs from active B138 deployed source; requires policy-approved reviewed candidate baseline and behavioral qualification before publication",
+    "Firebase offline protected-file gate fails preexisting and candidate hashes plus 13 query surfaces; cannot bypass original manifest",
+    "Android emulator framebuffer remains grey, so visual/interactive Android QA and physical-device verification remain open",
+    "Additional legacy integration suites recorded in final-integration-tests.json still fail against current contracts; mandatory release qualification incomplete"
   ],
   "currentEightBaselineSuites": {
     "events-workflow-smoke.ts": {
@@ -317,7 +317,14 @@
     "Waiting-for-review language",
     "Removed internal revision labels from Event detail actions"
   ],
-  "visualVerification": "BLOCKED: local browser access unavailable; no Android emulator or physical device detected. No screenshot or visual pass claimed.",
+  "visualVerification": {
+    "androidDebugBuild": "PASS x86_64 assembleDebug, 670 tasks; APK installed on Pixel_9 emulator",
+    "emulatorBoot": "PASS Android boot completed; launcher foreground",
+    "screen": "BLOCKED emulator window remained uniform grey with GPU auto mode; Home control did not recover visible framebuffer",
+    "web": "Demo navigation and content reachable; web root height zero prevented visual screenshot",
+    "physicalDevice": "NOT_RUN no physical Android hardware",
+    "settingsRestored": "Original emulator-user.ini restored byte-for-byte"
+  },
   "additionalIntegrationTests": [
     {
       "name": "event-notification-contract-smoke.js",
@@ -437,34 +444,34 @@
   "releaseGate": {
     "releasePreflight": "PASS 41/41",
     "releasePipelineSmoke": "PASS 14/14",
-    "releaseVerify": "FAIL NotificationProvider protected routing baseline hash; preexisting B138 source divergence",
-    "firebaseOffline": "FAIL protected hashes and 13 query surfaces; original manifest preserved",
+    "releaseVerify": "FAIL 2026-12-18 after 41/41 preflight, 14/14 pipeline, typecheck, biometric 13/13, OTA 24/25: NotificationProvider protected routing baseline expected E0EF1FAA... actual DBBFED1C...; active B138 source provenance established",
+    "firebaseOffline": "FAIL protected file hashes and 13 query surfaces; original manifest preserved; no bypass",
     "activeB138Provenance": "PROVEN: EAS group f71a0463-5aee-43e8-97bb-b1f48ddd3050, both platforms, runtime 1.28.88, clean commit 1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
-    "visualQA": "NOT_RUN no local browser or Android emulator"
+    "visualQA": "BLOCKED Android emulator framebuffer uniform grey; physical-device verification unavailable"
   },
   "exports": {
     "ios": [
       {
         "file": "export-ios/metadata.json",
         "sizeBytes": 1805,
-        "sha256": "4b6e28ba5b8b51b111d00fe3cbfc9ae6b0821385a0ff514c6301b11da05a89bd"
+        "sha256": "670e167075fa66f36535272f9b71ec1347f6ecf00e77e3b3e5077899b0829265"
       },
       {
-        "file": "export-ios/_expo/static/js/ios/index-b129500743a899fc960c65c3655bef43.hbc",
-        "sizeBytes": 12744998,
-        "sha256": "23109e7b53fd12eddd1d056493b60a2f4cf17dc29bedd6cd037a1e485ccec7a8"
+        "file": "export-ios/_expo/static/js/ios/index-4004ca939674ee9fa7d32dd35fcabb39.hbc",
+        "sizeBytes": 12744990,
+        "sha256": "5bf544fc21fc602d416397992332c798b11e2ae043a3b961f887f82d692b5c1b"
       }
     ],
     "android": [
       {
         "file": "export-android/metadata.json",
         "sizeBytes": 1813,
-        "sha256": "c3e12506baab01873d1e147a1aff813a882786cdfbf1e3896791cb8e4efd1a59"
+        "sha256": "88a6b56b66618d23ea4d3d4411a3d8d2ea991ed0d679e00f6fdee6f7a98dd25e"
       },
       {
-        "file": "export-android/_expo/static/js/android/index-a67fbe862903b746c65f07bcd204b9f6.hbc",
-        "sizeBytes": 12766942,
-        "sha256": "2d7fe396367e939e7cc5b1fd4abc7c2d181640221fe66dd66fb58118fdcb2c14"
+        "file": "export-android/_expo/static/js/android/index-0a61e6b8d1ae5c418c0e695aee891e3d.hbc",
+        "sizeBytes": 12766934,
+        "sha256": "dc53041867482352a8ed5eff3da57f8f4f6d0dbec428a3c664f9703ed73bf85a"
       }
     ]
   },
@@ -482,5 +489,10 @@
     "avoidedOnThisPath": "one independent range dataset load invocation",
     "productionSavingsMeasured": false,
     "test": "events-firestore-operation-budget-smoke.ts PASS 147; events-role-scope-ux-smoke.ts PASS"
+  },
+  "finalTargetedTests": {
+    "file": "final-nine-results.json",
+    "passed": 9,
+    "failed": 0
   }
 }

@@ -1511,7 +1511,7 @@ export default function EventsScreen({ navigation, route }: any) {
                       { key: 'events', label: 'Live' },
                       { key: 'upcoming', label: 'Upcoming' },
                       { key: 'history', label: 'History' },
-                    ].filter((item) => item.key !== 'pending' || demo || isOwnerOrOperation(currentRole)).map((item) => (
+                    ].filter((item) => item.key !== 'pending' || isOwnerOrOperation(currentRole)).map((item) => (
                       <TouchableOpacity
                         key={item.key}
                         style={[s.segmentedTab, section === item.key && s.segmentedTabActive]}

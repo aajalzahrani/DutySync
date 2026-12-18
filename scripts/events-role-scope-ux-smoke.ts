@@ -119,7 +119,7 @@ async function main() {
     'Role default initializes the visible Events section');
   expectSource(/\{ key: 'pending', label: pendingLoaded[\s\S]*?Needs Action/,
     'Needs Action tab remains available');
-  expectSource(/\.filter\(\(item\) => item\.key !== 'pending' \|\| demo \|\| isOwnerOrOperation\(currentRole\)\)/,
+  expectSource(/\.filter\(\(item\) => item\.key !== 'pending' \|\| isOwnerOrOperation\(currentRole\)\)/,
     'Read-only roles do not see an empty action queue');
   expectSource(/\{ key: 'events', label: 'Live' \}/, 'Live tab remains available');
   expectSource(/\{ key: 'upcoming', label: 'Upcoming' \}/, 'Upcoming tab remains available');

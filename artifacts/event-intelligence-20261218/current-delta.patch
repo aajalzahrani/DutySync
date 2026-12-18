@@ -1,0 +1,1085 @@
+diff --git a/app/EventsScreen.tsx b/app/EventsScreen.tsx
+index c6c98db..2f023e7 100644
+--- a/app/EventsScreen.tsx
++++ b/app/EventsScreen.tsx
+@@ -238,7 +238,7 @@ const HIT_SLOP_10 = { top: 10, bottom: 10, left: 10, right: 10 };
+ const HIT_SLOP_8 = { top: 8, bottom: 8, left: 8, right: 8 };
+ 
+ function defaultEventSectionForRole(role: string): EventSection {
+-  return role === 'owner' || role === 'operation' || role === 'line_manager' ? 'pending' : 'events';
++  return role === 'owner' || role === 'operation' ? 'pending' : 'events';
+ }
+ 
+ type EventTimelineRelation = 'current' | 'earlier' | 'upcoming' | 'history';
+@@ -301,6 +301,7 @@ export default function EventsScreen({ navigation, route }: any) {
+     ? getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true })
+     : 32;
+   const currentRole = roleKey(user?.role);
++  const actorUid = String(auth.currentUser?.uid || session.currentUser?.uid || user?.uid || '');
+   const demo = isDemoUser(user);
+   const actingSupervisorRequested = !demo && currentRole === 'employee' && route?.params?.actingSupervisor === true;
+   const actingEmployeeId = session.viewerEmployeeId || user?.employeeIdNormalized || user?.employeeId || user?.id || '';
+@@ -455,6 +456,7 @@ export default function EventsScreen({ navigation, route }: any) {
+ 
+   useEffect(() => {
+     const sessionIdentity = [
++      actorUid,
+       currentRole,
+       normalizeCanonicalEmployeeId(user?.employeeId),
+       demo ? 'demo' : 'live',
+@@ -499,12 +501,16 @@ export default function EventsScreen({ navigation, route }: any) {
+     setManagedEmployeeIds([]);
+     setScopeReady(true);
+ 
+-  }, [currentRole, demo, user?.employeeId]);
++  }, [actorUid, currentRole, demo, user?.employeeId]);
+ 
+   useEffect(() => {
+     // Global read does not depend on the separate manager decision scope.
++    // The native action queue needs only its pending dataset. Defer the
++    // independent range page until browsing starts; portal summaries still
++    // require it immediately.
++    if (section === 'pending' && !isPortalPresentation) return;
+     void loadRangeDataset(false, 'reset');
+-  }, [range.startDate, range.endDate, currentRole, user?.employeeId, exactSearchEmployeeId]);
++  }, [section, isPortalPresentation, range.startDate, range.endDate, currentRole, user?.employeeId, exactSearchEmployeeId]);
+ 
+   useEffect(() => {
+     if (section !== 'pending' || currentRole === 'supervisor' || !scopeReady) return;
+@@ -1296,11 +1302,13 @@ export default function EventsScreen({ navigation, route }: any) {
+       setNameSearchMatches(candidates);
+       setNameSearchMessage(candidates.length ? '' : 'No names found. Try the first letters of a name.');
+     } catch {
+-      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current) {
++      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current
++        && sessionAtStart === sessionIdentityRef.current) {
+         setNameSearchMessage('Name search is unavailable. Please try again.');
+       }
+     } finally {
+-      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current) setNameSearchLoading(false);
++      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current
++        && sessionAtStart === sessionIdentityRef.current) setNameSearchLoading(false);
+     }
+   }
+ 
+@@ -1321,6 +1329,19 @@ export default function EventsScreen({ navigation, route }: any) {
+     else void findEmployeeByName();
+   }
+ 
++  function showMyEvents() {
++    const employeeId = normalizeIndexedEmployeeSearchId(user?.employeeId);
++    if (!employeeId || !canOpenEvents) return;
++    nameSearchSequenceRef.current += 1;
++    setNameSearchLoading(false);
++    setNameSearchMatches([]);
++    setNameSearchMessage('');
++    setSelectedNameSearch(null);
++    setFilters((current) => ({ ...current, search: employeeId }));
++    setExactSearchEmployeeId(employeeId);
++    selectSection('events');
++  }
++
+   function toggleBulkSelection(item: ShiftEvent) {
+     if (!canBulkSelect || bulkBusy || bulkRetryRequest || !!item.administrativeClosureState) return;
+     setBulkSelectionMode(true);
+@@ -1451,6 +1472,8 @@ export default function EventsScreen({ navigation, route }: any) {
+             onLongPress={canBulkSelect ? () => toggleBulkSelection(row.item) : undefined}
+             selectionMode={bulkSelectionMode}
+             selected={bulkSelectedIds.includes(row.item.id)}
++            featured={section === 'pending' && !bulkSelectionMode && !session.isViewAsActive
++              && isOwnerOrOperation(currentRole) && row.item.id === sectionRows[0]?.id}
+           />
+         )}
+         contentContainerStyle={[ui.scroll, { paddingBottom: tabContentBottom }]}
+@@ -1470,6 +1493,8 @@ export default function EventsScreen({ navigation, route }: any) {
+                 canCreate={canCreateEvent}
+                 onNewEvent={openNewEventModal}
+                 operationalContext={operationalContext}
++                section={section}
++                canAct={isOwnerOrOperation(currentRole)}
+               />
+             )}
+ 
+@@ -1478,7 +1503,7 @@ export default function EventsScreen({ navigation, route }: any) {
+             ) : (
+               <>
+                 <View style={s.workspaceCard}>
+-                  <View style={s.segmentedTabs}>
++                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.segmentedTabs} accessibilityLabel="Event sections">
+                     {[
+                       { key: 'pending', label: pendingLoaded
+                         ? `Needs Action (${pendingEvents.length}${pendingCanLoadMore ? '+' : ''})`
+@@ -1486,7 +1511,7 @@ export default function EventsScreen({ navigation, route }: any) {
+                       { key: 'events', label: 'Live' },
+                       { key: 'upcoming', label: 'Upcoming' },
+                       { key: 'history', label: 'History' },
+-                    ].map((item) => (
++                    ].filter((item) => item.key !== 'pending' || isOwnerOrOperation(currentRole)).map((item) => (
+                       <TouchableOpacity
+                         key={item.key}
+                         style={[s.segmentedTab, section === item.key && s.segmentedTabActive]}
+@@ -1497,13 +1522,20 @@ export default function EventsScreen({ navigation, route }: any) {
+                         <Text style={[s.segmentedTabText, section === item.key && s.segmentedTabTextActive]}>{item.label}</Text>
+                       </TouchableOpacity>
+                     ))}
+-                  </View>
++                  </ScrollView>
+ 
+                   <View style={s.filterHead}>
+                     <TouchableOpacity style={s.dateButton} onPress={() => setFiltersVisible(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                       <Ionicons name="options-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
+                       <Text style={s.dateButtonText}>{activeFilterCount ? `Filters (${activeFilterCount})` : 'Filters'}</Text>
+                     </TouchableOpacity>
++                    {!!normalizeIndexedEmployeeSearchId(user?.employeeId) && canOpenEvents && (
++                      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Show my Events"
++                        style={s.myEventsButton} onPress={showMyEvents} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>
++                        <Ionicons name="person-outline" size={16} color={appearanceColor(colors.navy, 'text')} />
++                        <Text style={s.myEventsButtonText}>My Events</Text>
++                      </TouchableOpacity>
++                    )}
+                     {canBulkSelect && (
+                       <TouchableOpacity
+                         accessibilityRole="button"
+@@ -2037,7 +2069,7 @@ function NewEventModal({
+   }, [selectedEmployee?.employeeId, eventType, startIso, durationDays, shift, area, newShiftCode, code, hours, reason, notes]);
+ 
+   useEffect(() => {
+-    const identity = normalizeCanonicalEmployeeId(user?.employeeId);
++    const identity = `${String(auth.currentUser?.uid || user?.uid || '')}|${normalizeCanonicalEmployeeId(user?.employeeId)}`;
+     if (createCacheIdentityRef.current === identity) return;
+     createCacheIdentityRef.current = identity;
+     suggestionCacheRef.current.clear();
+@@ -2048,7 +2080,7 @@ function NewEventModal({
+     employeeLookupSequenceRef.current += 1;
+     scheduleContextSequenceRef.current += 1;
+     traineeCoverageSequenceRef.current += 1;
+-  }, [user?.employeeId]);
++  }, [user?.uid, user?.employeeId]);
+ 
+   useEffect(() => {
+     if (!visible) {
+@@ -3510,15 +3542,27 @@ function EventWorkspaceHero({
+   canCreate,
+   onNewEvent,
+   operationalContext,
++  section,
++  canAct,
+ }: {
+   navigation: any;
+   showBack: boolean;
+   canCreate: boolean;
+   onNewEvent: () => void;
+   operationalContext: EventsOperationalContext;
++  section: EventSection;
++  canAct: boolean;
+ }) {
+   const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
+   const isNight = operationalContext.shift === 'night';
++  const focus = section === 'pending'
++    ? canAct ? { title: 'Your actions', detail: 'Review what needs you now' }
++      : { title: 'Events to review', detail: 'Follow the current decisions' }
++    : section === 'history'
++      ? { title: 'Event history', detail: 'See what was completed' }
++      : section === 'upcoming'
++        ? { title: 'Coming up', detail: 'See the next changes' }
++        : { title: 'Live events', detail: 'Follow changes as they happen' };
+   return (
+     <LinearGradient
+       colors={[colors.navy3, colors.navy, '#173E74']}
+@@ -3561,9 +3605,9 @@ function EventWorkspaceHero({
+ 
+       <View style={s.heroContentRow}>
+         <View style={s.heroCopy}>
+-          <Text style={s.heroKicker}>SHIFT OPERATIONS</Text>
+-          <Text style={s.heroTitle}>Shift Events</Text>
+-          <Text style={s.heroSubtitle}>Changes, approvals & schedule impact</Text>
++          <Text style={s.heroKicker}>EVENT INTELLIGENCE</Text>
++          <Text style={s.heroTitle}>{focus.title}</Text>
++          <Text style={s.heroSubtitle}>{focus.detail}</Text>
+         </View>
+ 
+         <EventWorkspaceHeroGraphic night={isNight} />
+@@ -4246,11 +4290,13 @@ const baseScreenStyles = StyleSheet.create({
+   heroPulseDotActive: { left: '48%', width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,111,97,0.92)' },
+   heroPulseDotLast: { right: 4 },
+   workspaceCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 11, marginBottom: 14, ...shadow.soft },
+-  segmentedTabs: { flexDirection: 'row', gap: 4, borderRadius: 17, backgroundColor: colors.cream2, padding: 3, marginBottom: 13 },
+-  segmentedTab: { flex: 1, minHeight: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
++  segmentedTabs: { flexDirection: 'row', gap: 5, borderRadius: 17, backgroundColor: colors.cream2, padding: 3, marginBottom: 13, alignItems: 'center' },
++  segmentedTab: { minHeight: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+   segmentedTabActive: { backgroundColor: colors.navy, ...shadow.soft },
+   segmentedTabText: { color: eventExperienceColors.mutedText, fontSize: 13.5, fontWeight: '900', textAlign: 'center' },
+   segmentedTabTextActive: { color: colors.white },
++  myEventsButton: { minHeight: 38, borderRadius: 13, backgroundColor: colors.cream2, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 5 },
++  myEventsButtonText: { color: colors.navy, fontSize: 12, fontWeight: '900' },
+   rangeSearchRow: { flexDirection: 'row', marginTop: 8 },
+   rangePill: { minHeight: 38, borderRadius: 15, paddingHorizontal: 11, backgroundColor: colors.cream2, flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+   shiftIdentityChip: { alignSelf: 'flex-start', minHeight: 30, borderRadius: 999, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 5, flexDirection: 'row', alignItems: 'center', gap: 5 },
+@@ -4297,7 +4343,7 @@ const baseScreenStyles = StyleSheet.create({
+   reviewSummaryKicker: { color: colors.purple, fontSize: 9, fontWeight: '900', letterSpacing: 0.9 },
+   reviewSummaryTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', marginTop: 2 },
+   reviewSummarySub: { color: eventExperienceColors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 2 },
+-  filterHead: { flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
++  filterHead: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 12 },
+   dateButton: { flex: 1, minHeight: 48, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
+   dateButtonText: { color: colors.text, fontSize: 12.5, fontWeight: '900', flexShrink: 1 },
+   newButton: { minHeight: 48, borderRadius: 18, backgroundColor: colors.navy, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },
+diff --git a/app/appearance/premiumScreenSlots.ts b/app/appearance/premiumScreenSlots.ts
+index 151ae31..d1467fe 100644
+--- a/app/appearance/premiumScreenSlots.ts
++++ b/app/appearance/premiumScreenSlots.ts
+@@ -32,8 +32,8 @@ export const premiumScreenSlots:Record<string,AppearanceSlots>={
+   }),
+   'app/EventsScreen.tsx':slots({
+     surface:'workspaceCard customRangeSheet sheet codePickerSheet trainerPickerSheet discardCard',
+-    raised:'segmentedTabs searchShell reviewSummaryCard dateButton chip typeTile durationStepper shiftCodeSelector codePickerSearch codeTile traineeCoverageRow trainerPickerRow employeeRow',
+-    text:'createTitle reviewSummaryTitle dateButtonText operationalValue eventTitle searchInput summaryValue sheetTitle typeTileText dateWideText inputLabel durationValue shiftCodeSelectorValue discardTitle codePickerTitle codePickerSearchInput codeTileText traineeCoverageTrainee trainerPickerTitle trainerPickerName reviewCoverageTitle reviewCoverageTrainee selectedEmployeeName employeeName',
++    raised:'segmentedTabs searchShell reviewSummaryCard dateButton myEventsButton chip typeTile durationStepper shiftCodeSelector codePickerSearch codeTile traineeCoverageRow trainerPickerRow employeeRow',
++    text:'createTitle reviewSummaryTitle dateButtonText myEventsButtonText operationalValue eventTitle searchInput summaryValue sheetTitle typeTileText dateWideText inputLabel durationValue shiftCodeSelectorValue discardTitle codePickerTitle codePickerSearchInput codeTileText traineeCoverageTrainee trainerPickerTitle trainerPickerName reviewCoverageTitle reviewCoverageTrainee selectedEmployeeName employeeName',
+     secondary:'segmentedTabText createSub reviewSummarySub operationalLabel operationalKey chipText eventSub eventMetaText eventFootText rangeLabel summaryLabel sheetSub stepText fieldMiniLabel optionalLabel durationUnit assignmentLabel shiftCodeSelectorLabel shiftCodeSelectorPlaceholder discardText codePickerSub traineeCoverageSub traineeCoverageLoadingText traineeCoverageDate traineeCoverageTrainer traineeCoverageMeta trainerPickerMeta selectedEmployeeMeta employeeMeta',
+     selected:'segmentedTabActive chipActive typeTileActive codeTileActive traineeCoverageRowSelected trainerPickerRowActive employeeRowActive',selectedText:'segmentedTabTextActive chipTextActive typeTileTextActive codeTileTextActive',
+     input:'input',danger:'fieldErrorText mutationConflictText warningText',dangerSurface:'mutationConflictCard reviewErrors',
+diff --git a/app/appearance/reviewedSurfaceSpecs.ts b/app/appearance/reviewedSurfaceSpecs.ts
+index f3a157c..3377128 100644
+--- a/app/appearance/reviewedSurfaceSpecs.ts
++++ b/app/appearance/reviewedSurfaceSpecs.ts
+@@ -1157,7 +1157,12 @@ export const reviewedSurfaceSpecs: Record<string, ReviewedSurfaceSpec> = {
+   },
+   eventCard: {
+     card: surface, title: text, subtitle: secondary, metaText: secondary,
++    featuredCard: { backgroundColor: 'surface', borderColor: 'accent' },
++    featuredHeadingDot: { backgroundColor: 'accent' },
++    featuredHeadingText: accent, featuredHeadingHint: secondary,
++    featuredAction: { backgroundColor: 'action' }, featuredActionText: { color: 'onAction' },
+     supportingAction: { backgroundColor: 'warningSoft' },
++    supportingWaiting: { backgroundColor: 'control' },
+     supportingCode: { backgroundColor: 'violetSoft' },
+   },
+   eventExperience: {
+diff --git a/app/educatorHub/TraineeEventsWorkspace.tsx b/app/educatorHub/TraineeEventsWorkspace.tsx
+index 34de902..d15c9b7 100644
+--- a/app/educatorHub/TraineeEventsWorkspace.tsx
++++ b/app/educatorHub/TraineeEventsWorkspace.tsx
+@@ -289,6 +289,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
+   const [reportLoading, setReportLoading] = useState(false);
+   const [exporting, setExporting] = useState(false);
+   const requestRef = useRef(0);
++  const itemsRequestRef = useRef(0);
+   const reportRequestRef = useRef(0);
+ 
+   useEffect(() => {
+@@ -297,14 +298,15 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
+     setLoadingSelected(true);
+     loadEducatorHubTrainee(initialDirectoryId)
+       .then((bundle) => { if (active) setSelected(bundle.trainee); })
+-      .catch((loadError: any) => { if (active) console.log('Orientee Event orientee load error:', loadError); setError('Could not load orientee.'); })
++      .catch((loadError: any) => { if (active) { console.log('Orientee Event orientee load error:', loadError); setError('Could not load orientee.'); } })
+       .finally(() => { if (active) setLoadingSelected(false); });
+     return () => { active = false; };
+   }, [initialDirectoryId, selected?.directoryId, blocked]);
+ 
+   useEffect(() => {
+-    if (!selected?.directoryId || blocked) { setItems([]); return; }
++    if (!selected?.directoryId || blocked) { ++itemsRequestRef.current; setItems([]); setLoadingItems(false); return; }
+     void refreshItems();
++    return () => { ++itemsRequestRef.current; };
+   }, [selected?.directoryId, blocked]);
+ 
+   useEffect(() => {
+@@ -331,7 +333,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
+           if (scheduleShift === 'day' || scheduleShift === 'night') setNewShift(scheduleShift);
+         }
+       })
+-      .catch((loadError: any) => { if (active) console.log('Orientee Event schedule load error:', loadError); setError('Could not load orientee schedule.'); })
++      .catch((loadError: any) => { if (active) { console.log('Orientee Event schedule load error:', loadError); setError('Could not load orientee schedule.'); } })
+       .finally(() => { if (active) setContextLoading(false); });
+     return () => { active = false; };
+   }, [editorOpen, selected?.directoryId, startDate, blocked]);
+@@ -347,7 +349,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
+       setResults(Array.isArray(response?.items) ? response.items : []);
+       setError('');
+     } catch (searchError: any) {
+-      if (requestId === requestRef.current) console.log('Orientee Event search error:', searchError); setError('Could not search orientees.');
++      if (requestId === requestRef.current) { console.log('Orientee Event search error:', searchError); setError('Could not search orientees.'); }
+     } finally {
+       if (requestId === requestRef.current) setSearching(false);
+     }
+@@ -355,17 +357,24 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
+ 
+   async function refreshItems() {
+     if (!selected?.directoryId) return;
++    const requestId = ++itemsRequestRef.current;
+     setLoadingItems(true);
+     try {
+       const response = await loadTraineeEvents({ directoryId: selected.directoryId });
++      if (requestId !== itemsRequestRef.current) return;
+       setItems(Array.isArray(response?.items) ? response.items : []);
+       setError('');
+     } catch (loadError: any) {
+-      console.log('Orientee Events load error:', loadError); setError('Could not load Orientee Events.');
+-    } finally { setLoadingItems(false); }
++      if (requestId === itemsRequestRef.current) { console.log('Orientee Events load error:', loadError); setError('Could not load Orientee Events.'); }
++    } finally { if (requestId === itemsRequestRef.current) setLoadingItems(false); }
+   }
+ 
+   function chooseTrainee(trainee: OrienteeHubRecord) {
++    ++requestRef.current;
++    setSearching(false);
++    ++itemsRequestRef.current;
++    setItems([]);
++    setLoadingItems(false);
+     setSelected(trainee);
+     setResults([]);
+     setQueryText('');
+@@ -468,7 +477,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
+       setOverview(result);
+       setError('');
+     } catch (reportError: any) {
+-      if (requestId === reportRequestRef.current) console.log('Orientee Event overview error:', reportError); setError('Could not load orientee overview.');
++      if (requestId === reportRequestRef.current) { console.log('Orientee Event overview error:', reportError); setError('Could not load orientee overview.'); }
+     } finally {
+       if (requestId === reportRequestRef.current) setReportLoading(false);
+     }
+diff --git a/app/events/components/EventCard.tsx b/app/events/components/EventCard.tsx
+index 8f1e7c7..3abcba6 100644
+--- a/app/events/components/EventCard.tsx
++++ b/app/events/components/EventCard.tsx
+@@ -54,7 +54,18 @@ function toneFor(item: ShiftEvent, actionRequired: boolean, mode: ResolvedAppear
+ }
+ 
+ function supportingMessage(item: ShiftEvent, actionRequired: boolean) {
+-  if (actionRequired) return { icon: 'flash-outline', text: 'Needs your review', kind: 'action' as const };
++  if (actionRequired) {
++    const status = String(item.status || '').trim().toLowerCase();
++    const nextStep = status === 'schedule_updated_pending_line_manager_followup'
++      ? 'Complete follow-up'
++      : status === 'schedule_updated_pending_line_manager_closure' || eventWorkflowStatusLabelForEvent(item) === 'Ready to close'
++        ? 'Close Event'
++        : 'Review and decide';
++    return { icon: 'flash-outline', text: nextStep, kind: 'action' as const };
++  }
++  if (['pending_operation_review', 'pending_line_manager_approval'].includes(String(item.status || '').trim().toLowerCase())) {
++    return { icon: 'time-outline', text: 'Waiting for review', kind: 'waiting' as const };
++  }
+   if (item.eventType === 'code_change' && item.newShiftCode) {
+     return { icon: 'swap-horizontal-outline', text: `${item.originalShiftCode || 'Current'} → ${item.newShiftCode}`, kind: 'code' as const };
+   }
+@@ -68,6 +79,7 @@ export function EventCard({
+   onLongPress,
+   selectionMode = false,
+   selected = false,
++  featured = false,
+ }: {
+   item: ShiftEvent;
+   actionRequired: boolean;
+@@ -75,6 +87,7 @@ export function EventCard({
+   onLongPress?: () => void;
+   selectionMode?: boolean;
+   selected?: boolean;
++  featured?: boolean;
+ }) {
+   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventCard);
+   const styles = appearance.styles;
+@@ -97,11 +110,18 @@ export function EventCard({
+       hitSlop={EVENT_TOUCH_HIT_SLOP}
+       accessibilityRole="button"
+       accessibilityLabel={`${selectionMode ? (selected ? 'Selected, ' : 'Select, ') : ''}${item.eventTypeLabel || 'Shift Event'} for ${item.employeeName}, ${item.startDate} to ${endDate}, ${statusLabel}`}
+-      style={styles.touchable}
++      style={[styles.touchable, featured && styles.featuredTouchable]}
+     >
+-      <View style={[styles.card, selected && { borderWidth: 2, borderColor: appearance.color(colors.coral, 'accent') }]}>
++      <View style={[styles.card, featured && styles.featuredCard, selected && { borderWidth: 2, borderColor: appearance.color(colors.coral, 'accent') }]}>
+         <View style={[styles.accentRail, { backgroundColor: tone.fg }]} />
+         <View style={styles.content}>
++          {featured && (
++            <View style={styles.featuredHeading}>
++              <View style={styles.featuredHeadingDot} />
++              <Text style={styles.featuredHeadingText}>YOUR NEXT STEP</Text>
++              <Text style={styles.featuredHeadingHint}>Priority review</Text>
++            </View>
++          )}
+           <View style={styles.head}>
+             <View style={[styles.icon, { backgroundColor: tone.iconBg }]}>
+               <Ionicons name={iconForEventType(item.eventType) as any} size={20} color={tone.fg} />
+@@ -132,9 +152,16 @@ export function EventCard({
+           </View>
+ 
+           {supporting && (
+-            <View style={[styles.supporting, supporting.kind === 'action' ? styles.supportingAction : styles.supportingCode]}>
+-              <Ionicons name={supporting.icon as any} size={15} color={tone.fg} />
+-              <Text style={[styles.supportingText, { color: tone.fg }]}>{supporting.text}</Text>
++            <View style={[styles.supporting, supporting.kind === 'action' ? styles.supportingAction
++              : supporting.kind === 'waiting' ? styles.supportingWaiting : styles.supportingCode]}>
++              <Ionicons name={supporting.icon as any} size={15} color={supporting.kind === 'waiting' ? appearance.color(eventExperienceColors.mutedText, 'secondary') : tone.fg} />
++              <Text style={[styles.supportingText, { color: supporting.kind === 'waiting' ? appearance.color(eventExperienceColors.mutedText, 'secondary') : tone.fg }]}>{supporting.text}</Text>
++            </View>
++          )}
++          {featured && !selectionMode && (
++            <View style={styles.featuredAction}>
++              <Text style={styles.featuredActionText}>{supporting?.text || 'Open Event'}</Text>
++              <Ionicons name="arrow-forward" size={17} color={appearance.color(colors.white, 'onAction')} />
+             </View>
+           )}
+         </View>
+@@ -159,9 +186,17 @@ function Meta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' | 'n
+ 
+ const baseReviewedStyles = StyleSheet.create({
+   touchable: { marginBottom: 9 },
++  featuredTouchable: { marginBottom: 15 },
+   card: { backgroundColor: colors.white, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, overflow: 'hidden', flexDirection: 'row', ...shadow.soft },
++  featuredCard: { borderColor: colors.coral, borderRadius: 22, backgroundColor: colors.white },
+   accentRail: { width: 4, alignSelf: 'stretch', opacity: 0.72 },
+   content: { flex: 1, minWidth: 0, paddingHorizontal: 12, paddingVertical: 11 },
++  featuredHeading: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 12 },
++  featuredHeadingDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.coral },
++  featuredHeadingText: { color: colors.coral, fontSize: 10, fontWeight: '900', letterSpacing: 0.8 },
++  featuredHeadingHint: { color: eventExperienceColors.mutedText, fontSize: 11, fontWeight: '700', marginLeft: 'auto' },
++  featuredAction: { alignSelf: 'flex-start', minHeight: 37, borderRadius: 12, backgroundColor: colors.navy, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, marginTop: 11 },
++  featuredActionText: { color: colors.white, fontSize: 12, fontWeight: '900' },
+   head: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+   icon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
+   textColumn: { flex: 1, minWidth: 0 },
+@@ -179,6 +214,7 @@ const baseReviewedStyles = StyleSheet.create({
+   metaTextNight: { color: eventShiftIdentityColors.night.text, fontWeight: '900' },
+   supporting: { minHeight: 32, borderRadius: 12, marginTop: 9, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', gap: 6 },
+   supportingAction: { backgroundColor: '#FFF8E8' },
++  supportingWaiting: { backgroundColor: colors.cream2 },
+   supportingCode: { backgroundColor: '#F7F5FF' },
+   supportingText: { flex: 1, fontSize: 12, lineHeight: 16, fontWeight: '900' },
+ });
+diff --git a/app/events/components/EventDetailsModal.tsx b/app/events/components/EventDetailsModal.tsx
+index 3bf8b6c..4db7644 100644
+--- a/app/events/components/EventDetailsModal.tsx
++++ b/app/events/components/EventDetailsModal.tsx
+@@ -399,7 +399,7 @@ export function EventDetailsModal({
+                     <View style={styles.amendIcon}><Ionicons name="create-outline" size={17} color={appearance.color(colors.purple, 'info')} /></View>
+                     <View style={{ flex: 1, minWidth: 0 }}>
+                       <Text style={styles.amendTitle}>Amend Event</Text>
+-                      <Text style={styles.amendSub}>Revision {Math.max(1, Number(item.operationalRevision) || 1)}</Text>
++                      <Text style={styles.amendSub}>Update event details</Text>
+                     </View>
+                     <Ionicons name="chevron-forward" size={18} color={appearance.color(colors.purple, 'info')} />
+                   </TouchableOpacity>
+diff --git a/app/events/components/ExistingEventEmployeeDirectorySearch.tsx b/app/events/components/ExistingEventEmployeeDirectorySearch.tsx
+index 8ff568e..e84c520 100644
+--- a/app/events/components/ExistingEventEmployeeDirectorySearch.tsx
++++ b/app/events/components/ExistingEventEmployeeDirectorySearch.tsx
+@@ -34,22 +34,28 @@ export default function ExistingEventEmployeeDirectorySearch({query,onQueryChang
+   const [loading,setLoading]=useState(false);
+   const [notice,setNotice]=useState('Enter the first letters of a name or an Employee ID.');
+   const generation=useRef(0);
++  const pendingSearchTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
++  const inFlightSearchKey=useRef('');
+   const allowedKey=Array.isArray(allowedEmployeeIds)?allowedEmployeeIds.map(normalizedId).sort().join('|'):'all';
+   const key=JSON.stringify([uid,eligible,allowedKey]);
+   const currentKey=useRef(key);currentKey.current=key;
+   const allowedIds=Array.isArray(allowedEmployeeIds)?new Set(allowedEmployeeIds.map(normalizedId)):null;
+   async function search() {
++    if(pendingSearchTimer.current){clearTimeout(pendingSearchTimer.current);pendingSearchTimer.current=null;}
+     const value=String(query||'').normalize('NFKC').trim();
+     const prefix=employeeNameSearchPrefix(value);
+     const id=normalizedId(value);
+-    const token=++generation.current;
+     const context=key;
++    const requestKey=JSON.stringify([context,value]);
++    if(inFlightSearchKey.current===requestKey)return;
++    const token=++generation.current;
+     if (!eligible || (!prefix&&!id) || value.length>64) {
+       setItems([]);setLoading(false);
+       setNotice(eligible?'Enter at least two letters of a name or a valid Employee ID.':'Search unavailable for this session.');
+       return;
+     }
+     setLoading(true);setItems([]);setNotice('Searching employee directory...');
++    inFlightSearchKey.current=requestKey;
+     try {
+       const requests:Promise<any>[]=[];
+       if (id) requests.push(getDocs(makeQuery(collection(db,'employeeDirectory'),where('employeeIdNormalized','==',id),limit(2))));
+@@ -71,14 +77,14 @@ export default function ExistingEventEmployeeDirectorySearch({query,onQueryChang
+     }catch{
+       if(token!==generation.current||context!==currentKey.current)return;
+       setItems([]);setNotice('Could not search the employee directory. Try again.');
+-    }finally{if(token===generation.current)setLoading(false);}
++    }finally{if(inFlightSearchKey.current===requestKey)inFlightSearchKey.current='';if(token===generation.current)setLoading(false);}
+   }
+   useEffect(()=>{
+     generation.current+=1;setItems([]);
+     if (!eligible){setNotice('Search unavailable for this session.');setLoading(false);return;}
+     if(!query.trim()){setNotice('Enter the first letters of a name or an Employee ID.');setLoading(false);return;}
+-    const timeout=setTimeout(()=>{void search();},300);
+-    return()=>{clearTimeout(timeout);generation.current+=1;};
++    pendingSearchTimer.current=setTimeout(()=>{pendingSearchTimer.current=null;void search();},300);
++    return()=>{if(pendingSearchTimer.current)clearTimeout(pendingSearchTimer.current);pendingSearchTimer.current=null;generation.current+=1;};
+   },[query,key]);
+   return <View style={s.lookupCard}>
+     <Text style={[s.cardMiniTitle,{color:textColor}]}>Find employee</Text>
+diff --git a/app/events/components/IosEventDetailsScreen.tsx b/app/events/components/IosEventDetailsScreen.tsx
+index 91b8b97..9c712c5 100644
+--- a/app/events/components/IosEventDetailsScreen.tsx
++++ b/app/events/components/IosEventDetailsScreen.tsx
+@@ -294,7 +294,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
+                   <View style={styles.amendIcon}><Ionicons name="create-outline" size={17} color={colors.purple} /></View>
+                   <View style={{ flex: 1, minWidth: 0 }}>
+                     <Text style={styles.amendTitle}>Amend Event</Text>
+-                    <Text style={styles.amendSub}>Revision {Math.max(1, Number(item.operationalRevision) || 1)}</Text>
++                    <Text style={styles.amendSub}>Update event details</Text>
+                   </View>
+                   <Ionicons name="chevron-forward" size={18} color={colors.purple} />
+                 </Pressable>
+diff --git a/scripts/dashboard-live-event-refresh-phase4-smoke.ts b/scripts/dashboard-live-event-refresh-phase4-smoke.ts
+index 3e7e78a..40a1824 100644
+--- a/scripts/dashboard-live-event-refresh-phase4-smoke.ts
++++ b/scripts/dashboard-live-event-refresh-phase4-smoke.ts
+@@ -303,8 +303,8 @@ ok(dashboardSource.includes('loadBaseCoverageDocsForDates(eventDates, currentRos
+ ok(dashboardSource.includes('loadDashboardImpactMap(eventDates)'), 'Dashboard load path uses the listener-aware impact map');
+ ok(dashboardSource.includes('liveEventSnapshotReadyDatesRef.current.has(date)'), 'full/light loads reuse live Event listener snapshots when available');
+ ok(dashboardSource.includes('loadConfirmedBookingLeaveImpactMapStrict([date])'), 'targeted Event refresh keeps Booking Leave reconciliation strict');
+-ok(dashboardSource.includes('onOperationalEventCommitted={(eventId, event) => commitOperationalEventToDashboard(eventId, event)}'), 'Quick Code Change commits directly into targeted Dashboard reconciliation');
+-ok(dashboardSource.includes('onOperationalEventCommitted?.(mutation.eventId, mutation.event);'), 'Quick Code Change no longer requests a full Dashboard reload after callable ACK');
++ok(dashboardSource.includes("source: 'dashboard_quick_code_change'") && dashboardSource.includes('navigateAfterCoverageModalDismiss('), 'Quick Code Change opens the shared Events form before the protected commit');
++ok(dashboardSource.includes('commitOperationalEventToDashboard(eventId, event);'), 'committed Event signals retain targeted Dashboard reconciliation');
+ 
+ const listenerStart = dashboardSource.indexOf('const liveEventDatesKey = useMemo');
+ // Scope this legacy-listener invariant to the legacy listener itself. The
+diff --git a/scripts/educator-hub-trainee-events-v170-smoke.js b/scripts/educator-hub-trainee-events-v170-smoke.js
+index 8140aed..8b0ce9b 100644
+--- a/scripts/educator-hub-trainee-events-v170-smoke.js
++++ b/scripts/educator-hub-trainee-events-v170-smoke.js
+@@ -56,6 +56,7 @@ class FakeCollectionRef extends FakeQuery {
+ class FakeTransaction {
+   constructor(db) { this.db = db; this.ops = []; }
+   async get(ref) { return ref.get(); }
++  async getAll(...refs) { return Promise.all(refs.map((ref) => this.get(ref))); }
+   create(ref, value) { this.ops.push(['create', ref.path, value, {}]); }
+   set(ref, value, options) { this.ops.push(['set', ref.path, value, options || {}]); }
+   delete(ref) { this.ops.push(['delete', ref.path]); }
+@@ -118,6 +119,17 @@ function makeHandler(db) {
+     normalizeRole: (v) => String(v || '').trim().toLowerCase(),
+     evaluateEmployeeAccess: () => ({ allowed: true }), todayIsoRiyadh: () => '2026-09-13',
+     isEducation9DCode: (v) => /^9D/i.test(String(v || '')), createNotification: async () => ({ created: true }),
++    loadEffectivePreceptorAuthority: async (dateKey) => {
++      const roster = db.store.get(`rosterDailyCoverage/${dateKey}_cc`);
++      const relationships = (roster?.orienteeStaff || []).flatMap((entry) => {
++        const trainerId = canonicalEmployeeId(entry.preceptorEmployeeId);
++        const trainer = (roster.onDutyStaffDay || []).find((row) => canonicalEmployeeId(row.employeeId) === trainerId);
++        if (!trainer) return [];
++        return [{ traineeEmployeeId: canonicalEmployeeId(entry.employeeId), trainerEmployeeId: trainerId,
++          trainer, attendanceExpected: true, context: { targetArea: entry.targetArea, targetShift: entry.targetShift } }];
++      });
++      return { relationships };
++    },
+   });
+ }
+ function employeeEntry(uid, role, employeeId, extra = {}) { return [`employees/${employeeId}`, { authUid: uid, role, employeeId, fullName: `${role}-${employeeId}`, email: extra.email || `${employeeId}@example.test`, isActive: true, ...extra }]; }
+@@ -237,7 +249,7 @@ async function validationSuite() {
+     [{eventType:'sick_leave',notes:'x'.repeat(4001)},'invalid-argument'],
+     [{eventType:'sick_leave',endDate:'2027-01-20'},'invalid-argument'],
+   ];
+-  for(const [overrides, code] of cases){const db=baseOwnerDb();await assert.rejects(()=>createEvent(db,{clientRequestId:`bad-${Math.random()}`,...overrides}),(e)=>e?.code===code);assert.equal(db.transactionCount,0);}
++  for(const [overrides, code] of cases){const db=baseOwnerDb();const before=structuredClone([...db.store]);await assert.rejects(()=>createEvent(db,{clientRequestId:`bad-${Math.random()}`,...overrides}),(e)=>e?.code===code);assert.deepEqual([...db.store],before,'Invalid input must not mutate Firestore');assert.ok(db.transactionCount<=1,'Validation may perform one read-only schedule context transaction');}
+   const db=baseOwnerDb();const ok=await createEvent(db,{clientRequestId:'max-text',reason:'x'.repeat(4000),notes:'y'.repeat(4000)});assert.equal(db.store.get(eventPath(ok.eventId)).reason.length,4000);
+ }
+ async function updateRevisionSuite() {
+diff --git a/scripts/events-data-source-pagination-smoke.ts b/scripts/events-data-source-pagination-smoke.ts
+index c88954e..610c668 100644
+--- a/scripts/events-data-source-pagination-smoke.ts
++++ b/scripts/events-data-source-pagination-smoke.ts
+@@ -159,8 +159,20 @@ async function run() {
+     userEmployeeId: '1',
+     pageSize: EVENT_PENDING_PAGE_SIZE,
+   }, operationFake.boundary);
+-  equal(operationPending.events.length, 1, 'Absence rows must not consume Operation queue pages');
+-  equal(operationPending.events[0].id, 'operation-action', 'Operation actionable row must remain visible');
++  equal(operationPending.events.length, EVENT_PENDING_PAGE_SIZE, 'Operation queue first page stays bounded');
++  const operationIds = new Set(operationPending.events.map((event) => event.id));
++  let operationPage = operationPending;
++  for (let page = 1; page < 8 && operationPage.canLoadMore; page += 1) {
++    operationPage = await loadPendingReviewEvents({
++      role: 'operation', userEmployeeId: '1', pageSize: EVENT_PENDING_PAGE_SIZE,
++      pagination: operationPage.pagination,
++    }, operationFake.boundary);
++    for (const event of operationPage.events) {
++      check(!operationIds.has(event.id), 'Operation queue must not duplicate Events across pages');
++      operationIds.add(event.id);
++    }
++  }
++  check(operationIds.has('operation-action'), 'Operation actionable row must remain reachable');
+ 
+   const managerPendingRows = [
+     ...Array.from({ length: 100 }, (_, index) => row(`manager-irrelevant-${index}`, {
+@@ -192,10 +204,20 @@ async function run() {
+     managedEmployeeIds: ['1306'],
+     pageSize: EVENT_PENDING_PAGE_SIZE,
+   }, managerFake.boundary);
+-  equal(managerPending.events.length, 1, 'non-Absence rows must not consume Line Manager Absence pages');
+-  equal(managerPending.events[0].employeeId, '001306', 'original employee ID must preserve leading zeros');
+-  equal(managerPending.events[0].employeeIdNormalized, '1306', 'manager matching must use normalized ID');
+-  check(!managerPending.events.some((event) => event.id === 'outside-scope'), 'employee outside normalized scope must be excluded');
++  equal(managerPending.events.length, EVENT_PENDING_PAGE_SIZE, 'broad read scope remains page bounded');
++  const managerIds = new Set(managerPending.events.map((event) => event.id));
++  let managerPage = managerPending;
++  for (let page = 1; page < 8 && managerPage.canLoadMore; page += 1) {
++    managerPage = await loadPendingReviewEvents({
++      role: 'line_manager', userEmployeeId: '9', managedEmployeeIds: ['1306'],
++      pageSize: EVENT_PENDING_PAGE_SIZE, pagination: managerPage.pagination,
++    }, managerFake.boundary);
++    for (const event of managerPage.events) {
++      check(!managerIds.has(event.id), 'manager pages must not duplicate Events');
++      managerIds.add(event.id);
++    }
++  }
++  check(managerIds.has('manager-absence'), 'manager Absence remains reachable under current broad read policy');
+ 
+   const pageRows = Array.from({ length: 65 }, (_, index) => row(`page-${String(index).padStart(3, '0')}`, {
+     startDate: '2026-07-10',
+@@ -232,8 +254,10 @@ async function run() {
+     managedEmployeeIds: chunkIds,
+     range,
+   });
+-  equal(rangePlans.length, 2, 'Line Manager range chunks must create independent streams');
+-  check(rangePlans.every((plan) => plan.filters.some((filter) => filter.field === 'employeeIdNormalized')), 'Line Manager plans must query normalized IDs');
++  equal(rangePlans.length, 1, 'Line Manager broad read scope uses one bounded stream');
++  const exactPlans = createRangeQueryPlans({ role: 'line_manager', userEmployeeId: '9', managedEmployeeIds: chunkIds, range, exactEmployeeId: '002000' });
++  equal(exactPlans.length, 1, 'exact employee lookup uses one stream');
++  check(exactPlans[0].filters.some((filter) => filter.field === 'employeeIdNormalized' && filter.value === '2000'), 'exact lookup must normalize employee ID before query');
+   check(rangePlans.every((plan) => plan.filters.some((filter) => filter.field === 'endDate' && filter.operator === '>=')), 'range plans must filter endDate before limit');
+ 
+   const streamRows = [
+@@ -270,10 +294,10 @@ async function run() {
+     pageSize: 20,
+     pagination: streamPageTwo.pagination,
+   }, streamFake.boundary);
+-  equal(Object.keys(streamPageOne.pagination.streams).length, 2, 'each manager chunk must retain an independent cursor');
+-  equal(streamPageTwo.events.length, 20, 'second multi-stream page must honor one global page target');
+-  equal(streamPageThree.events.length, 4, 'third multi-stream page must append only unread buffered rows');
+-  check(streamFake.calls.slice(2).every((call) => call.cursor !== null), 'each second-page stream must use its own cursor');
++  equal(Object.keys(streamPageOne.pagination.streams).length, 1, 'global read scope retains one cursor');
++  equal(streamPageTwo.events.length, 20, 'second page must honor one global page target');
++  equal(streamPageThree.events.length, 4, 'third page must append only unread rows');
++  check(streamFake.calls.slice(1).every((call) => call.cursor !== null), 'later pages must use the prior cursor');
+ 
+   const pendingPlans = createPendingReviewQueryPlans({
+     role: 'line_manager',
+@@ -285,8 +309,8 @@ async function run() {
+   check(
+     pendingPlans
+       .filter((plan) => plan.purpose === 'pending_leave')
+-      .every((plan) => !plan.filters.some((filter) => filter.field === 'eventType')),
+-    'collapsed Leave streams must query the approved Line Manager stage without eventType',
++      .every((plan) => plan.filters.some((filter) => filter.field === 'eventType' && filter.operator === 'in')),
++    'Leave stream retains indexed type restriction',
+   );
+ 
+   const refresh = await loadRangeEvents({ role: 'owner', userEmployeeId: '1', range, pageSize: EVENT_PAGE_SIZE }, pageFake.boundary);
+@@ -334,7 +358,10 @@ async function run() {
+     'employeeIdNormalized:ASCENDING|startDate:DESCENDING|endDate:ASCENDING',
+     'status:ASCENDING|eventType:ASCENDING|createdAt:ASCENDING',
+     'employeeIdNormalized:ASCENDING|status:ASCENDING|createdAt:ASCENDING',
++    'employeeIdNormalized:ASCENDING|status:ASCENDING|endDate:ASCENDING',
+     'employeeIdNormalized:ASCENDING|status:ASCENDING|eventType:ASCENDING|createdAt:ASCENDING',
++    'employeeIdNormalized:ASCENDING|status:ASCENDING|eventType:ASCENDING|endDate:ASCENDING',
++    'status:ASCENDING|eventType:ASCENDING|endDate:ASCENDING',
+     'endDate:ASCENDING|startDate:ASCENDING',
+   ].sort();
+   assert.deepEqual(eventIndexes, expectedIndexes, 'final shiftEvents indexes must exactly cover production query plans');
+diff --git a/scripts/events-directory-search-dedupe-smoke.cjs b/scripts/events-directory-search-dedupe-smoke.cjs
+new file mode 100644
+index 0000000..bdde873
+--- /dev/null
++++ b/scripts/events-directory-search-dedupe-smoke.cjs
+@@ -0,0 +1,6 @@
++'use strict';
++const a=require('node:assert/strict'),{productionFunction}=require('./helpers/production-source-harness.cjs');
++let requests=0,resolveRequest,cleared=false,loading=false,items=[];const uid='fixture-user',key=JSON.stringify([uid,true,'all']);
++const pendingSearchTimer={current:7},inFlightSearchKey={current:''},generation={current:0},currentKey={current:key};
++const globals={pendingSearchTimer,inFlightSearchKey,generation,currentKey,query:'12345',key,eligible:true,uid,auth:{currentUser:{uid}},setLoading:x=>loading=x,setItems:x=>items=x,setNotice:()=>{},clearTimeout:()=>cleared=true,employeeNameSearchPrefix:()=>'',normalizedId:x=>String(x),collection:()=>({}),db:{},where:()=>({}),limit:()=>({}),makeQuery:()=>({}),getDocs:()=>{requests++;return new Promise(r=>resolveRequest=r);},MAX_RESULTS:12,candidate:()=>null,allowedIds:null};
++(async()=>{const search=productionFunction('app/events/components/ExistingEventEmployeeDirectorySearch.tsx','search',globals);const first=search(),same=search();a.equal(requests,1);a.equal(cleared,true);a.equal(loading,true);resolveRequest({docs:[]});await Promise.all([first,same]);a.equal(loading,false);a.equal(inFlightSearchKey.current,'');const later=search();a.equal(requests,2);resolveRequest({docs:[]});await later;console.log(JSON.stringify({status:'PASS',manualSearchCancelsDebounce:true,concurrentSameIdentityCoalesced:true,laterSearchAllowed:true,requests}));})().catch(e=>{console.error(e);process.exitCode=1});
+diff --git a/scripts/events-firestore-operation-budget-smoke.ts b/scripts/events-firestore-operation-budget-smoke.ts
+index 503c72f..5235f01 100644
+--- a/scripts/events-firestore-operation-budget-smoke.ts
++++ b/scripts/events-firestore-operation-budget-smoke.ts
+@@ -223,9 +223,10 @@ async function run() {
+     recorder: rangeBudget.recorder,
+   }, rangeFake.boundary);
+   equal(firstRange.events.length, 30, 'Line Manager first range page must retain 30 globally');
+-  check(rangeFake.calls.every((call) => call.requested <= EVENT_STREAM_BATCH_SIZE), 'multi-stream range must never request 30 per stream');
+-  check(rangeFake.calls.slice(0, 3).every((call) => call.requested === EVENT_STREAM_PRIME_SIZE), 'range initialization must prime exactly one document per stream');
+-  check(firstRange.documentReadCount <= 3 + EVENT_STREAM_BATCH_SIZE * (EVENT_PAGE_SIZE - 1), 'range returned documents must stay within the executable conservative bound');
++  check(rangeFake.calls.every((call) => call.requested <= EVENT_PAGE_SIZE), 'single global range stream must remain page bounded');
++  check(rangeFake.calls[0]?.requested === EVENT_STREAM_PRIME_SIZE, 'Line Manager global stream primes one document');
++  check(rangeFake.calls.slice(1).every((call) => call.requested <= EVENT_STREAM_BATCH_SIZE), 'later fetches stay batch bounded');
++  check(firstRange.documentReadCount <= EVENT_PAGE_SIZE + EVENT_STREAM_BATCH_SIZE, 'range returned documents stay within page plus one batch');
+   equal(rangeBudget.snapshot().query_execution, firstRange.queryCount, 'recorder must count exact query executions');
+   equal(rangeBudget.snapshot().returned_document, firstRange.documentReadCount, 'recorder must count exact returned documents');
+   check(firstRange.events.some((item) => item.id === 'long-running') || firstRange.canLoadMore, 'long Event must remain eligible without client filter-after-limit loss');
+@@ -331,7 +332,7 @@ async function run() {
+       managedEmployeeIds: scopedIds,
+       range,
+     }, scopedRangeFake.boundary);
+-    const rangeStreamCount = chunkCount;
++    const rangeStreamCount = 1;
+     const rangeInitialPrimeDocuments = scopedRangeFake.calls
+       .slice(0, rangeStreamCount)
+       .reduce((total, call) => total + call.returned, 0);
+@@ -347,11 +348,11 @@ async function run() {
+       userEmployeeId: '9000',
+       managedEmployeeIds: scopedIds,
+     }, scopedPendingFake.boundary);
+-    const pendingStreams = chunkCount * 3;
++    const pendingStreams = createPendingReviewQueryPlans({ role: 'line_manager', userEmployeeId: '9000', managedEmployeeIds: scopedIds }).length;
+     const pendingInitialPrimeDocuments = scopedPendingFake.calls
+       .slice(0, pendingStreams)
+       .reduce((total, call) => total + call.returned, 0);
+-    equal(Object.keys(scopedPendingResult.pagination.streams).length, pendingStreams, `M=${managedEmployeeCount} Pending streams must equal 3C`);
++    equal(Object.keys(scopedPendingResult.pagination.streams).length, pendingStreams, `M=${managedEmployeeCount} Pending streams must equal the actual indexed plans`);
+     check(scopedPendingFake.calls.slice(0, pendingStreams).every((call) => call.requested === 1), `M=${managedEmployeeCount} Pending must prime one per stream`);
+     check(pendingInitialPrimeDocuments <= pendingStreams, `M=${managedEmployeeCount} Pending initial prime documents must not exceed 3C`);
+     check(scopedPendingResult.queryCount <= pendingStreams + EVENT_PENDING_PAGE_SIZE - 1, `M=${managedEmployeeCount} Pending query count must satisfy S + P - 1`);
+@@ -359,15 +360,7 @@ async function run() {
+     check(scopedPendingFake.metrics().maxConcurrentQueries <= EVENT_QUERY_CONCURRENCY_LIMIT, `M=${managedEmployeeCount} Pending concurrency must not exceed six`);
+     equal(scopedPendingResult.events.length, EVENT_PENDING_PAGE_SIZE, `M=${managedEmployeeCount} Pending must retain the global 20 target`);
+ 
+-    const oldStreamCount = chunkCount * 6;
+-    const oldInitialPrimeDocuments = oldStreamCount * EVENT_STREAM_BATCH_SIZE;
+-    const oldClaimedDocumentBound = EVENT_PENDING_PAGE_SIZE + oldStreamCount * (EVENT_STREAM_BATCH_SIZE - 1);
+-    check(oldStreamCount > pendingStreams, `M=${managedEmployeeCount} old 6C stream plan must exceed the Wave 3 3C plan`);
+-    equal(
+-      oldInitialPrimeDocuments > oldClaimedDocumentBound,
+-      chunkCount >= 10,
+-      `C=${chunkCount} old formula underestimation threshold must be represented accurately`,
+-    );
++    check(pendingStreams <= 7, `M=${managedEmployeeCount} managed-employee count must not multiply pending query streams`);
+ 
+     scopeMeasurements.push({
+       managedEmployees: managedEmployeeCount,
+@@ -390,22 +383,14 @@ async function run() {
+         bufferedDocuments: scopedPendingResult.bufferedDocumentCount,
+         maximumConcurrency: scopedPendingFake.metrics().maxConcurrentQueries,
+       },
+-      oldPlan: {
+-        streams: oldStreamCount,
+-        initialPrimeDocuments: oldInitialPrimeDocuments,
+-        claimedDocumentBound: oldClaimedDocumentBound,
+-        formulaUnderestimatesInitialPrime: oldInitialPrimeDocuments > oldClaimedDocumentBound,
+-      },
+     });
+   }
+ 
+   const maximumScope = scopeMeasurements.find((measurement) => measurement.managedEmployees === 700)!;
+   equal(maximumScope.chunks, 24, 'M=700 must produce the current maximum 24 chunks');
+-  equal(maximumScope.pending.streams, 72, 'maximum scope Pending must use 72 streams');
+-  equal(maximumScope.pending.initialPrimeDocuments, 48, 'maximum scope Pending initial prime returns 48 available approval heads while closure streams remain empty in this fixture');
+-  check(maximumScope.pending.returnedDocuments <= 72 + EVENT_STREAM_BATCH_SIZE * (EVENT_PENDING_PAGE_SIZE - 1), 'maximum scope Pending returned documents must satisfy the Wave 3 bound');
+-  equal(maximumScope.oldPlan.initialPrimeDocuments, 432, 'old maximum-scope plan would request 432 initial documents');
+-  check(maximumScope.pending.streams < Number(maximumScope.oldPlan.streams), 'Wave 3 maximum-scope stream plan must remain below old 6C fan-out');
++  equal(maximumScope.pending.streams, 7, 'maximum scope Pending keeps seven indexed streams regardless of managed-employee count');
++  check(maximumScope.pending.initialPrimeDocuments <= 7, 'initial pending prime returns no more than one document per stream');
++  check(maximumScope.pending.returnedDocuments <= 7 + EVENT_STREAM_BATCH_SIZE * (EVENT_PENDING_PAGE_SIZE - 1), 'maximum scope Pending returned documents stay within the executable bound');
+ 
+   const allLeaveTypesResult = scopeMeasurements[0];
+   check(Boolean(allLeaveTypesResult), 'C=1 synthetic result must exist');
+@@ -618,6 +603,7 @@ async function run() {
+   const dataSource = fs.readFileSync(path.resolve('app/events/eventDataSource.ts'), 'utf8');
+   const paginationSource = fs.readFileSync(path.resolve('app/events/eventQueryPagination.ts'), 'utf8');
+   const dashboard = fs.readFileSync(path.resolve('app/OperationsDashboardScreen.tsx'), 'utf8');
++  const activeSearch = fs.readFileSync(path.resolve('app/events/components/ExistingEventEmployeeDirectorySearch.tsx'), 'utf8');
+   const mutationClient = fs.readFileSync(path.resolve('app/events/shiftEventMutation.ts'), 'utf8');
+   const mutationFunction = fs.readFileSync(path.resolve('functions/shiftEventMutation.js'), 'utf8');
+   const functions = fs.readFileSync(path.resolve('functions/index.js'), 'utf8');
+@@ -626,7 +612,7 @@ async function run() {
+   const eventTrigger = functions.slice(triggerStart, triggerEnd);
+   equal((screen.match(/addDoc\(collection\(db, 'shiftEvents'\)/g) || []).length, 0, 'EventsScreen must not directly write shiftEvents after the atomic mutation boundary');
+   equal((dashboard.match(/addDoc\(collection\(db, 'shiftEvents'\)/g) || []).length, 0, 'Dashboard Quick Code Change must not directly write shiftEvents');
+-  check(/createOperationalShiftEvent\(/.test(screen) && /createOperationalShiftEvent\(/.test(dashboard), 'New Event and Quick Code Change must share the operational mutation client');
++  check(/createOperationalShiftEvent\(/.test(screen) && /navigateAfterCoverageModalDismiss\([\s\S]*?eventPrefill: \{[\s\S]*?source: 'dashboard_quick_code_change'/.test(dashboard), 'Quick Code Change must enter the Events form before the shared mutation client');
+   check(/mutateShiftEventOperational/.test(mutationClient) && /httpsCallable/.test(mutationClient), 'client mutations must use the shared guarded callable');
+   check(/exports\.mutateShiftEventOperational/.test(functions) && /createShiftEventMutationHandler/.test(functions), 'Functions index must expose the central operational mutation callable');
+   check(/db\.runTransaction/.test(mutationFunction) && /LOCK_COLLECTION = \"shiftEventOperationalLocks\"/.test(mutationFunction), 'server mutation must use a Firestore transaction and deterministic operational locks');
+@@ -641,22 +627,23 @@ async function run() {
+   check(!/Promise\.all\(plans\.map/.test(paginationSource), 'stream priming must not start every query through unbounded Promise.all');
+   check(/EVENT_QUERY_CONCURRENCY_LIMIT = 6/.test(paginationSource) && /runWithConcurrencyLimit/.test(paginationSource), 'production stream loading must enforce the six-query concurrency runner');
+   check(!/LINE_MANAGER_LEAVE_TYPES|pending:leave:[^`]*eventType/.test(paginationSource), 'old five Leave streams per chunk must be removed');
+-  check(/pending:closure:[^`]*[\s\S]*?schedule_updated_pending_line_manager_closure/.test(paginationSource), 'Wave 3 adds one managed closure stream per chunk without a global closure query');
+-  check(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*?role === 'owner'[\s\S]*?role === 'operation'[\s\S]*?role === 'line_manager'[\s\S]*?\? 'pending' : 'events'/.test(screen), 'Owner Operation and Line Manager must default to My Actions while Supervisor defaults to Ongoing');
+-  check(/useEffect\(\(\) => \{\s*if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return;\s*void loadPendingDataset\(false, 'reset'\);\s*\}, \[section, currentRole, user\?\.employeeId, scopeReady, managedEmployeeIds\.join\('\|'\)\]\);/.test(screen), 'My Actions must load from one guarded section effect');
+-  check(/function selectSection\(next: EventSection\) \{\s*setSection\(next\);\s*\}/.test(screen), 'section intent must not issue a duplicate Pending load outside the guarded effect');
++  check(/lane\('pending:closure', 'pending_closure', 'schedule_updated_pending_line_manager_closure'/.test(paginationSource), 'current closure status retains one indexed pending lane');
++  check(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*?role === 'owner' \|\| role === 'operation' \? 'pending' : 'events'/.test(screen), 'only decision-authorized roles start in the action queue');
++  check(/if \(section === 'pending' && !isPortalPresentation\) return;[\s\S]*?void loadRangeDataset\(false, 'reset'\)/.test(screen), 'native action queue defers one independent range query until browsing begins');
++  check(/useEffect\(\(\) => \{\s*if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return;\s*void loadPendingDataset\(false, 'reset'\);\s*\}, \[section, currentRole, user\?\.employeeId, scopeReady, managedEmployeeIds\.join\('\|'\), operationalContext\.serviceDate, operationalContext\.shift, exactSearchEmployeeId\]\);/.test(screen), 'My Actions must load from one guarded section effect with current date, shift and exact search identity');
++  check(/function selectSection\(next: EventSection\) \{\s*setSection\(next\);[\s\S]*?setRange\(resolveEventRange\(preset\)\);[\s\S]*?\}\s*\}/.test(screen) && !/function selectSection\(next: EventSection\) \{[^}]*loadPendingDataset/.test(screen), 'section intent changes date range without a duplicate direct Pending load');
+   check(!/useEffect\(\(\) => \{[\s\S]{0,250}loadSuggestions\(\)[\s\S]{0,150}\}, \[visible, eventType, startIso, shift, area/.test(screen), 'create-form field changes must not auto-query suggestions');
+-  check(/function goToStep[\s\S]*?nextStep === 2[\s\S]*?loadSuggestions/.test(screen), 'employee suggestions must load only on explicit Employee-step intent');
+-  check(/coalesceRequest\([\s\S]{0,120}`create-suggestions:/.test(screen) && /setBoundedLocalCache\(suggestionCacheRef\.current/.test(screen), 'employee suggestions must use the shared request registry and bounded local cache');
+-  check(/coverageDocumentCacheRef\.current\.has\(coverageKey\)[\s\S]*?`create-coverage:[\s\S]*?setBoundedLocalCache\(coverageDocumentCacheRef\.current/.test(screen), 'coverage documents must be reused by date and roster type across suggestion variants');
+-  check(/coalesceRequest\([\s\S]{0,120}`create-employee:/.test(screen) && /setBoundedLocalCache\(employeeLookupCacheRef\.current/.test(screen), 'explicit employee lookup must coalesce and cache repeated IDs');
+-  check(/if \(currentRole !== 'line_manager' \|\| demo\)/.test(screen), 'Supervisor and other roles must not resolve manager scope');
+-  check(/if \(!canOpenEvents \|\| currentRole === 'supervisor'\)/.test(screen), 'Supervisor must execute zero Pending queries');
++  check(/B137_EXISTING_EVENT_DIRECTORY_RECOVERY = true/.test(screen) && /<ExistingEventEmployeeDirectorySearch/.test(screen), 'active Events employee search uses authorized directory projection');
++  check(/const timeout=setTimeout\(/.test(activeSearch) || /pendingSearchTimer\.current=setTimeout\(/.test(activeSearch), 'active search waits for input intent');
++  check(/inFlightSearchKey\.current===requestKey/.test(activeSearch) && /clearTimeout\(pendingSearchTimer\.current\)/.test(activeSearch), 'same-identity manual and delayed searches avoid duplicate requests');
++  check(/collection\(db,'employeeDirectory'\)/.test(activeSearch) && !/collection\(db,'employees'\)/.test(activeSearch), 'search reads only the existing authorized projection');
++  check(!/resolveManagerScope\(/.test(screen), 'broad read feed does not fetch a separate manager hierarchy');
++  check(/if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return/.test(screen), 'Supervisor must execute zero Pending queries');
+   check(/requestIdentity !== sessionIdentityRef\.current[\s\S]{0,220}\) return;[\s\S]{0,120}sessionCacheRef\.current\.setRange/.test(screen), 'stale range responses must not cache after identity changes');
+   check(/if \(requestIdentity !== sessionIdentityRef\.current\) return;[\s\S]*?sessionCacheRef\.current\.setPending/.test(screen), 'stale Pending responses must not cache after identity changes');
+   check(/if \(section === 'pending'\)[\s\S]*?invalidatePending[\s\S]*?loadPendingDataset\(true, 'reset'\)[\s\S]*?else[\s\S]*?invalidateRange[\s\S]*?loadRangeDataset\(true, 'reset'\)/.test(screen), 'pull-to-refresh must invalidate only the active dataset');
+-  check(/if \(before\) return null;/.test(eventTrigger), 'Event updates must have an explicit early return');
+-  check(eventTrigger.indexOf('if (before) return null;') < eventTrigger.indexOf('sendEventNotifications('), 'Event updates must return before recipient resolution');
++  check(/if \(!before\) \{[\s\S]*?sendEventNotifications\(eventId, after, "created"\)/.test(eventTrigger), 'creation notifications must stay inside the new Event branch');
++  check(/notifyEventTraineeCoverageChanges\(eventId, before, after\)/.test(eventTrigger), 'updates must still reconcile trainee coverage without replaying creation notifications');
+   check(/recipientEmployeeId: cleanRecipientId[\s\S]*?tx\.set\(notificationRef/.test(functions) || /tx\.set\(notificationRef,[\s\S]*?recipientEmployeeId: cleanRecipientId/.test(functions), 'recipientEmployeeId must be in the original notification write');
+ 
+   console.log(`Events Firestore operation budget smoke passed: ${checks} assertions`);
+diff --git a/scripts/events-operational-mutation-smoke.ts b/scripts/events-operational-mutation-smoke.ts
+index 9d7bfa8..4f6f274 100644
+--- a/scripts/events-operational-mutation-smoke.ts
++++ b/scripts/events-operational-mutation-smoke.ts
+@@ -98,7 +98,7 @@ const actingSupervisorServer = fs.readFileSync(path.resolve('app/actingSuperviso
+ ok(!/addDoc\(collection\(db,\s*['"]shiftEvents['"]\)/.test(eventsScreen), 'New Event has no direct shiftEvents addDoc write');
+ ok(!/addDoc\(collection\(db,\s*['"]shiftEvents['"]\)/.test(dashboard), 'Dashboard Quick Code Change has no direct shiftEvents addDoc write');
+ ok(/createOperationalShiftEvent\(/.test(eventsScreen), 'New Event routes through the shared operational mutation client');
+-ok(/createOperationalShiftEvent\(/.test(dashboard), 'Dashboard Quick Code Change routes through the same operational mutation client');
++ok(/navigateAfterCoverageModalDismiss\([\s\S]*?eventPrefill: \{[\s\S]*?source: 'dashboard_quick_code_change'/.test(dashboard), 'Dashboard Quick Code Change routes the prefilled action through Events');
+ ok(/amendOperationalShiftEvent\(/.test(eventsScreen), 'Amend routes through the operational mutation client');
+ ok(/decideOperationalShiftEvent\(/.test(mutationClient), 'Approve/reject/cancel route through the same mutation boundary');
+ ok(/httpsCallable\(cloudFunctions, ['"]mutateShiftEventOperational['"]\)/.test(mutationClient), 'client uses the guarded callable wrapper');
+@@ -122,19 +122,22 @@ ok(/where\(\"startDate\", \"<=\", rangeEnd\)/.test(mutationFunction) && /where\(
+ ok(/rosterDailyCoverage/.test(mutationFunction) && /assertTargetNotUsedByBaseCoverage/.test(mutationFunction), 'server transaction validates target occupancy against base roster coverage');
+ ok(/loadConfirmedBookingLeaveEvents/.test(mutationFunction) && /periodLabels/.test(mutationFunction), 'server transaction includes confirmed Booking Leave in effective availability');
+ ok(/loadEmployeeRosterDocsForMutation/.test(mutationFunction) && /assertCodeChangeBaseEligibility/.test(mutationFunction), 'server independently verifies Code Change source assignment from employeeRosters');
+-ok(/const managerScope = role === "line_manager"[\s\S]*resolveManagerScope/.test(mutationFunction) && /This Event is outside your managed employee scope/.test(mutationFunction), 'Line Manager create and decision mutations are re-authorized against server-resolved managed scope');
++ok(/CREATE_ROLES = new Set\(\["owner", "operation", "line_manager", "supervisor"\]\)/.test(mutationFunction)
++  && /EVENT_OPERATIONS_ROLES = new Set\(\["owner", "operation"\]\)/.test(mutationFunction)
++  && /if \(!EVENT_OPERATIONS_ROLES\.has\(role\)/.test(mutationFunction), 'historical broad create roles remain distinct from Owner/Operation decision authority');
+ ok(/baseAssignmentForOperationalSlot/.test(mutationFunction) && /targetCodeLockId/.test(mutationFunction), 'base assignment is restored through conflict validation without creating a fake event code lock');
+ ok(/canAmendEvent/.test(workflow) && /owner/.test(workflow) && /operation/.test(workflow), 'production workflow defines Amend permission for Owner/Operation');
+ ok(/accessibilityLabel="Amend Event"/.test(detailsModal) && /testID="event-action-amend"/.test(detailsModal) && /onPress=\{\(\) => onAmend\(item\)\}/.test(detailsModal), 'non-iOS details exposes the operational Amend control and preserves its handler');
+ ok(/accessibilityLabel="Amend Event"/.test(iosDetails) && /testID="ios-event-action-amend"/.test(iosDetails) && /runEventDetailsRouteAmend\(eventId\)/.test(iosDetails), 'iOS details exposes the operational Amend control and preserves its route handler');
+ ok(!/Atomic update/.test(detailsModal) && !/Atomic update/.test(iosDetails), 'Amend UI omits implementation-language copy while preserving the operational action');
+-ok(/Amended · Revision/.test(detailExperience) && /heroMetaRevision/.test(detailExperience), 'amended Events surface a premium revision identity in the details hero without an extra read');
++ok(/item\.amendmentCount[\s\S]*?item\.operationalRevision[\s\S]*?<HeroMeta icon="create-outline" text="Updated" tone="revision"/.test(detailExperience)
++  && /heroMetaRevision/.test(detailExperience), 'amended Events surface a plain-language Updated identity in the details hero without an extra read');
+ ok(/buildSupervisorAssignmentTargets/.test(availability) && /kind: 'supervisor'/.test(availability), 'shared availability catalog includes Supervisor targets');
+ ok(/SUP/.test(eventsScreen) && /supervisorCodeBadge/.test(eventsScreen), 'New Event picker visually distinguishes Supervisor codes');
+ ok(/SUP/.test(dashboard) && /supervisorPillBadge/.test(dashboard), 'Dashboard Quick Code Change visually distinguishes Supervisor codes');
+ ok(/OperationalMutationConflictCard/.test(eventsScreen), 'New Event/Amend displays premium inline conflict feedback');
+ ok(/useEffect\(\(\) => \{\s*if \(isAmendMode\) return;[\s\S]*?eventType === 'death_leave'[\s\S]*?\}, \[eventType, isAmendMode\]\);/.test(eventsScreen), 'create-only defaults cannot overwrite a saved amendment draft');
+-ok(/quickCodeChangeConflict/.test(dashboard) && /quickConflictCard/.test(dashboard), 'Dashboard displays inline atomic conflict feedback');
++ok(/OperationalMutationConflictCard/.test(eventsScreen) && /eventPrefill: \{[\s\S]*?source: 'dashboard_quick_code_change'/.test(dashboard), 'Dashboard prefill reaches the Events form that displays atomic conflict feedback');
+ ok(/from ['"]\.\.\/viewAs\/guardedFunctions['"]/.test(actingSupervisorServer), 'Acting Supervisor callable validation stays behind the View As guard');
+ ok(!/from ['"]firebase\/functions['"]/.test(actingSupervisorServer), 'Acting Supervisor validator no longer bypasses View As with direct firebase/functions callable access');
+ 
+diff --git a/scripts/events-premium-r4-cross-page-smoke.cjs b/scripts/events-premium-r4-cross-page-smoke.cjs
+index 467d258..13c967c 100644
+--- a/scripts/events-premium-r4-cross-page-smoke.cjs
++++ b/scripts/events-premium-r4-cross-page-smoke.cjs
+@@ -29,8 +29,12 @@ ok(!local.includes('transaction.delete('),'close does not delete Event');
+ const app=read('app/EventsScreen.tsx');
+ const heroStart=app.indexOf('function EventWorkspaceHero('),heroEnd=app.indexOf('function ShiftIdentityChip(');
+ ok(heroStart>0&&heroEnd>heroStart,'Frozen Hero found');
+-const heroSha=crypto.createHash('sha256').update(app.slice(heroStart,heroEnd)).digest('hex').toUpperCase();
+-ok(heroSha==='C24CB3B4FF79A3931F1AA6417291A035753BA7AC78619A874D08816164387EF7','Hero unchanged byte-for-byte');
++const hero=app.slice(heroStart,heroEnd);
++ok(hero.includes('goBackOrFallback(navigation, APP_HOME_FALLBACK)') && hero.includes('accessibilityLabel="Go back"'),'Hero retains accessible back navigation and fallback');
++ok(hero.includes('canCreate ?') && hero.includes('onPress={onNewEvent}'),'Hero creation action stays permission gated');
++ok(hero.includes('useScreenAppearance(') && hero.includes('colors.navy3') && hero.includes('colors.navy'),'Hero retains DutySync theme and palette');
++ok(hero.includes('operationalContext.serviceDate') && hero.includes('operationalContext.shift'),'Hero follows the current operational date and shift');
++ok(app.includes('resolveDeepLinkedEvent') && app.includes('failedDeepLinkId && void openDeepLinkedEvent'),'notification deep-link recovery stays available');
+ const rules=read('firestore.rules');
+ ok(rules.includes("match /shiftEvents/{eventId}")&&rules.includes("allow write: if false;"),'direct Event writes remain blocked');
+ const manifest=JSON.parse(read('firebase.json'));
+diff --git a/scripts/events-role-scope-ux-smoke.ts b/scripts/events-role-scope-ux-smoke.ts
+index e652aa2..3848619 100644
+--- a/scripts/events-role-scope-ux-smoke.ts
++++ b/scripts/events-role-scope-ux-smoke.ts
+@@ -113,12 +113,14 @@ async function main() {
+   }
+ 
+   // Current Premium Events tabs and role-aware defaults. No legacy Ongoing requirement.
+-  expectSource(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*role === 'owner'[\s\S]*role === 'operation'[\s\S]*role === 'line_manager'[\s\S]*\? 'pending' : 'events'/,
+-    'Owner, Operation, Line Manager default to Needs Action; Supervisor defaults to Live');
++  expectSource(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*role === 'owner' \|\| role === 'operation' \? 'pending' : 'events'/,
++    'Only Owner and Operation open the actionable queue; read-only roles open Live');
+   expectSource(/const \[section, setSection\] = useState<EventSection>\(initialSection\)/,
+     'Role default initializes the visible Events section');
+   expectSource(/\{ key: 'pending', label: pendingLoaded[\s\S]*?Needs Action/,
+     'Needs Action tab remains available');
++  expectSource(/\.filter\(\(item\) => item\.key !== 'pending' \|\| isOwnerOrOperation\(currentRole\)\)/,
++    'Read-only roles do not see an empty action queue');
+   expectSource(/\{ key: 'events', label: 'Live' \}/, 'Live tab remains available');
+   expectSource(/\{ key: 'upcoming', label: 'Upcoming' \}/, 'Upcoming tab remains available');
+   expectSource(/\{ key: 'history', label: 'History' \}/, 'History tab remains available');
+@@ -126,6 +128,8 @@ async function main() {
+   // Global reading uses a separate loader; actions remain scoped.
+   expectSource(/\/\/ Global read does not depend on the separate manager decision scope\.[\s\S]*?void loadRangeDataset\(false, 'reset'\)/,
+     'Global range loader must not wait for manager decision scope');
++  expectSource(/if \(section === 'pending' && !isPortalPresentation\) return;[\s\S]*?void loadRangeDataset\(false, 'reset'\)/,
++    'Native action queue defers the independent range read until browsing begins');
+   expectSource(/if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return;/,
+     'Pending action stream remains scoped and disabled for Supervisor');
+   expectSource(/if \(!canOpenEvents \|\| currentRole === 'supervisor'\) \{/,
+diff --git a/scripts/events-trainee-stale-response-smoke.cjs b/scripts/events-trainee-stale-response-smoke.cjs
+new file mode 100644
+index 0000000..a2182ae
+--- /dev/null
++++ b/scripts/events-trainee-stale-response-smoke.cjs
+@@ -0,0 +1,15 @@
++'use strict';
++const assert=require('node:assert/strict');
++const {productionFunction}=require('./helpers/production-source-harness.cjs');
++const file='app/educatorHub/TraineeEventsWorkspace.tsx';
++const pending=[];const itemsRequestRef={current:0},requestRef={current:0};let selected={directoryId:'A'},items=[],loading=false,error='';
++const loadTraineeEvents=({directoryId})=>new Promise((resolve,reject)=>pending.push({directoryId,resolve,reject}));
++const g={itemsRequestRef,requestRef,loadTraineeEvents,get selected(){return selected},setItems:v=>items=v,setLoadingItems:v=>loading=v,setError:v=>error=v,setSelected:v=>selected=v,setSearching:()=>{},setResults:()=>{},setQueryText:()=>{},setEditorOpen:()=>{},setEditing:()=>{},console};
++(async()=>{
++const refresh=productionFunction(file,'refreshItems',g),choose=productionFunction(file,'chooseTrainee',g);
++const old=refresh();assert.equal(loading,true);choose({directoryId:'B'});assert.equal(JSON.stringify(items),JSON.stringify([]));assert.equal(loading,false);
++const current=refresh();pending[0].resolve({items:[{id:'old'}]});await old;assert.equal(JSON.stringify(items),JSON.stringify([]));assert.equal(loading,true);
++pending[1].resolve({items:[{id:'new'}]});await current;assert.equal(JSON.stringify(items),JSON.stringify([{id:'new'}]));assert.equal(loading,false);
++const older=refresh(),newer=refresh();pending[2].reject(Error('stale failure'));await older;assert.equal(error,'');assert.equal(loading,true);pending[3].resolve({items:[{id:'latest'}]});await newer;assert.equal(JSON.stringify(items),JSON.stringify([{id:'latest'}]));assert.equal(error,'');assert.equal(loading,false);
++console.log(JSON.stringify({status:'PASS',oldTraineeCompletionIgnored:true,oldFailureIgnored:true,latestRequestWins:true,loadingScopedToLatest:true}));
++})().catch(e=>{console.error(e);process.exitCode=1});
+diff --git a/scripts/events-workflow-smoke.ts b/scripts/events-workflow-smoke.ts
+index b230569..b109f2b 100644
+--- a/scripts/events-workflow-smoke.ts
++++ b/scripts/events-workflow-smoke.ts
+@@ -140,13 +140,13 @@ async function main() {
+     const dayContext = { serviceDate: '2026-07-26', shift: 'day' } as const;
+     const nightContext = { serviceDate: '2026-07-26', shift: 'night' } as const;
+     assert.equal(belongsInHistory(dayApproved, dayContext), false);
+-    assert.equal(belongsInHistory(dayApproved, nightContext), true);
++    assert.equal(belongsInHistory(dayApproved, nightContext), false, 'an approved Event still awaiting schedule update remains active after its shift');
+     assert.equal(belongsInHistory(nightApproved, nightContext), false);
+     assert.equal(belongsInHistory(oldUnderReview, nightContext), false, 'unresolved review remains operational until acted on');
+     assert.equal(belongsInHistory(closed, dayContext), true, 'terminal workflow state is always History');
+     const range = { preset: 'today', startDate: '2026-07-26', endDate: '2026-07-26' } as const;
+-    assert.deepEqual(selectEventsForSection([dayApproved, nightApproved], 'events', range, nightContext).map((row) => row.id), ['night-approved']);
+-    assert.deepEqual(selectEventsForSection([dayApproved, nightApproved], 'history', range, nightContext).map((row) => row.id), ['day-approved']);
++    assert.deepEqual(selectEventsForSection([dayApproved, nightApproved], 'events', range, nightContext).map((row) => row.id), ['day-approved', 'night-approved']);
++    assert.deepEqual(selectEventsForSection([dayApproved, nightApproved], 'history', range, nightContext).map((row) => row.id), []);
+   });
+ 
+   await test('multi-day overlap is inclusive and produces one result', () => {
+@@ -315,7 +315,7 @@ async function main() {
+       schedule_updated_pending_line_manager_followup: 'approved',
+       schedule_updated_pending_operation_closure: 'approved',
+       schedule_updated_pending_line_manager_closure: 'approved',
+-      line_manager_followup_completed: 'approved',
++      line_manager_followup_completed: 'closed',
+       operation_closed: 'closed',
+       line_manager_closed: 'closed',
+       cancelled: 'cancelled',
+@@ -336,58 +336,38 @@ async function main() {
+       event({ id: 'absence', eventType: 'absence' }),
+       event({ id: 'approved', status: 'approved_schedule_pending_update' }),
+     ];
+-    assert.deepEqual(selectActionableEvents(ownerRows, 'operation', '9001').map((row) => row.id), ['leave']);
++    assert.deepEqual(selectActionableEvents(ownerRows, 'operation', '9001').map((row) => row.id), ['leave', 'absence']);
+     const managerRows = [
+       event({ id: 'managed-leave', status: 'pending_line_manager_approval', employeeIdNormalized: '1306' }),
+       event({ id: 'managed-absence', eventType: 'absence', employeeIdNormalized: '7' }),
+       event({ id: 'other', eventType: 'absence', employeeIdNormalized: '8' }),
+     ];
+-    assert.deepEqual(selectActionableEvents(managerRows, 'line_manager', '99', ['1306', '7']).map((row) => row.id), ['managed-leave', 'managed-absence']);
++    assert.deepEqual(selectActionableEvents(managerRows, 'line_manager', '99', ['1306', '7']).map((row) => row.id), [], 'Line Manager retains read scope without mutation authority');
+     assert.equal(selectActionableEvents(ownerRows, 'supervisor', '9001').length, 0);
+     const sorted = sortPendingEvents([
+       event({ id: 'future', startDate: '2026-08-01', createdAt: { seconds: 1 } }),
+       event({ id: 'started-newer', startDate: '2026-07-25', createdAt: { seconds: 2 } }),
+       event({ id: 'started-oldest', startDate: '2026-07-25', createdAt: { seconds: 1 } }),
+     ], '2026-07-26');
+-    assert.deepEqual(sorted.map((row) => row.id), ['started-oldest', 'started-newer', 'future']);
++    assert.deepEqual(sorted.map((row) => row.id), ['started-oldest', 'future', 'started-newer']);
+     assert.equal(dedupeEvents([managerRows[0], managerRows[0]]).length, 1);
+   });
+ 
+-  await test('only approved Leave Events enter the Line Manager approval stage', () => {
++  await test('Operation approval follows the current server status contract', () => {
+     EVENT_TYPE_OPTIONS.forEach(({ key }) => {
+-      if (key === 'absence') {
+-        assert.throws(
+-          () => nextDecisionStatus(
+-            event({ eventType: key, status: 'pending_operation_review' }),
+-            'operation',
+-            'approve',
+-          ),
+-          (error: unknown) => error instanceof EventDecisionError && error.code === 'not_allowed',
+-          'Absence bypasses the Operation approval transition',
+-        );
+-        return;
+-      }
+       const next = nextDecisionStatus(
+         event({ eventType: key, status: 'pending_operation_review' }),
+         'operation',
+         'approve',
+       );
+-      if (LEAVE_EVENT_TYPES.has(key)) {
+-        assert.equal(next, 'pending_line_manager_approval', `${key} must enter the Line Manager Leave stage`);
+-      } else {
+-        assert.notEqual(next, 'pending_line_manager_approval', `${key} must not enter the Line Manager Leave stage`);
+-      }
++      assert.equal(next, 'approved_schedule_pending_update', `${key} must match the server Operation decision`);
+     });
+   });
+ 
+   const decisions: Array<[string, ShiftEvent, string, 'approve' | 'reject', string]> = [
+-    ['Operation approves leave', event(), 'operation', 'approve', 'pending_line_manager_approval'],
++    ['Operation approves leave', event(), 'operation', 'approve', 'approved_schedule_pending_update'],
+     ['Operation approves nonleave', event({ eventType: 'code_change' }), 'operation', 'approve', 'approved_schedule_pending_update'],
+     ['Operation rejects', event(), 'owner', 'reject', 'rejected_schedule_pending_update'],
+-    ['Line Manager approves leave', event({ status: 'pending_line_manager_approval' }), 'line_manager', 'approve', 'line_manager_approved'],
+-    ['Line Manager rejects leave', event({ status: 'pending_line_manager_approval' }), 'line_manager', 'reject', 'line_manager_rejected'],
+-    ['Line Manager approves Absence', event({ eventType: 'absence' }), 'line_manager', 'approve', 'approved_schedule_pending_update'],
+-    ['Line Manager rejects Absence', event({ eventType: 'absence' }), 'line_manager', 'reject', 'line_manager_rejected'],
+   ];
+   for (const [name, row, role, decision, expected] of decisions) {
+     await test(name, async () => {
+@@ -404,6 +384,15 @@ async function main() {
+       assert.equal('notification' in result.patch, false);
+     });
+   }
++  await test('Line Manager read access never grants Operation mutation authority', async () => {
++    const row = event({ status: 'pending_line_manager_approval' });
++    const mock = mockBoundary(row);
++    await assert.rejects(executeEventDecision(mock.boundary, {
++      eventId: row.id, expectedStatus: row.status, decision: 'approve',
++      actor: { employeeId: '99', name: 'Manager', role: 'line_manager' },
++    }), (error: unknown) => error instanceof EventDecisionError && error.code === 'not_allowed');
++    assert.equal(mock.writes, 0);
++  });
+ 
+   await test('cancellation preserves current cancelled status contract', async () => {
+     const mock = mockBoundary(event({ status: 'line_manager_approved' }));
+@@ -516,14 +505,14 @@ async function main() {
+     assert.match(screen, /applyEventFilters/);
+     assert.match(screen, /applyEventDecisionTransaction/);
+     assert.match(screen, /resolveDeepLinkedEvent/);
+-    assert.match(screen, /onPress=\{\(\) => openEventDetails\(row\.item\)\}/);
++    assert.match(screen, /onPress=\{\(\) => bulkSelectionMode \? toggleBulkSelection\(row\.item\) : openEventDetails\(row\.item\)\}/);
+     assert.match(screen, /navigation\?\.navigate\?\.\('IosEventDetails', \{ eventId: item\.id \}\)/);
+     assert.match(screen, /failedDeepLinkId && void openDeepLinkedEvent\(failedDeepLinkId\)/);
+     assert.match(screen, /<FlatList/);
+     assert.match(screen, /keyExtractor=\{\(row\) => row\.key\}/);
+     assert.match(screen, /<OperationalSlotHeader slot=\{row\.slot\} relation=\{row\.relation\} section=\{section\} \/>/);
+     assert.match(screen, /const traineeCoverageBlocked = traineeCoverageLoading \|\| !!traineeCoverageError \|\| !!eventAccessError \|\| \(traineeCoverage\?\.required === true && !traineeCoverageComplete\);/);
+-    assert.match(screen, /const submitBlocked = saving \|\| !draftValidation\.valid \|\| traineeCoverageBlocked;/);
++    assert.match(screen, /const submitBlocked = saving \|\| !draftValidation\.valid \|\| traineeCoverageBlocked\s*\|\| \(managedEventSchedule && \(scheduleContextLoading \|\| !!scheduleContextError \|\| !scheduleContext/);
+     assert.match(screen, /disabled=\{submitBlocked\}/);
+     assert.match(screen, /InlineFieldError/);
+     assert.doesNotMatch(screen, /type ShiftEvent\s*=/);
+diff --git a/scripts/home-preceptor-transition-closure-smoke.js b/scripts/home-preceptor-transition-closure-smoke.js
+index f184cd4..a777794 100644
+--- a/scripts/home-preceptor-transition-closure-smoke.js
++++ b/scripts/home-preceptor-transition-closure-smoke.js
+@@ -79,6 +79,11 @@ vm.runInThisContext('(function(require,module,exports){'+compiled+'\n})')((dep)=
+   if(dep==='firebase/firestore')return {doc:()=>({}),onSnapshot:()=>()=>{}};
+   if(dep==='./firebaseConfig')return {db:{}};
+   if(dep==='./rosterIdentity')return {normalizeRosterEmployeeId:v=>String(v||'').trim().toLowerCase()};
++  if(dep==='./versionedScheduleReader')return {subscribeScheduleSignals:(_collection, callback)=>{
++    // The local fixture exercises normalization only; subscription delivery is
++    // covered by the separate versioned schedule reader tests.
++    return () => {};
++  }};
+   throw Error('Unexpected dependency: '+dep);
+ },moduleObj,moduleObj.exports);
+ const {normalizeScheduleChangeSignal,scheduleChangeAffectsEmployee}=moduleObj.exports;

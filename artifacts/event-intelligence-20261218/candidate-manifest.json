@@ -7,8 +7,8 @@
   "originalProtectionManifestsModified": false,
   "files": {
     "app/EventsScreen.tsx": {
-      "sha256": "aec44185520533dcebfd35ccb29b2bb150f952d475c55331075ba5f684a670f4",
-      "bytes": 259155
+      "sha256": "e30ac62f1d45ffc6f8b29ef9c7b8a1130158d586cb4210654c776920e9c1e8c6",
+      "bytes": 259147
     },
     "app/appearance/premiumScreenSlots.ts": {
       "sha256": "fed2a9a49f1941bbbaa7a4ee924746b00e82060a74fc0f21673e69d074e878a6",
@@ -79,10 +79,10 @@
       "bytes": 10428
     },
     "scripts/events-role-scope-ux-smoke.ts": {
-      "sha256": "6d8feb9f906629da61c7270aae9fc220e4140dcaddc81af0dc139d282e025056",
-      "bytes": 9513
+      "sha256": "45212f04695d44797619c94679a9e9db3857e8c3d050050da76c5b3e091fb6bc",
+      "bytes": 9503
     }
   },
-  "updatedUtc": "2026-12-18T20:26:47.872433+00:00",
+  "updatedUtc": "2026-12-18T20:58:09.470983+00:00",
   "activeB138Source": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67"
 }
