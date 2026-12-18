@@ -7,8 +7,8 @@
   "originalProtectionManifestsModified": false,
   "files": {
     "app/EventsScreen.tsx": {
-      "sha256": "46d3658da296a081862502664f6bf13b252077bb08a8c94af110372580c611fc",
-      "bytes": 258819
+      "sha256": "aec44185520533dcebfd35ccb29b2bb150f952d475c55331075ba5f684a670f4",
+      "bytes": 259155
     },
     "app/appearance/premiumScreenSlots.ts": {
       "sha256": "fed2a9a49f1941bbbaa7a4ee924746b00e82060a74fc0f21673e69d074e878a6",
@@ -55,8 +55,8 @@
       "bytes": 1475
     },
     "scripts/events-firestore-operation-budget-smoke.ts": {
-      "sha256": "5741397c18e3eceec674f3046b1f90b085f90b8b0660d8c5a90387bd94fd5c9e",
-      "bytes": 34241
+      "sha256": "41cfe1b2050a616682d833caa187a8590b988f897c10ec737a63a5d831b0b108",
+      "bytes": 34375
     },
     "scripts/events-operational-mutation-smoke.ts": {
       "sha256": "03dab2ab930038695fe4c7ae2908e6009525fa21e6507c6fdc194bb0e1c09d9b",
@@ -77,6 +77,12 @@
     "scripts/home-preceptor-transition-closure-smoke.js": {
       "sha256": "4bd31c7aa53b543195f26c5448631f414a5aa4e02988326effe0abe8a253a971",
       "bytes": 10428
+    },
+    "scripts/events-role-scope-ux-smoke.ts": {
+      "sha256": "6d8feb9f906629da61c7270aae9fc220e4140dcaddc81af0dc139d282e025056",
+      "bytes": 9513
     }
-  }
+  },
+  "updatedUtc": "2026-12-18T20:26:47.872433+00:00",
+  "activeB138Source": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67"
 }

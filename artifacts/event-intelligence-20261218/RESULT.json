@@ -16,7 +16,7 @@
     "change": "FakeTransaction.getAll implements current Firestore API with ordered parallel reads",
     "historicalIntermediateFailure": "After getAll correction, validation and several more suites pass; trainerHomeSuite now fails on missing current Preceptor assignment fixture. Not masked or published."
   },
-  "releaseDecision": "NOT_QUALIFIED: release:verify fails NotificationProvider reviewed baseline hash; Firebase offline release gate reports protected-file hash mismatches and 13 query surfaces. Active B138 source provenance and visual/device verification remain open. No OTA published.",
+  "releaseDecision": "NOT_QUALIFIED: active B138 source provenance established, but release:verify fails an outdated NotificationProvider reviewed hash; Firebase protected-file gate and visual/device verification remain open. No OTA published.",
   "productionSavingsMeasured": false,
   "measurementsOrDeployedRevisionsChanged": false,
   "additionalHarnessFix": {
@@ -24,7 +24,7 @@
     "finding": "Harness omitted newly imported versionedScheduleReader dependency",
     "result": "10/10 PASS after supplying subscription interface; production source untouched"
   },
-  "updatedUtc": "2026-12-18T20:18:05.962609+00:00",
+  "updatedUtc": "2026-12-18T20:26:47.872433+00:00",
   "designComplete": false,
   "productionModified": false,
   "currentDeltaPatch": "current-delta.patch",
@@ -156,8 +156,7 @@
   },
   "remainingBlockers": [
     "Visual and interactive QA: no local browser access or Android simulator/device",
-    "B138 active OTA source provenance not established",
-    "NotificationProvider reviewed routing baseline hash mismatch in release:verify",
+    "NotificationProvider reviewed routing baseline hash mismatch in release:verify despite exact active B138 source provenance",
     "Firebase protected-file gate remains unresolved; 13 query surfaces in older manifest",
     "Additional legacy integration suites fail against current contracts or protected source provenance; see additionalIntegrationTests"
   ],
@@ -234,8 +233,7 @@
       "name": "events-firestore-operation-budget-smoke.ts",
       "exit": 0,
       "last": [
-        "  ]\r",
-        "}"
+        "Events Firestore operation budget smoke passed: 147 assertions"
       ]
     },
     {
@@ -295,6 +293,13 @@
       "exit": 0,
       "last": [
         "events-operational-mutation-transaction-smoke: 165 assertions passed"
+      ]
+    },
+    {
+      "name": "events-role-scope-ux-smoke.ts",
+      "exit": 0,
+      "last": [
+        "Events GlobalRead + scoped decision authority + Premium role/scope UX smoke: PASS"
       ]
     }
   ],
@@ -434,7 +439,7 @@
     "releasePipelineSmoke": "PASS 14/14",
     "releaseVerify": "FAIL NotificationProvider protected routing baseline hash; preexisting B138 source divergence",
     "firebaseOffline": "FAIL protected hashes and 13 query surfaces; original manifest preserved",
-    "activeB138Provenance": "NOT_PROVEN",
+    "activeB138Provenance": "PROVEN: EAS group f71a0463-5aee-43e8-97bb-b1f48ddd3050, both platforms, runtime 1.28.88, clean commit 1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
     "visualQA": "NOT_RUN no local browser or Android emulator"
   },
   "exports": {
@@ -442,24 +447,24 @@
       {
         "file": "export-ios/metadata.json",
         "sizeBytes": 1805,
-        "sha256": "ac3f76411881637f509494feff738dfb7a0bbc9a1d19c1eecd473ccdcdec3bf5"
+        "sha256": "4b6e28ba5b8b51b111d00fe3cbfc9ae6b0821385a0ff514c6301b11da05a89bd"
       },
       {
-        "file": "export-ios/_expo/static/js/ios/index-f4dad6160d2675006357ebbf52c12d4a.hbc",
-        "sizeBytes": 12744754,
-        "sha256": "2730e5b6ffc9a57372f126482b83b05d7ed8fd788dda0c5adcac549b861113e7"
+        "file": "export-ios/_expo/static/js/ios/index-b129500743a899fc960c65c3655bef43.hbc",
+        "sizeBytes": 12744998,
+        "sha256": "23109e7b53fd12eddd1d056493b60a2f4cf17dc29bedd6cd037a1e485ccec7a8"
       }
     ],
     "android": [
       {
         "file": "export-android/metadata.json",
         "sizeBytes": 1813,
-        "sha256": "2f7687ad32bae07d520afa0d435c8c3cbb63c0227d5d72ff08a2b3d5b1e7bcae"
+        "sha256": "c3e12506baab01873d1e147a1aff813a882786cdfbf1e3896791cb8e4efd1a59"
       },
       {
-        "file": "export-android/_expo/static/js/android/index-471b0d3870e842cb070a3af97f180c5a.hbc",
-        "sizeBytes": 12766747,
-        "sha256": "a50ac3ac9f796c6bc3dd2adb68a3154367be188a12bc443b7cdf9095b11571ec"
+        "file": "export-android/_expo/static/js/android/index-a67fbe862903b746c65f07bcd204b9f6.hbc",
+        "sizeBytes": 12766942,
+        "sha256": "2d7fe396367e939e7cc5b1fd4abc7c2d181640221fe66dd66fb58118fdcb2c14"
       }
     ]
   },
@@ -468,5 +473,14 @@
     "educator-hub-trainee-events-v170-smoke.js": "FAIL current Preceptor assignment fixture",
     "events-trainee-stale-response-smoke.cjs": "PASS",
     "typecheck": "PASS"
+  },
+  "activeB138Provenance": "active-b138-source-provenance.json",
+  "independentReadReduction": {
+    "path": "native Events action queue at first entry",
+    "before": "pending page plus automatic range page",
+    "after": "pending page only; range page loads when browsing begins",
+    "avoidedOnThisPath": "one independent range dataset load invocation",
+    "productionSavingsMeasured": false,
+    "test": "events-firestore-operation-budget-smoke.ts PASS 147; events-role-scope-ux-smoke.ts PASS"
   }
 }

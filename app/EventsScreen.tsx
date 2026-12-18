@@ -238,7 +238,7 @@ const HIT_SLOP_10 = { top: 10, bottom: 10, left: 10, right: 10 };
 const HIT_SLOP_8 = { top: 8, bottom: 8, left: 8, right: 8 };
 
 function defaultEventSectionForRole(role: string): EventSection {
-  return role === 'owner' || role === 'operation' || role === 'line_manager' ? 'pending' : 'events';
+  return role === 'owner' || role === 'operation' ? 'pending' : 'events';
 }
 
 type EventTimelineRelation = 'current' | 'earlier' | 'upcoming' | 'history';
@@ -505,8 +505,12 @@ export default function EventsScreen({ navigation, route }: any) {
 
   useEffect(() => {
     // Global read does not depend on the separate manager decision scope.
+    // The native action queue needs only its pending dataset. Defer the
+    // independent range page until browsing starts; portal summaries still
+    // require it immediately.
+    if (section === 'pending' && !isPortalPresentation) return;
     void loadRangeDataset(false, 'reset');
-  }, [range.startDate, range.endDate, currentRole, user?.employeeId, exactSearchEmployeeId]);
+  }, [section, isPortalPresentation, range.startDate, range.endDate, currentRole, user?.employeeId, exactSearchEmployeeId]);
 
   useEffect(() => {
     if (section !== 'pending' || currentRole === 'supervisor' || !scopeReady) return;
@@ -1507,7 +1511,7 @@ export default function EventsScreen({ navigation, route }: any) {
                       { key: 'events', label: 'Live' },
                       { key: 'upcoming', label: 'Upcoming' },
                       { key: 'history', label: 'History' },
-                    ].map((item) => (
+                    ].filter((item) => item.key !== 'pending' || demo || isOwnerOrOperation(currentRole)).map((item) => (
                       <TouchableOpacity
                         key={item.key}
                         style={[s.segmentedTab, section === item.key && s.segmentedTabActive]}

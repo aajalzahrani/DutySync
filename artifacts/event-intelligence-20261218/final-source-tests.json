@@ -18,8 +18,7 @@
     "name": "events-firestore-operation-budget-smoke.ts",
     "exit": 0,
     "last": [
-      "  ]\r",
-      "}"
+      "Events Firestore operation budget smoke passed: 147 assertions"
     ]
   },
   {
@@ -79,6 +78,13 @@
     "exit": 0,
     "last": [
       "events-operational-mutation-transaction-smoke: 165 assertions passed"
+    ]
+  },
+  {
+    "name": "events-role-scope-ux-smoke.ts",
+    "exit": 0,
+    "last": [
+      "Events GlobalRead + scoped decision authority + Premium role/scope UX smoke: PASS"
     ]
   }
 ]

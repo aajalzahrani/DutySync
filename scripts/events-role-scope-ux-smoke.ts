@@ -113,12 +113,14 @@ async function main() {
   }
 
   // Current Premium Events tabs and role-aware defaults. No legacy Ongoing requirement.
-  expectSource(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*role === 'owner'[\s\S]*role === 'operation'[\s\S]*role === 'line_manager'[\s\S]*\? 'pending' : 'events'/,
-    'Owner, Operation, Line Manager default to Needs Action; Supervisor defaults to Live');
+  expectSource(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*role === 'owner' \|\| role === 'operation' \? 'pending' : 'events'/,
+    'Only Owner and Operation open the actionable queue; read-only roles open Live');
   expectSource(/const \[section, setSection\] = useState<EventSection>\(initialSection\)/,
     'Role default initializes the visible Events section');
   expectSource(/\{ key: 'pending', label: pendingLoaded[\s\S]*?Needs Action/,
     'Needs Action tab remains available');
+  expectSource(/\.filter\(\(item\) => item\.key !== 'pending' \|\| demo \|\| isOwnerOrOperation\(currentRole\)\)/,
+    'Read-only roles do not see an empty action queue');
   expectSource(/\{ key: 'events', label: 'Live' \}/, 'Live tab remains available');
   expectSource(/\{ key: 'upcoming', label: 'Upcoming' \}/, 'Upcoming tab remains available');
   expectSource(/\{ key: 'history', label: 'History' \}/, 'History tab remains available');
@@ -126,6 +128,8 @@ async function main() {
   // Global reading uses a separate loader; actions remain scoped.
   expectSource(/\/\/ Global read does not depend on the separate manager decision scope\.[\s\S]*?void loadRangeDataset\(false, 'reset'\)/,
     'Global range loader must not wait for manager decision scope');
+  expectSource(/if \(section === 'pending' && !isPortalPresentation\) return;[\s\S]*?void loadRangeDataset\(false, 'reset'\)/,
+    'Native action queue defers the independent range read until browsing begins');
   expectSource(/if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return;/,
     'Pending action stream remains scoped and disabled for Supervisor');
   expectSource(/if \(!canOpenEvents \|\| currentRole === 'supervisor'\) \{/,
