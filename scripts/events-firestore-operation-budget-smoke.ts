@@ -223,9 +223,10 @@ async function run() {
     recorder: rangeBudget.recorder,
   }, rangeFake.boundary);
   equal(firstRange.events.length, 30, 'Line Manager first range page must retain 30 globally');
-  check(rangeFake.calls.every((call) => call.requested <= EVENT_STREAM_BATCH_SIZE), 'multi-stream range must never request 30 per stream');
-  check(rangeFake.calls.slice(0, 3).every((call) => call.requested === EVENT_STREAM_PRIME_SIZE), 'range initialization must prime exactly one document per stream');
-  check(firstRange.documentReadCount <= 3 + EVENT_STREAM_BATCH_SIZE * (EVENT_PAGE_SIZE - 1), 'range returned documents must stay within the executable conservative bound');
+  check(rangeFake.calls.every((call) => call.requested <= EVENT_PAGE_SIZE), 'single global range stream must remain page bounded');
+  check(rangeFake.calls[0]?.requested === EVENT_STREAM_PRIME_SIZE, 'Line Manager global stream primes one document');
+  check(rangeFake.calls.slice(1).every((call) => call.requested <= EVENT_STREAM_BATCH_SIZE), 'later fetches stay batch bounded');
+  check(firstRange.documentReadCount <= EVENT_PAGE_SIZE + EVENT_STREAM_BATCH_SIZE, 'range returned documents stay within page plus one batch');
   equal(rangeBudget.snapshot().query_execution, firstRange.queryCount, 'recorder must count exact query executions');
   equal(rangeBudget.snapshot().returned_document, firstRange.documentReadCount, 'recorder must count exact returned documents');
   check(firstRange.events.some((item) => item.id === 'long-running') || firstRange.canLoadMore, 'long Event must remain eligible without client filter-after-limit loss');
@@ -331,7 +332,7 @@ async function run() {
       managedEmployeeIds: scopedIds,
       range,
     }, scopedRangeFake.boundary);
-    const rangeStreamCount = chunkCount;
+    const rangeStreamCount = 1;
     const rangeInitialPrimeDocuments = scopedRangeFake.calls
       .slice(0, rangeStreamCount)
       .reduce((total, call) => total + call.returned, 0);
@@ -347,11 +348,11 @@ async function run() {
       userEmployeeId: '9000',
       managedEmployeeIds: scopedIds,
     }, scopedPendingFake.boundary);
-    const pendingStreams = chunkCount * 3;
+    const pendingStreams = createPendingReviewQueryPlans({ role: 'line_manager', userEmployeeId: '9000', managedEmployeeIds: scopedIds }).length;
     const pendingInitialPrimeDocuments = scopedPendingFake.calls
       .slice(0, pendingStreams)
       .reduce((total, call) => total + call.returned, 0);
-    equal(Object.keys(scopedPendingResult.pagination.streams).length, pendingStreams, `M=${managedEmployeeCount} Pending streams must equal 3C`);
+    equal(Object.keys(scopedPendingResult.pagination.streams).length, pendingStreams, `M=${managedEmployeeCount} Pending streams must equal the actual indexed plans`);
     check(scopedPendingFake.calls.slice(0, pendingStreams).every((call) => call.requested === 1), `M=${managedEmployeeCount} Pending must prime one per stream`);
     check(pendingInitialPrimeDocuments <= pendingStreams, `M=${managedEmployeeCount} Pending initial prime documents must not exceed 3C`);
     check(scopedPendingResult.queryCount <= pendingStreams + EVENT_PENDING_PAGE_SIZE - 1, `M=${managedEmployeeCount} Pending query count must satisfy S + P - 1`);
@@ -359,15 +360,7 @@ async function run() {
     check(scopedPendingFake.metrics().maxConcurrentQueries <= EVENT_QUERY_CONCURRENCY_LIMIT, `M=${managedEmployeeCount} Pending concurrency must not exceed six`);
     equal(scopedPendingResult.events.length, EVENT_PENDING_PAGE_SIZE, `M=${managedEmployeeCount} Pending must retain the global 20 target`);
 
-    const oldStreamCount = chunkCount * 6;
-    const oldInitialPrimeDocuments = oldStreamCount * EVENT_STREAM_BATCH_SIZE;
-    const oldClaimedDocumentBound = EVENT_PENDING_PAGE_SIZE + oldStreamCount * (EVENT_STREAM_BATCH_SIZE - 1);
-    check(oldStreamCount > pendingStreams, `M=${managedEmployeeCount} old 6C stream plan must exceed the Wave 3 3C plan`);
-    equal(
-      oldInitialPrimeDocuments > oldClaimedDocumentBound,
-      chunkCount >= 10,
-      `C=${chunkCount} old formula underestimation threshold must be represented accurately`,
-    );
+    check(pendingStreams <= 7, `M=${managedEmployeeCount} managed-employee count must not multiply pending query streams`);
 
     scopeMeasurements.push({
       managedEmployees: managedEmployeeCount,
@@ -390,22 +383,14 @@ async function run() {
         bufferedDocuments: scopedPendingResult.bufferedDocumentCount,
         maximumConcurrency: scopedPendingFake.metrics().maxConcurrentQueries,
       },
-      oldPlan: {
-        streams: oldStreamCount,
-        initialPrimeDocuments: oldInitialPrimeDocuments,
-        claimedDocumentBound: oldClaimedDocumentBound,
-        formulaUnderestimatesInitialPrime: oldInitialPrimeDocuments > oldClaimedDocumentBound,
-      },
     });
   }
 
   const maximumScope = scopeMeasurements.find((measurement) => measurement.managedEmployees === 700)!;
   equal(maximumScope.chunks, 24, 'M=700 must produce the current maximum 24 chunks');
-  equal(maximumScope.pending.streams, 72, 'maximum scope Pending must use 72 streams');
-  equal(maximumScope.pending.initialPrimeDocuments, 48, 'maximum scope Pending initial prime returns 48 available approval heads while closure streams remain empty in this fixture');
-  check(maximumScope.pending.returnedDocuments <= 72 + EVENT_STREAM_BATCH_SIZE * (EVENT_PENDING_PAGE_SIZE - 1), 'maximum scope Pending returned documents must satisfy the Wave 3 bound');
-  equal(maximumScope.oldPlan.initialPrimeDocuments, 432, 'old maximum-scope plan would request 432 initial documents');
-  check(maximumScope.pending.streams < Number(maximumScope.oldPlan.streams), 'Wave 3 maximum-scope stream plan must remain below old 6C fan-out');
+  equal(maximumScope.pending.streams, 7, 'maximum scope Pending keeps seven indexed streams regardless of managed-employee count');
+  check(maximumScope.pending.initialPrimeDocuments <= 7, 'initial pending prime returns no more than one document per stream');
+  check(maximumScope.pending.returnedDocuments <= 7 + EVENT_STREAM_BATCH_SIZE * (EVENT_PENDING_PAGE_SIZE - 1), 'maximum scope Pending returned documents stay within the executable bound');
 
   const allLeaveTypesResult = scopeMeasurements[0];
   check(Boolean(allLeaveTypesResult), 'C=1 synthetic result must exist');
@@ -618,6 +603,7 @@ async function run() {
   const dataSource = fs.readFileSync(path.resolve('app/events/eventDataSource.ts'), 'utf8');
   const paginationSource = fs.readFileSync(path.resolve('app/events/eventQueryPagination.ts'), 'utf8');
   const dashboard = fs.readFileSync(path.resolve('app/OperationsDashboardScreen.tsx'), 'utf8');
+  const activeSearch = fs.readFileSync(path.resolve('app/events/components/ExistingEventEmployeeDirectorySearch.tsx'), 'utf8');
   const mutationClient = fs.readFileSync(path.resolve('app/events/shiftEventMutation.ts'), 'utf8');
   const mutationFunction = fs.readFileSync(path.resolve('functions/shiftEventMutation.js'), 'utf8');
   const functions = fs.readFileSync(path.resolve('functions/index.js'), 'utf8');
@@ -626,7 +612,7 @@ async function run() {
   const eventTrigger = functions.slice(triggerStart, triggerEnd);
   equal((screen.match(/addDoc\(collection\(db, 'shiftEvents'\)/g) || []).length, 0, 'EventsScreen must not directly write shiftEvents after the atomic mutation boundary');
   equal((dashboard.match(/addDoc\(collection\(db, 'shiftEvents'\)/g) || []).length, 0, 'Dashboard Quick Code Change must not directly write shiftEvents');
-  check(/createOperationalShiftEvent\(/.test(screen) && /createOperationalShiftEvent\(/.test(dashboard), 'New Event and Quick Code Change must share the operational mutation client');
+  check(/createOperationalShiftEvent\(/.test(screen) && /navigateAfterCoverageModalDismiss\([\s\S]*?eventPrefill: \{[\s\S]*?source: 'dashboard_quick_code_change'/.test(dashboard), 'Quick Code Change must enter the Events form before the shared mutation client');
   check(/mutateShiftEventOperational/.test(mutationClient) && /httpsCallable/.test(mutationClient), 'client mutations must use the shared guarded callable');
   check(/exports\.mutateShiftEventOperational/.test(functions) && /createShiftEventMutationHandler/.test(functions), 'Functions index must expose the central operational mutation callable');
   check(/db\.runTransaction/.test(mutationFunction) && /LOCK_COLLECTION = \"shiftEventOperationalLocks\"/.test(mutationFunction), 'server mutation must use a Firestore transaction and deterministic operational locks');
@@ -641,22 +627,22 @@ async function run() {
   check(!/Promise\.all\(plans\.map/.test(paginationSource), 'stream priming must not start every query through unbounded Promise.all');
   check(/EVENT_QUERY_CONCURRENCY_LIMIT = 6/.test(paginationSource) && /runWithConcurrencyLimit/.test(paginationSource), 'production stream loading must enforce the six-query concurrency runner');
   check(!/LINE_MANAGER_LEAVE_TYPES|pending:leave:[^`]*eventType/.test(paginationSource), 'old five Leave streams per chunk must be removed');
-  check(/pending:closure:[^`]*[\s\S]*?schedule_updated_pending_line_manager_closure/.test(paginationSource), 'Wave 3 adds one managed closure stream per chunk without a global closure query');
+  check(/lane\('pending:closure', 'pending_closure', 'schedule_updated_pending_line_manager_closure'/.test(paginationSource), 'current closure status retains one indexed pending lane');
   check(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*?role === 'owner'[\s\S]*?role === 'operation'[\s\S]*?role === 'line_manager'[\s\S]*?\? 'pending' : 'events'/.test(screen), 'Owner Operation and Line Manager must default to My Actions while Supervisor defaults to Ongoing');
-  check(/useEffect\(\(\) => \{\s*if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return;\s*void loadPendingDataset\(false, 'reset'\);\s*\}, \[section, currentRole, user\?\.employeeId, scopeReady, managedEmployeeIds\.join\('\|'\)\]\);/.test(screen), 'My Actions must load from one guarded section effect');
-  check(/function selectSection\(next: EventSection\) \{\s*setSection\(next\);\s*\}/.test(screen), 'section intent must not issue a duplicate Pending load outside the guarded effect');
+  check(/useEffect\(\(\) => \{\s*if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return;\s*void loadPendingDataset\(false, 'reset'\);\s*\}, \[section, currentRole, user\?\.employeeId, scopeReady, managedEmployeeIds\.join\('\|'\), operationalContext\.serviceDate, operationalContext\.shift, exactSearchEmployeeId\]\);/.test(screen), 'My Actions must load from one guarded section effect with current date, shift and exact search identity');
+  check(/function selectSection\(next: EventSection\) \{\s*setSection\(next\);[\s\S]*?setRange\(resolveEventRange\(preset\)\);[\s\S]*?\}\s*\}/.test(screen) && !/function selectSection\(next: EventSection\) \{[^}]*loadPendingDataset/.test(screen), 'section intent changes date range without a duplicate direct Pending load');
   check(!/useEffect\(\(\) => \{[\s\S]{0,250}loadSuggestions\(\)[\s\S]{0,150}\}, \[visible, eventType, startIso, shift, area/.test(screen), 'create-form field changes must not auto-query suggestions');
-  check(/function goToStep[\s\S]*?nextStep === 2[\s\S]*?loadSuggestions/.test(screen), 'employee suggestions must load only on explicit Employee-step intent');
-  check(/coalesceRequest\([\s\S]{0,120}`create-suggestions:/.test(screen) && /setBoundedLocalCache\(suggestionCacheRef\.current/.test(screen), 'employee suggestions must use the shared request registry and bounded local cache');
-  check(/coverageDocumentCacheRef\.current\.has\(coverageKey\)[\s\S]*?`create-coverage:[\s\S]*?setBoundedLocalCache\(coverageDocumentCacheRef\.current/.test(screen), 'coverage documents must be reused by date and roster type across suggestion variants');
-  check(/coalesceRequest\([\s\S]{0,120}`create-employee:/.test(screen) && /setBoundedLocalCache\(employeeLookupCacheRef\.current/.test(screen), 'explicit employee lookup must coalesce and cache repeated IDs');
-  check(/if \(currentRole !== 'line_manager' \|\| demo\)/.test(screen), 'Supervisor and other roles must not resolve manager scope');
-  check(/if \(!canOpenEvents \|\| currentRole === 'supervisor'\)/.test(screen), 'Supervisor must execute zero Pending queries');
+  check(/B137_EXISTING_EVENT_DIRECTORY_RECOVERY = true/.test(screen) && /<ExistingEventEmployeeDirectorySearch/.test(screen), 'active Events employee search uses authorized directory projection');
+  check(/const timeout=setTimeout\(/.test(activeSearch) || /pendingSearchTimer\.current=setTimeout\(/.test(activeSearch), 'active search waits for input intent');
+  check(/inFlightSearchKey\.current===requestKey/.test(activeSearch) && /clearTimeout\(pendingSearchTimer\.current\)/.test(activeSearch), 'same-identity manual and delayed searches avoid duplicate requests');
+  check(/collection\(db,'employeeDirectory'\)/.test(activeSearch) && !/collection\(db,'employees'\)/.test(activeSearch), 'search reads only the existing authorized projection');
+  check(!/resolveManagerScope\(/.test(screen), 'broad read feed does not fetch a separate manager hierarchy');
+  check(/if \(section !== 'pending' \|\| currentRole === 'supervisor' \|\| !scopeReady\) return/.test(screen), 'Supervisor must execute zero Pending queries');
   check(/requestIdentity !== sessionIdentityRef\.current[\s\S]{0,220}\) return;[\s\S]{0,120}sessionCacheRef\.current\.setRange/.test(screen), 'stale range responses must not cache after identity changes');
   check(/if \(requestIdentity !== sessionIdentityRef\.current\) return;[\s\S]*?sessionCacheRef\.current\.setPending/.test(screen), 'stale Pending responses must not cache after identity changes');
   check(/if \(section === 'pending'\)[\s\S]*?invalidatePending[\s\S]*?loadPendingDataset\(true, 'reset'\)[\s\S]*?else[\s\S]*?invalidateRange[\s\S]*?loadRangeDataset\(true, 'reset'\)/.test(screen), 'pull-to-refresh must invalidate only the active dataset');
-  check(/if \(before\) return null;/.test(eventTrigger), 'Event updates must have an explicit early return');
-  check(eventTrigger.indexOf('if (before) return null;') < eventTrigger.indexOf('sendEventNotifications('), 'Event updates must return before recipient resolution');
+  check(/if \(!before\) \{[\s\S]*?sendEventNotifications\(eventId, after, "created"\)/.test(eventTrigger), 'creation notifications must stay inside the new Event branch');
+  check(/notifyEventTraineeCoverageChanges\(eventId, before, after\)/.test(eventTrigger), 'updates must still reconcile trainee coverage without replaying creation notifications');
   check(/recipientEmployeeId: cleanRecipientId[\s\S]*?tx\.set\(notificationRef/.test(functions) || /tx\.set\(notificationRef,[\s\S]*?recipientEmployeeId: cleanRecipientId/.test(functions), 'recipientEmployeeId must be in the original notification write');
 
   console.log(`Events Firestore operation budget smoke passed: ${checks} assertions`);

@@ -140,13 +140,13 @@ async function main() {
     const dayContext = { serviceDate: '2026-07-26', shift: 'day' } as const;
     const nightContext = { serviceDate: '2026-07-26', shift: 'night' } as const;
     assert.equal(belongsInHistory(dayApproved, dayContext), false);
-    assert.equal(belongsInHistory(dayApproved, nightContext), true);
+    assert.equal(belongsInHistory(dayApproved, nightContext), false, 'an approved Event still awaiting schedule update remains active after its shift');
     assert.equal(belongsInHistory(nightApproved, nightContext), false);
     assert.equal(belongsInHistory(oldUnderReview, nightContext), false, 'unresolved review remains operational until acted on');
     assert.equal(belongsInHistory(closed, dayContext), true, 'terminal workflow state is always History');
     const range = { preset: 'today', startDate: '2026-07-26', endDate: '2026-07-26' } as const;
-    assert.deepEqual(selectEventsForSection([dayApproved, nightApproved], 'events', range, nightContext).map((row) => row.id), ['night-approved']);
-    assert.deepEqual(selectEventsForSection([dayApproved, nightApproved], 'history', range, nightContext).map((row) => row.id), ['day-approved']);
+    assert.deepEqual(selectEventsForSection([dayApproved, nightApproved], 'events', range, nightContext).map((row) => row.id), ['day-approved', 'night-approved']);
+    assert.deepEqual(selectEventsForSection([dayApproved, nightApproved], 'history', range, nightContext).map((row) => row.id), []);
   });
 
   await test('multi-day overlap is inclusive and produces one result', () => {
@@ -315,7 +315,7 @@ async function main() {
       schedule_updated_pending_line_manager_followup: 'approved',
       schedule_updated_pending_operation_closure: 'approved',
       schedule_updated_pending_line_manager_closure: 'approved',
-      line_manager_followup_completed: 'approved',
+      line_manager_followup_completed: 'closed',
       operation_closed: 'closed',
       line_manager_closed: 'closed',
       cancelled: 'cancelled',
@@ -336,58 +336,38 @@ async function main() {
       event({ id: 'absence', eventType: 'absence' }),
       event({ id: 'approved', status: 'approved_schedule_pending_update' }),
     ];
-    assert.deepEqual(selectActionableEvents(ownerRows, 'operation', '9001').map((row) => row.id), ['leave']);
+    assert.deepEqual(selectActionableEvents(ownerRows, 'operation', '9001').map((row) => row.id), ['leave', 'absence']);
     const managerRows = [
       event({ id: 'managed-leave', status: 'pending_line_manager_approval', employeeIdNormalized: '1306' }),
       event({ id: 'managed-absence', eventType: 'absence', employeeIdNormalized: '7' }),
       event({ id: 'other', eventType: 'absence', employeeIdNormalized: '8' }),
     ];
-    assert.deepEqual(selectActionableEvents(managerRows, 'line_manager', '99', ['1306', '7']).map((row) => row.id), ['managed-leave', 'managed-absence']);
+    assert.deepEqual(selectActionableEvents(managerRows, 'line_manager', '99', ['1306', '7']).map((row) => row.id), [], 'Line Manager retains read scope without mutation authority');
     assert.equal(selectActionableEvents(ownerRows, 'supervisor', '9001').length, 0);
     const sorted = sortPendingEvents([
       event({ id: 'future', startDate: '2026-08-01', createdAt: { seconds: 1 } }),
       event({ id: 'started-newer', startDate: '2026-07-25', createdAt: { seconds: 2 } }),
       event({ id: 'started-oldest', startDate: '2026-07-25', createdAt: { seconds: 1 } }),
     ], '2026-07-26');
-    assert.deepEqual(sorted.map((row) => row.id), ['started-oldest', 'started-newer', 'future']);
+    assert.deepEqual(sorted.map((row) => row.id), ['started-oldest', 'future', 'started-newer']);
     assert.equal(dedupeEvents([managerRows[0], managerRows[0]]).length, 1);
   });
 
-  await test('only approved Leave Events enter the Line Manager approval stage', () => {
+  await test('Operation approval follows the current server status contract', () => {
     EVENT_TYPE_OPTIONS.forEach(({ key }) => {
-      if (key === 'absence') {
-        assert.throws(
-          () => nextDecisionStatus(
-            event({ eventType: key, status: 'pending_operation_review' }),
-            'operation',
-            'approve',
-          ),
-          (error: unknown) => error instanceof EventDecisionError && error.code === 'not_allowed',
-          'Absence bypasses the Operation approval transition',
-        );
-        return;
-      }
       const next = nextDecisionStatus(
         event({ eventType: key, status: 'pending_operation_review' }),
         'operation',
         'approve',
       );
-      if (LEAVE_EVENT_TYPES.has(key)) {
-        assert.equal(next, 'pending_line_manager_approval', `${key} must enter the Line Manager Leave stage`);
-      } else {
-        assert.notEqual(next, 'pending_line_manager_approval', `${key} must not enter the Line Manager Leave stage`);
-      }
+      assert.equal(next, 'approved_schedule_pending_update', `${key} must match the server Operation decision`);
     });
   });
 
   const decisions: Array<[string, ShiftEvent, string, 'approve' | 'reject', string]> = [
-    ['Operation approves leave', event(), 'operation', 'approve', 'pending_line_manager_approval'],
+    ['Operation approves leave', event(), 'operation', 'approve', 'approved_schedule_pending_update'],
     ['Operation approves nonleave', event({ eventType: 'code_change' }), 'operation', 'approve', 'approved_schedule_pending_update'],
     ['Operation rejects', event(), 'owner', 'reject', 'rejected_schedule_pending_update'],
-    ['Line Manager approves leave', event({ status: 'pending_line_manager_approval' }), 'line_manager', 'approve', 'line_manager_approved'],
-    ['Line Manager rejects leave', event({ status: 'pending_line_manager_approval' }), 'line_manager', 'reject', 'line_manager_rejected'],
-    ['Line Manager approves Absence', event({ eventType: 'absence' }), 'line_manager', 'approve', 'approved_schedule_pending_update'],
-    ['Line Manager rejects Absence', event({ eventType: 'absence' }), 'line_manager', 'reject', 'line_manager_rejected'],
   ];
   for (const [name, row, role, decision, expected] of decisions) {
     await test(name, async () => {
@@ -404,6 +384,15 @@ async function main() {
       assert.equal('notification' in result.patch, false);
     });
   }
+  await test('Line Manager read access never grants Operation mutation authority', async () => {
+    const row = event({ status: 'pending_line_manager_approval' });
+    const mock = mockBoundary(row);
+    await assert.rejects(executeEventDecision(mock.boundary, {
+      eventId: row.id, expectedStatus: row.status, decision: 'approve',
+      actor: { employeeId: '99', name: 'Manager', role: 'line_manager' },
+    }), (error: unknown) => error instanceof EventDecisionError && error.code === 'not_allowed');
+    assert.equal(mock.writes, 0);
+  });
 
   await test('cancellation preserves current cancelled status contract', async () => {
     const mock = mockBoundary(event({ status: 'line_manager_approved' }));
@@ -516,14 +505,14 @@ async function main() {
     assert.match(screen, /applyEventFilters/);
     assert.match(screen, /applyEventDecisionTransaction/);
     assert.match(screen, /resolveDeepLinkedEvent/);
-    assert.match(screen, /onPress=\{\(\) => openEventDetails\(row\.item\)\}/);
+    assert.match(screen, /onPress=\{\(\) => bulkSelectionMode \? toggleBulkSelection\(row\.item\) : openEventDetails\(row\.item\)\}/);
     assert.match(screen, /navigation\?\.navigate\?\.\('IosEventDetails', \{ eventId: item\.id \}\)/);
     assert.match(screen, /failedDeepLinkId && void openDeepLinkedEvent\(failedDeepLinkId\)/);
     assert.match(screen, /<FlatList/);
     assert.match(screen, /keyExtractor=\{\(row\) => row\.key\}/);
     assert.match(screen, /<OperationalSlotHeader slot=\{row\.slot\} relation=\{row\.relation\} section=\{section\} \/>/);
     assert.match(screen, /const traineeCoverageBlocked = traineeCoverageLoading \|\| !!traineeCoverageError \|\| !!eventAccessError \|\| \(traineeCoverage\?\.required === true && !traineeCoverageComplete\);/);
-    assert.match(screen, /const submitBlocked = saving \|\| !draftValidation\.valid \|\| traineeCoverageBlocked;/);
+    assert.match(screen, /const submitBlocked = saving \|\| !draftValidation\.valid \|\| traineeCoverageBlocked\s*\|\| \(managedEventSchedule && \(scheduleContextLoading \|\| !!scheduleContextError \|\| !scheduleContext/);
     assert.match(screen, /disabled=\{submitBlocked\}/);
     assert.match(screen, /InlineFieldError/);
     assert.doesNotMatch(screen, /type ShiftEvent\s*=/);

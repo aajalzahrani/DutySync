@@ -1157,7 +1157,12 @@ export const reviewedSurfaceSpecs: Record<string, ReviewedSurfaceSpec> = {
   },
   eventCard: {
     card: surface, title: text, subtitle: secondary, metaText: secondary,
+    featuredCard: { backgroundColor: 'surface', borderColor: 'accent' },
+    featuredHeadingDot: { backgroundColor: 'accent' },
+    featuredHeadingText: accent, featuredHeadingHint: secondary,
+    featuredAction: { backgroundColor: 'action' }, featuredActionText: { color: 'onAction' },
     supportingAction: { backgroundColor: 'warningSoft' },
+    supportingWaiting: { backgroundColor: 'control' },
     supportingCode: { backgroundColor: 'violetSoft' },
   },
   eventExperience: {

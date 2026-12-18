@@ -1,0 +1,82 @@
+{
+  "kind": "reviewed-local-candidate-not-production-baseline",
+  "createdUtc": "2026-12-18T20:18:33.137333+00:00",
+  "baseHead": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "branch": "codex/event-intelligence-b138-candidate",
+  "releaseQualified": false,
+  "originalProtectionManifestsModified": false,
+  "files": {
+    "app/EventsScreen.tsx": {
+      "sha256": "46d3658da296a081862502664f6bf13b252077bb08a8c94af110372580c611fc",
+      "bytes": 258819
+    },
+    "app/appearance/premiumScreenSlots.ts": {
+      "sha256": "fed2a9a49f1941bbbaa7a4ee924746b00e82060a74fc0f21673e69d074e878a6",
+      "bytes": 20957
+    },
+    "app/appearance/reviewedSurfaceSpecs.ts": {
+      "sha256": "ab0f4b1060506bf5765362b1bfdcb0b2fbffd7fd11098679c8da113024858f76",
+      "bytes": 104272
+    },
+    "app/educatorHub/TraineeEventsWorkspace.tsx": {
+      "sha256": "217cbb9ca626842fa90b61e507118bb96acaf96a5ecfa8ac23fcf8e8a21b34ee",
+      "bytes": 68116
+    },
+    "app/events/components/EventCard.tsx": {
+      "sha256": "4c90757d11a1c64f1ee04e6fb9c381a29e5f1625b6526a9d4a6be7287b6ac6c4",
+      "bytes": 12707
+    },
+    "app/events/components/EventDetailsModal.tsx": {
+      "sha256": "550cc266b94dbaf5d51ef22e2862bf58dd71fad13016f8b9f77ee6e129b932fd",
+      "bytes": 23854
+    },
+    "app/events/components/ExistingEventEmployeeDirectorySearch.tsx": {
+      "sha256": "338ebf07a0dec1bf882bf8a2175925476cd801bdd7afb60341a82759b0098eda",
+      "bytes": 7128
+    },
+    "app/events/components/IosEventDetailsScreen.tsx": {
+      "sha256": "d0c79c653531e1b68c10ab0fc00f4f2e2d958fbc4347e584e070b3c061e817ec",
+      "bytes": 19577
+    },
+    "scripts/dashboard-live-event-refresh-phase4-smoke.ts": {
+      "sha256": "957f15b9481053c374dd4d2c27f20a617c5b72ee3664b23ff57d6d9a63e4fba0",
+      "bytes": 15934
+    },
+    "scripts/educator-hub-trainee-events-v170-smoke.js": {
+      "sha256": "e7808b50ac2498b2dff2f409b7c1b27c1bdee54b1fceb590309c5ca880e93c6b",
+      "bytes": 32071
+    },
+    "scripts/events-data-source-pagination-smoke.ts": {
+      "sha256": "d88b3f1b0b2b2760c1bb44f0f88edccac412424799511fa055d9401c294f3e7f",
+      "bytes": 17020
+    },
+    "scripts/events-directory-search-dedupe-smoke.cjs": {
+      "sha256": "c4a8e60b878cdfe288a058f1c3295d5923186e8092f0f3b93213e39349d936c4",
+      "bytes": 1475
+    },
+    "scripts/events-firestore-operation-budget-smoke.ts": {
+      "sha256": "5741397c18e3eceec674f3046b1f90b085f90b8b0660d8c5a90387bd94fd5c9e",
+      "bytes": 34241
+    },
+    "scripts/events-operational-mutation-smoke.ts": {
+      "sha256": "03dab2ab930038695fe4c7ae2908e6009525fa21e6507c6fdc194bb0e1c09d9b",
+      "bytes": 14531
+    },
+    "scripts/events-premium-r4-cross-page-smoke.cjs": {
+      "sha256": "bda5999942249921ad523f6bb2ef482bfbf6bcddd36a6b87d0f5d48963b0e142",
+      "bytes": 3055
+    },
+    "scripts/events-trainee-stale-response-smoke.cjs": {
+      "sha256": "e45f7aaa59674f2e61a3dbf25acd8cb458beb915b54eda49bd2d45cb9ddd3672",
+      "bytes": 1844
+    },
+    "scripts/events-workflow-smoke.ts": {
+      "sha256": "eb3cf5f6bc61e113aec7d825f3a720eec337bc0d1882d6d6cb9b9d18dcdb21a4",
+      "bytes": 28397
+    },
+    "scripts/home-preceptor-transition-closure-smoke.js": {
+      "sha256": "4bd31c7aa53b543195f26c5448631f414a5aa4e02988326effe0abe8a253a971",
+      "bytes": 10428
+    }
+  }
+}

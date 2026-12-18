@@ -289,6 +289,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
   const [reportLoading, setReportLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const requestRef = useRef(0);
+  const itemsRequestRef = useRef(0);
   const reportRequestRef = useRef(0);
 
   useEffect(() => {
@@ -297,14 +298,15 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
     setLoadingSelected(true);
     loadEducatorHubTrainee(initialDirectoryId)
       .then((bundle) => { if (active) setSelected(bundle.trainee); })
-      .catch((loadError: any) => { if (active) console.log('Orientee Event orientee load error:', loadError); setError('Could not load orientee.'); })
+      .catch((loadError: any) => { if (active) { console.log('Orientee Event orientee load error:', loadError); setError('Could not load orientee.'); } })
       .finally(() => { if (active) setLoadingSelected(false); });
     return () => { active = false; };
   }, [initialDirectoryId, selected?.directoryId, blocked]);
 
   useEffect(() => {
-    if (!selected?.directoryId || blocked) { setItems([]); return; }
+    if (!selected?.directoryId || blocked) { ++itemsRequestRef.current; setItems([]); setLoadingItems(false); return; }
     void refreshItems();
+    return () => { ++itemsRequestRef.current; };
   }, [selected?.directoryId, blocked]);
 
   useEffect(() => {
@@ -331,7 +333,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
           if (scheduleShift === 'day' || scheduleShift === 'night') setNewShift(scheduleShift);
         }
       })
-      .catch((loadError: any) => { if (active) console.log('Orientee Event schedule load error:', loadError); setError('Could not load orientee schedule.'); })
+      .catch((loadError: any) => { if (active) { console.log('Orientee Event schedule load error:', loadError); setError('Could not load orientee schedule.'); } })
       .finally(() => { if (active) setContextLoading(false); });
     return () => { active = false; };
   }, [editorOpen, selected?.directoryId, startDate, blocked]);
@@ -347,7 +349,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
       setResults(Array.isArray(response?.items) ? response.items : []);
       setError('');
     } catch (searchError: any) {
-      if (requestId === requestRef.current) console.log('Orientee Event search error:', searchError); setError('Could not search orientees.');
+      if (requestId === requestRef.current) { console.log('Orientee Event search error:', searchError); setError('Could not search orientees.'); }
     } finally {
       if (requestId === requestRef.current) setSearching(false);
     }
@@ -355,17 +357,24 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
 
   async function refreshItems() {
     if (!selected?.directoryId) return;
+    const requestId = ++itemsRequestRef.current;
     setLoadingItems(true);
     try {
       const response = await loadTraineeEvents({ directoryId: selected.directoryId });
+      if (requestId !== itemsRequestRef.current) return;
       setItems(Array.isArray(response?.items) ? response.items : []);
       setError('');
     } catch (loadError: any) {
-      console.log('Orientee Events load error:', loadError); setError('Could not load Orientee Events.');
-    } finally { setLoadingItems(false); }
+      if (requestId === itemsRequestRef.current) { console.log('Orientee Events load error:', loadError); setError('Could not load Orientee Events.'); }
+    } finally { if (requestId === itemsRequestRef.current) setLoadingItems(false); }
   }
 
   function chooseTrainee(trainee: OrienteeHubRecord) {
+    ++requestRef.current;
+    setSearching(false);
+    ++itemsRequestRef.current;
+    setItems([]);
+    setLoadingItems(false);
     setSelected(trainee);
     setResults([]);
     setQueryText('');
@@ -468,7 +477,7 @@ export default function TraineeEventsWorkspace({ navigation, route }: any) {
       setOverview(result);
       setError('');
     } catch (reportError: any) {
-      if (requestId === reportRequestRef.current) console.log('Orientee Event overview error:', reportError); setError('Could not load orientee overview.');
+      if (requestId === reportRequestRef.current) { console.log('Orientee Event overview error:', reportError); setError('Could not load orientee overview.'); }
     } finally {
       if (requestId === reportRequestRef.current) setReportLoading(false);
     }

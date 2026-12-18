@@ -1,0 +1,84 @@
+[
+  {
+    "name": "events-workflow-smoke.ts",
+    "exit": 0,
+    "last": [
+      "PASS production screen uses centralized data, filters, transaction, and deep-link helpers\r",
+      "EVENTS WORKFLOW SMOKE PASSED: 22"
+    ]
+  },
+  {
+    "name": "events-data-source-pagination-smoke.ts",
+    "exit": 0,
+    "last": [
+      "Events data-source pagination smoke passed: 199 assertions"
+    ]
+  },
+  {
+    "name": "events-firestore-operation-budget-smoke.ts",
+    "exit": 0,
+    "last": [
+      "  ]\r",
+      "}"
+    ]
+  },
+  {
+    "name": "events-operational-mutation-smoke.ts",
+    "exit": 0,
+    "last": [
+      "events-operational-mutation-smoke: 66 assertions passed"
+    ]
+  },
+  {
+    "name": "dashboard-live-event-refresh-phase4-smoke.ts",
+    "exit": 0,
+    "last": [
+      "\r",
+      "Dashboard live Event refresh Phase 4 smoke passed: 63 assertions"
+    ]
+  },
+  {
+    "name": "events-premium-r4-cross-page-smoke.cjs",
+    "exit": 0,
+    "last": [
+      "EVENTS PREMIUM R4 CROSS-PAGE CONTRACT: 43 static checks PASS (Emulator and functional parity still mandatory)"
+    ]
+  },
+  {
+    "name": "educator-hub-trainee-events-v170-smoke.js",
+    "exit": 0,
+    "last": [
+      "PASS form context auto-loads roster code and smart code suggestions\r",
+      "EDUCATOR HUB TRAINEE EVENTS v1.7.0 SMOKE: 29 checks passed"
+    ]
+  },
+  {
+    "name": "home-preceptor-transition-closure-smoke.js",
+    "exit": 0,
+    "last": [
+      "PASS Home already uses one subscribed signal listener and forced server refresh\r",
+      "HOME_PRECEPTOR_TRANSITION_CLOSURE=10_PASS"
+    ]
+  },
+  {
+    "name": "events-directory-search-dedupe-smoke.cjs",
+    "exit": 0,
+    "last": [
+      "{\"status\":\"PASS\",\"manualSearchCancelsDebounce\":true,\"concurrentSameIdentityCoalesced\":true,\"laterSearchAllowed\":true,\"requests\":2}"
+    ]
+  },
+  {
+    "name": "events-trainee-stale-response-smoke.cjs",
+    "exit": 0,
+    "last": [
+      "{\"status\":\"PASS\",\"oldTraineeCompletionIgnored\":true,\"oldFailureIgnored\":true,\"latestRequestWins\":true,\"loadingScopedToLatest\":true}"
+    ]
+  },
+  {
+    "name": "events-operational-mutation-transaction-smoke.js",
+    "exit": 0,
+    "last": [
+      "events-operational-mutation-transaction-smoke: 165 assertions passed"
+    ]
+  }
+]

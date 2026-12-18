@@ -294,7 +294,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                   <View style={styles.amendIcon}><Ionicons name="create-outline" size={17} color={colors.purple} /></View>
                   <View style={{ flex: 1, minWidth: 0 }}>
                     <Text style={styles.amendTitle}>Amend Event</Text>
-                    <Text style={styles.amendSub}>Revision {Math.max(1, Number(item.operationalRevision) || 1)}</Text>
+                    <Text style={styles.amendSub}>Update event details</Text>
                   </View>
                   <Ionicons name="chevron-forward" size={18} color={colors.purple} />
                 </Pressable>

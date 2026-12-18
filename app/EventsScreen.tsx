@@ -301,6 +301,7 @@ export default function EventsScreen({ navigation, route }: any) {
     ? getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true })
     : 32;
   const currentRole = roleKey(user?.role);
+  const actorUid = String(auth.currentUser?.uid || session.currentUser?.uid || user?.uid || '');
   const demo = isDemoUser(user);
   const actingSupervisorRequested = !demo && currentRole === 'employee' && route?.params?.actingSupervisor === true;
   const actingEmployeeId = session.viewerEmployeeId || user?.employeeIdNormalized || user?.employeeId || user?.id || '';
@@ -455,6 +456,7 @@ export default function EventsScreen({ navigation, route }: any) {
 
   useEffect(() => {
     const sessionIdentity = [
+      actorUid,
       currentRole,
       normalizeCanonicalEmployeeId(user?.employeeId),
       demo ? 'demo' : 'live',
@@ -499,7 +501,7 @@ export default function EventsScreen({ navigation, route }: any) {
     setManagedEmployeeIds([]);
     setScopeReady(true);
 
-  }, [currentRole, demo, user?.employeeId]);
+  }, [actorUid, currentRole, demo, user?.employeeId]);
 
   useEffect(() => {
     // Global read does not depend on the separate manager decision scope.
@@ -1296,11 +1298,13 @@ export default function EventsScreen({ navigation, route }: any) {
       setNameSearchMatches(candidates);
       setNameSearchMessage(candidates.length ? '' : 'No names found. Try the first letters of a name.');
     } catch {
-      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current) {
+      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current
+        && sessionAtStart === sessionIdentityRef.current) {
         setNameSearchMessage('Name search is unavailable. Please try again.');
       }
     } finally {
-      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current) setNameSearchLoading(false);
+      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current
+        && sessionAtStart === sessionIdentityRef.current) setNameSearchLoading(false);
     }
   }
 
@@ -1319,6 +1323,19 @@ export default function EventsScreen({ navigation, route }: any) {
   function submitEventsSearch() {
     if (normalizeExactEmployeeSearch(filters.search)) applyExactEmployeeIdSearch();
     else void findEmployeeByName();
+  }
+
+  function showMyEvents() {
+    const employeeId = normalizeIndexedEmployeeSearchId(user?.employeeId);
+    if (!employeeId || !canOpenEvents) return;
+    nameSearchSequenceRef.current += 1;
+    setNameSearchLoading(false);
+    setNameSearchMatches([]);
+    setNameSearchMessage('');
+    setSelectedNameSearch(null);
+    setFilters((current) => ({ ...current, search: employeeId }));
+    setExactSearchEmployeeId(employeeId);
+    selectSection('events');
   }
 
   function toggleBulkSelection(item: ShiftEvent) {
@@ -1451,6 +1468,8 @@ export default function EventsScreen({ navigation, route }: any) {
             onLongPress={canBulkSelect ? () => toggleBulkSelection(row.item) : undefined}
             selectionMode={bulkSelectionMode}
             selected={bulkSelectedIds.includes(row.item.id)}
+            featured={section === 'pending' && !bulkSelectionMode && !session.isViewAsActive
+              && isOwnerOrOperation(currentRole) && row.item.id === sectionRows[0]?.id}
           />
         )}
         contentContainerStyle={[ui.scroll, { paddingBottom: tabContentBottom }]}
@@ -1470,6 +1489,8 @@ export default function EventsScreen({ navigation, route }: any) {
                 canCreate={canCreateEvent}
                 onNewEvent={openNewEventModal}
                 operationalContext={operationalContext}
+                section={section}
+                canAct={isOwnerOrOperation(currentRole)}
               />
             )}
 
@@ -1478,7 +1499,7 @@ export default function EventsScreen({ navigation, route }: any) {
             ) : (
               <>
                 <View style={s.workspaceCard}>
-                  <View style={s.segmentedTabs}>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.segmentedTabs} accessibilityLabel="Event sections">
                     {[
                       { key: 'pending', label: pendingLoaded
                         ? `Needs Action (${pendingEvents.length}${pendingCanLoadMore ? '+' : ''})`
@@ -1497,13 +1518,20 @@ export default function EventsScreen({ navigation, route }: any) {
                         <Text style={[s.segmentedTabText, section === item.key && s.segmentedTabTextActive]}>{item.label}</Text>
                       </TouchableOpacity>
                     ))}
-                  </View>
+                  </ScrollView>
 
                   <View style={s.filterHead}>
                     <TouchableOpacity style={s.dateButton} onPress={() => setFiltersVisible(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
                       <Ionicons name="options-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
                       <Text style={s.dateButtonText}>{activeFilterCount ? `Filters (${activeFilterCount})` : 'Filters'}</Text>
                     </TouchableOpacity>
+                    {!!normalizeIndexedEmployeeSearchId(user?.employeeId) && canOpenEvents && (
+                      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Show my Events"
+                        style={s.myEventsButton} onPress={showMyEvents} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>
+                        <Ionicons name="person-outline" size={16} color={appearanceColor(colors.navy, 'text')} />
+                        <Text style={s.myEventsButtonText}>My Events</Text>
+                      </TouchableOpacity>
+                    )}
                     {canBulkSelect && (
                       <TouchableOpacity
                         accessibilityRole="button"
@@ -2037,7 +2065,7 @@ function NewEventModal({
   }, [selectedEmployee?.employeeId, eventType, startIso, durationDays, shift, area, newShiftCode, code, hours, reason, notes]);
 
   useEffect(() => {
-    const identity = normalizeCanonicalEmployeeId(user?.employeeId);
+    const identity = `${String(auth.currentUser?.uid || user?.uid || '')}|${normalizeCanonicalEmployeeId(user?.employeeId)}`;
     if (createCacheIdentityRef.current === identity) return;
     createCacheIdentityRef.current = identity;
     suggestionCacheRef.current.clear();
@@ -2048,7 +2076,7 @@ function NewEventModal({
     employeeLookupSequenceRef.current += 1;
     scheduleContextSequenceRef.current += 1;
     traineeCoverageSequenceRef.current += 1;
-  }, [user?.employeeId]);
+  }, [user?.uid, user?.employeeId]);
 
   useEffect(() => {
     if (!visible) {
@@ -3510,15 +3538,27 @@ function EventWorkspaceHero({
   canCreate,
   onNewEvent,
   operationalContext,
+  section,
+  canAct,
 }: {
   navigation: any;
   showBack: boolean;
   canCreate: boolean;
   onNewEvent: () => void;
   operationalContext: EventsOperationalContext;
+  section: EventSection;
+  canAct: boolean;
 }) {
   const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
   const isNight = operationalContext.shift === 'night';
+  const focus = section === 'pending'
+    ? canAct ? { title: 'Your actions', detail: 'Review what needs you now' }
+      : { title: 'Events to review', detail: 'Follow the current decisions' }
+    : section === 'history'
+      ? { title: 'Event history', detail: 'See what was completed' }
+      : section === 'upcoming'
+        ? { title: 'Coming up', detail: 'See the next changes' }
+        : { title: 'Live events', detail: 'Follow changes as they happen' };
   return (
     <LinearGradient
       colors={[colors.navy3, colors.navy, '#173E74']}
@@ -3561,9 +3601,9 @@ function EventWorkspaceHero({
 
       <View style={s.heroContentRow}>
         <View style={s.heroCopy}>
-          <Text style={s.heroKicker}>SHIFT OPERATIONS</Text>
-          <Text style={s.heroTitle}>Shift Events</Text>
-          <Text style={s.heroSubtitle}>Changes, approvals & schedule impact</Text>
+          <Text style={s.heroKicker}>EVENT INTELLIGENCE</Text>
+          <Text style={s.heroTitle}>{focus.title}</Text>
+          <Text style={s.heroSubtitle}>{focus.detail}</Text>
         </View>
 
         <EventWorkspaceHeroGraphic night={isNight} />
@@ -4246,11 +4286,13 @@ const baseScreenStyles = StyleSheet.create({
   heroPulseDotActive: { left: '48%', width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,111,97,0.92)' },
   heroPulseDotLast: { right: 4 },
   workspaceCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 11, marginBottom: 14, ...shadow.soft },
-  segmentedTabs: { flexDirection: 'row', gap: 4, borderRadius: 17, backgroundColor: colors.cream2, padding: 3, marginBottom: 13 },
-  segmentedTab: { flex: 1, minHeight: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
+  segmentedTabs: { flexDirection: 'row', gap: 5, borderRadius: 17, backgroundColor: colors.cream2, padding: 3, marginBottom: 13, alignItems: 'center' },
+  segmentedTab: { minHeight: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   segmentedTabActive: { backgroundColor: colors.navy, ...shadow.soft },
   segmentedTabText: { color: eventExperienceColors.mutedText, fontSize: 13.5, fontWeight: '900', textAlign: 'center' },
   segmentedTabTextActive: { color: colors.white },
+  myEventsButton: { minHeight: 38, borderRadius: 13, backgroundColor: colors.cream2, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 5 },
+  myEventsButtonText: { color: colors.navy, fontSize: 12, fontWeight: '900' },
   rangeSearchRow: { flexDirection: 'row', marginTop: 8 },
   rangePill: { minHeight: 38, borderRadius: 15, paddingHorizontal: 11, backgroundColor: colors.cream2, flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
   shiftIdentityChip: { alignSelf: 'flex-start', minHeight: 30, borderRadius: 999, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 5, flexDirection: 'row', alignItems: 'center', gap: 5 },
@@ -4297,7 +4339,7 @@ const baseScreenStyles = StyleSheet.create({
   reviewSummaryKicker: { color: colors.purple, fontSize: 9, fontWeight: '900', letterSpacing: 0.9 },
   reviewSummaryTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', marginTop: 2 },
   reviewSummarySub: { color: eventExperienceColors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 2 },
-  filterHead: { flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  filterHead: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 12 },
   dateButton: { flex: 1, minHeight: 48, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
   dateButtonText: { color: colors.text, fontSize: 12.5, fontWeight: '900', flexShrink: 1 },
   newButton: { minHeight: 48, borderRadius: 18, backgroundColor: colors.navy, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },

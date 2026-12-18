@@ -1,0 +1,16 @@
+{
+  "status": "SOURCE_AND_HISTORY_REVIEWED_ACTIVE_DEPLOYED_SERVER_PARITY_PENDING",
+  "historicalEvidence": "CREATE_ROLES owner/operation/line_manager/supervisor exists since 2026-08-18; AMEND_ROLES introduced in 2026-12-18 checkpoint. Local server code accepts broad create and amend, while decision/follow-up/close/cancel are owner/operation only.",
+  "read": "Firestore Rules permit verified owner/operation/line_manager/supervisor read plus managed/self fallback; write false",
+  "create": "owner, operation, line_manager, supervisor; employee only with validated acting-supervisor slot",
+  "amend": "owner, operation, line_manager, supervisor; authenticated principal transaction and revision checks",
+  "approveRejectCancelFollowUpClose": "owner and operation only through server mutation policy",
+  "quickCodeChange": "Dashboard navigates to Events form, then shared guarded callable; no direct Dashboard mutation",
+  "bulk": "Individual server-authoritative transactions/revisions/audit for each selected Event; UI eligibility checked separately",
+  "securityChecks": [
+    "UID principal and linked employee re-read in same Firestore transaction for mutation",
+    "View As remains read-only in UI and server call path",
+    "direct Firestore Event writes denied"
+  ],
+  "limitation": "Exact serving mutation image/source and complete behavioral role matrix not newly proven. No permission change made."
+}

@@ -56,6 +56,7 @@ class FakeCollectionRef extends FakeQuery {
 class FakeTransaction {
   constructor(db) { this.db = db; this.ops = []; }
   async get(ref) { return ref.get(); }
+  async getAll(...refs) { return Promise.all(refs.map((ref) => this.get(ref))); }
   create(ref, value) { this.ops.push(['create', ref.path, value, {}]); }
   set(ref, value, options) { this.ops.push(['set', ref.path, value, options || {}]); }
   delete(ref) { this.ops.push(['delete', ref.path]); }
@@ -118,6 +119,17 @@ function makeHandler(db) {
     normalizeRole: (v) => String(v || '').trim().toLowerCase(),
     evaluateEmployeeAccess: () => ({ allowed: true }), todayIsoRiyadh: () => '2026-09-13',
     isEducation9DCode: (v) => /^9D/i.test(String(v || '')), createNotification: async () => ({ created: true }),
+    loadEffectivePreceptorAuthority: async (dateKey) => {
+      const roster = db.store.get(`rosterDailyCoverage/${dateKey}_cc`);
+      const relationships = (roster?.orienteeStaff || []).flatMap((entry) => {
+        const trainerId = canonicalEmployeeId(entry.preceptorEmployeeId);
+        const trainer = (roster.onDutyStaffDay || []).find((row) => canonicalEmployeeId(row.employeeId) === trainerId);
+        if (!trainer) return [];
+        return [{ traineeEmployeeId: canonicalEmployeeId(entry.employeeId), trainerEmployeeId: trainerId,
+          trainer, attendanceExpected: true, context: { targetArea: entry.targetArea, targetShift: entry.targetShift } }];
+      });
+      return { relationships };
+    },
   });
 }
 function employeeEntry(uid, role, employeeId, extra = {}) { return [`employees/${employeeId}`, { authUid: uid, role, employeeId, fullName: `${role}-${employeeId}`, email: extra.email || `${employeeId}@example.test`, isActive: true, ...extra }]; }
@@ -237,7 +249,7 @@ async function validationSuite() {
     [{eventType:'sick_leave',notes:'x'.repeat(4001)},'invalid-argument'],
     [{eventType:'sick_leave',endDate:'2027-01-20'},'invalid-argument'],
   ];
-  for(const [overrides, code] of cases){const db=baseOwnerDb();await assert.rejects(()=>createEvent(db,{clientRequestId:`bad-${Math.random()}`,...overrides}),(e)=>e?.code===code);assert.equal(db.transactionCount,0);}
+  for(const [overrides, code] of cases){const db=baseOwnerDb();const before=structuredClone([...db.store]);await assert.rejects(()=>createEvent(db,{clientRequestId:`bad-${Math.random()}`,...overrides}),(e)=>e?.code===code);assert.deepEqual([...db.store],before,'Invalid input must not mutate Firestore');assert.ok(db.transactionCount<=1,'Validation may perform one read-only schedule context transaction');}
   const db=baseOwnerDb();const ok=await createEvent(db,{clientRequestId:'max-text',reason:'x'.repeat(4000),notes:'y'.repeat(4000)});assert.equal(db.store.get(eventPath(ok.eventId)).reason.length,4000);
 }
 async function updateRevisionSuite() {

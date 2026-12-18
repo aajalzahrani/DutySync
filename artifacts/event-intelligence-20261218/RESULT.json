@@ -1,0 +1,472 @@
+{
+  "task": "Event Intelligence Center 2.0",
+  "checkedUtc": "2026-12-18T19:35:23.443653+00:00",
+  "headAtStart": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "branchAtStart": "safety/pre-multitenant-20260814-134304",
+  "newFixes": [
+    {
+      "file": "app/educatorHub/TraineeEventsWorkspace.tsx",
+      "finding": "Old trainee or older request can publish stale items/error/loading after account selection changes",
+      "change": "Request generation invalidation on selection/effect cleanup; latest completion only; scoped error branches",
+      "test": "scripts/events-trainee-stale-response-smoke.cjs PASS"
+    }
+  ],
+  "testHarnessFix": {
+    "file": "scripts/educator-hub-trainee-events-v170-smoke.js",
+    "change": "FakeTransaction.getAll implements current Firestore API with ordered parallel reads",
+    "historicalIntermediateFailure": "After getAll correction, validation and several more suites pass; trainerHomeSuite now fails on missing current Preceptor assignment fixture. Not masked or published."
+  },
+  "releaseDecision": "NOT_QUALIFIED: release:verify fails NotificationProvider reviewed baseline hash; Firebase offline release gate reports protected-file hash mismatches and 13 query surfaces. Active B138 source provenance and visual/device verification remain open. No OTA published.",
+  "productionSavingsMeasured": false,
+  "measurementsOrDeployedRevisionsChanged": false,
+  "additionalHarnessFix": {
+    "file": "scripts/home-preceptor-transition-closure-smoke.js",
+    "finding": "Harness omitted newly imported versionedScheduleReader dependency",
+    "result": "10/10 PASS after supplying subscription interface; production source untouched"
+  },
+  "updatedUtc": "2026-12-18T20:18:05.962609+00:00",
+  "designComplete": false,
+  "productionModified": false,
+  "currentDeltaPatch": "current-delta.patch",
+  "originalBaselineStatus": "RELEASE_BLOCKED_BY_EIGHT_BASELINE_FAILURES at intake; all eight now locally PASS after current-contract/harness corrections; historical logs retained",
+  "status": "LOCAL_CANDIDATE_EXPORTS_PASS_OTA_NOT_QUALIFIED",
+  "historicalBaselineFailures": [
+    {
+      "name": "events-workflow-smoke.ts",
+      "exit": 1,
+      "tail": [
+        "  actual: false,",
+        "  expected: true,",
+        "  operator: 'strictEqual',",
+        "  diff: 'simple'",
+        "}"
+      ]
+    },
+    {
+      "name": "events-data-source-pagination-smoke.ts",
+      "exit": 1,
+      "tail": [
+        "  actual: 20,",
+        "  expected: 1,",
+        "  operator: 'strictEqual',",
+        "  diff: 'simple'",
+        "}"
+      ]
+    },
+    {
+      "name": "events-firestore-operation-budget-smoke.ts",
+      "exit": 1,
+      "tail": [
+        "  actual: false,",
+        "  expected: true,",
+        "  operator: '==',",
+        "  diff: 'simple'",
+        "}"
+      ]
+    },
+    {
+      "name": "events-operational-mutation-smoke.ts",
+      "exit": 1,
+      "tail": [
+        "  operator: '==',",
+        "  diff: 'simple'",
+        "}",
+        "",
+        "Node.js v24.14.1"
+      ]
+    },
+    {
+      "name": "dashboard-live-event-refresh-phase4-smoke.ts",
+      "exit": 1,
+      "tail": [
+        "  operator: '==',",
+        "  diff: 'simple'",
+        "}",
+        "",
+        "Node.js v24.14.1"
+      ]
+    },
+    {
+      "name": "events-premium-r4-cross-page-smoke.cjs",
+      "exit": 1,
+      "tail": [
+        "  operator: '==',",
+        "  diff: 'simple'",
+        "}",
+        "",
+        "Node.js v24.14.1"
+      ]
+    },
+    {
+      "name": "educator-hub-trainee-events-v170-smoke.js",
+      "exit": 1,
+      "tail": [
+        "    at async FakeDb.runTransaction (C:\\projects\\DutySync\\scripts\\educator-hub-trainee-events-v170-smoke.js:107:20)",
+        "    at async loadTraineeScheduleContext (C:\\projects\\DutySync\\functions\\educatorHub.js:4334:26)",
+        "    at async handleSaveTraineeEvent (C:\\projects\\DutySync\\functions\\educatorHub.js:4461:22)",
+        "    at async createAuditLockSuite (C:\\projects\\DutySync\\scripts\\educator-hub-trainee-events-v170-smoke.js:204:40)",
+        "    at async checkAsync (C:\\projects\\DutySync\\scripts\\educator-hub-trainee-events-v170-smoke.js:32:39)"
+      ]
+    },
+    {
+      "name": "home-preceptor-transition-closure-smoke.js",
+      "exit": 1,
+      "tail": [
+        "    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)",
+        "    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)",
+        "    at node:internal/main/run_main_module:33:47",
+        "",
+        "Node.js v24.14.1"
+      ]
+    }
+  ],
+  "currentTestResults": {
+    "events-workflow-smoke.ts": {
+      "exit": 0,
+      "last": "EVENTS WORKFLOW SMOKE PASSED: 22"
+    },
+    "events-data-source-pagination-smoke.ts": {
+      "exit": 0,
+      "last": "Events data-source pagination smoke passed: 199 assertions"
+    },
+    "events-firestore-operation-budget-smoke.ts": {
+      "exit": 0,
+      "last": "}"
+    },
+    "events-operational-mutation-smoke.ts": {
+      "exit": 0,
+      "last": "events-operational-mutation-smoke: 66 assertions passed"
+    },
+    "dashboard-live-event-refresh-phase4-smoke.ts": {
+      "exit": 0,
+      "last": "Dashboard live Event refresh Phase 4 smoke passed: 63 assertions"
+    },
+    "events-premium-r4-cross-page-smoke.cjs": {
+      "exit": 0,
+      "last": "EVENTS PREMIUM R4 CROSS-PAGE CONTRACT: 43 static checks PASS (Emulator and functional parity still mandatory)"
+    },
+    "educator-hub-trainee-events-v170-smoke.js": {
+      "exit": 0,
+      "last": "EDUCATOR HUB TRAINEE EVENTS v1.7.0 SMOKE: 29 checks passed"
+    },
+    "home-preceptor-transition-closure-smoke.js": {
+      "exit": 0,
+      "last": "HOME_PRECEPTOR_TRANSITION_CLOSURE=10_PASS"
+    }
+  },
+  "remainingBlockers": [
+    "Visual and interactive QA: no local browser access or Android simulator/device",
+    "B138 active OTA source provenance not established",
+    "NotificationProvider reviewed routing baseline hash mismatch in release:verify",
+    "Firebase protected-file gate remains unresolved; 13 query surfaces in older manifest",
+    "Additional legacy integration suites fail against current contracts or protected source provenance; see additionalIntegrationTests"
+  ],
+  "currentEightBaselineSuites": {
+    "events-workflow-smoke.ts": {
+      "exit": 0,
+      "last": "EVENTS WORKFLOW SMOKE PASSED: 22"
+    },
+    "events-data-source-pagination-smoke.ts": {
+      "exit": 0,
+      "last": "Events data-source pagination smoke passed: 199 assertions"
+    },
+    "events-firestore-operation-budget-smoke.ts": {
+      "exit": 0,
+      "last": "}"
+    },
+    "events-operational-mutation-smoke.ts": {
+      "exit": 0,
+      "last": "events-operational-mutation-smoke: 66 assertions passed"
+    },
+    "dashboard-live-event-refresh-phase4-smoke.ts": {
+      "exit": 0,
+      "last": "Dashboard live Event refresh Phase 4 smoke passed: 63 assertions"
+    },
+    "events-premium-r4-cross-page-smoke.cjs": {
+      "exit": 0,
+      "last": "EVENTS PREMIUM R4 CROSS-PAGE CONTRACT: 43 static checks PASS (Emulator and functional parity still mandatory)"
+    },
+    "educator-hub-trainee-events-v170-smoke.js": {
+      "exit": 0,
+      "last": "EDUCATOR HUB TRAINEE EVENTS v1.7.0 SMOKE: 29 checks passed"
+    },
+    "home-preceptor-transition-closure-smoke.js": {
+      "exit": 0,
+      "last": "HOME_PRECEPTOR_TRANSITION_CLOSURE=10_PASS"
+    }
+  },
+  "confirmedFixes": [
+    "Trainee Events invalidates old list and search requests when selection changes",
+    "Events employee-directory search cancels a pending debounce on manual action and coalesces same-identity in-flight requests"
+  ],
+  "newTests": {
+    "events-directory-search-dedupe-smoke.cjs": "PASS manual plus pending debounce issues one request; in-flight duplicate coalesced; later request allowed",
+    "events-trainee-stale-response-smoke.cjs": "PASS old item completion and failure ignored; latest selection wins",
+    "final-eight-results.json": "All eight baseline suites exit0 on current source",
+    "typecheck": "PASS after latest Hero change"
+  },
+  "performanceEvidence": {
+    "localOnly": true,
+    "syntheticSameIdentitySearch": "2 simultaneous triggers -> 1 query invocation; a later search still runs",
+    "firestoreBudget": "Executable local range/pending page and concurrency checks PASS; billed production savings unmeasured"
+  },
+  "releaseStatus": "NOT_PUBLISHED; exported local iOS and Android candidates only",
+  "historicalEightBaselineFailuresPreserved": true,
+  "designProgress": "Action-focused Events workspace, clearer next steps and indexed My Events shortcut implemented; visual QA remains unverified",
+  "accessMatrix": "ACCESS-MATRIX.json",
+  "finalSourceTests": [
+    {
+      "name": "events-workflow-smoke.ts",
+      "exit": 0,
+      "last": [
+        "PASS production screen uses centralized data, filters, transaction, and deep-link helpers\r",
+        "EVENTS WORKFLOW SMOKE PASSED: 22"
+      ]
+    },
+    {
+      "name": "events-data-source-pagination-smoke.ts",
+      "exit": 0,
+      "last": [
+        "Events data-source pagination smoke passed: 199 assertions"
+      ]
+    },
+    {
+      "name": "events-firestore-operation-budget-smoke.ts",
+      "exit": 0,
+      "last": [
+        "  ]\r",
+        "}"
+      ]
+    },
+    {
+      "name": "events-operational-mutation-smoke.ts",
+      "exit": 0,
+      "last": [
+        "events-operational-mutation-smoke: 66 assertions passed"
+      ]
+    },
+    {
+      "name": "dashboard-live-event-refresh-phase4-smoke.ts",
+      "exit": 0,
+      "last": [
+        "\r",
+        "Dashboard live Event refresh Phase 4 smoke passed: 63 assertions"
+      ]
+    },
+    {
+      "name": "events-premium-r4-cross-page-smoke.cjs",
+      "exit": 0,
+      "last": [
+        "EVENTS PREMIUM R4 CROSS-PAGE CONTRACT: 43 static checks PASS (Emulator and functional parity still mandatory)"
+      ]
+    },
+    {
+      "name": "educator-hub-trainee-events-v170-smoke.js",
+      "exit": 0,
+      "last": [
+        "PASS form context auto-loads roster code and smart code suggestions\r",
+        "EDUCATOR HUB TRAINEE EVENTS v1.7.0 SMOKE: 29 checks passed"
+      ]
+    },
+    {
+      "name": "home-preceptor-transition-closure-smoke.js",
+      "exit": 0,
+      "last": [
+        "PASS Home already uses one subscribed signal listener and forced server refresh\r",
+        "HOME_PRECEPTOR_TRANSITION_CLOSURE=10_PASS"
+      ]
+    },
+    {
+      "name": "events-directory-search-dedupe-smoke.cjs",
+      "exit": 0,
+      "last": [
+        "{\"status\":\"PASS\",\"manualSearchCancelsDebounce\":true,\"concurrentSameIdentityCoalesced\":true,\"laterSearchAllowed\":true,\"requests\":2}"
+      ]
+    },
+    {
+      "name": "events-trainee-stale-response-smoke.cjs",
+      "exit": 0,
+      "last": [
+        "{\"status\":\"PASS\",\"oldTraineeCompletionIgnored\":true,\"oldFailureIgnored\":true,\"latestRequestWins\":true,\"loadingScopedToLatest\":true}"
+      ]
+    },
+    {
+      "name": "events-operational-mutation-transaction-smoke.js",
+      "exit": 0,
+      "last": [
+        "events-operational-mutation-transaction-smoke: 165 assertions passed"
+      ]
+    }
+  ],
+  "syntheticEmulator": {
+    "script": "scripts/events-manager-scope-emulator.cjs",
+    "passed": 12,
+    "failed": 0,
+    "evidence": "manager-scope-emulator.json",
+    "productionWrites": 0
+  },
+  "designChanges": [
+    "Priority event featured with context-specific next action",
+    "Horizontally scrollable section navigation",
+    "My Events indexed shortcut",
+    "Waiting-for-review language",
+    "Removed internal revision labels from Event detail actions"
+  ],
+  "visualVerification": "BLOCKED: local browser access unavailable; no Android emulator or physical device detected. No screenshot or visual pass claimed.",
+  "additionalIntegrationTests": [
+    {
+      "name": "event-notification-contract-smoke.js",
+      "exit": 0,
+      "last": [
+        "PASS deterministic event recipient reason dedupe remains SHA1 based\r",
+        "PASS production Function keeps creation plus explicit follow-up notification behavior and payload compatibility\r",
+        "PASS generic Event notifications remain creation-only; training coverage may change on amendment/cancellation\r",
+        "EVENT NOTIFICATION CONTRACT SMOKE PASSED: 21"
+      ]
+    },
+    {
+      "name": "events-automation-wave1-smoke.js",
+      "exit": 1,
+      "last": [
+        "  diff: 'simple'\r",
+        "}\r",
+        "\r",
+        "Node.js v24.14.1"
+      ]
+    },
+    {
+      "name": "events-automation-wave2-smoke.js",
+      "exit": 1,
+      "last": [
+        "  diff: 'simple'\r",
+        "}\r",
+        "\r",
+        "Node.js v24.14.1"
+      ]
+    },
+    {
+      "name": "events-automation-wave3-smoke.js",
+      "exit": 1,
+      "last": [
+        "  diff: 'simple'\r",
+        "}\r",
+        "\r",
+        "Node.js v24.14.1"
+      ]
+    },
+    {
+      "name": "events-code-change-direct-impact-smoke.ts",
+      "exit": 1,
+      "last": [
+        "  expected: 'Applied · Schedule Pending',\r",
+        "  operator: 'strictEqual',\r",
+        "  diff: 'simple'\r",
+        "}"
+      ]
+    },
+    {
+      "name": "events-ambulatory-code-change-e2e-smoke.js",
+      "exit": 1,
+      "last": [
+        "  diff: 'simple'\r",
+        "}\r",
+        "\r",
+        "Node.js v24.14.1"
+      ]
+    },
+    {
+      "name": "events-education-hub-event-coverage-scope-smoke.js",
+      "exit": 1,
+      "last": [
+        "  diff: 'simple'\r",
+        "}\r",
+        "\r",
+        "Node.js v24.14.1"
+      ]
+    },
+    {
+      "name": "events-ios-interaction-smoke.ts",
+      "exit": 1,
+      "last": [
+        "  expected: /if \\(!actionGuard\\.acquire\\(item\\.id\\)\\)/,\r",
+        "  operator: 'match',\r",
+        "  diff: 'simple'\r",
+        "}"
+      ]
+    },
+    {
+      "name": "events-role-scope-ux-smoke.ts",
+      "exit": 0,
+      "last": [
+        "Events GlobalRead + scoped decision authority + Premium role/scope UX smoke: PASS"
+      ]
+    },
+    {
+      "name": "events-premium-r2-bulk-smoke.cjs",
+      "exit": 1,
+      "last": [
+        "  expected: 2,\r",
+        "  operator: 'deepStrictEqual',\r",
+        "  diff: 'simple'\r",
+        "}"
+      ]
+    },
+    {
+      "name": "events-premium-r3-invalidation-smoke.cjs",
+      "exit": 0,
+      "last": [
+        "EVENTS PREMIUM R3 DASHBOARD TRIGGER: 5 synthetic assertions PASS (not Firestore Emulator)"
+      ]
+    },
+    {
+      "name": "events-effective-preceptor-authority-smoke.js",
+      "exit": 0,
+      "last": [
+        "PASS unmatched identities do not inherit another trainer\r",
+        "PASS duplicate identity with ambiguous context does not guess\r",
+        "PASS committed roster is preferred; stale legacy roster is not used\r",
+        "PASS EVENT_EFFECTIVE_PRECEPTOR_AUTHORITY=9"
+      ]
+    }
+  ],
+  "releaseGate": {
+    "releasePreflight": "PASS 41/41",
+    "releasePipelineSmoke": "PASS 14/14",
+    "releaseVerify": "FAIL NotificationProvider protected routing baseline hash; preexisting B138 source divergence",
+    "firebaseOffline": "FAIL protected hashes and 13 query surfaces; original manifest preserved",
+    "activeB138Provenance": "NOT_PROVEN",
+    "visualQA": "NOT_RUN no local browser or Android emulator"
+  },
+  "exports": {
+    "ios": [
+      {
+        "file": "export-ios/metadata.json",
+        "sizeBytes": 1805,
+        "sha256": "ac3f76411881637f509494feff738dfb7a0bbc9a1d19c1eecd473ccdcdec3bf5"
+      },
+      {
+        "file": "export-ios/_expo/static/js/ios/index-f4dad6160d2675006357ebbf52c12d4a.hbc",
+        "sizeBytes": 12744754,
+        "sha256": "2730e5b6ffc9a57372f126482b83b05d7ed8fd788dda0c5adcac549b861113e7"
+      }
+    ],
+    "android": [
+      {
+        "file": "export-android/metadata.json",
+        "sizeBytes": 1813,
+        "sha256": "2f7687ad32bae07d520afa0d435c8c3cbb63c0227d5d72ff08a2b3d5b1e7bcae"
+      },
+      {
+        "file": "export-android/_expo/static/js/android/index-471b0d3870e842cb070a3af97f180c5a.hbc",
+        "sizeBytes": 12766747,
+        "sha256": "a50ac3ac9f796c6bc3dd2adb68a3154367be188a12bc443b7cdf9095b11571ec"
+      }
+    ]
+  },
+  "historicalIntermediateTests": {
+    "home-preceptor-transition-closure-smoke.js": "PASS 10/10",
+    "educator-hub-trainee-events-v170-smoke.js": "FAIL current Preceptor assignment fixture",
+    "events-trainee-stale-response-smoke.cjs": "PASS",
+    "typecheck": "PASS"
+  }
+}

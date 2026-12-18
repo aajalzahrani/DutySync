@@ -98,7 +98,7 @@ const actingSupervisorServer = fs.readFileSync(path.resolve('app/actingSuperviso
 ok(!/addDoc\(collection\(db,\s*['"]shiftEvents['"]\)/.test(eventsScreen), 'New Event has no direct shiftEvents addDoc write');
 ok(!/addDoc\(collection\(db,\s*['"]shiftEvents['"]\)/.test(dashboard), 'Dashboard Quick Code Change has no direct shiftEvents addDoc write');
 ok(/createOperationalShiftEvent\(/.test(eventsScreen), 'New Event routes through the shared operational mutation client');
-ok(/createOperationalShiftEvent\(/.test(dashboard), 'Dashboard Quick Code Change routes through the same operational mutation client');
+ok(/navigateAfterCoverageModalDismiss\([\s\S]*?eventPrefill: \{[\s\S]*?source: 'dashboard_quick_code_change'/.test(dashboard), 'Dashboard Quick Code Change routes the prefilled action through Events');
 ok(/amendOperationalShiftEvent\(/.test(eventsScreen), 'Amend routes through the operational mutation client');
 ok(/decideOperationalShiftEvent\(/.test(mutationClient), 'Approve/reject/cancel route through the same mutation boundary');
 ok(/httpsCallable\(cloudFunctions, ['"]mutateShiftEventOperational['"]\)/.test(mutationClient), 'client uses the guarded callable wrapper');
@@ -122,19 +122,22 @@ ok(/where\(\"startDate\", \"<=\", rangeEnd\)/.test(mutationFunction) && /where\(
 ok(/rosterDailyCoverage/.test(mutationFunction) && /assertTargetNotUsedByBaseCoverage/.test(mutationFunction), 'server transaction validates target occupancy against base roster coverage');
 ok(/loadConfirmedBookingLeaveEvents/.test(mutationFunction) && /periodLabels/.test(mutationFunction), 'server transaction includes confirmed Booking Leave in effective availability');
 ok(/loadEmployeeRosterDocsForMutation/.test(mutationFunction) && /assertCodeChangeBaseEligibility/.test(mutationFunction), 'server independently verifies Code Change source assignment from employeeRosters');
-ok(/const managerScope = role === "line_manager"[\s\S]*resolveManagerScope/.test(mutationFunction) && /This Event is outside your managed employee scope/.test(mutationFunction), 'Line Manager create and decision mutations are re-authorized against server-resolved managed scope');
+ok(/CREATE_ROLES = new Set\(\["owner", "operation", "line_manager", "supervisor"\]\)/.test(mutationFunction)
+  && /EVENT_OPERATIONS_ROLES = new Set\(\["owner", "operation"\]\)/.test(mutationFunction)
+  && /if \(!EVENT_OPERATIONS_ROLES\.has\(role\)/.test(mutationFunction), 'historical broad create roles remain distinct from Owner/Operation decision authority');
 ok(/baseAssignmentForOperationalSlot/.test(mutationFunction) && /targetCodeLockId/.test(mutationFunction), 'base assignment is restored through conflict validation without creating a fake event code lock');
 ok(/canAmendEvent/.test(workflow) && /owner/.test(workflow) && /operation/.test(workflow), 'production workflow defines Amend permission for Owner/Operation');
 ok(/accessibilityLabel="Amend Event"/.test(detailsModal) && /testID="event-action-amend"/.test(detailsModal) && /onPress=\{\(\) => onAmend\(item\)\}/.test(detailsModal), 'non-iOS details exposes the operational Amend control and preserves its handler');
 ok(/accessibilityLabel="Amend Event"/.test(iosDetails) && /testID="ios-event-action-amend"/.test(iosDetails) && /runEventDetailsRouteAmend\(eventId\)/.test(iosDetails), 'iOS details exposes the operational Amend control and preserves its route handler');
 ok(!/Atomic update/.test(detailsModal) && !/Atomic update/.test(iosDetails), 'Amend UI omits implementation-language copy while preserving the operational action');
-ok(/Amended · Revision/.test(detailExperience) && /heroMetaRevision/.test(detailExperience), 'amended Events surface a premium revision identity in the details hero without an extra read');
+ok(/item\.amendmentCount[\s\S]*?item\.operationalRevision[\s\S]*?<HeroMeta icon="create-outline" text="Updated" tone="revision"/.test(detailExperience)
+  && /heroMetaRevision/.test(detailExperience), 'amended Events surface a plain-language Updated identity in the details hero without an extra read');
 ok(/buildSupervisorAssignmentTargets/.test(availability) && /kind: 'supervisor'/.test(availability), 'shared availability catalog includes Supervisor targets');
 ok(/SUP/.test(eventsScreen) && /supervisorCodeBadge/.test(eventsScreen), 'New Event picker visually distinguishes Supervisor codes');
 ok(/SUP/.test(dashboard) && /supervisorPillBadge/.test(dashboard), 'Dashboard Quick Code Change visually distinguishes Supervisor codes');
 ok(/OperationalMutationConflictCard/.test(eventsScreen), 'New Event/Amend displays premium inline conflict feedback');
 ok(/useEffect\(\(\) => \{\s*if \(isAmendMode\) return;[\s\S]*?eventType === 'death_leave'[\s\S]*?\}, \[eventType, isAmendMode\]\);/.test(eventsScreen), 'create-only defaults cannot overwrite a saved amendment draft');
-ok(/quickCodeChangeConflict/.test(dashboard) && /quickConflictCard/.test(dashboard), 'Dashboard displays inline atomic conflict feedback');
+ok(/OperationalMutationConflictCard/.test(eventsScreen) && /eventPrefill: \{[\s\S]*?source: 'dashboard_quick_code_change'/.test(dashboard), 'Dashboard prefill reaches the Events form that displays atomic conflict feedback');
 ok(/from ['"]\.\.\/viewAs\/guardedFunctions['"]/.test(actingSupervisorServer), 'Acting Supervisor callable validation stays behind the View As guard');
 ok(!/from ['"]firebase\/functions['"]/.test(actingSupervisorServer), 'Acting Supervisor validator no longer bypasses View As with direct firebase/functions callable access');
 

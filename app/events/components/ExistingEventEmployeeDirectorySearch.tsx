@@ -34,22 +34,28 @@ export default function ExistingEventEmployeeDirectorySearch({query,onQueryChang
   const [loading,setLoading]=useState(false);
   const [notice,setNotice]=useState('Enter the first letters of a name or an Employee ID.');
   const generation=useRef(0);
+  const pendingSearchTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
+  const inFlightSearchKey=useRef('');
   const allowedKey=Array.isArray(allowedEmployeeIds)?allowedEmployeeIds.map(normalizedId).sort().join('|'):'all';
   const key=JSON.stringify([uid,eligible,allowedKey]);
   const currentKey=useRef(key);currentKey.current=key;
   const allowedIds=Array.isArray(allowedEmployeeIds)?new Set(allowedEmployeeIds.map(normalizedId)):null;
   async function search() {
+    if(pendingSearchTimer.current){clearTimeout(pendingSearchTimer.current);pendingSearchTimer.current=null;}
     const value=String(query||'').normalize('NFKC').trim();
     const prefix=employeeNameSearchPrefix(value);
     const id=normalizedId(value);
-    const token=++generation.current;
     const context=key;
+    const requestKey=JSON.stringify([context,value]);
+    if(inFlightSearchKey.current===requestKey)return;
+    const token=++generation.current;
     if (!eligible || (!prefix&&!id) || value.length>64) {
       setItems([]);setLoading(false);
       setNotice(eligible?'Enter at least two letters of a name or a valid Employee ID.':'Search unavailable for this session.');
       return;
     }
     setLoading(true);setItems([]);setNotice('Searching employee directory...');
+    inFlightSearchKey.current=requestKey;
     try {
       const requests:Promise<any>[]=[];
       if (id) requests.push(getDocs(makeQuery(collection(db,'employeeDirectory'),where('employeeIdNormalized','==',id),limit(2))));
@@ -71,14 +77,14 @@ export default function ExistingEventEmployeeDirectorySearch({query,onQueryChang
     }catch{
       if(token!==generation.current||context!==currentKey.current)return;
       setItems([]);setNotice('Could not search the employee directory. Try again.');
-    }finally{if(token===generation.current)setLoading(false);}
+    }finally{if(inFlightSearchKey.current===requestKey)inFlightSearchKey.current='';if(token===generation.current)setLoading(false);}
   }
   useEffect(()=>{
     generation.current+=1;setItems([]);
     if (!eligible){setNotice('Search unavailable for this session.');setLoading(false);return;}
     if(!query.trim()){setNotice('Enter the first letters of a name or an Employee ID.');setLoading(false);return;}
-    const timeout=setTimeout(()=>{void search();},300);
-    return()=>{clearTimeout(timeout);generation.current+=1;};
+    pendingSearchTimer.current=setTimeout(()=>{pendingSearchTimer.current=null;void search();},300);
+    return()=>{if(pendingSearchTimer.current)clearTimeout(pendingSearchTimer.current);pendingSearchTimer.current=null;generation.current+=1;};
   },[query,key]);
   return <View style={s.lookupCard}>
     <Text style={[s.cardMiniTitle,{color:textColor}]}>Find employee</Text>

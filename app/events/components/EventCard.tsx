@@ -54,7 +54,18 @@ function toneFor(item: ShiftEvent, actionRequired: boolean, mode: ResolvedAppear
 }
 
 function supportingMessage(item: ShiftEvent, actionRequired: boolean) {
-  if (actionRequired) return { icon: 'flash-outline', text: 'Needs your review', kind: 'action' as const };
+  if (actionRequired) {
+    const status = String(item.status || '').trim().toLowerCase();
+    const nextStep = status === 'schedule_updated_pending_line_manager_followup'
+      ? 'Complete follow-up'
+      : status === 'schedule_updated_pending_line_manager_closure' || eventWorkflowStatusLabelForEvent(item) === 'Ready to close'
+        ? 'Close Event'
+        : 'Review and decide';
+    return { icon: 'flash-outline', text: nextStep, kind: 'action' as const };
+  }
+  if (['pending_operation_review', 'pending_line_manager_approval'].includes(String(item.status || '').trim().toLowerCase())) {
+    return { icon: 'time-outline', text: 'Waiting for review', kind: 'waiting' as const };
+  }
   if (item.eventType === 'code_change' && item.newShiftCode) {
     return { icon: 'swap-horizontal-outline', text: `${item.originalShiftCode || 'Current'} → ${item.newShiftCode}`, kind: 'code' as const };
   }
@@ -68,6 +79,7 @@ export function EventCard({
   onLongPress,
   selectionMode = false,
   selected = false,
+  featured = false,
 }: {
   item: ShiftEvent;
   actionRequired: boolean;
@@ -75,6 +87,7 @@ export function EventCard({
   onLongPress?: () => void;
   selectionMode?: boolean;
   selected?: boolean;
+  featured?: boolean;
 }) {
   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventCard);
   const styles = appearance.styles;
@@ -97,11 +110,18 @@ export function EventCard({
       hitSlop={EVENT_TOUCH_HIT_SLOP}
       accessibilityRole="button"
       accessibilityLabel={`${selectionMode ? (selected ? 'Selected, ' : 'Select, ') : ''}${item.eventTypeLabel || 'Shift Event'} for ${item.employeeName}, ${item.startDate} to ${endDate}, ${statusLabel}`}
-      style={styles.touchable}
+      style={[styles.touchable, featured && styles.featuredTouchable]}
     >
-      <View style={[styles.card, selected && { borderWidth: 2, borderColor: appearance.color(colors.coral, 'accent') }]}>
+      <View style={[styles.card, featured && styles.featuredCard, selected && { borderWidth: 2, borderColor: appearance.color(colors.coral, 'accent') }]}>
         <View style={[styles.accentRail, { backgroundColor: tone.fg }]} />
         <View style={styles.content}>
+          {featured && (
+            <View style={styles.featuredHeading}>
+              <View style={styles.featuredHeadingDot} />
+              <Text style={styles.featuredHeadingText}>YOUR NEXT STEP</Text>
+              <Text style={styles.featuredHeadingHint}>Priority review</Text>
+            </View>
+          )}
           <View style={styles.head}>
             <View style={[styles.icon, { backgroundColor: tone.iconBg }]}>
               <Ionicons name={iconForEventType(item.eventType) as any} size={20} color={tone.fg} />
@@ -132,9 +152,16 @@ export function EventCard({
           </View>
 
           {supporting && (
-            <View style={[styles.supporting, supporting.kind === 'action' ? styles.supportingAction : styles.supportingCode]}>
-              <Ionicons name={supporting.icon as any} size={15} color={tone.fg} />
-              <Text style={[styles.supportingText, { color: tone.fg }]}>{supporting.text}</Text>
+            <View style={[styles.supporting, supporting.kind === 'action' ? styles.supportingAction
+              : supporting.kind === 'waiting' ? styles.supportingWaiting : styles.supportingCode]}>
+              <Ionicons name={supporting.icon as any} size={15} color={supporting.kind === 'waiting' ? appearance.color(eventExperienceColors.mutedText, 'secondary') : tone.fg} />
+              <Text style={[styles.supportingText, { color: supporting.kind === 'waiting' ? appearance.color(eventExperienceColors.mutedText, 'secondary') : tone.fg }]}>{supporting.text}</Text>
+            </View>
+          )}
+          {featured && !selectionMode && (
+            <View style={styles.featuredAction}>
+              <Text style={styles.featuredActionText}>{supporting?.text || 'Open Event'}</Text>
+              <Ionicons name="arrow-forward" size={17} color={appearance.color(colors.white, 'onAction')} />
             </View>
           )}
         </View>
@@ -159,9 +186,17 @@ function Meta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' | 'n
 
 const baseReviewedStyles = StyleSheet.create({
   touchable: { marginBottom: 9 },
+  featuredTouchable: { marginBottom: 15 },
   card: { backgroundColor: colors.white, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, overflow: 'hidden', flexDirection: 'row', ...shadow.soft },
+  featuredCard: { borderColor: colors.coral, borderRadius: 22, backgroundColor: colors.white },
   accentRail: { width: 4, alignSelf: 'stretch', opacity: 0.72 },
   content: { flex: 1, minWidth: 0, paddingHorizontal: 12, paddingVertical: 11 },
+  featuredHeading: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 12 },
+  featuredHeadingDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.coral },
+  featuredHeadingText: { color: colors.coral, fontSize: 10, fontWeight: '900', letterSpacing: 0.8 },
+  featuredHeadingHint: { color: eventExperienceColors.mutedText, fontSize: 11, fontWeight: '700', marginLeft: 'auto' },
+  featuredAction: { alignSelf: 'flex-start', minHeight: 37, borderRadius: 12, backgroundColor: colors.navy, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, marginTop: 11 },
+  featuredActionText: { color: colors.white, fontSize: 12, fontWeight: '900' },
   head: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   icon: { width: 38, height: 38, borderRadius: 13, alignItems: 'center', justifyContent: 'center', flexShrink: 0 },
   textColumn: { flex: 1, minWidth: 0 },
@@ -179,6 +214,7 @@ const baseReviewedStyles = StyleSheet.create({
   metaTextNight: { color: eventShiftIdentityColors.night.text, fontWeight: '900' },
   supporting: { minHeight: 32, borderRadius: 12, marginTop: 9, paddingHorizontal: 9, flexDirection: 'row', alignItems: 'center', gap: 6 },
   supportingAction: { backgroundColor: '#FFF8E8' },
+  supportingWaiting: { backgroundColor: colors.cream2 },
   supportingCode: { backgroundColor: '#F7F5FF' },
   supportingText: { flex: 1, fontSize: 12, lineHeight: 16, fontWeight: '900' },
 });

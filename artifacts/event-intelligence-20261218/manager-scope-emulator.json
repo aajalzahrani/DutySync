@@ -1,0 +1,57 @@
+{
+  "results": [
+    {
+      "name": "Missing ambulatory daily coverage blocks manager create without writes",
+      "pass": true
+    },
+    {
+      "name": "Manager create is allowed for an actual managed employee",
+      "pass": true
+    },
+    {
+      "name": "Documented global manager initiation remains allowed, without granting decision scope",
+      "pass": true
+    },
+    {
+      "name": "Line Manager cannot complete approval/closure restricted to Owner or Operation",
+      "pass": true
+    },
+    {
+      "name": "Out-of-scope manager follow-up is denied without writes",
+      "pass": true
+    },
+    {
+      "name": "Stale revision is rejected for manager follow-up",
+      "pass": true
+    },
+    {
+      "name": "Verified legacy idToken cannot elevate manager into decision authority",
+      "pass": true
+    },
+    {
+      "name": "Verified legacy authToken cannot elevate manager into decision authority",
+      "pass": true
+    },
+    {
+      "name": "Unverified legacy token cannot forge a Manager identity",
+      "pass": true
+    },
+    {
+      "name": "Commit rechecks actor-revoked after preflight authentication",
+      "pass": true
+    },
+    {
+      "name": "Commit rechecks target-reassigned after preflight authentication",
+      "pass": true
+    },
+    {
+      "name": "Oversized manager cannot elevate restricted decision authority",
+      "pass": true
+    }
+  ],
+  "passed": 12,
+  "failed": 0,
+  "syntheticOnly": true,
+  "productionReads": 0,
+  "productionWrites": 0
+}

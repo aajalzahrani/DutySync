@@ -79,6 +79,11 @@ vm.runInThisContext('(function(require,module,exports){'+compiled+'\n})')((dep)=
   if(dep==='firebase/firestore')return {doc:()=>({}),onSnapshot:()=>()=>{}};
   if(dep==='./firebaseConfig')return {db:{}};
   if(dep==='./rosterIdentity')return {normalizeRosterEmployeeId:v=>String(v||'').trim().toLowerCase()};
+  if(dep==='./versionedScheduleReader')return {subscribeScheduleSignals:(_collection, callback)=>{
+    // The local fixture exercises normalization only; subscription delivery is
+    // covered by the separate versioned schedule reader tests.
+    return () => {};
+  }};
   throw Error('Unexpected dependency: '+dep);
 },moduleObj,moduleObj.exports);
 const {normalizeScheduleChangeSignal,scheduleChangeAffectsEmployee}=moduleObj.exports;

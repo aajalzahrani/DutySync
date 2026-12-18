@@ -1,0 +1,116 @@
+[
+  {
+    "name": "event-notification-contract-smoke.js",
+    "exit": 0,
+    "last": [
+      "PASS deterministic event recipient reason dedupe remains SHA1 based\r",
+      "PASS production Function keeps creation plus explicit follow-up notification behavior and payload compatibility\r",
+      "PASS generic Event notifications remain creation-only; training coverage may change on amendment/cancellation\r",
+      "EVENT NOTIFICATION CONTRACT SMOKE PASSED: 21"
+    ]
+  },
+  {
+    "name": "events-automation-wave1-smoke.js",
+    "exit": 1,
+    "last": [
+      "  diff: 'simple'\r",
+      "}\r",
+      "\r",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "events-automation-wave2-smoke.js",
+    "exit": 1,
+    "last": [
+      "  diff: 'simple'\r",
+      "}\r",
+      "\r",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "events-automation-wave3-smoke.js",
+    "exit": 1,
+    "last": [
+      "  diff: 'simple'\r",
+      "}\r",
+      "\r",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "events-code-change-direct-impact-smoke.ts",
+    "exit": 1,
+    "last": [
+      "  expected: 'Applied · Schedule Pending',\r",
+      "  operator: 'strictEqual',\r",
+      "  diff: 'simple'\r",
+      "}"
+    ]
+  },
+  {
+    "name": "events-ambulatory-code-change-e2e-smoke.js",
+    "exit": 1,
+    "last": [
+      "  diff: 'simple'\r",
+      "}\r",
+      "\r",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "events-education-hub-event-coverage-scope-smoke.js",
+    "exit": 1,
+    "last": [
+      "  diff: 'simple'\r",
+      "}\r",
+      "\r",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "events-ios-interaction-smoke.ts",
+    "exit": 1,
+    "last": [
+      "  expected: /if \\(!actionGuard\\.acquire\\(item\\.id\\)\\)/,\r",
+      "  operator: 'match',\r",
+      "  diff: 'simple'\r",
+      "}"
+    ]
+  },
+  {
+    "name": "events-role-scope-ux-smoke.ts",
+    "exit": 0,
+    "last": [
+      "Events GlobalRead + scoped decision authority + Premium role/scope UX smoke: PASS"
+    ]
+  },
+  {
+    "name": "events-premium-r2-bulk-smoke.cjs",
+    "exit": 1,
+    "last": [
+      "  expected: 2,\r",
+      "  operator: 'deepStrictEqual',\r",
+      "  diff: 'simple'\r",
+      "}"
+    ]
+  },
+  {
+    "name": "events-premium-r3-invalidation-smoke.cjs",
+    "exit": 0,
+    "last": [
+      "EVENTS PREMIUM R3 DASHBOARD TRIGGER: 5 synthetic assertions PASS (not Firestore Emulator)"
+    ]
+  },
+  {
+    "name": "events-effective-preceptor-authority-smoke.js",
+    "exit": 0,
+    "last": [
+      "PASS unmatched identities do not inherit another trainer\r",
+      "PASS duplicate identity with ambiguous context does not guess\r",
+      "PASS committed roster is preferred; stale legacy roster is not used\r",
+      "PASS EVENT_EFFECTIVE_PRECEPTOR_AUTHORITY=9"
+    ]
+  }
+]
