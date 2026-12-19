@@ -156,7 +156,11 @@ export function NotificationResponseCoordinator({ navigationRef }: { navigationR
         ? await resolveNotificationResponseRecord(pending.notificationId) : null;
       if (!sessionCurrent()) return;
       if (!record || String(record.recipientAuthUid||'')!==authUid) {
+        // A resolved denial must not leave the same OS response queued for
+        // another replay after a sign-in change or app restart.
+        await markResponseHandled(pending.responseId);
         await removePendingIfResponse(pending.responseId);
+        await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);
         return;
       }
       pending=normalizePendingNotification({...record,notificationId:record.id,

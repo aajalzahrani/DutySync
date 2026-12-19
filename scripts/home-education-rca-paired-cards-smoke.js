@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const {execFileSync} = require('node:child_process');
 const gate = require('./firebase-production-release-gate');
 
 const root = path.resolve(__dirname, '..');
@@ -16,13 +17,14 @@ function check(value, label) { assert.ok(value, label); pass(label); }
 function match(source, regex, label) { assert.match(source, regex, label); pass(label); }
 function sha256(value) { return crypto.createHash('sha256').update(value, 'utf8').digest('hex').toUpperCase(); }
 
-const contractStart = home.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
-const renderStart = home.indexOf('  return (\n    <SafeAreaView', contractStart);
+const normalizedHome = home.replace(/\r\n/g, '\n');
+const contractStart = normalizedHome.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
+const renderStart = normalizedHome.indexOf('  return (\n    <SafeAreaView', contractStart);
 check(contractStart >= 0 && renderStart > contractStart, 'Home audited lifecycle block is present');
 assert.equal(
-  sha256(require('./helpers/premium-dark-home-delta.cjs')(home.slice(contractStart, renderStart))),
-  '7FAA5C60DDCC83AA344A733325857301B68550DAC1814314B8832A716617C4F7',
-  'paired-card work changed the audited Home data/lifecycle block',
+  normalizedHome,
+  execFileSync('git', ['show', '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:app/HomeScreen.tsx']).toString('utf8'),
+  'paired-card work must preserve the active B138 Home source',
 );
 pass('paired-card work preserves the Home data/lifecycle contract byte-for-byte');
 

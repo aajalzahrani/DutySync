@@ -160,7 +160,9 @@ check('Directory management authority follows the existing audited Assigned Educ
   assert(hub.includes('const canManage = await canManageAssignedEducator(actor)'));
   assert(hub.includes("actor.role === 'owner'"));
   assert(hub.includes("actor.employeeId === PRIVILEGED_EMPLOYEE_ID"));
-  assert(hub.includes('loadEffectiveEducation9DIds(actor.todayDateKey)'));
+  assert(hub.includes('return withEducationDuty(async view => {'));
+  assert(hub.includes('loadEffectiveEducation9DIds(actor.todayDateKey, view)'));
+  assert(hub.includes('loadWeekendEducation9DEligibility(actor, view)'));
 });
 
 check('View As cannot mutate Orientee profiles', () => {
@@ -204,7 +206,7 @@ check('Direct Educator clinical ratings and coaching note are optional', () => {
   assert(start >= 0 && end > start, 'Educator decision handler must exist');
   const educatorDecision = hub.slice(start, end);
   assert.match(educatorDecision,
-    /const educatorComment = decision === 'return'\s*\? current\.educatorComment\s*: current\.requiresTrainer === false\s*\? dailyProgressOptionalNote\(payload\?\.educatorComment, 'Educator comment'\)\s*: dailyProgressRequiredNote\(payload\?\.educatorComment, 'Educator comment'\)/);
+    /const educatorComment = decision === 'return'\s*\? current\.educatorComment\s*: current\.requiresTrainer === false \|\| action === DAILY_PROGRESS_EDUCATOR_MONITOR_V4_ACTION\s*\? dailyProgressOptionalNote\(payload\?\.educatorComment, 'Educator comment'\)\s*: dailyProgressRequiredNote\(payload\?\.educatorComment, 'Educator comment'\)/);
   assert(educatorDecision.includes("const reason = dailyProgressRequiredNote(payload?.reason, 'Return reason')"));
   assert(!hub.includes('if (!directRatings?.[domain.id])'));
   assert(dailyUi.includes('EDUCATOR CLINICAL EVALUATION · OPTIONAL'));
@@ -239,7 +241,8 @@ check('Preceptor-required GC/CC/PFT routes enforce reviews except verified serve
   assert(hub.includes("record?.lastActionType === 'system_timeout_transition'"));
   assert(hub.includes('Number(record?.lastActionAtMs || 0) > 0'));
   assert(hub.includes('if (autoProcessed && !lateProvided)'));
-  assert(hub.includes('validateLatePreceptorProcessing(payload.latePreceptorProcessing, HttpsError)'));
+  assert(hub.includes('validateLatePreceptorProcessing(payload.latePreceptorProcessing, HttpsError, isMonitoringV4)'));
+  assert(hub.includes('if (!isMonitoringV3 && !isMonitoringV4 && lateProvided)'));
 });
 
 check('Client decision contract carries optional direct verification fields without any assignment mutation', () => {

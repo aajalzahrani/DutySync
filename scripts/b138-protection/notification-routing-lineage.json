@@ -1,0 +1,11 @@
+{
+  "kind": "B138_NOTIFICATION_ROUTING_REVIEWED_LINEAGE",
+  "historicalReviewedCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+  "historicalProviderSha256": "E0EF1FAA9EB56E0BA2892D16FD0421D818276549F7B33898410F98C300EA0F14",
+  "historicalDeviceRegistrationSha256": "0C4601AC3B5A32E3C2710C2D0B440E4700C4388757C7BF1D33E79A3840D1A64E",
+  "activeB138Commit": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "activeB138OtaGroup": "f71a0463-5aee-43e8-97bb-b1f48ddd3050",
+  "activeAndCandidateProviderSha256": "DBBFED1C45D0D118E55D021697DEC43D10ADBDD747984D9BF1D980ED0C4785CB",
+  "activeAndCandidateDeviceRegistrationSha256": "2CF9759DF7BA98773F45755A4FD1969C166966EE08A844C3BBD6CECA93534277",
+  "migrationScope": "Provider architecture and device-registration export; registration coordinator pin unchanged"
+}

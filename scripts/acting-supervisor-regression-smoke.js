@@ -318,8 +318,10 @@ check("Acting Supervisor Event requires server revalidation and stores audit met
 
 check("mobile roster import preview counts GDS and GNS as supervisors", () => {
   const source = fs.readFileSync(path.join(process.cwd(), "app", "components", "RosterImport.tsx"), "utf8");
-  assert.match(source, /\['DS', 'AD', 'PD', 'GDS'\]\.includes\(code\)/);
-  assert.match(source, /\['NS', 'AN', 'PN', 'GNS'\]\.includes\(code\)/);
+  assert.match(source, /function isSupervisorShiftCode\(value: any\)/);
+  assert.match(source, /classifyScheduleCode\(value\)\.classification === 'supervisor'/);
+  assert.equal(classifyScheduleCode('GDS').classification, 'supervisor');
+  assert.equal(classifyScheduleCode('GNS').classification, 'supervisor');
 });
 
 check("swap safety authority and notification recovery recognize GDS and GNS after lightweight discovery", () => {

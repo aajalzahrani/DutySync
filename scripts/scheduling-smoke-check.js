@@ -200,6 +200,7 @@ const loginSource = fs.readFileSync(path.join(root, "app", "LoginScreen.tsx"), "
 const calendarSource = fs.readFileSync(path.join(root, "app", "CalendarScreen.tsx"), "utf8");
 const rosterCalendarSource = fs.readFileSync(path.join(root, "app", "useRosterCalendar.ts"), "utf8");
 const publishedCalendarSource = fs.readFileSync(path.join(root, "app", "schedulingPublishedCalendar.ts"), "utf8");
+const publishedCalendarReadSource = fs.readFileSync(path.join(root, "functions", "publishedSchedulingCalendarRead.js"), "utf8");
 const staffDirectorySyncSource = fs.readFileSync(path.join(root, "functions", "staffDirectorySync.js"), "utf8");
 const rosterSyncSource = fs.readFileSync(path.join(root, "functions", "rosterSync.js"), "utf8");
 const ownerWorkflowRuntimeSource = fs.readFileSync(path.join(root, "app", "schedulingOwnerWorkflowRuntime.ts"), "utf8");
@@ -279,8 +280,14 @@ if (/doc\(db, ['"]employees['"]/.test(publishedCalendarSource) || /collection\(d
   throw new Error("Published Schedule Calendar must not rediscover the signed-in employee from employees.");
 }
 
-if (!publishedCalendarSource.includes("loadEmployeeProjection") || /versionId:\s*snap\.id,\s*\.\.\.main/.test(publishedCalendarSource)) {
-  throw new Error("Published Schedule Calendar must use a focused employee projection without a whole-version fallback.");
+if (!publishedCalendarSource.includes("httpsCallable")
+  || !publishedCalendarSource.includes("'readPublishedSchedulingCalendar'")
+  || !publishedCalendarReadSource.includes("principalHasCurrentAccess(principal,uid)")
+  || !publishedCalendarReadSource.includes("version.ref.collection('employees').doc(projectionId)")
+  || !publishedCalendarReadSource.includes("publicAssignment(a,target)")
+  || /versionId:\s*snap\.id,\s*\.\.\.main/.test(publishedCalendarSource)
+  || /assignments:\s*main\.assignments/.test(publishedCalendarReadSource)) {
+  throw new Error("Published Schedule Calendar must use the authorized focused employee projection without a client whole-version fallback.");
 }
 
 const staffDirectoryPreservesSourceIdentity =
@@ -322,9 +329,14 @@ for (const file of reachableProductionModules) {
   const source = fs.readFileSync(file, "utf8");
   const relativeFile = path.relative(root, file).replace(/\\/g, "/");
   const readOnlyLegacySchedulingRepository = relativeFile === "app/schedulingRepository.ts";
+  const modeAwareScheduleReader = relativeFile === "app/versionedScheduleReader.ts"
+    && source.includes("mode === 'versioned'")
+    && source.includes("return pin ? doc(db, ...versionedPath(pin, name), documentId) : doc(db, name, documentId)")
+    && !/\b(?:setDoc|addDoc|updateDoc|deleteDoc|writeBatch)\s*\(/.test(source);
   const forbiddenCollection = forbiddenLegacyCollections.find((collectionName) => {
     if (!source.includes(collectionName)) return false;
     if (readOnlyLegacySchedulingRepository && ["employeeRosters", "rosterUploads"].includes(collectionName)) return false;
+    if (modeAwareScheduleReader) return false;
     return true;
   });
   if (forbiddenCollection) {

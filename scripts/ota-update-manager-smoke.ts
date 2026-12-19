@@ -386,18 +386,29 @@ test('Android production version and runtime are derived from app.json', () => {
   assert.doesNotMatch(strings, /expo_runtime_version/);
 });
 
-test('notification registration files match the reviewed routing baseline', () => {
+test('notification registration files match the reviewed active B138 routing baseline', () => {
   const expected: Record<string, string> = {
-    // Reviewed delta from the release-gate 7FBBD3F2 baseline consists only of
-    // seven routing fields in NotificationItem and normalizeNotification.
-    // Device registration/coordinator pins below remain byte-identical.
-    // Independent routing, ownership and actual listener lifecycle suites
-    // exercise this implementation; the complete file pin is still enforced.
-    'app/notifications/NotificationProvider.tsx': 'E0EF1FAA9EB56E0BA2892D16FD0421D818276549F7B33898410F98C300EA0F14',
-    'app/notifications/deviceRegistration.ts': '0C4601AC3B5A32E3C2710C2D0B440E4700C4388757C7BF1D33E79A3840D1A64E',
+    // The prior E0EF... pin belongs to b429903 and remains recorded in
+    // b138-protection/notification-routing-lineage.json. EAS group f71a0463
+    // proves that 1bb6a31 is the active B138 source for both platforms.
+    'app/notifications/NotificationProvider.tsx': 'DBBFED1C45D0D118E55D021697DEC43D10ADBDD747984D9BF1D980ED0C4785CB',
+    'app/notifications/deviceRegistration.ts': '2CF9759DF7BA98773F45755A4FD1969C166966EE08A844C3BBD6CECA93534277',
     'app/notifications/notificationRegistrationCoordinator.ts': '1EC6427363C1700C4CA65680CC71F2B55C8959BED536CD73FFE6910A3B7468E5',
   };
+  const providerFile = 'app/notifications/NotificationProvider.tsx';
+  const hashBytes = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex').toUpperCase();
+  assert.equal(hashBytes(execFileSync('git', ['show', 'b42990349e256642cf1ea98e9ccd55120fe169f7:' + providerFile])),
+    'E0EF1FAA9EB56E0BA2892D16FD0421D818276549F7B33898410F98C300EA0F14');
+  assert.equal(hashBytes(execFileSync('git', ['show', '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:' + providerFile])),
+    expected[providerFile]);
+  const registrationFile = 'app/notifications/deviceRegistration.ts';
+  assert.equal(hashBytes(execFileSync('git', ['show', 'b42990349e256642cf1ea98e9ccd55120fe169f7:' + registrationFile])),
+    '0C4601AC3B5A32E3C2710C2D0B440E4700C4388757C7BF1D33E79A3840D1A64E');
+  assert.equal(hashBytes(execFileSync('git', ['show', '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:' + registrationFile])),
+    expected[registrationFile]);
   for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);
+  assert.notEqual(hashBytes(Buffer.concat([readFileSync(path.join(root, providerFile)), Buffer.from('tamper')])),
+    expected[providerFile], 'a modified protected provider must fail its pinned digest');
 });
 
 test('account deletion files preserve the reviewed baseline after Contact Us profile integration', () => {

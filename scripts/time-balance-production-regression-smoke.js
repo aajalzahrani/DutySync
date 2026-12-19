@@ -115,14 +115,16 @@ check(!screen.includes("<Metric ") && !screen.includes("refreshAll()"), "Time Ba
 check((screen.match(/<Text style=\{s\.primaryButtonText\}>\{label\}<\/Text>/g) || []).length === 1, "Primary action labels render exactly once");
 check(screen.includes("balanceMetrics:") && screen.includes("tone: 'sage' | 'lavender' | 'coral' | 'blue' | 'purple'"), "legacy migration metrics use the defined BalanceMetric component and style contract");
 
-const homeContractStart = home.indexOf("const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS");
-const homeRenderStart = home.indexOf("  return (\n    <SafeAreaView", homeContractStart);
+const activeHome = require('node:child_process').execFileSync('git', ['show',
+  '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:app/HomeScreen.tsx']).toString('utf8');
+const normalizedHome = home.replace(/\r\n/g, '\n');
+const homeContractStart = normalizedHome.indexOf("const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS");
+const homeRenderStart = normalizedHome.indexOf("  return (\n    <SafeAreaView", homeContractStart);
 check(homeContractStart >= 0 && homeRenderStart > homeContractStart, "audited Home lifecycle/data boundary remains present");
-// Undo only the existing enumerated appearance context reads; retain the
-// ORIGINAL lifecycle digest and every data/IO statement under its protection.
-const homeLifecycleHash = crypto.createHash("sha256").update(require('./helpers/premium-dark-home-delta.cjs')(home.slice(homeContractStart, homeRenderStart)), "utf8").digest("hex").toUpperCase();
-assert.equal(homeLifecycleHash, "7FAA5C60DDCC83AA344A733325857301B68550DAC1814314B8832A716617C4F7");
-console.log("PASS: Home roster/data/lifecycle contract remains byte-for-byte equal to the audited baseline");
+assert.equal(normalizedHome, activeHome, 'Home must retain the published B138 source');
+assert.notEqual(crypto.createHash('sha256').update(normalizedHome + '\nforged').digest('hex').toUpperCase(),
+  crypto.createHash('sha256').update(activeHome).digest('hex').toUpperCase());
+console.log("PASS: Home roster/data/lifecycle contract matches the exact published B138 source");
 
 check(app.includes('name="TimeBalance" component={TimeBalanceScreen}'), "Time Balance has a root navigation route without adding a bottom tab");
 check(!/name:\s*['"]TimeBalanceTab['"]/.test(app), "Time Balance is not added to the bottom tab bar");

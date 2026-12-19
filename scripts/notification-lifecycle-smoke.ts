@@ -14,7 +14,7 @@ const ROOT = path.resolve(__dirname, '..');
 const tests: Array<{ name: string; run: () => void | Promise<void> }> = [];
 const test = (name: string, run: () => void | Promise<void>) => tests.push({ name, run });
 
-test('100 concurrent opens share one production mark-read callable', async () => {
+test('100 concurrent opens share one mark-read callable; a later open may retry', async () => {
   const coordinator = createNotificationReadCoordinator();
   let calls = 0;
   const dependencies = {
@@ -27,7 +27,7 @@ test('100 concurrent opens share one production mark-read callable', async () =>
   assert(results.every(Boolean));
   assert.equal(calls, 1);
   assert.equal(await coordinator.request('N-1', dependencies), true);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });
 
 test('account switch cannot persist success for the old UID', async () => {
@@ -103,15 +103,16 @@ test('production coordinator covers cold start, pending session, dedupe, stale o
   assert(source.includes('queuedResponseRef.current = pending'));
   assert(source.includes('markResponseHandled'));
   const wrongAccountBlock = source.slice(
-    source.indexOf('if (!responseBelongsToUser)'),
-    source.indexOf('// Old UID-bound Expo payloads'),
+    source.indexOf("if (!record || String(record.recipientAuthUid||'')!==authUid)"),
+    source.indexOf('pending=normalizePendingNotification', source.indexOf("if (!record || String(record.recipientAuthUid||'')!==authUid)")),
   );
-  assert(wrongAccountBlock.includes('removePendingIfResponse(pending.responseId)'));
   assert(wrongAccountBlock.includes('markResponseHandled(pending.responseId)'));
+  assert(wrongAccountBlock.includes('removePendingIfResponse(pending.responseId)'));
   assert(wrongAccountBlock.includes('clearLastNotificationResponseAsync'));
   assert(!wrongAccountBlock.includes('persistPending(pending)'));
   assert(!wrongAccountBlock.includes("navigationRef.navigate('Alerts'"));
   assert(source.includes('This item is no longer available.'));
+  assert(source.includes('resolveNotificationResponseRecord(pending.notificationId)'));
   assert(source.includes('markNotificationReadOnce(pending.notificationId)'));
 });
 

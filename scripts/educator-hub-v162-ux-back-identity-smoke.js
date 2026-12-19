@@ -41,7 +41,14 @@ check('conflicted or removed operational lock fails closed for trainer matching'
   assert.strictEqual(hub.applyOperationalLocksToDutySnapshot(snapshot,[{kind:'employee',employeeIdNormalized:'1001',shift:'day',reservedCode:'',reservedGroup:'',removeEventId:'e2'}],canonical).staff.length,0);
 });
 check('Hub and Summative read the same bounded atomic operational lock projection',()=>{
-  for(const rel of ['functions/educatorHub.js','functions/educatorSummative.js']){ const source=fs.readFileSync(path.join(root,rel),'utf8'); assert(source.includes("collection('shiftEventOperationalLocks')")||source.includes("db.collection('shiftEventOperationalLocks')")); assert(source.includes("where('date', '==', dateKey)")); assert(source.includes('DUTY_OPERATIONAL_LOCK_LIMIT + 1')); }
+  const hubSource=fs.readFileSync(path.join(root,'functions/educatorHub.js'),'utf8');
+  const shared=fs.readFileSync(path.join(root,'functions/sharedEducationDutyReads.cjs'),'utf8');
+  const summative=fs.readFileSync(path.join(root,'functions/educatorSummative.js'),'utf8');
+  assert(hubSource.includes('educationDutyReadsFactory({db, limit: DUTY_OPERATIONAL_LOCK_LIMIT, HttpsError})'));
+  assert(shared.includes("collection('shiftEventOperationalLocks').where('date', '==', date).limit(limit + 1)"));
+  assert(shared.includes('if (rows.size > limit)'));
+  assert(summative.includes("db.collection('shiftEventOperationalLocks')"));
+  assert(summative.includes('DUTY_OPERATIONAL_LOCK_LIMIT + 1'));
 });
 check('Education 9D authorization is derived from the effective lock-backed duty snapshot',()=>{ const source=fs.readFileSync(path.join(root,'functions','educatorHub.js'),'utf8'); assert(source.includes('collectEducation9DIdsFromDutySnapshot(effectiveDutySnapshot')); const summative=fs.readFileSync(path.join(root,'functions','educatorSummative.js'),'utf8'); assert(summative.includes('collectEducation9DIdsFromDutySnapshot(effectiveDutySnapshot')); });
 

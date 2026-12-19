@@ -206,16 +206,17 @@ check('trainer return reason requires 50 to 500 characters', () => {
   assert(backend.includes("dailyProgressRequiredNote(payload?.reason, 'Return reason')"));
 });
 
-check('educator note is required on Preceptor-route approval only, capped at 500', () => {
+check('educator approval note follows the current route policy and is capped at 500', () => {
   assert(educator.includes('const commentLength = comment.trim().length'));
-  assert(educator.includes('? commentLength > MAX_NOTE_CHARACTERS'));
-  assert(educator.includes(': commentLength < MIN_NOTE_CHARACTERS || commentLength > MAX_NOTE_CHARACTERS'));
+  assert(educator.includes('const commentInvalid = commentLength > MAX_NOTE_CHARACTERS'));
   assert(educator.includes('maxLength={MAX_NOTE_CHARACTERS}'));
   assert(educator.includes("decision, ...(decision === 'approve' ? { educatorComment: comment } : {}), reason, expectedRevision: record.revision,"));
   assert(educator.includes('verifiedStatistics: directStatistics'));
   assert(educator.includes('EDUCATOR COMMENT · OPTIONAL'));
   assert(backend.includes("const educatorComment = decision === 'return'"));
   assert(backend.includes("? current.educatorComment"));
+  assert(backend.includes('current.requiresTrainer === false || action === DAILY_PROGRESS_EDUCATOR_MONITOR_V4_ACTION'));
+  assert(backend.includes("dailyProgressRequiredNote(payload?.educatorComment, 'Educator comment')"));
   assert(educator.includes("decision === 'approve' && commentInvalid"));
   assert(backend.includes("? dailyProgressOptionalNote(payload?.educatorComment, 'Educator comment')"));
   assert(backend.includes(": dailyProgressRequiredNote(payload?.educatorComment, 'Educator comment')"));

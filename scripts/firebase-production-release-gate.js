@@ -7,7 +7,13 @@ const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
-const CONTRACT_PATH = path.join(__dirname, 'firebase-production-release-gate.contract.json');
+// The original B137 contract remains immutable and directly selectable for
+// historical verification. Local B138 qualification uses a separately reviewed,
+// SHA-pinned candidate contract; neither path is computed from live source.
+const HISTORICAL_CONTRACT_PATH = path.join(__dirname, 'firebase-production-release-gate.contract.json');
+const CONTRACT_PATH = process.argv.includes('--historical-baseline')
+  ? HISTORICAL_CONTRACT_PATH
+  : path.join(__dirname, 'b138-protection', 'firebase-production-release-gate.b138.contract.json');
 const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx']);
 const QUERY_TOKEN_RE = /(\.where\s*\(|\bwhere\s*\(|\.orderBy\s*\(|\borderBy\s*\(|\bcollectionGroup\s*\(|\bstartAfter\s*\(|\bstartAt\s*\(|\bendBefore\s*\(|\bendAt\s*\()/;
 const INEQUALITY_OPERATORS = new Set(['<', '<=', '>', '>=', '!=', 'not-in']);
