@@ -92,12 +92,17 @@ const routeStore = read('app/events/eventDetailsRouteStore.ts');
 
 ok(index.includes('.schedule("10 7,10,19 * * *")') && index.includes('processDueEventLifecycle'), 'existing scheduled Event function performs bounded lifecycle sweeps at operational checkpoints');
 ok(!index.includes('dailyEventFollowUpReminders disabled for Events workflow.'), 'Wave 2 no longer leaves the existing lifecycle scheduler disabled');
-ok(shiftMutation.includes('.where("lifecycleDueAt", "<=", nowIso)'), 'lifecycle scheduler uses one due-field query instead of client polling');
+ok(/\.where\(['"]lifecycleDueAt['"],\s*['"]<=['"],\s*nowIso\)/.test(shiftMutation)
+  && /\.orderBy\(['"]lifecycleDueAt['"],\s*['"]asc['"]\)/.test(shiftMutation)
+  && shiftMutation.includes('startAfter(cursor)') && shiftMutation.includes('maxScanned = 2500'),
+  'lifecycle scheduler uses bounded, ordered due-field pages instead of client polling');
 ok(!shiftMutation.includes('setInterval(') && !shiftMutation.includes('setTimeout('), 'Wave 2 adds no polling timers');
 ok(!screen.includes('onSnapshot(') && !dataSource.includes('onSnapshot('), 'Wave 2 adds no Event client listener');
 ok(shiftMutation.includes('action === "follow_up_complete"'), 'follow-up completion uses the existing Event mutation callable');
 ok(dataSource.includes('completeEventFollowUpTransaction') && routeStore.includes('runEventDetailsRouteFollowUp'), 'follow-up action stays on the existing Event route/data path');
-ok(workflow.includes("role === 'line_manager'") && workflow.includes('schedule_updated_pending_line_manager_followup'), 'client action eligibility is limited to Line Manager and the explicit due state');
+ok(workflow.includes('isEventOperationsRole(role)') && workflow.includes('schedule_updated_pending_line_manager_followup')
+  && shiftMutation.includes('if (!EVENT_OPERATIONS_ROLES.has(role) || (!completingHrFollowUp && !completingAttendanceClosure))'),
+  'current client and server grant follow-up only to Owner/Operation in the explicit due state');
 ok(screen.includes('!session.isViewAsActive') && screen.includes('canCompleteEventFollowUp'), 'View As keeps the new mutation action read-only');
 ok(modal.includes('Complete follow-up') && ios.includes('Complete follow-up'), 'follow-up action is concise and available on both detail presentations');
 ok(detail.includes('label="Follow-up ready"') && detail.includes('label="Completed"') && detail.includes("DutySync"), 'automatic lifecycle activity is visible to the end user');

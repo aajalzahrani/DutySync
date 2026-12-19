@@ -1,0 +1,114 @@
+[
+  {
+    "name": "notification-routing-smoke.ts",
+    "exit": 0,
+    "last": [
+      "PASS: pending TTL is anchored to the Expo notification date and does not reset on restart",
+      "PASS: foreground suppression requires the same leaf route and same entity",
+      "PASS: actual App route registry contains every resolver destination",
+      "PASS: Alerts and push coordinator import the one production resolver",
+      "Notification routing smoke passed: 11/11",
+      ""
+    ]
+  },
+  {
+    "name": "notification-lifecycle-smoke.ts",
+    "exit": 1,
+    "last": [
+      "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+      "",
+      "2 !== 1",
+      "",
+      "    at Object.run (C:\\projects\\DutySync\\scripts\\notification-lifecycle-smoke.ts:30:10)",
+      "    at async <anonymous> (C:\\projects\\DutySync\\scripts\\notification-lifecycle-smoke.ts:127:5)"
+    ]
+  },
+  {
+    "name": "notification-ownership-closure-smoke.cjs",
+    "exit": 1,
+    "last": [
+      "PASS UID-less history rows never become offline ownership proof",
+      "",
+      "FAIL Old unscoped cache cannot display a foreign notification: Expected one useEffect callback for 'cache-read'; found 0",
+      "FAIL A prior principal identity cache cannot be reused after reassignment: Expected one useEffect callback for 'cache-read'; found 0",
+      "FAIL Blocked sessions cannot display even a correctly scoped cache: Expected one useEffect callback for 'cache-read'; found 0",
+      "FAIL Verified offline session retains its own scoped cache: Expected one useEffect callback for 'cache-read'; found 0"
+    ]
+  },
+  {
+    "name": "notification-identity-consistency-root-smoke.cjs",
+    "exit": 0,
+    "last": [
+      "PASS real transaction quarantines malformed legacy identifier without audit or writes",
+      "PASS dry run preserves a consistent message",
+      "PASS only explicitly authorized consistent repair writes message and audit atomically",
+      "PASS wrong actor never mutates",
+      "NOTIFICATION IDENTITY CONSISTENCY: 17/17 PASS - SYNTHETIC ONLY",
+      ""
+    ]
+  },
+  {
+    "name": "notification-device-session-smoke.cjs",
+    "exit": 0,
+    "last": [
+      "Notification device state actual callback: 5/5 PASS",
+      ""
+    ]
+  },
+  {
+    "name": "notification-history-client-smoke.cjs",
+    "exit": 0,
+    "last": [
+      "History production pager: concurrency, pagination, terminal cache, account isolation and stale-result tests PASS. No Firebase operations.",
+      ""
+    ]
+  },
+  {
+    "name": "notification-cross-layer-conflict-smoke.cjs",
+    "exit": 0,
+    "last": [
+      "  \"failed\": 0,",
+      "  \"syntheticOnly\": true,",
+      "  \"productionReads\": 0,",
+      "  \"productionWrites\": 0",
+      "}",
+      ""
+    ]
+  },
+  {
+    "name": "notification-read-write-budget-smoke.ts",
+    "exit": 1,
+    "last": [
+      "  expected: 1,",
+      "  operator: 'strictEqual',",
+      "  diff: 'simple'",
+      "}",
+      "",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "notification-contract-smoke.ts",
+    "exit": 0,
+    "last": [
+      "PASS: schedule synchronization contract is hidden and cannot request push",
+      "PASS: client workflows delegate notification creation to the trusted server writer",
+      "PASS: swap screens delegate notification ownership to the callable backend",
+      "PASS: backend producers use the backend contract or deterministic builder",
+      "Notification contract smoke passed: 10/10",
+      ""
+    ]
+  },
+  {
+    "name": "notification-target-denial-smoke.cjs",
+    "exit": 0,
+    "last": [
+      "PASS Access Request remains Owner-only: educator",
+      "PASS Access Request remains Owner-only: preceptor",
+      "PASS Access Request remains Owner-only: orientee",
+      "PASS Owner Access Request path remains permitted by local precheck",
+      "Notification target denial smoke: 17/17 PASS; synthetic only; no network.",
+      ""
+    ]
+  }
+]

@@ -1,0 +1,30 @@
+PASS: Showcase duration is exactly 30 minutes
+PASS: Pulse is not enabled by default
+PASS: Showcase session is persisted per account with expiresAt
+PASS: Showcase uses a per-session demo storage key
+PASS: Showcase viewer is a Demo persona, not the real Owner object
+PASS: Real Owner currentUser remains separate from showcase viewerUser
+PASS: Owner preview blocks accidental sign-out while assigned accounts can force a clean logout
+PASS: Firestore mutations have a hard Executive Showcase guard
+PASS: Showcase production guard stays closed until runtime cleanup
+PASS: Cloud Functions have a hard Executive Showcase guard
+PASS: Executive Showcase has an Owner control route
+PASS: Executive Showcase has a persistent top banner
+PASS: Unsafe Employee Management route is showcase-gated
+PASS: Requests route is feature-gated
+PASS: Bookings route is feature-gated
+PASS: Events route is feature-gated
+PASS: Dashboard route is feature-gated
+PASS: Schedule route is feature-gated
+PASS: Education routes are feature-gated
+PASS: Owner profile exposes Executive Showcase control
+PASS: Demo booking create persists into demo repository
+PASS: Demo booking status persists into demo repository
+PASS: Demo shift events persist into demo repository
+PASS: Showcase requests can approve/reject locally
+PASS: Showcase swap approvals update local demo state
+PASS: No app screen bypasses guardedFirestore for production mutations
+PASS: No app screen bypasses guardedFunctions for Cloud Functions
+PASS: Navigation coverage explicitly classifies Showcase control as internal-only
+PASS: Shared production route inventory is derived from the navigation matrix
+executive-showcase-safety-smoke: 29 assertions passed

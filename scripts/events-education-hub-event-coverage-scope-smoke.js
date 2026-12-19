@@ -44,7 +44,7 @@ assert.equal(isAccessCode('trainee_coverage_scope_too_large'), false);
 assert.equal(isAccessCode('replacement_trainer_unavailable'), false);
 console.log('PASS Event prefill scope helper');
 
-const events = read('app/EventsScreen.tsx');
+const events = read('app/EventsScreen.tsx').replace(/\r\n/g,'\n');
 const education = read('app/educatorHub/EducationTrainerWorkspace.tsx');
 const mutation = read('functions/shiftEventMutation.js').replace(/\r\n/g,'\n');
 
@@ -82,11 +82,10 @@ const tokens = {
   where: (events.match(/where\(/g) || []).length,
   limit: (events.match(/limit\(/g) || []).length,
 };
-// R4 adds exactly ONE user-triggered, bounded employee-directory name-prefix query.
-// It must not become an automatic listener, an unbounded Event scan or a new
-// backend permission path. Keep the original two single-document lookups and
-// original ID-based directory query unchanged.
-assert.deepEqual(tokens, { collection: 2, getDoc: 2, getDocs: 2, onSnapshot: 0, setInterval: 0, query: 2, where: 1, limit: 2 });
+// The active B138 source uses one operational-directory document read after an
+// indexed employee lookup. The candidate must not restore a duplicate read.
+assert.deepEqual(tokens, { collection: 2, getDoc: 1, getDocs: 2, onSnapshot: 0, setInterval: 0, query: 2, where: 1, limit: 2 });
+assert(events.includes("getDoc(doc(db, 'employeeOperationalDirectory', directoryDoc.id))"));
 assert(events.includes('async function findEmployeeByName() {'), 'R4 name lookup is an explicit user action');
 assert(events.includes('if (!term || !canOpenEvents || demo) return;'), 'name lookup is gated by valid input and role');
 assert(events.includes("collection(db, 'employeeDirectory'),\n        orderBy('fullNameKey', 'asc'),\n        startAt(term),\n        endAt(`${term}\\uf8ff`),\n        limit(EVENT_NAME_SEARCH_RESULT_LIMIT),"), 'R4 name lookup must use an indexed, prefix-bounded, capped directory query');

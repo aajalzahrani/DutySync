@@ -1,0 +1,42 @@
+[
+  {
+    "name": "events-automation-wave1-smoke.js",
+    "exit": 0,
+    "last": "events-automation-wave1-smoke: 117 assertions passed"
+  },
+  {
+    "name": "events-automation-wave2-smoke.js",
+    "exit": 0,
+    "last": "events-automation-wave2-smoke: 34 assertions passed"
+  },
+  {
+    "name": "events-automation-wave3-smoke.js",
+    "exit": 0,
+    "last": "events-automation-wave3-smoke: 42 assertions passed"
+  },
+  {
+    "name": "events-code-change-direct-impact-smoke.ts",
+    "exit": 0,
+    "last": "Events Code Change direct-impact smoke: PASS"
+  },
+  {
+    "name": "events-ambulatory-code-change-e2e-smoke.js",
+    "exit": 0,
+    "last": "AMBULATORY CODE CHANGE END-TO-END SMOKE: 20 PASS, 0 FAIL"
+  },
+  {
+    "name": "events-education-hub-event-coverage-scope-smoke.js",
+    "exit": 0,
+    "last": "EDUCATION HUB EVENT + TRAINEE COVERAGE SCOPE v1.1.0: PASS"
+  },
+  {
+    "name": "events-ios-interaction-smoke.ts",
+    "exit": 0,
+    "last": "Events iOS interaction smoke: 19/19 passed"
+  },
+  {
+    "name": "events-premium-r2-bulk-smoke.cjs",
+    "exit": 0,
+    "last": "EVENTS PREMIUM R2 BULK SERVER: 55 synthetic assertions PASS (not emulator)"
+  }
+]

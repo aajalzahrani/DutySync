@@ -14,6 +14,7 @@ import {
   RefreshControl,
   ScrollView,
   StyleSheet,
+  TextInput as NativeTextInput,
   Text,
   TouchableOpacity,
   View,
@@ -1598,7 +1599,7 @@ export default function EventsScreen({ navigation, route }: any) {
                   )}
                   <View style={s.searchShell}>
                     <Ionicons name="search-outline" size={17} color={appearanceColor(colors.mutedText, 'secondary')} />
-                    <TextInput
+                    <NativeTextInput
                       style={s.searchInput}
                       value={filters.search}
                       onChangeText={(search) => {

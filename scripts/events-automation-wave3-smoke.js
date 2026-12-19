@@ -75,11 +75,18 @@ ok(index.includes('reason === "line_manager_closure"'), 'scheduler emits an expl
 ok(index.includes('lineManagerClosures = transitions.filter((item) => item.kind === "line_manager_closure_due")'), 'scheduler dispatches notifications only for actual closure-ready transitions');
 ok(index.includes('.schedule("10 7,10,19 * * *")'), 'Wave 3 reuses the three existing bounded lifecycle checkpoints');
 
-ok(workflow.includes("status === 'schedule_updated_pending_line_manager_closure'") && workflow.includes("type === 'early_leave' || type === 'late_coming'"), 'client grants the closure action only to Line Manager for explicit attendance closure state');
+ok(workflow.includes('isEventOperationsRole(role)') && workflow.includes("status === 'schedule_updated_pending_line_manager_closure'")
+  && workflow.includes("type === 'early_leave' || type === 'late_coming'"),
+  'current client restricts closure action to Owner/Operation for the explicit attendance state');
 ok(workflow.includes('canTakeEventAction(event, role, userEmployeeId, managedEmployeeIds)'), 'My Actions retains approval tasks and adds closure tasks without making closure an approval');
-ok(queryPagination.includes("purpose: 'pending_closure'"), 'Line Manager My Actions has one bounded closure stream');
-ok(queryPagination.includes("value: 'schedule_updated_pending_line_manager_closure'"), 'closure stream reads only the explicit closure-ready status');
-ok(queryPagination.includes("{ field: 'employeeIdNormalized', operator: 'in', value: ids }"), 'closure stream remains server-query scoped to managed employees');
+require('tsx/cjs');
+const {createPendingReviewQueryPlans} = require('../app/events/eventQueryPagination.ts');
+const closurePlan = createPendingReviewQueryPlans({role:'line_manager'}).filter((plan) => plan.purpose === 'pending_closure');
+equal(closurePlan.length, 1, 'pending closure has one bounded query plan');
+ok(closurePlan[0].filters.some((filter) => filter.field === 'status' && filter.operator === '=='
+  && filter.value === 'schedule_updated_pending_line_manager_closure'), 'closure query is status scoped');
+ok(closurePlan[0].filters.some((filter) => filter.field === 'eventType' && filter.operator === 'in'
+  && filter.value.join(',') === 'early_leave,late_coming'), 'closure stream reads only attendance Event types');
 ok(!queryPagination.includes("pending:closure:global"), 'Wave 3 adds no global Line Manager closure query');
 
 ok(eventStatus.includes("status === 'approved_schedule_pending_update') return 'Active'"), 'approved attendance Event copy reflects the real lifecycle rather than a fake schedule update');

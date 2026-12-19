@@ -1,0 +1,359 @@
+
+> dutysync@1.18.0 firebase:release-gate:offline
+> node scripts/firebase-production-release-gate.js --mode offline
+
+
+============================================================
+ DUTYSYNC FIREBASE PRODUCTION RELEASE GATE - OFFLINE
+============================================================
+Project: staff-request-app
+
+PASS Firebase target project - staff-request-app
+PASS Functions Node runtime source contract - node 22
+PASS firebase-functions dependency contract - 6.6.0
+PASS Protected file: app/EducatorSpotCheckDetailsScreen.tsx - byte-for-byte unchanged
+FAIL Protected file: app/EventsScreen.tsx - SHA256 changed: EDDE6AB5C21271291AE5DE21A4CCAE494F8835BEE09AA2C026FC13B42FA638C7
+FAIL Protected file: app/HomeScreen.tsx - SHA256 changed: FC5C445142A73088B5CAB2FC1DE09FA21DBF449AEC71CF095A7D867E35809124
+PASS Protected file: app/MyEvaluationDetailsScreen.tsx - byte-for-byte unchanged
+FAIL Protected file: app/OperationsDashboardScreen.tsx - SHA256 changed: 9A7905AFB76F107A907A8F0C3AA7B34511CFD3F8A0CBA3C14E553273F2D5D626
+PASS Protected file: app/OperationsPortalScreen.tsx - byte-for-byte unchanged
+PASS Protected file: app/OrienteeDirectoryScreen.tsx - byte-for-byte unchanged
+PASS Protected file: app/PersonnelFileScreen.tsx - byte-for-byte unchanged
+PASS Protected file: app/ProfileGroupDetailScreen.tsx - byte-for-byte unchanged
+PASS Protected file: app/RequestsScreen.tsx - byte-for-byte unchanged
+PASS Protected file: app/StaffPersonnelFileLookupScreen.tsx - byte-for-byte unchanged
+FAIL Protected file: app/SwapApprovalsScreen.tsx - SHA256 changed: ABB5B0AD498C51E659882AA03DFE0ED4927724C3E1A074C4E363493CEBC2614D
+PASS Protected file: app/SwapInboxScreen.tsx - byte-for-byte unchanged
+PASS Protected file: app/SwapRejectionReasonPanel.tsx - byte-for-byte unchanged
+FAIL Protected file: app/SwapRequestScreen.tsx - SHA256 changed: 86E9A42333109F27FBDC4C4AEC96C521E2A88E16A47BAD1A48CAF728D335FDE9
+PASS Protected file: app/TraineeAttendanceControlPanelScreen.tsx - byte-for-byte unchanged
+PASS Protected file: app/TraineeAttendanceQrScannerScreen.tsx - byte-for-byte unchanged
+FAIL Protected file: app/TraineeAttendanceScreen.tsx - SHA256 changed: 904FCE6E908197A2C8743043BC83244C0F29231DE5C592195841B250460562E0
+FAIL Protected file: app/components/RosterImport.tsx - SHA256 changed: AB986DF2968AA14B6F89CAE98A9A52F1AC1B3877A99CC68A8AA205BF61702D85
+FAIL Protected file: app/dailyClinicalProgress/ClinicalProgressWorkspace.tsx - SHA256 changed: BEA8AA11360B471FA707F6EF03682719621240C198F9537F65216F0DA6529F86
+FAIL Protected file: app/dailyClinicalProgress/DailyClinicalIdentityStrip.tsx - SHA256 changed: 20A7F62F00DD068593A1AFEE837F7F401ABCDC5E29D751075C764DDBA0A00F44
+PASS Protected file: app/dailyClinicalProgress/DailyClinicalProgressHomeCard.tsx - byte-for-byte unchanged
+FAIL Protected file: app/dailyClinicalProgress/DailyClinicalProgressScreen.tsx - SHA256 changed: 81D0E4F55DC34C4B0C6894809DD43387CDCC58BF9EB576AB29FBD2DF40DFCCCD
+PASS Protected file: app/dailyClinicalProgress/DailyClinicalProgressTimeline.tsx - byte-for-byte unchanged
+FAIL Protected file: app/dailyClinicalProgress/dailyClinicalProgressTypes.ts - SHA256 changed: 55C71C5FC57D146CFFBC377E9A116B09094F9AD992903F3866FFFC3198BA60AB
+PASS Protected file: app/dashboard/coverage/coverageSelectors.ts - byte-for-byte unchanged
+PASS Protected file: app/dashboard/coverage/coverageTypes.ts - byte-for-byte unchanged
+FAIL Protected file: app/educatorHub/EducationQualityReportsWorkspace.tsx - SHA256 changed: A932F7E1F7059FCB7C36614C1226EC133DE8D20BEC670AE3400C3397789A1940
+PASS Protected file: app/dashboard/dashboardCoverageService.ts - byte-for-byte unchanged
+PASS Protected file: app/dashboard/liveEventCoverageRefresh.ts - byte-for-byte unchanged
+PASS Protected file: app/dashboard/supervisors/OnDutySupervisorsCard.tsx - byte-for-byte unchanged
+PASS Protected file: app/educatorHub/EducatorHubEducationWorkspace.tsx - byte-for-byte unchanged
+FAIL Protected file: app/educatorHub/EducationTrainerWorkspace.tsx - SHA256 changed: 87A5E4227E908B12B11DF7C84D17E2AB62148B30D9BC0CF0FCB721932B381E27
+PASS Protected file: app/educatorHub/EducatorHubHomeCard.tsx - byte-for-byte unchanged
+PASS Protected file: app/educatorHub/EducatorHubToolCards.tsx - byte-for-byte unchanged
+PASS Protected file: app/educatorHub/TraineeReviewDetailsView.tsx - byte-for-byte unchanged
+PASS Protected file: app/educatorHub/TraineeReviewsHomeCard.tsx - byte-for-byte unchanged
+FAIL Protected file: app/educatorHub/TraineeReviewsWorkspace.tsx - SHA256 changed: 0D15FE01BE541ED24163616EFD8E390F67FDBA4F2DAAED0C719E0C3A55A1276B
+PASS Protected file: app/events/committedShiftEventSignal.ts - byte-for-byte unchanged
+PASS Protected file: app/events/eventCreationAccess.ts - byte-for-byte unchanged
+PASS Protected file: app/events/eventEmployeeNameSearch.ts - byte-for-byte unchanged
+PASS Protected file: app/events/eventQueryPagination.ts - byte-for-byte unchanged
+PASS Protected file: app/events/shiftCodeAvailability.ts - byte-for-byte unchanged
+PASS Protected file: app/events/shiftEventMutation.ts - byte-for-byte unchanged
+FAIL Protected file: app/educatorHub/educationQualityTypes.ts - SHA256 changed: 10FE6B4C5DC7818BE2E6BB96C0A3C95B7B08F834286F513A37CB3D3F2FC2E39A
+FAIL Protected file: app/educatorHub/educatorHubService.ts - SHA256 changed: EE6664BEB8A167164473CAD462CFB37ADD5C19A376F223BC16A3F6ADBF31F407
+FAIL Protected file: app/educatorHub/educatorHubTypes.ts - SHA256 changed: 22C4BB44B2ABECEDFF957191E433065557FD61C15EE14EA7B01DB41102163FD4
+PASS Protected file: app/excellence/ExcellenceHomeCard.tsx - byte-for-byte unchanged
+PASS Protected file: app/excellence/ExcellenceScreen.tsx - byte-for-byte unchanged
+PASS Protected file: app/excellence/OwnerExcellenceEntry.tsx - byte-for-byte unchanged
+PASS Protected file: app/excellence/RcaChallengeBuilder.tsx - byte-for-byte unchanged
+PASS Protected file: app/excellence/RcaChallengeExperience.tsx - byte-for-byte unchanged
+PASS Protected file: app/excellence/RcaChallengeManagement.tsx - byte-for-byte unchanged
+PASS Protected file: app/excellence/excellenceTypes.ts - byte-for-byte unchanged
+PASS Protected file: app/excellence/rcaChallengeUi.ts - byte-for-byte unchanged
+PASS Protected file: app/excellence/rcaChallengesService.ts - byte-for-byte unchanged
+PASS Protected file: app/excellence/rcaShowcaseSandbox.ts - byte-for-byte unchanged
+FAIL Protected file: app/notifications/NotificationProvider.tsx - SHA256 changed: DBBFED1C45D0D118E55D021697DEC43D10ADBDD747984D9BF1D980ED0C4785CB
+PASS Protected file: app/notifications/NotificationResponseCoordinator.tsx - byte-for-byte unchanged
+FAIL Protected file: app/notifications/alertPresentation.ts - SHA256 changed: A37E252D6E242CDA4B106C19DADE1EF49AFB68125F5879A9BDF1C0AB27519EC3
+PASS Protected file: app/notifications/manpowerDirectReply.ts - byte-for-byte unchanged
+PASS Protected file: app/notifications/manpowerNativeActions.ts - byte-for-byte unchanged
+FAIL Protected file: app/notifications/notificationRouting.ts - SHA256 changed: 03559EE02B05CE9F2DE05B7F6E9E35FC830FCD5CEDFB887537CEAEABAE123FFF
+PASS Protected file: app/notifications/manpowerNativeBackgroundTask.ts - byte-for-byte unchanged
+PASS Protected file: app/orienteeDirectoryService.ts - byte-for-byte unchanged
+PASS Protected file: app/orienteeUtils.ts - byte-for-byte unchanged
+PASS Protected file: app/personnelSubmissionService.ts - byte-for-byte unchanged
+PASS Protected file: app/scheduleCodeContract.ts - byte-for-byte unchanged
+PASS Protected file: app/session/AppSessionContext.tsx - byte-for-byte unchanged
+PASS Protected file: app/showcase/executiveShowcaseStorage.ts - byte-for-byte unchanged
+PASS Protected file: app/showcase/executiveShowcaseTypes.ts - byte-for-byte unchanged
+FAIL Protected file: app/swapDecisionService.ts - SHA256 changed: FA17DD06FF28564D3405535FB875418020049F9C9AE7E82EE872E52A4A264114
+PASS Protected file: app/swapReviewReason.ts - byte-for-byte unchanged
+FAIL Protected file: app/traineeAttendance/traineeAttendanceService.ts - SHA256 changed: EF4137091B6D9D44484D89EC5F4A8E631EFCC40ABA0B8227F7B52B794CDEECA1
+FAIL Protected file: app/traineeAttendance/traineeAttendanceTypes.ts - SHA256 changed: BC14B6167A7DB9207FB0074025B8E428780672E379AD2AC30CBC3866549F78C0
+FAIL Protected file: app/useSwapSuggestions.ts - SHA256 changed: 4628869A3F1950C86724091035DE4C2E2C952896AF8B23ACF59C55654D1F66C8
+PASS Protected file: app/viewAs/guardedFunctions.ts - byte-for-byte unchanged
+PASS Protected file: docs/navigation-route-back-matrix.csv - byte-for-byte unchanged
+FAIL Protected file: firestore.rules - SHA256 changed: BE7E6D792068B24EBD3C1C9C063D00FD9BF4E570ADBDBBBBD21521E636A636A6
+PASS Protected file: functions/dailyClinicalProgressWorkflow.js - byte-for-byte unchanged
+PASS Protected file: functions/dashboardCoverageInvalidation.js - byte-for-byte unchanged
+PASS Protected file: functions/dashboardCoveragePure.generated.js - byte-for-byte unchanged
+FAIL Protected file: functions/dashboardCoverageRead.js - SHA256 changed: A7E556904A70FCAECDC3EA5AADA224BB778AA2471F9CD55BC923AD9F4D8FABBB
+PASS Protected file: functions/deviceAccountBinding.js - byte-for-byte unchanged
+FAIL Protected file: functions/educationCoverageCallable.js - SHA256 changed: F50643CFFCD83A57637AB3BB1A37DE1F2FBD878C532F001F4CF8CE6E55A49747
+FAIL Protected file: functions/educationCoverageRead.js - SHA256 changed: CE989CCE12D69F99548EEEF490F11A7DD761917377DDBC3DAD2D671CE7684191
+FAIL Protected file: functions/educatorHub.js - SHA256 changed: 5776BB93CB9B2DE287F7EAF178B89C6E4ECDF1E9ED1948AF1F423DA0C60E29AD
+FAIL Protected file: functions/educatorSummative.js - SHA256 changed: A9812DA6B5D3752AEE81D97A47F81CDA487D06B67BAB917CA66364B38459434D
+PASS Protected file: functions/educatorSummativeTemplateV1.js - byte-for-byte unchanged
+FAIL Protected file: functions/employeeAuthorityMutation.js - SHA256 changed: 59B47C2D5C6E06E9C28E154F5B1EEC5DD0974C8D66A928CD63BBA8ECB75605AD
+FAIL Protected file: functions/eventTraineeCoverage.js - SHA256 changed: EAA1B6C79A7D197DBC455FFC36ADA1E0904A66308E88C771FC23D8ED1EE3F8B0
+FAIL Protected file: functions/index.js - SHA256 changed: A12D545C70CEBF4DCC1EAEDBF51F38025F6FC7C69E0A108CCB032005C6AF258A
+PASS Protected file: functions/manpowerFeatureAvailability.js - byte-for-byte unchanged
+FAIL Protected file: functions/manpowerOperationalDispatcher.js - SHA256 changed: 5AB65A1BB7A751334D0C1C7C8961C38F84105CBC72683686335FA133AF61DCAA
+PASS Protected file: functions/manpowerOperationalReadModel.js - byte-for-byte unchanged
+PASS Protected file: functions/manpowerVacationBookingMutation.js - byte-for-byte unchanged
+PASS Protected file: functions/notificationReliability.js - byte-for-byte unchanged
+FAIL Protected file: functions/notificationContract.js - SHA256 changed: 52B1D023E4369BC5EB1BBE271C5BB214EDDBFF2832BF4270F9C72E1E2888E07C
+PASS Protected file: functions/operationsPulseReadModel.js - byte-for-byte unchanged
+FAIL Protected file: functions/orienteeMatching.js - SHA256 changed: 3BE0963D1411859BFC68AB82842AB34B4E3626E16BA2957FC76FBEAEAF0FF488
+PASS Protected file: functions/personnelDocumentIntelligence.js - byte-for-byte unchanged
+FAIL Protected file: functions/personnelFilePlatform.js - SHA256 changed: A413CB2295154C91B512BA5DAE16778BF53AA2D9F9B4E871799BF434FDAF884B
+PASS Protected file: functions/personnelNotifications.js - byte-for-byte unchanged
+PASS Protected file: functions/personnelSubmission.js - byte-for-byte unchanged
+PASS Protected file: functions/r3DeviceAttestation.js - byte-for-byte unchanged
+PASS Protected file: functions/r3LegacyPushTransition.js - byte-for-byte unchanged
+PASS Protected file: functions/r3PushAttempt.js - byte-for-byte unchanged
+PASS Protected file: functions/rcaChallenges.js - byte-for-byte unchanged
+PASS Protected file: functions/shared/domain/dailyClinicalProgress.d.ts - byte-for-byte unchanged
+PASS Protected file: functions/shared/domain/dailyClinicalProgress.js - byte-for-byte unchanged
+PASS Protected file: functions/shared/domain/manpowerFeatureRollout.js - byte-for-byte unchanged
+PASS Protected file: functions/shared/domain/manpowerImportedWorkweek.js - byte-for-byte unchanged
+PASS Protected file: functions/shared/domain/manpowerOneDriveCertificationGate.js - byte-for-byte unchanged
+PASS Protected file: functions/shared/domain/manpowerOperationalCycle.js - byte-for-byte unchanged
+PASS Protected file: functions/shared/domain/manpowerRoutingSnapshot.js - byte-for-byte unchanged
+FAIL Protected file: functions/shared/domain/scheduleCodes.d.ts - SHA256 changed: A8938C6EE858ED02B9B153D3E639B59AA86517D118C9EBD7CF1B6D4DB976493A
+FAIL Protected file: functions/shared/domain/scheduleCodes.js - SHA256 changed: DCD3264BF8C5FFDB8605824221E0B4776CF8643047E3EE61DEE5A251E028A1B1
+FAIL Protected file: functions/shiftEventMutation.js - SHA256 changed: A5E0F724149B6A164ED8BA02EDC78CC445C0DFC7FA8CF5512BC00AABB2DE9AEE
+PASS Protected file: functions/staffDirectorySync.js - byte-for-byte unchanged
+PASS Protected file: functions/swapAutoApproval.js - byte-for-byte unchanged
+FAIL Protected file: functions/swapDecision.js - SHA256 changed: DB981D04DDC3D58F1668D6489ED6929BC1C6ABE3AC8418CAC05B887D23B6A666
+PASS Protected file: functions/swapDerivedScheduleSync.js - byte-for-byte unchanged
+FAIL Protected file: functions/traineeAttendance.js - SHA256 changed: B66EE4F4D197C22A54D7F3C60805A3670666F2EC2987D70CB3EF463F9375BF58
+PASS Protected file: functions/technicalSupport.js - byte-for-byte unchanged
+PASS Protected file: functions/traineeReviewProjection.js - byte-for-byte unchanged
+PASS Protected file: package-lock.json - byte-for-byte unchanged
+PASS Protected file: package.json - byte-for-byte unchanged
+PASS Protected file: scripts/acting-supervisor-regression-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/daily-clinical-progress-v100-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/daily-clinical-progress-v110-notifications-checkout-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/daily-progress-return-correction-v101-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/daily-statistics-9ol-9p-linkage-v100-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/daily-statistics-9ol-9p-top40-v100-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/daily-statistics-9or-9da-live-incident-v104-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/daily-statistics-9or-9da-v102-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/daily-statistics-evaluation-v121-ux-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/daily-statistics-workflow-integrity-v201-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/daily-statistics-workflow-integrity-v202-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/dashboard-coverage-pure-bundle.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/dashboard-coverage-pure-inputs.json - byte-for-byte unchanged
+PASS Protected file: scripts/dashboard-event-coverage-r3.contract.json - byte-for-byte unchanged
+FAIL Protected file: scripts/dashboard-live-event-refresh-phase4-smoke.ts - SHA256 changed: 957F15B9481053C374DD4D2C27F20A617C5B72EE3664B23FF57D6D9A63E4FBA0
+PASS Protected file: scripts/dashboard-manpower-read-parity-r3-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/dashboard-staff-grid-performance-regression-smoke.ts - byte-for-byte unchanged
+PASS Protected file: scripts/dashboard-supervisors-card-smoke.ts - byte-for-byte unchanged
+PASS Protected file: scripts/dashboard-universal-history-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/dashboard-universal-visibility-r1.contract.json - byte-for-byte unchanged
+PASS Protected file: scripts/device-account-binding-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/education-9d-authorized-read-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/education-9d-independent-callable-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/education-9d-selector-integration-smoke.ts - byte-for-byte unchanged
+PASS Protected file: scripts/education-hub-end-user-copy-back-parity-v100-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/education-owner-revalidation-contract-v100-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/education-policy-editor-source-equivalence-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/education-quality-contract-floor-emulator.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/education-quality-legacy-client-v103-smoke.js - byte-for-byte unchanged
+FAIL Protected file: scripts/educator-hub-trainee-events-v170-smoke.js - SHA256 changed: E7808B50AC2498B2DFF2F409B7C1B27C1BDEE54B1FCEB590309C5CA880E93C6B
+PASS Protected file: scripts/education-quality-v100-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/educator-hub-education-workspace-v130-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/educator-hub-spot-delete-v166-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/end-user-permission-copy-v117-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/event-trainee-coverage-v101-smoke.js - byte-for-byte unchanged
+FAIL Protected file: scripts/events-ambulatory-code-change-e2e-smoke.js - SHA256 changed: 1D8BCF0DE48B419D78F3B0CF6231ADB20E9C6FF26502F270D1CD4AA9B3C25FD0
+PASS Protected file: scripts/events-ambulatory-code-change-client-smoke.ts - byte-for-byte unchanged
+FAIL Protected file: scripts/events-education-hub-event-coverage-scope-smoke.js - SHA256 changed: 551BED76BCAAE04AE8C26332A2C08DD42705CBA25C76A517BEF0AEDCF3EE0B2A
+PASS Protected file: scripts/events-globalread-release-compat-smoke.cjs - byte-for-byte unchanged
+FAIL Protected file: scripts/events-operational-mutation-transaction-smoke.js - SHA256 changed: 421AF05F6D34722EF1DA9A7F97F15CE9F5B7D94799E8BF2C5E9617DDAB85B872
+PASS Protected file: scripts/events-r1-r2-shift-mutation-lineage-smoke.cjs - byte-for-byte unchanged
+FAIL Protected file: scripts/events-role-scope-ux-smoke.ts - SHA256 changed: 45212F04695D44797619C94679A9E9DB3857E8C3D050050DA76C5B3E091FB6BC
+PASS Protected file: scripts/firebase-production-release-gate-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/firebase-production-release-gate.js - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/current-dashboard-rules-contract.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/education-policy-editor-source-equivalence.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/premium-dark-home-delta.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/r3-function-inventory.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/r3-rules-consistency-review.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/reviewed-9d-home-delta.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/reviewed-dashboard-coverage-r3.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/reviewed-dashboard-universal-visibility-r1.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/reviewed-events-global-read-rules.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/reviewed-events-shift-mutation-r1-r2.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/reviewed-expo-asset-manifest-delta.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/reviewed-m13-production-delta.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/reviewed-notification-release-delta.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/home-education-rca-paired-cards-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/load-stats-orientee-reminder-smoke.ts - byte-for-byte unchanged
+PASS Protected file: scripts/m13-onedrive-certification-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/m13-policy-37.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/m13-transactions-22.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/manpower-acting-authority-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/manpower-booking-protected-mutation-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/manpower-chairperson-assignments-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/manpower-real-transactions-emulator.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/manpower-unified-experience-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/manpower-unified-final-release-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/navigation-back-gesture-smoke.ts - byte-for-byte unchanged
+PASS Protected file: scripts/node-runtime-22-smoke.js - byte-for-byte unchanged
+FAIL Protected file: scripts/notification-release-inapp-reply-smoke.cjs - SHA256 changed: 111BF23339043E6C2DCAAD535BD376A0000F946DBCD3F6D3B53E942504506251
+PASS Protected file: scripts/notification-routing-smoke.ts - byte-for-byte unchanged
+PASS Protected file: scripts/orientee-app-authority-premium-v100-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/orientee-directory-premium-ux-v110-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/orientee-preceptor-ux-parity-v100-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/orientee-preceptor-ux-parity-v200-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/orientee-source-of-truth-cutover-v110.js - byte-for-byte unchanged
+PASS Protected file: scripts/personnel-decision-notifications-v150-smoke.ts - byte-for-byte unchanged
+PASS Protected file: scripts/personnel-followup-v140-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/personnel-notifications-v130-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/personnel-queue-reminders-v160-smoke.js - byte-for-byte unchanged
+FAIL Protected file: scripts/preceptor-daily-monitoring-v110-smoke.js - SHA256 changed: 2E841EA505F4F962BC9197D8A0ED82C66F04C0FC00910433617651FFB80F8456
+PASS Protected file: scripts/rca-challenges-owner-preview-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/requests-final-production-ux-audit-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/requests-main-workspace-regression-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/requests-swap-approval-card-micro-polish-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/requests-swap-typography-regression-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-9d-weekend-before.txt - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-dashboard-coverage-index-before.txt - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-events-shift-mutation-pre-r1.txt - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-events-shift-mutation-r1.txt - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-m13-preimages/functions__index.js.txt - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-m13-preimages/functions__manpowerFeatureAvailability.js.txt - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-m13-preimages/functions__manpowerOperationalDispatcher.js.txt - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-m13-preimages/functions__manpowerOperationalReadModel.js.txt - byte-for-byte unchanged
+FAIL Protected file: scripts/swap-auto-approval-platform-smoke.js - SHA256 changed: 7C9FE630361E4A9D6B8AA79A1AA1D4D9F9323D02DF0D0028BDECE761E0DC2E14
+PASS Protected file: scripts/reviewed-m13-preimages/functions__shared__domain__manpowerFeatureRollout.js.txt - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-m13-preimages/functions__shared__domain__manpowerOperationalCycle.js.txt - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-m13-preimages/functions__shared__domain__manpowerRoutingSnapshot.js.txt - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-m13-production-release.json - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-m13-source-manifest.json - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-manager-scope-before.txt - byte-for-byte unchanged
+PASS Protected file: scripts/smart-swap-permanent-policy.contract.json - byte-for-byte unchanged
+PASS Protected file: scripts/swap-auto-approval-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/swap-client-direct-write-guard.js - byte-for-byte unchanged
+PASS Protected file: scripts/swap-operation-rejection-reason-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/swap-review-reason-ux-smoke.js - byte-for-byte unchanged
+FAIL Protected file: scripts/swap-smart-consumption-contract-smoke.js - SHA256 changed: 1382402F4B232D299593B2B449B289F0722E007AE6765E47744E81A7495EADBE
+PASS Protected file: scripts/swap-smart-permanent-policy-contract-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/swap-smart-shift-group-regression-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/swap-work-rest-delta-v100-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/swap-work-rest-delta.contract.json - byte-for-byte unchanged
+PASS Protected file: scripts/technical-support-contact-us-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/time-balance-production-regression-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/trainee-attendance-attempt-monitor-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/trainee-attendance-breaks-smoke.js - byte-for-byte unchanged
+FAIL Protected file: scripts/trainee-attendance-control-weekend-smoke.js - SHA256 changed: 89E87FF2EC74E57BFEEEB1DF12830B6180BE7CB95D8159118F8FF61B839B88EB
+PASS Protected file: scripts/trainee-attendance-verification-mode-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/trainee-attendance-wave-smoke.js - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/v7-release-compat.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-v7-node-preimage.txt - byte-for-byte unchanged
+PASS Protected file: scripts/v7-historical-release-compat-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/index-evolution-contract.cjs - byte-for-byte unchanged
+PASS Protected file: functions/educationTimingPolicy.js - byte-for-byte unchanged
+PASS Protected file: scripts/reviewed-education-timing-summative-before.txt - byte-for-byte unchanged
+PASS Protected file: scripts/education-timing-compat-v100-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/dashboard-patch01-isolated-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/coverage-final-closure-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/dashboard-patch01-gate-reviewed-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: app/LoadStatsScreen.tsx - byte-for-byte unchanged
+PASS Protected file: app/manpower/ManpowerDirectEntryCard.tsx - byte-for-byte unchanged
+PASS Protected file: app/manpower/manpowerOperationalService.ts - byte-for-byte unchanged
+PASS Protected file: functions/manpowerDirectEntry.js - byte-for-byte unchanged
+PASS Protected file: functions/manpowerOperationalResponse.js - byte-for-byte unchanged
+PASS Protected file: scripts/manpower-direct-entry-patch02-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/manpower-direct-entry-gate-review.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/reviewed-hanin-faisal-coverage-delta.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/view-as-session-behavior.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/home-current-behavior-smoke.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/notification-identity-repair-emulator.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/b137-approved18-source-provenance.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/helpers/b137-approved18-new-modules.cjs - byte-for-byte unchanged
+PASS Protected file: scripts/b137-approved18/CURRENT-13-MANIFEST.json - byte-for-byte unchanged
+PASS Protected file: scripts/b137-approved18/EXACT-APPROVED-DELTA.json - byte-for-byte unchanged
+PASS Protected file: scripts/b137-approved18/EXTRA-MODULES.json - byte-for-byte unchanged
+PASS Protected file: scripts/b137-approved18/history/reviewed-v5-indexes.json - byte-for-byte unchanged
+PASS Protected file: scripts/b137-approved18/HISTORICAL-EIGHT.json - byte-for-byte unchanged
+PASS Protected file: scripts/b137-approved18/history/node-runtime-before-b137.js - byte-for-byte unchanged
+FAIL Firestore query surface - review required; changed files: app/SwapRequestScreen.tsx, app/components/RosterImport.tsx, app/events/eventScheduleContext.ts, app/personnelFileService.ts, app/schedulingRepository.ts, app/useEmployees.ts, app/useRoster.ts, functions/dashboardCoverageRead.js, functions/educationCoverageRead.js, functions/educatorHub.js, functions/educatorSummative.js, functions/personnelFilePlatform.js, functions/traineeAttendance.js
+PASS Multi-range query contracts - 4 multi-field inequality queries explicitly mapped to indexes
+PASS Local Function discovery - 170 exports discovered from functions/index.js
+DUTYSYNC FIREBASE PRODUCTION RELEASE GATE: BLOCKED
+PASS Local Function topology - 170 exports match the contract
+PASS Local Function generation/trigger contract - no v1/v2 or trigger-class drift detected
+PASS Local Firestore index uniqueness - 53 unique composite indexes
+PASS Critical index: manpower-shiftEvents-legacy-overlap - shiftEvents index present locally
+PASS Critical index: broadcast-audience-shiftEvents-legacy-overlap - shiftEvents index present locally
+PASS Critical index: operations-pulse-education-overlap - educationalActivities index present locally
+PASS Critical index: shiftEvents-legacy-overlap - shiftEvents index present locally
+PASS Firestore fieldOverride contract - 0 field overrides
+PASS Cloud Tasks IAM contract - 2 required binding(s) configured for live validation
+
+============================================================
+============================================================
+Production blockers: 54
+- Protected file: app/EventsScreen.tsx: SHA256 changed: EDDE6AB5C21271291AE5DE21A4CCAE494F8835BEE09AA2C026FC13B42FA638C7
+- Protected file: app/HomeScreen.tsx: SHA256 changed: FC5C445142A73088B5CAB2FC1DE09FA21DBF449AEC71CF095A7D867E35809124
+- Protected file: app/OperationsDashboardScreen.tsx: SHA256 changed: 9A7905AFB76F107A907A8F0C3AA7B34511CFD3F8A0CBA3C14E553273F2D5D626
+- Protected file: app/SwapApprovalsScreen.tsx: SHA256 changed: ABB5B0AD498C51E659882AA03DFE0ED4927724C3E1A074C4E363493CEBC2614D
+- Protected file: app/SwapRequestScreen.tsx: SHA256 changed: 86E9A42333109F27FBDC4C4AEC96C521E2A88E16A47BAD1A48CAF728D335FDE9
+- Protected file: app/TraineeAttendanceScreen.tsx: SHA256 changed: 904FCE6E908197A2C8743043BC83244C0F29231DE5C592195841B250460562E0
+- Protected file: app/components/RosterImport.tsx: SHA256 changed: AB986DF2968AA14B6F89CAE98A9A52F1AC1B3877A99CC68A8AA205BF61702D85
+- Protected file: app/dailyClinicalProgress/ClinicalProgressWorkspace.tsx: SHA256 changed: BEA8AA11360B471FA707F6EF03682719621240C198F9537F65216F0DA6529F86
+- Protected file: app/dailyClinicalProgress/DailyClinicalIdentityStrip.tsx: SHA256 changed: 20A7F62F00DD068593A1AFEE837F7F401ABCDC5E29D751075C764DDBA0A00F44
+- Protected file: app/dailyClinicalProgress/DailyClinicalProgressScreen.tsx: SHA256 changed: 81D0E4F55DC34C4B0C6894809DD43387CDCC58BF9EB576AB29FBD2DF40DFCCCD
+- Protected file: app/dailyClinicalProgress/dailyClinicalProgressTypes.ts: SHA256 changed: 55C71C5FC57D146CFFBC377E9A116B09094F9AD992903F3866FFFC3198BA60AB
+- Protected file: app/educatorHub/EducationQualityReportsWorkspace.tsx: SHA256 changed: A932F7E1F7059FCB7C36614C1226EC133DE8D20BEC670AE3400C3397789A1940
+- Protected file: app/educatorHub/EducationTrainerWorkspace.tsx: SHA256 changed: 87A5E4227E908B12B11DF7C84D17E2AB62148B30D9BC0CF0FCB721932B381E27
+- Protected file: app/educatorHub/TraineeReviewsWorkspace.tsx: SHA256 changed: 0D15FE01BE541ED24163616EFD8E390F67FDBA4F2DAAED0C719E0C3A55A1276B
+- Protected file: app/educatorHub/educationQualityTypes.ts: SHA256 changed: 10FE6B4C5DC7818BE2E6BB96C0A3C95B7B08F834286F513A37CB3D3F2FC2E39A
+- Protected file: app/educatorHub/educatorHubService.ts: SHA256 changed: EE6664BEB8A167164473CAD462CFB37ADD5C19A376F223BC16A3F6ADBF31F407
+- Protected file: app/educatorHub/educatorHubTypes.ts: SHA256 changed: 22C4BB44B2ABECEDFF957191E433065557FD61C15EE14EA7B01DB41102163FD4
+- Protected file: app/notifications/NotificationProvider.tsx: SHA256 changed: DBBFED1C45D0D118E55D021697DEC43D10ADBDD747984D9BF1D980ED0C4785CB
+- Protected file: app/notifications/alertPresentation.ts: SHA256 changed: A37E252D6E242CDA4B106C19DADE1EF49AFB68125F5879A9BDF1C0AB27519EC3
+- Protected file: app/notifications/notificationRouting.ts: SHA256 changed: 03559EE02B05CE9F2DE05B7F6E9E35FC830FCD5CEDFB887537CEAEABAE123FFF
+- Protected file: app/swapDecisionService.ts: SHA256 changed: FA17DD06FF28564D3405535FB875418020049F9C9AE7E82EE872E52A4A264114
+- Protected file: app/traineeAttendance/traineeAttendanceService.ts: SHA256 changed: EF4137091B6D9D44484D89EC5F4A8E631EFCC40ABA0B8227F7B52B794CDEECA1
+- Protected file: app/traineeAttendance/traineeAttendanceTypes.ts: SHA256 changed: BC14B6167A7DB9207FB0074025B8E428780672E379AD2AC30CBC3866549F78C0
+- Protected file: app/useSwapSuggestions.ts: SHA256 changed: 4628869A3F1950C86724091035DE4C2E2C952896AF8B23ACF59C55654D1F66C8
+- Protected file: firestore.rules: SHA256 changed: BE7E6D792068B24EBD3C1C9C063D00FD9BF4E570ADBDBBBBD21521E636A636A6
+- Protected file: functions/dashboardCoverageRead.js: SHA256 changed: A7E556904A70FCAECDC3EA5AADA224BB778AA2471F9CD55BC923AD9F4D8FABBB
+- Protected file: functions/educationCoverageCallable.js: SHA256 changed: F50643CFFCD83A57637AB3BB1A37DE1F2FBD878C532F001F4CF8CE6E55A49747
+- Protected file: functions/educationCoverageRead.js: SHA256 changed: CE989CCE12D69F99548EEEF490F11A7DD761917377DDBC3DAD2D671CE7684191
+- Protected file: functions/educatorHub.js: SHA256 changed: 5776BB93CB9B2DE287F7EAF178B89C6E4ECDF1E9ED1948AF1F423DA0C60E29AD
+- Protected file: functions/educatorSummative.js: SHA256 changed: A9812DA6B5D3752AEE81D97A47F81CDA487D06B67BAB917CA66364B38459434D
+- Protected file: functions/employeeAuthorityMutation.js: SHA256 changed: 59B47C2D5C6E06E9C28E154F5B1EEC5DD0974C8D66A928CD63BBA8ECB75605AD
+- Protected file: functions/eventTraineeCoverage.js: SHA256 changed: EAA1B6C79A7D197DBC455FFC36ADA1E0904A66308E88C771FC23D8ED1EE3F8B0
+- Protected file: functions/index.js: SHA256 changed: A12D545C70CEBF4DCC1EAEDBF51F38025F6FC7C69E0A108CCB032005C6AF258A
+- Protected file: functions/manpowerOperationalDispatcher.js: SHA256 changed: 5AB65A1BB7A751334D0C1C7C8961C38F84105CBC72683686335FA133AF61DCAA
+- Protected file: functions/notificationContract.js: SHA256 changed: 52B1D023E4369BC5EB1BBE271C5BB214EDDBFF2832BF4270F9C72E1E2888E07C
+- Protected file: functions/orienteeMatching.js: SHA256 changed: 3BE0963D1411859BFC68AB82842AB34B4E3626E16BA2957FC76FBEAEAF0FF488
+- Protected file: functions/personnelFilePlatform.js: SHA256 changed: A413CB2295154C91B512BA5DAE16778BF53AA2D9F9B4E871799BF434FDAF884B
+- Protected file: functions/shared/domain/scheduleCodes.d.ts: SHA256 changed: A8938C6EE858ED02B9B153D3E639B59AA86517D118C9EBD7CF1B6D4DB976493A
+- Protected file: functions/shared/domain/scheduleCodes.js: SHA256 changed: DCD3264BF8C5FFDB8605824221E0B4776CF8643047E3EE61DEE5A251E028A1B1
+- Protected file: functions/shiftEventMutation.js: SHA256 changed: A5E0F724149B6A164ED8BA02EDC78CC445C0DFC7FA8CF5512BC00AABB2DE9AEE
+- Protected file: functions/swapDecision.js: SHA256 changed: DB981D04DDC3D58F1668D6489ED6929BC1C6ABE3AC8418CAC05B887D23B6A666
+- Protected file: functions/traineeAttendance.js: SHA256 changed: B66EE4F4D197C22A54D7F3C60805A3670666F2EC2987D70CB3EF463F9375BF58
+- Protected file: scripts/dashboard-live-event-refresh-phase4-smoke.ts: SHA256 changed: 957F15B9481053C374DD4D2C27F20A617C5B72EE3664B23FF57D6D9A63E4FBA0
+- Protected file: scripts/educator-hub-trainee-events-v170-smoke.js: SHA256 changed: E7808B50AC2498B2DFF2F409B7C1B27C1BDEE54B1FCEB590309C5CA880E93C6B
+- Protected file: scripts/events-ambulatory-code-change-e2e-smoke.js: SHA256 changed: 1D8BCF0DE48B419D78F3B0CF6231ADB20E9C6FF26502F270D1CD4AA9B3C25FD0
+- Protected file: scripts/events-education-hub-event-coverage-scope-smoke.js: SHA256 changed: 551BED76BCAAE04AE8C26332A2C08DD42705CBA25C76A517BEF0AEDCF3EE0B2A
+- Protected file: scripts/events-operational-mutation-transaction-smoke.js: SHA256 changed: 421AF05F6D34722EF1DA9A7F97F15CE9F5B7D94799E8BF2C5E9617DDAB85B872
+- Protected file: scripts/events-role-scope-ux-smoke.ts: SHA256 changed: 45212F04695D44797619C94679A9E9DB3857E8C3D050050DA76C5B3E091FB6BC
+- Protected file: scripts/notification-release-inapp-reply-smoke.cjs: SHA256 changed: 111BF23339043E6C2DCAAD535BD376A0000F946DBCD3F6D3B53E942504506251
+- Protected file: scripts/preceptor-daily-monitoring-v110-smoke.js: SHA256 changed: 2E841EA505F4F962BC9197D8A0ED82C66F04C0FC00910433617651FFB80F8456
+- Protected file: scripts/swap-auto-approval-platform-smoke.js: SHA256 changed: 7C9FE630361E4A9D6B8AA79A1AA1D4D9F9323D02DF0D0028BDECE761E0DC2E14
+- Protected file: scripts/swap-smart-consumption-contract-smoke.js: SHA256 changed: 1382402F4B232D299593B2B449B289F0722E007AE6765E47744E81A7495EADBE
+- Protected file: scripts/trainee-attendance-control-weekend-smoke.js: SHA256 changed: 89E87FF2EC74E57BFEEEB1DF12830B6180BE7CB95D8159118F8FF61B839B88EB
+- Firestore query surface: review required; changed files: app/SwapRequestScreen.tsx, app/components/RosterImport.tsx, app/events/eventScheduleContext.ts, app/personnelFileService.ts, app/schedulingRepository.ts, app/useEmployees.ts, app/useRoster.ts, functions/dashboardCoverageRead.js, functions/educationCoverageRead.js, functions/educatorHub.js, functions/educatorSummative.js, functions/personnelFilePlatform.js, functions/traineeAttendance.js

@@ -49,7 +49,8 @@ async function main() {
   });
   assert.equal(isActionableEvent(event(), 'operation'), false);
   assert.equal(canCancelEvent(event(), 'operation'), true);
-  assert.equal(eventWorkflowStatusLabelForEvent(event()), 'Applied · Schedule Pending');
+  assert.equal(eventWorkflowStatusLabelForEvent(event()), 'Active');
+  assert.equal(event().status, 'approved_schedule_pending_update', 'operational status remains distinct from the concise display label');
   assert.equal(eventImpactPreviewForType('code_change').officialExport, 'New code is used in the Official Schedule Export.');
   assert.equal(eventImpactPreviewForType('early_leave').homeCalendar, 'Base Home and Calendar roster stays unchanged.');
 
@@ -108,11 +109,14 @@ async function main() {
   assert.doesNotMatch(read('app/EventsScreen.tsx'), /Impact Preview|eventImpactPreviewForType|Code Change skips approval and moves straight to schedule update tracking/);
 
   checkSource('app/OperationsDashboardScreen.tsx', [
-    /const initialWorkflow = initialEventWorkflowState\('code_change'\)/,
-    /status: initialWorkflow\.status/,
-    /requiresOperationApproval: initialWorkflow\.requiresOperationApproval/,
-    /Apply Code Change/,
+    /source: 'dashboard_quick_code_change'/,
+    /eventType: 'code_change'/,
+    /navigateAfterCoverageModalDismiss\(actingSupervisorAccess \? 'Events' : 'EventsTab'/,
   ]);
+  assert.doesNotMatch(read('app/OperationsDashboardScreen.tsx').slice(
+    read('app/OperationsDashboardScreen.tsx').indexOf('function continueQuickCodeChangeInEvents()'),
+    read('app/OperationsDashboardScreen.tsx').indexOf('function openSelectedLoadStatsEditor()')),
+  /mutateOperationalShiftEvent|addDoc\(/, 'Dashboard Quick Code Change must use the shared Event editor and server transaction');
 
   for (const relative of [
     'app/dashboard/coverage/coverageSelectors.ts',

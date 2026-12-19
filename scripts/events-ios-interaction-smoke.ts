@@ -13,6 +13,7 @@ import {
 } from '../app/events/eventDetailsRouteStore';
 import {
   canCancelEvent,
+  createEventActionGuard,
   isActionableEvent,
   nextDecisionStatus,
 } from '../app/events/eventWorkflow';
@@ -127,8 +128,13 @@ async function main() {
     );
     assert.match(confirmation, /runEventDetailsRouteDecision\(eventId, action\)/);
     assert.doesNotMatch(confirmation, /actionGuard|acquire/);
-    assert.match(decision, /if \(!actionGuard\.acquire\(item\.id\)\)/);
+    assert.match(decision, /!actionGuard\.acquire\(item\.id\)/);
     assert.ok(events.indexOf('actionGuard.acquire(item.id)') < events.indexOf('setActionInProgress(item.id)'));
+    const guard = createEventActionGuard();
+    assert.equal(guard.acquire('same-event'), true);
+    assert.equal(guard.acquire('same-event'), false, 'concurrent tap cannot acquire the same Event');
+    guard.release('same-event');
+    assert.equal(guard.acquire('same-event'), true, 'a completed or failed action can be retried');
   });
 
   await test('guard and loading reset on both success and failure through finally', () => {

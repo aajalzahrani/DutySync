@@ -16,7 +16,7 @@
     "change": "FakeTransaction.getAll implements current Firestore API with ordered parallel reads",
     "historicalIntermediateFailure": "After getAll correction, validation and several more suites pass; trainerHomeSuite now fails on missing current Preceptor assignment fixture. Not masked or published."
   },
-  "releaseDecision": "NOT_QUALIFIED: exact active B138 source proven and final source exported, but protected OTA routing hash and Firebase offline gate fail; visual interaction unverified on Android emulator with grey framebuffer. No OTA published.",
+  "releaseDecision": "HOLD: active B138 source proven and local candidate exported; OTA routing hash, Firebase protected hashes/query surface and device-dependent qualification remain unresolved. No deployment.",
   "productionSavingsMeasured": false,
   "measurementsOrDeployedRevisionsChanged": false,
   "additionalHarnessFix": {
@@ -24,7 +24,7 @@
     "finding": "Harness omitted newly imported versionedScheduleReader dependency",
     "result": "10/10 PASS after supplying subscription interface; production source untouched"
   },
-  "updatedUtc": "2026-12-18T20:58:09.470983+00:00",
+  "updatedUtc": "2026-12-19T03:45:50.321Z",
   "designComplete": false,
   "productionModified": false,
   "currentDeltaPatch": "current-delta.patch",
@@ -155,10 +155,10 @@
     }
   },
   "remainingBlockers": [
-    "Protected OTA NotificationProvider routing hash differs from active B138 deployed source; requires policy-approved reviewed candidate baseline and behavioral qualification before publication",
-    "Firebase offline protected-file gate fails preexisting and candidate hashes plus 13 query surfaces; cannot bypass original manifest",
-    "Android emulator framebuffer remains grey, so visual/interactive Android QA and physical-device verification remain open",
-    "Additional legacy integration suites recorded in final-integration-tests.json still fail against current contracts; mandatory release qualification incomplete"
+    "OTA routing protection pins older NotificationProvider; active B138 provider is unchanged in candidate; reviewed policy migration and push/device qualification needed",
+    "Firebase offline gate pins older protected hashes and 13 older query fingerprints; current candidate query surfaces equal active B138 but original gate remains unpassed",
+    "Physical Android device, authenticated role and real push interaction qualification not available",
+    "Scheduling smoke fails unchanged focused employee projection assertion; no scheduling source changed"
   ],
   "currentEightBaselineSuites": {
     "events-workflow-smoke.ts": {
@@ -209,7 +209,7 @@
     "syntheticSameIdentitySearch": "2 simultaneous triggers -> 1 query invocation; a later search still runs",
     "firestoreBudget": "Executable local range/pending page and concurrency checks PASS; billed production savings unmeasured"
   },
-  "releaseStatus": "NOT_PUBLISHED; exported local iOS and Android candidates only",
+  "releaseStatus": "NOT_PUBLISHED; local final iOS and Android bundles only",
   "historicalEightBaselineFailuresPreserved": true,
   "designProgress": "Action-focused Events workspace, clearer next steps and indexed My Events shortcut implemented; visual QA remains unverified",
   "accessMatrix": "ACCESS-MATRIX.json",
@@ -320,10 +320,11 @@
   "visualVerification": {
     "androidDebugBuild": "PASS x86_64 assembleDebug, 670 tasks; APK installed on Pixel_9 emulator",
     "emulatorBoot": "PASS Android boot completed; launcher foreground",
-    "screen": "BLOCKED emulator window remained uniform grey with GPU auto mode; Home control did not recover visible framebuffer",
+    "screen": "PASS Android Pixel_9 emulator demo Events and detail in light/dark; final screenshots retained",
     "web": "Demo navigation and content reachable; web root height zero prevented visual screenshot",
-    "physicalDevice": "NOT_RUN no physical Android hardware",
-    "settingsRestored": "Original emulator-user.ini restored byte-for-byte"
+    "physicalDevice": "NOT_RUN no physical Android hardware; authenticated roles and real push interaction not verified",
+    "settingsRestored": "Original emulator-user.ini restored byte-for-byte",
+    "gpu": "Temporary headless swiftshader_indirect emulator restored usable framebuffer; no snapshot saved"
   },
   "additionalIntegrationTests": [
     {
@@ -338,72 +339,51 @@
     },
     {
       "name": "events-automation-wave1-smoke.js",
-      "exit": 1,
+      "exit": 0,
       "last": [
-        "  diff: 'simple'\r",
-        "}\r",
-        "\r",
-        "Node.js v24.14.1"
+        "events-automation-wave1-smoke: 117 assertions passed"
       ]
     },
     {
       "name": "events-automation-wave2-smoke.js",
-      "exit": 1,
+      "exit": 0,
       "last": [
-        "  diff: 'simple'\r",
-        "}\r",
-        "\r",
-        "Node.js v24.14.1"
+        "events-automation-wave2-smoke: 34 assertions passed"
       ]
     },
     {
       "name": "events-automation-wave3-smoke.js",
-      "exit": 1,
+      "exit": 0,
       "last": [
-        "  diff: 'simple'\r",
-        "}\r",
-        "\r",
-        "Node.js v24.14.1"
+        "events-automation-wave3-smoke: 42 assertions passed"
       ]
     },
     {
       "name": "events-code-change-direct-impact-smoke.ts",
-      "exit": 1,
+      "exit": 0,
       "last": [
-        "  expected: 'Applied · Schedule Pending',\r",
-        "  operator: 'strictEqual',\r",
-        "  diff: 'simple'\r",
-        "}"
+        "Events Code Change direct-impact smoke: PASS"
       ]
     },
     {
       "name": "events-ambulatory-code-change-e2e-smoke.js",
-      "exit": 1,
+      "exit": 0,
       "last": [
-        "  diff: 'simple'\r",
-        "}\r",
-        "\r",
-        "Node.js v24.14.1"
+        "AMBULATORY CODE CHANGE END-TO-END SMOKE: 20 PASS, 0 FAIL"
       ]
     },
     {
       "name": "events-education-hub-event-coverage-scope-smoke.js",
-      "exit": 1,
+      "exit": 0,
       "last": [
-        "  diff: 'simple'\r",
-        "}\r",
-        "\r",
-        "Node.js v24.14.1"
+        "EDUCATION HUB EVENT + TRAINEE COVERAGE SCOPE v1.1.0: PASS"
       ]
     },
     {
       "name": "events-ios-interaction-smoke.ts",
-      "exit": 1,
+      "exit": 0,
       "last": [
-        "  expected: /if \\(!actionGuard\\.acquire\\(item\\.id\\)\\)/,\r",
-        "  operator: 'match',\r",
-        "  diff: 'simple'\r",
-        "}"
+        "Events iOS interaction smoke: 19/19 passed"
       ]
     },
     {
@@ -415,12 +395,9 @@
     },
     {
       "name": "events-premium-r2-bulk-smoke.cjs",
-      "exit": 1,
+      "exit": 0,
       "last": [
-        "  expected: 2,\r",
-        "  operator: 'deepStrictEqual',\r",
-        "  diff: 'simple'\r",
-        "}"
+        "EVENTS PREMIUM R2 BULK SERVER: 55 synthetic assertions PASS (not emulator)"
       ]
     },
     {
@@ -444,34 +421,37 @@
   "releaseGate": {
     "releasePreflight": "PASS 41/41",
     "releasePipelineSmoke": "PASS 14/14",
-    "releaseVerify": "FAIL 2026-12-18 after 41/41 preflight, 14/14 pipeline, typecheck, biometric 13/13, OTA 24/25: NotificationProvider protected routing baseline expected E0EF1FAA... actual DBBFED1C...; active B138 source provenance established",
-    "firebaseOffline": "FAIL protected file hashes and 13 query surfaces; original manifest preserved; no bypass",
+    "releaseVerify": "FAIL 2026-12-19: preflight, pipeline, typecheck, biometric and OTA checks 1-24 pass; check 25 rejects active B138 NotificationProvider hash DBBFED1C vs older reviewed pin E0EF1FAA",
+    "firebaseOffline": "FAIL 53 protected file hashes and 13 query fingerprints; original manifest preserved",
     "activeB138Provenance": "PROVEN: EAS group f71a0463-5aee-43e8-97bb-b1f48ddd3050, both platforms, runtime 1.28.88, clean commit 1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
-    "visualQA": "BLOCKED Android emulator framebuffer uniform grey; physical-device verification unavailable"
+    "visualQA": "PASS demo Events and detail on Android emulator light/dark; physical device, authenticated roles, push and iOS native remain unverified",
+    "executiveSafety": "PASS 29 assertions",
+    "executiveAssignment": "PASS 32 assertions",
+    "firebaseGateSmoke": "FAIL historical B137 source pin for app/EventsScreen.tsx; see firebase-gate-smoke-final.log"
   },
   "exports": {
     "ios": [
       {
-        "file": "export-ios/metadata.json",
+        "file": "export-ios-final/metadata.json",
         "sizeBytes": 1805,
-        "sha256": "670e167075fa66f36535272f9b71ec1347f6ecf00e77e3b3e5077899b0829265"
+        "sha256": "8d9150247e767c51031cfd90a58fe5a036a4ff148a2b33cc14f5149c8254d47b"
       },
       {
-        "file": "export-ios/_expo/static/js/ios/index-4004ca939674ee9fa7d32dd35fcabb39.hbc",
-        "sizeBytes": 12744990,
-        "sha256": "5bf544fc21fc602d416397992332c798b11e2ae043a3b961f887f82d692b5c1b"
+        "file": "export-ios-final/_expo/static/js/ios/index-6526fa4ed4edac6619f2abb0e5b29a4c.hbc",
+        "sizeBytes": 12744874,
+        "sha256": "4a4e91ab1fb127f171fcec9bbde54478e89f0e3b2620ae50f9430971859a0902"
       }
     ],
     "android": [
       {
-        "file": "export-android/metadata.json",
+        "file": "export-android-final/metadata.json",
         "sizeBytes": 1813,
-        "sha256": "88a6b56b66618d23ea4d3d4411a3d8d2ea991ed0d679e00f6fdee6f7a98dd25e"
+        "sha256": "723e1365ddbfe8a7215f0b1e527df1999670221dbd794fe00149af379a2d310e"
       },
       {
-        "file": "export-android/_expo/static/js/android/index-0a61e6b8d1ae5c418c0e695aee891e3d.hbc",
-        "sizeBytes": 12766934,
-        "sha256": "dc53041867482352a8ed5eff3da57f8f4f6d0dbec428a3c664f9703ed73bf85a"
+        "file": "export-android-final/_expo/static/js/android/index-212b9f366aad0d8ee9ff95122586acd8.hbc",
+        "sizeBytes": 12767668,
+        "sha256": "7565ed0348e239ad90b40f2bd6d12fd7c12b29c837fd36ff088fb41dfaa26220"
       }
     ]
   },
@@ -494,5 +474,31 @@
     "file": "final-nine-results.json",
     "passed": 9,
     "failed": 0
+  },
+  "finalQualification20261219": {
+    "activeB138Commit": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+    "additionalSuitesPassed": 8,
+    "eventsSuitesPassed": 9,
+    "androidEmulatorLightDarkVisualQA": "PASS for demo Events and detail views",
+    "physicalDeviceAndPush": "UNVERIFIED",
+    "notificationProvider": "UNCHANGED_FROM_ACTIVE_B138",
+    "notificationLegacySuiteFailures": 3,
+    "otaGate": "FAIL old NotificationProvider pin",
+    "firebaseOfflineGate": "FAIL 53 protected hashes and 13 query fingerprints",
+    "schedulingSmoke": "FAIL preexisting focused projection assertion",
+    "productionRelease": "NOT_DEPLOYED",
+    "finalBundles": {
+      "ios": {
+        "bundle": "export-ios-final/_expo/static/js/ios/index-6526fa4ed4edac6619f2abb0e5b29a4c.hbc",
+        "sha256": "4a4e91ab1fb127f171fcec9bbde54478e89f0e3b2620ae50f9430971859a0902",
+        "bytes": 12744874
+      },
+      "android": {
+        "bundle": "export-android-final/_expo/static/js/android/index-212b9f366aad0d8ee9ff95122586acd8.hbc",
+        "sha256": "7565ed0348e239ad90b40f2bd6d12fd7c12b29c837fd36ff088fb41dfaa26220",
+        "bytes": 12767668
+      }
+    },
+    "evidence": "FINAL-QUALIFICATION-20261219.md"
   }
 }

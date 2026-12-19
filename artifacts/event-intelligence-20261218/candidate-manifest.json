@@ -7,12 +7,12 @@
   "originalProtectionManifestsModified": false,
   "files": {
     "app/EventsScreen.tsx": {
-      "sha256": "e30ac62f1d45ffc6f8b29ef9c7b8a1130158d586cb4210654c776920e9c1e8c6",
-      "bytes": 259147
+      "sha256": "edde6ab5c21271291ae5de21a4ccae494f8835bee09aa2c026fc13b42fa638c7",
+      "bytes": 259186
     },
     "app/appearance/premiumScreenSlots.ts": {
-      "sha256": "fed2a9a49f1941bbbaa7a4ee924746b00e82060a74fc0f21673e69d074e878a6",
-      "bytes": 20957
+      "sha256": "dbe6aa2018359cf782dca30f842f8b313afe627fc41ed0a68e00202fd9ac43c9",
+      "bytes": 20974
     },
     "app/appearance/reviewedSurfaceSpecs.ts": {
       "sha256": "ab0f4b1060506bf5765362b1bfdcb0b2fbffd7fd11098679c8da113024858f76",
@@ -81,8 +81,40 @@
     "scripts/events-role-scope-ux-smoke.ts": {
       "sha256": "45212f04695d44797619c94679a9e9db3857e8c3d050050da76c5b3e091fb6bc",
       "bytes": 9503
+    },
+    "scripts/events-ambulatory-code-change-e2e-smoke.js": {
+      "sha256": "1d8bcf0de48b419d78f3b0cf6231adb20e9c6ff26502f270d1cd4aa9b3c25fd0",
+      "bytes": 9823
+    },
+    "scripts/events-automation-wave1-smoke.js": {
+      "sha256": "5b5e0b424be864df08c355d0db906d3915dc3bce6410ef9b496ec272c780d9c1",
+      "bytes": 7438
+    },
+    "scripts/events-automation-wave2-smoke.js": {
+      "sha256": "c965ec3664665f679b0868dd735ebd3e493d6a55c5b9479a3ca7b09a901630dd",
+      "bytes": 7467
+    },
+    "scripts/events-automation-wave3-smoke.js": {
+      "sha256": "4aae7c3b6f9454327f5fa0c22dbe6b197d017d31d27e4ec24c821da5eb93c3b7",
+      "bytes": 8427
+    },
+    "scripts/events-code-change-direct-impact-smoke.ts": {
+      "sha256": "a63c2981f7d5a164cb2db93f0834f869182ee02d247f913885a98c3064b69a29",
+      "bytes": 5894
+    },
+    "scripts/events-education-hub-event-coverage-scope-smoke.js": {
+      "sha256": "551bed76bcaae04ae8c26332a2c08dd42705cba25c76a517bef0aedcf3ee0b2a",
+      "bytes": 7979
+    },
+    "scripts/events-ios-interaction-smoke.ts": {
+      "sha256": "3508971d40c153ecd6d7a3287dd68d1f08af83334bbba2e80d85361efdffb127",
+      "bytes": 14292
+    },
+    "scripts/events-premium-r2-bulk-smoke.cjs": {
+      "sha256": "d95f0344bc0c6a05b00739bd4a903aa60a1d1af0aa6376d1ade7a3a25558a541",
+      "bytes": 16023
     }
   },
-  "updatedUtc": "2026-12-18T20:58:09.470983+00:00",
+  "updatedUtc": "2026-12-19T03:44:12.608Z",
   "activeB138Source": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67"
 }

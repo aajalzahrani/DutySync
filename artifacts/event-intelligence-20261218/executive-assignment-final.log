@@ -1,0 +1,33 @@
+PASS: Employee Management owns the user-assignment control
+PASS: Assignment is stored separately from role
+PASS: Executive Showcase assignment never writes a role field
+PASS: Executive Showcase assignment uses the trusted selected-employee callable
+PASS: Executive Showcase service uses the narrow authority endpoint
+PASS: Executive Showcase backend resolves only the validated target document
+PASS: Only Primary Owner can save Showcase assignment
+PASS: Primary Owner target is explicitly blocked
+PASS: Currently managing account is explicitly blocked
+PASS: Target account must be login-ready before enabling
+PASS: Primary Owner ID protection is centralized from the audited existing value
+PASS: Runtime ignores assigned Showcase on protected Primary Owner
+PASS: Assigned access is a separate accessExperience value
+PASS: Assigned configuration keeps duration fixed to 30 minutes
+PASS: Pulse remains unavailable in assigned v1.2
+PASS: Session distinguishes assigned user from Owner preview
+PASS: Assigned user signs in as the real Firebase account before sandbox activation
+PASS: Assigned viewer remains a Demo persona while real currentUser is preserved
+PASS: Assigned sessions persist by account key, not a shared global active key
+PASS: Each Showcase session has an isolated demo state key
+PASS: Expired assigned sessions rotate to a fresh sandbox instead of falling into Production
+PASS: Assigned session rotation deletes old local session data first
+PASS: Assigned rotation never falls through to Production when entitlement changes mid-session
+PASS: Assigned banner does not expose Return-to-Owner exit action
+PASS: Assigned sign-out cannot trigger the Owner-preview navigation callback
+PASS: Assigned user can sign out cleanly from Profile
+PASS: Owner control now directs assignment through Employee Management
+PASS: Owner control no longer starts a self Showcase session
+PASS: Firestore production mutations remain hard blocked while Showcase runtime is active
+PASS: Cloud Functions remain hard blocked while Showcase runtime is active
+PASS: Employee Management explains preview isolation without implementation copy
+PASS: Primary Owner protection is visibly explained in Employee Management
+executive-showcase-user-assignment-smoke: 32 assertions passed

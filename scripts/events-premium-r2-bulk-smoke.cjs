@@ -1,6 +1,8 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+require('tsx/cjs');
+const {eventBulkActionsForItem} = require('../app/events/eventBulkActions.ts');
 const {
   createShiftEventMutationHandler,
   processDueEventLifecycle,
@@ -218,6 +220,14 @@ const admin = {firestore:{FieldValue:{serverTimestamp:()=>SERVER_TIMESTAMP}}};
 const functions = {https:{HttpsError:FakeHttpsError}};
 let activeRole='operation';
 let actorUid='operator-uid';
+function trustActor(role) {
+ db.store.set('employees/operator-doc',{employeeId:'101',employeeIdNormalized:'101',authUid:actorUid,role,isActive:true});
+ db.store.set(`employeeAccessPrincipals/${actorUid}`,{
+  uid:actorUid,employeeDocumentId:'operator-doc',employeeId:'101',employeeIdExact:'101',employeeIdNormalized:'101',
+  role,isActive:true,accessApproved:true,sourceAccessRequired:true,sourceRecordEligible:true,
+ });
+}
+trustActor(activeRole);
 let runCount=0;
 const originalRun=db.runTransaction.bind(db);
 db.runTransaction=async (fn)=>{runCount+=1;return originalRun(fn);};
@@ -275,12 +285,15 @@ async function main(){
  equal(result.completed,1,'historical receipt still recognized after later revision');
  equal(result.results[0].revision,3,'original committed revision reported');
  activeRole='owner';
+ trustActor(activeRole);
  result=await batch('test_batch_id_20261028_01','operation_close',[one]);
  equal(result.completed,0,'role change cannot replay from prior authorization');
  equal(result.needsAttention,1,'role change denied');
  activeRole='supervisor';
+ trustActor(activeRole);
  await errorIs(batch('test_batch_id_20261028_02','approve',[one]),'not_allowed');
  activeRole='operation';
+ trustActor(activeRole);
  const review=event('r2-review','early_leave',{status:'pending_operation_review',startDate:'2026-10-28',endDate:'2026-10-28'});
  db.store.set('shiftEvents/r2-review',review);
  result=await batch('test_batch_id_20261028_03','approve',[review]);
@@ -302,30 +315,27 @@ async function main(){
  result=await batch('test_batch_id_20261028_07','operation_close',[two]);
  equal(result.completed,0,'different idempotency key not accepted as replay');
  equal(result.results[0].reason,'stale_revision','stale revision is surfaced as attention');
- // Manager approval/follow-up remains scoped even with global read.
+ // Current release policy permits only Owner/Operation bulk actions. Global
+ // Event read access must not become Line Manager mutation authority.
  activeRole='line_manager';
- db.store.set('employees/operator-doc',{employeeId:'101',employeeIdNormalized:'101',authUid:'operator-uid',role:'line_manager',isActive:true});
+ trustActor(activeRole);
  db.store.set('employees/employee-201',{employeeId:'201',employeeIdNormalized:'201',lineManagerId:'101',isActive:true});
  const follow=event('r2-follow','annual_leave',{status:'schedule_updated_pending_line_manager_followup'});
  db.store.set('shiftEvents/r2-follow',follow);
- const followResult=await batch('test_batch_id_20261028_08','complete_follow_up',[follow]);
- equal(followResult.completed,1,'manager scoped HR follow-up commits');
- equal(db.store.get('shiftEvents/r2-follow').status,'line_manager_followup_completed','HR follow-up complete');
+ equal(eventBulkActionsForItem(follow,'line_manager','101',['201']),[], 'UI offers no Line Manager bulk action under current authority');
+ await errorIs(batch('test_batch_id_20261028_08','complete_follow_up',[follow]),'not_allowed');
+ equal(db.store.get('shiftEvents/r2-follow').operationalRevision,2,'Line Manager bulk denial leaves follow-up unchanged');
  const attendance=event('r2-attendance','early_leave',{status:'schedule_updated_pending_line_manager_closure'});
  db.store.set('shiftEvents/r2-attendance',attendance);
- result=await batch('test_batch_id_20261028_09','close_early_late',[attendance]);
- equal(result.completed,1,'manager scoped Early Leave closure commits');
- equal(db.store.get('shiftEvents/r2-attendance').status,'line_manager_closed','attendance closure complete');
+ await errorIs(batch('test_batch_id_20261028_09','close_early_late',[attendance]),'not_allowed');
+ equal(db.store.get('shiftEvents/r2-attendance').status,'schedule_updated_pending_line_manager_closure','Line Manager bulk denial leaves attendance unchanged');
  const mismatched=event('r2-mismatch','early_leave',{status:'schedule_updated_pending_line_manager_closure'});
  db.store.set('shiftEvents/r2-mismatch',mismatched);
- result=await batch('test_batch_id_20261028_10','complete_follow_up',[mismatched]);
- equal(result.completed,0,'HR follow-up action cannot close Early Leave');
+ await errorIs(batch('test_batch_id_20261028_10','complete_follow_up',[mismatched]),'not_allowed');
  equal(db.store.get('shiftEvents/r2-mismatch').operationalRevision,2,'mixed flow unauthorized has no writes');
  const other=event('r2-outside','annual_leave',{employeeId:'999',employeeIdNormalized:'999',status:'schedule_updated_pending_line_manager_followup'});
  db.store.set('shiftEvents/r2-outside',other);
- result=await batch('test_batch_id_20261028_11','complete_follow_up',[other]);
- equal(result.completed,0,'manager cannot bulk-complete outside scope');
- equal(result.results[0].reason,'scope_denied','manager scoping reason');
+ await errorIs(batch('test_batch_id_20261028_11','complete_follow_up',[other]),'not_allowed');
  equal(db.store.get('shiftEvents/r2-outside').operationalRevision,2,'global read did not expand mutation authority');
  console.log(`EVENTS PREMIUM R2 BULK SERVER: ${checks} synthetic assertions PASS (not emulator)`);
 }

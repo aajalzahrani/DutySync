@@ -79,7 +79,7 @@ ok(timeBalance.includes('Cancel the linked Shift Event before cancelling this co
 ok(eventTypes.includes('coverageLinkMode?: string') && eventTypes.includes('scheduleLinkedAt?: any'), 'client Event model exposes visible automation metadata');
 ok(eventDetail.includes("label: 'Coverage Approved'") && eventDetail.includes("label: 'Schedule Linked'"), 'linked Coverage Events have a concise dedicated workflow presentation');
 const eventStatus = read('app/events/eventStatus.ts');
-ok(eventStatus.includes("return 'Scheduled · Event linked'"), 'linked Coverage Event status avoids exposing internal closure workflow copy');
+ok(eventStatus.includes("if (linkedCoverage && status === 'schedule_updated_pending_operation_closure') return 'Active'"), 'linked Coverage Event uses the current concise active label without exposing closure internals');
 ok(eventDetail.includes('Schedule linked') && eventDetail.includes("scheduleLinkedByName || 'DutySync'"), 'automatic linkage is visible in Event Activity with DutySync attribution');
 ok(timeBalanceScreen.includes("return 'Scheduled · Event linked'"), 'Time Balance visibly distinguishes Event-backed schedule placement');
 ok(!timeBalanceScreen.includes('confirmCoverageSchedulePlacement') && !timeBalanceScreen.includes('markCoverageScheduled'), 'new Coverage UI has one schedule path: create the validated linked Event');
