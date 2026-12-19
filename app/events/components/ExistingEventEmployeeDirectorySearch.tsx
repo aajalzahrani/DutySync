@@ -36,6 +36,7 @@ export default function ExistingEventEmployeeDirectorySearch({query,onQueryChang
   const generation=useRef(0);
   const pendingSearchTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
   const inFlightSearchKey=useRef('');
+  const inFlightGeneration=useRef(-1);
   const allowedKey=Array.isArray(allowedEmployeeIds)?allowedEmployeeIds.map(normalizedId).sort().join('|'):'all';
   const key=JSON.stringify([uid,eligible,allowedKey]);
   const currentKey=useRef(key);currentKey.current=key;
@@ -47,7 +48,7 @@ export default function ExistingEventEmployeeDirectorySearch({query,onQueryChang
     const id=normalizedId(value);
     const context=key;
     const requestKey=JSON.stringify([context,value]);
-    if(inFlightSearchKey.current===requestKey)return;
+    if(inFlightSearchKey.current===requestKey && inFlightGeneration.current===generation.current)return;
     const token=++generation.current;
     if (!eligible || (!prefix&&!id) || value.length>64) {
       setItems([]);setLoading(false);
@@ -56,6 +57,7 @@ export default function ExistingEventEmployeeDirectorySearch({query,onQueryChang
     }
     setLoading(true);setItems([]);setNotice('Searching employee directory...');
     inFlightSearchKey.current=requestKey;
+    inFlightGeneration.current=token;
     try {
       const requests:Promise<any>[]=[];
       if (id) requests.push(getDocs(makeQuery(collection(db,'employeeDirectory'),where('employeeIdNormalized','==',id),limit(2))));
@@ -77,10 +79,10 @@ export default function ExistingEventEmployeeDirectorySearch({query,onQueryChang
     }catch{
       if(token!==generation.current||context!==currentKey.current)return;
       setItems([]);setNotice('Could not search the employee directory. Try again.');
-    }finally{if(inFlightSearchKey.current===requestKey)inFlightSearchKey.current='';if(token===generation.current)setLoading(false);}
+    }finally{if(inFlightGeneration.current===token){inFlightSearchKey.current='';inFlightGeneration.current=-1;}if(token===generation.current)setLoading(false);}
   }
   useEffect(()=>{
-    generation.current+=1;setItems([]);
+    generation.current+=1;setItems([]);setLoading(false);
     if (!eligible){setNotice('Search unavailable for this session.');setLoading(false);return;}
     if(!query.trim()){setNotice('Enter the first letters of a name or an Employee ID.');setLoading(false);return;}
     pendingSearchTimer.current=setTimeout(()=>{pendingSearchTimer.current=null;void search();},300);

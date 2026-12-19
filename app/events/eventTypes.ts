@@ -27,7 +27,7 @@ export type PresentationStatus =
   | 'closed'
   | 'unknown';
 
-export type EventSection = 'events' | 'pending' | 'upcoming' | 'history';
+export type EventSection = 'events' | 'pending' | 'review' | 'upcoming' | 'history';
 export type EventRangePreset = 'today' | 'this_week' | 'next_7' | 'next_30' | 'this_month' | 'previous_30' | 'custom';
 
 export type EventTraineeCoverageAssignment = {

@@ -113,14 +113,16 @@ async function main() {
   }
 
   // Current Premium Events tabs and role-aware defaults. No legacy Ongoing requirement.
-  expectSource(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*role === 'owner' \|\| role === 'operation' \? 'pending' : 'events'/,
-    'Only Owner and Operation open the actionable queue; read-only roles open Live');
+  expectSource(/function defaultEventSectionForRole\(role: string\): EventSection[\s\S]*role === 'owner' \|\| role === 'operation' \? 'pending' : role === 'line_manager' \? 'review' : 'events'/,
+    'Owner and Operation open the action queue while Line Manager opens in-range tracking');
   expectSource(/const \[section, setSection\] = useState<EventSection>\(initialSection\)/,
     'Role default initializes the visible Events section');
   expectSource(/\{ key: 'pending', label: pendingLoaded[\s\S]*?Needs Action/,
     'Needs Action tab remains available');
-  expectSource(/\.filter\(\(item\) => item\.key !== 'pending' \|\| isOwnerOrOperation\(currentRole\)\)/,
-    'Read-only roles do not see an empty action queue');
+  expectSource(/\{ key: 'review', label: 'Under Review' \}/,
+    'Read-only tracking remains visible without action authority');
+  expectSource(/\.filter\(\(item\) => item\.key === 'review' \? !isOwnerOrOperation\(currentRole\) : item\.key !== 'pending' \|\| isOwnerOrOperation\(currentRole\)\)/,
+    'Action queue remains Owner and Operation only while tracking uses the range page');
   expectSource(/\{ key: 'events', label: 'Live' \}/, 'Live tab remains available');
   expectSource(/\{ key: 'upcoming', label: 'Upcoming' \}/, 'Upcoming tab remains available');
   expectSource(/\{ key: 'history', label: 'History' \}/, 'History tab remains available');

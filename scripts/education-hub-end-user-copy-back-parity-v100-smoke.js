@@ -105,8 +105,12 @@ check("Education coverage errors use current information wording", () => {
 check("Education trainer workspace hides implementation references", () => {
   assert(files.trainerWorkspace.includes("Changes aren't available in Demo mode."));
   assert(files.trainerWorkspace.includes("accessibilityHint={canUseStaffActions?'Open staff actions':undefined}"));
-  assert(files.trainerWorkspace.includes("Schedule conflict"));
-  assert(files.trainerWorkspace.includes("codeChangeConflictMessage(quickCodeChangeConflict)"));
+  // B138 uses one authoritative Events create route; this sheet only passes
+  // a prefill and leaves schedule and coverage validation to that route.
+  assert(files.trainerWorkspace.includes("navigateAfterWorkspaceDismiss('EventsTab', {"));
+  assert(files.trainerWorkspace.includes("source: 'education_hub_quick_code_change'"));
+  assert(files.trainerWorkspace.includes("if (viewAsReadOnly) { Alert.alert('View As'"));
+  assert(files.trainerWorkspace.includes('Continue in Events'));
   assert(!files.trainerWorkspace.includes("Demo data is read-only."));
   assert(!files.trainerWorkspace.includes("Opens the same Event actions used by the Operations Dashboard"));
   assert(!files.trainerWorkspace.includes("{quickCodeChangeConflict.message}"));
@@ -302,27 +306,16 @@ check("Education forms retain unsaved-change protection", () => {
   assert(read("app/MyEvaluationDetailsScreen.tsx").includes("useUnsavedChangesGuard"));
 });
 
-check("root wiring permits only appearance wrapping and native notification registration; navigation remains byte-identical", () => {
-  function withoutApprovedLines(source, lines) {
-    const rows = source.split('\n');
-    for (const line of lines) assert.equal(rows.filter(row => row === line).length, 1, `Expected exactly one approved wiring line: ${line}`);
-    return rows.filter(row => !lines.includes(row)).join('\n');
+check("B138 root, entry and back policy preserve the published navigation source", () => {
+  const git = require('node:child_process');
+  const active = '1bb6a31c032ff1059ffb10d485c4708a1ca31f67';
+  const published = file => git.execFileSync('git', ['show', `${active}:${file}`], { cwd: root }).toString('utf8').replace(/\r\n/g, '\n');
+  for (const file of ['App.tsx', 'index.tsx', 'app/navigation/navigationBackCore.ts', 'app/navigation/navigationBackPolicy.ts']) {
+    assert.strictEqual(read(file).replace(/\r\n/g, '\n'), published(file), `${file} changed from active B138`);
   }
-  const originalApp = withoutApprovedLines(require('./helpers/appearance-root-contract.cjs')(app), [
-    "import { PremiumAppearanceProvider } from './app/appearance/PremiumAppearanceContext';",
-    '    <PremiumAppearanceProvider>', '    </PremiumAppearanceProvider>',
-  ]);
-  const originalIndex = withoutApprovedLines(index, [
-    "import './app/notifications/manpowerNativeBackgroundTask';",
-    "import { registerManpowerNativeActions } from './app/notifications/manpowerNativeActions';",
-    "import { registerManpowerBackgroundTask } from './app/notifications/manpowerNativeBackgroundTask';",
-    'void registerManpowerNativeActions();',
-    'void registerManpowerBackgroundTask().catch(() => undefined);',
-  ]);
-  assert.strictEqual(sha256(originalApp), "237598C32B6807154E320B0F4053811AA771661F3383C28EE02A366BD270DA9B");
-  assert.strictEqual(sha256(originalIndex.replace(/\r?\n/g, '\r\n')), "1E665634B4EA72DAB8FA19444C67AD632F96157A12C34D10E1D5A78C053F65D1");
-  assert.strictEqual(sha256(backCore), "E350DB44C619F7F3A936EB382B8A872F9C2EC07576906A01ECABD16B874D7B71");
-  assert.strictEqual(sha256(backPolicy), "FAB0954C970644D1A4340BBC6279EB65D379150E46E21A5A40935DF4D957C1CF");
+  assert(app.includes('useAndroidAppBackCoordinator(navigationRef);'));
+  assert(index.includes('registerManpowerNativeActions();'));
+  assert(index.includes('registerManpowerBackgroundTask().catch(() => undefined);'));
 });
 
 check("No forbidden implementation explanation returned to reviewed Education copy", () => {

@@ -80,6 +80,7 @@ export function EventCard({
   selectionMode = false,
   selected = false,
   featured = false,
+  inTimeline = false,
 }: {
   item: ShiftEvent;
   actionRequired: boolean;
@@ -88,6 +89,7 @@ export function EventCard({
   selectionMode?: boolean;
   selected?: boolean;
   featured?: boolean;
+  inTimeline?: boolean;
 }) {
   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventCard);
   const styles = appearance.styles;
@@ -141,13 +143,13 @@ export function EventCard({
           </View>
 
           <View style={styles.metaRow}>
-            <Meta icon="calendar-outline" text={dateLabel} />
+            {(!inTimeline || item.startDate !== endDate) && <Meta icon="calendar-outline" text={dateLabel} />}
             {String(item.eventType || '').toLowerCase() !== 'code_change' && <Meta icon="time-outline" text={`${duration} ${duration === 1 ? 'day' : 'days'}`} />}
-            <Meta
+            {!inTimeline && <Meta
               icon={String(item.shift || '').toLowerCase() === 'night' ? 'moon-outline' : 'sunny-outline'}
               text={item.shift ? capitalize(item.shift) : 'No shift'}
               tone={String(item.shift || '').toLowerCase() === 'night' ? 'night' : 'day'}
-            />
+            />}
             <Meta icon="business-outline" text={formatArea(item.area)} />
           </View>
 

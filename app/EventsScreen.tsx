@@ -104,6 +104,7 @@ import {
   eventOperationalSlotForSection,
   operationalSlotOrdinal,
   selectEventsForSection,
+  selectUnderReviewEvents,
   sortHistoryEvents,
   sortOperationalEvents,
   sortPendingEvents,
@@ -239,7 +240,7 @@ const HIT_SLOP_10 = { top: 10, bottom: 10, left: 10, right: 10 };
 const HIT_SLOP_8 = { top: 8, bottom: 8, left: 8, right: 8 };
 
 function defaultEventSectionForRole(role: string): EventSection {
-  return role === 'owner' || role === 'operation' ? 'pending' : 'events';
+  return role === 'owner' || role === 'operation' ? 'pending' : role === 'line_manager' ? 'review' : 'events';
 }
 
 type EventTimelineRelation = 'current' | 'earlier' | 'upcoming' | 'history';
@@ -1247,6 +1248,7 @@ export default function EventsScreen({ navigation, route }: any) {
 
   const sectionRows = useMemo(() => {
     if (section === 'pending') return sortPendingEvents(applyEventFilters(pendingEvents as any, filters), operationalContext) as ShiftEvent[];
+    if (section === 'review') return applyEventFilters(selectUnderReviewEvents(rangeEvents, range, operationalContext) as any, filters) as ShiftEvent[];
     const ranged = selectEventsForSection(rangeEvents as any, section === 'history' ? 'history' : section === 'upcoming' ? 'upcoming' : 'events', range, operationalContext) as ShiftEvent[];
     const filtered = applyEventFilters(ranged as any, filters) as ShiftEvent[];
     return section === 'history'
@@ -1439,7 +1441,7 @@ export default function EventsScreen({ navigation, route }: any) {
     : '—';
   const isSectionLoading = section === 'pending' ? pendingLoading : loading;
   const sectionError = section === 'pending' ? (scopeError || pendingError) : error;
-  const emptyTitle = section === 'pending' ? (pendingCanLoadMore ? 'More events to review' : 'You are all caught up') : section === 'history' ? 'No History results' : section === 'upcoming' ? 'No upcoming events' : 'No live events';
+  const emptyTitle = section === 'pending' ? (pendingCanLoadMore ? 'More events to review' : 'You are all caught up') : section === 'review' ? 'No events under review' : section === 'history' ? 'No History results' : section === 'upcoming' ? 'No upcoming events' : 'No live events';
   const activeFilterCount = [
     filters.eventType !== 'all',
     filters.presentationStatus !== 'all',
@@ -1450,7 +1452,9 @@ export default function EventsScreen({ navigation, route }: any) {
     filters.duration !== 'all',
     filters.includeCancelled,
   ].filter(Boolean).length;
-  const emptySubtitle = section === 'pending' && !isOwnerOrOperation(currentRole)
+  const emptySubtitle = section === 'review'
+    ? rangeCanLoadMore ? 'Load more to check this period.' : 'No events are awaiting review in this period.'
+    : section === 'pending' && !isOwnerOrOperation(currentRole)
     ? 'Review and closure are handled by Owner or Operation. View Events in Live, Upcoming or History.'
     : filters.search || filters.eventType !== 'all' || filters.presentationStatus !== 'all' || filters.duration !== 'all'
     ? 'No Events match the current filters.'
@@ -1468,6 +1472,7 @@ export default function EventsScreen({ navigation, route }: any) {
         ) : (
           <EventCard
             item={row.item}
+            inTimeline
             actionRequired={!session.isViewAsActive && canTakeEventAction(row.item, currentRole, user?.employeeId, managedEmployeeIds)}
             onPress={() => bulkSelectionMode ? toggleBulkSelection(row.item) : openEventDetails(row.item)}
             onLongPress={canBulkSelect ? () => toggleBulkSelection(row.item) : undefined}
@@ -1509,10 +1514,11 @@ export default function EventsScreen({ navigation, route }: any) {
                       { key: 'pending', label: pendingLoaded
                         ? `Needs Action (${pendingEvents.length}${pendingCanLoadMore ? '+' : ''})`
                         : 'Needs Action' },
+                      { key: 'review', label: 'Under Review' },
                       { key: 'events', label: 'Live' },
                       { key: 'upcoming', label: 'Upcoming' },
                       { key: 'history', label: 'History' },
-                    ].filter((item) => item.key !== 'pending' || isOwnerOrOperation(currentRole)).map((item) => (
+                    ].filter((item) => item.key === 'review' ? !isOwnerOrOperation(currentRole) : item.key !== 'pending' || isOwnerOrOperation(currentRole)).map((item) => (
                       <TouchableOpacity
                         key={item.key}
                         style={[s.segmentedTab, section === item.key && s.segmentedTabActive]}
@@ -3559,6 +3565,8 @@ function EventWorkspaceHero({
   const focus = section === 'pending'
     ? canAct ? { title: 'Your actions', detail: 'Review what needs you now' }
       : { title: 'Events to review', detail: 'Follow the current decisions' }
+    : section === 'review'
+      ? { title: 'Under review', detail: 'Follow decisions in this period' }
     : section === 'history'
       ? { title: 'Event history', detail: 'See what was completed' }
       : section === 'upcoming'
@@ -4243,7 +4251,7 @@ function parseIsoDate(value: string) {
 }
 
 const baseScreenStyles = StyleSheet.create({
-  eventsHero: { borderRadius: 28, padding: 15, marginBottom: 12, minHeight: 206, overflow: 'hidden', ...shadow.soft },
+  eventsHero: { borderRadius: 28, padding: 14, marginBottom: 10, minHeight: 182, overflow: 'hidden', ...shadow.soft },
   heroOrbLarge: { position: 'absolute', width: 214, height: 214, borderRadius: 107, right: -90, top: -104 },
   heroOrbLargeDay: { backgroundColor: 'rgba(245,166,35,0.14)' },
   heroOrbLargeNight: { backgroundColor: 'rgba(102,81,199,0.20)' },
@@ -4257,12 +4265,12 @@ const baseScreenStyles = StyleSheet.create({
   heroBrandText: { color: 'rgba(255,255,255,0.86)', fontSize: 11.5, fontWeight: '900' },
   heroCreateButton: { minHeight: 36, borderRadius: 13, backgroundColor: 'rgba(255,111,97,0.90)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: 'rgba(255,181,171,0.24)' },
   heroCreateTitle: { color: colors.white, fontSize: 12.5, fontWeight: '900' },
-  heroContentRow: { minHeight: 104, flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
+  heroContentRow: { minHeight: 84, flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
   heroCopy: { flex: 1, minWidth: 0, paddingRight: 3 },
   heroKicker: { color: '#FFB0A6', fontSize: 9.5, lineHeight: 13, fontWeight: '900', letterSpacing: 0.9 },
   heroTitle: { color: colors.white, fontSize: 31, lineHeight: 35, fontWeight: '900', letterSpacing: -0.9, marginTop: 2 },
   heroSubtitle: { color: 'rgba(255,255,255,0.68)', fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 3, maxWidth: 190 },
-  heroVisual: { width: 124, height: 96, flexShrink: 0, position: 'relative', alignItems: 'center', justifyContent: 'center' },
+  heroVisual: { width: 112, height: 82, flexShrink: 0, position: 'relative', alignItems: 'center', justifyContent: 'center' },
   heroVisualOrbitOuter: { position: 'absolute', width: 108, height: 82, borderRadius: 42, borderWidth: 1, borderColor: 'rgba(169,216,255,0.18)' },
   heroVisualOrbitInner: { position: 'absolute', width: 78, height: 58, borderRadius: 30, borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)' },
   heroShiftCard: { position: 'absolute', width: 56, height: 42, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.11)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.13)', padding: 7 },

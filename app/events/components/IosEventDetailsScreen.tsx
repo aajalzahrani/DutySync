@@ -145,7 +145,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
           testID="ios-event-details-scroll"
         >
           <EventDetailHero item={item} actionRequired={snapshot.canReview || snapshot.canCompleteFollowUp || snapshot.canOperationClose} />
-          <EventWorkflowJourney item={item} />
+          <EventWorkflowJourney item={item} actionRequired={snapshot.canReview || snapshot.canCompleteFollowUp || snapshot.canOperationClose} />
           <EventDetailSections item={item} />
         </ScrollView>
 

@@ -254,6 +254,17 @@ export function selectEventsForSection(
   });
 }
 
+// Review uses the same authorized range page. It never starts an action-only
+// pending query or changes event visibility rules.
+export function selectUnderReviewEvents(rows: ShiftEvent[], range: EventDateRange, anchor?: OperationalAnchor) {
+  return sortOperationalEvents(
+    dedupeEvents(rows).filter(event => eventOverlapsRange(event, range)
+      && presentationStatusFor(event.status) === 'under_review'),
+    range,
+    anchor,
+  );
+}
+
 export type TodayEventCache = {
   events: ShiftEvent[];
   authoritative: boolean;

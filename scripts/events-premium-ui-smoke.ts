@@ -20,11 +20,13 @@ const requestTokens = read('app/requests/requestExperienceTokens.ts');
 const filters = read('app/events/components/EventsFilterModal.tsx');
 
 assert.match(events, /<EventWorkspaceHero/);
-assert.match(events, /<Text style=\{s\.heroTitle\}>Shift Events<\/Text>/);
+assert.match(events, /<Text style=\{s\.heroTitle\}>\{focus\.title\}<\/Text>/);
+assert.match(events, /title: 'Your actions', detail: 'Review what needs you now'/);
+assert.match(events, /title: 'Under review', detail: 'Follow decisions in this period'/);
 assert.doesNotMatch(events, /OPERATIONS CONTROL|Operational changes, approvals & staff coverage/);
 assert.doesNotMatch(events, /heroMetrics|HeroMetric/);
-assert.match(events, /label: 'Ongoing'/);
-assert.match(events, /My Actions/);
+assert.match(events, /label: 'Live'/);
+assert.match(events, /Your actions/);
 assert.doesNotMatch(events, /Impact Preview|eventImpactPreviewForType|ImpactPreviewRow|impactPreviewCard/);
 assert.match(events, /: 'SHIFT EVENT'/);
 assert.match(events, /: 'REVIEW'/);
@@ -44,8 +46,9 @@ assert.doesNotMatch(events, /<TextInput[\s\S]{0,350}value=\{newShiftCode\}/);
 assert.match(events, /Code Change is only available when the employee is working on the selected date/);
 
 assert.match(events, /function defaultEventSectionForRole\(role: string\): EventSection/);
-assert.match(events, /role === 'owner' \|\| role === 'operation' \|\| role === 'line_manager' \? 'pending' : 'events'/);
-assert.match(events, /\{ key: 'events', label: 'Ongoing' \}/);
+assert.match(events, /role === 'owner' \|\| role === 'operation' \? 'pending' : role === 'line_manager' \? 'review' : 'events'/);
+assert.match(events, /\{ key: 'events', label: 'Live' \}/);
+assert.match(events, /\{ key: 'review', label: 'Under Review' \}/);
 assert.match(events, /You are all caught up/);
 assert.match(events, /Reason <Text style=\{s\.optionalLabel\}>\(optional\)<\/Text>/);
 assert.doesNotMatch(validation, /Add a short reason before saving|REASON_REQUIRED_EVENT_TYPES/);
@@ -55,9 +58,13 @@ assert.match(dashboard, /placeholder="Add context if helpful"/);
 assert.doesNotMatch(dashboard, /Reason required|Enter a reason for this code change/);
 
 assert.match(card, /eventWorkflowStatusLabelForEvent/);
-assert.match(card, /Needs your review/);
+assert.match(card, /Waiting for review/);
+assert.match(card, /text: nextStep, kind: 'action'/);
 assert.doesNotMatch(card, /Active operational event/);
 assert.match(card, /originalShiftCode \|\| 'Current'/);
+assert.match(events, /<EventCard[\s\S]{0,120}inTimeline/);
+assert.match(card, /\(!inTimeline \|\| item\.startDate !== endDate\) && <Meta icon="calendar-outline"/);
+assert.match(card, /\{!inTimeline && <Meta[\s\S]{0,220}text=\{item\.shift/);
 
 for (const source of [android, ios]) {
   assert.match(source, /EventDetailHero/);

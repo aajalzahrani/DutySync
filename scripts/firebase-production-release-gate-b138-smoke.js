@@ -24,7 +24,7 @@ assert.equal(current.lastReviewedChange.activeB138Commit, reviewed.activeCommit)
 assert.equal(reviewed.historicalSourcesRecovered, reviewed.mismatchCount);
 assert.equal(queries.count, 13);
 assert.equal(queries.candidateQueryChanges, 0);
-assert.equal(Object.keys(current.protectedFiles).length, 279);
+assert.equal(Object.keys(current.protectedFiles).length, 280);
 assert.deepEqual(gate.computeQuerySurface(), current.querySurface,
   'An unreviewed query edit must change the pinned B138 query surface');
 
@@ -32,7 +32,7 @@ const verified = report();
 gate.verifyProtectedFiles(current, verified);
 assert.equal(verified.rows.filter(row => row.status === 'FAIL').length, 0,
   'All candidate protected sources must match fixed reviewed hashes');
-assert.equal(verified.rows.length, 279);
+assert.equal(verified.rows.length, 280);
 
 for (const file of ['app/EventsScreen.tsx','app/notifications/NotificationResponseCoordinator.tsx',
   'firestore.rules','functions/shiftEventMutation.js','scripts/firebase-production-release-gate.js']) {

@@ -137,9 +137,13 @@ function workflowDefinition(item: ShiftEvent): WorkflowStage[] {
     ];
   }
   if (type === 'absence') {
+    const legacyManagerStage = status === 'pending_line_manager_approval'
+      || status === 'line_manager_approved' || !!item.lineManagerApprovedAt;
     return [
       { key: 'created', label: 'Created' },
-      { key: 'line_manager', label: 'Line Manager' },
+      legacyManagerStage
+        ? { key: 'line_manager', label: 'Line Manager' }
+        : { key: 'operation_review', label: 'Operation Review' },
       { key: 'schedule_update', label: 'Schedule Update' },
       { key: 'follow_up', label: 'Follow-up' },
       { key: 'closed', label: 'Closed' },
@@ -180,7 +184,7 @@ function currentWorkflowStage(item: ShiftEvent, stages: WorkflowStage[]): { inde
   }
 
   let key: WorkflowStageKey = 'created';
-  if (status === 'pending_operation_review') key = type === 'absence' ? 'line_manager' : 'operation_review';
+  if (status === 'pending_operation_review') key = 'operation_review';
   else if (status === 'pending_line_manager_approval') key = 'line_manager';
   else if (status === 'approved_schedule_pending_update' || status === 'line_manager_approved') key = 'schedule_update';
   else if (status === 'schedule_updated_pending_line_manager_followup') key = 'follow_up';
@@ -262,16 +266,22 @@ function HeroMeta({ icon, text, tone }: { icon: any; text: string; tone?: 'day' 
   );
 }
 
-export function EventWorkflowJourney({ item }: { item: ShiftEvent }) {
+export function EventWorkflowJourney({ item, actionRequired = false }: { item: ShiftEvent; actionRequired?: boolean }) {
   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventExperience);
   const styles = appearance.styles;
   const steps = workflowSteps(item);
+  const currentStep = steps.find(step => step.current);
   const { width } = useWindowDimensions();
   const vertical = width < 520;
 
   return (
     <View style={styles.journeyCard}>
-      <Text style={styles.sectionKicker}>PROGRESS</Text>
+      <View style={styles.journeyHeading}>
+        <Text style={styles.sectionKicker}>EVENT JOURNEY</Text>
+        <Text style={styles.journeyNow} numberOfLines={1}>
+          {actionRequired ? 'Your next step' : 'Current stage'} · {currentStep?.label || 'Completed'}
+        </Text>
+      </View>
       {vertical ? (
         <View style={styles.journeyVertical}>
           {steps.map((step, index) => (
@@ -331,7 +341,7 @@ export function EventDetailSections({ item }: { item: ShiftEvent }) {
     && String(item.coverageLinkMode || '').trim().toLowerCase() === 'atomic_event';
   const rows = [
     { icon: 'id-card-outline', label: 'Employee ID', value: item.employeeId || 'Not available' },
-    { icon: 'calendar-outline', label: 'Dates', value: `${formatHumanDate(item.startDate)} – ${formatHumanDate(resolveEventEndDate(item))}` },
+    { icon: 'calendar-outline', label: item.startDate === resolveEventEndDate(item) ? 'Date' : 'Dates', value: item.startDate === resolveEventEndDate(item) ? formatHumanDate(item.startDate) : `${formatHumanDate(item.startDate)} – ${formatHumanDate(resolveEventEndDate(item))}` },
     ...(String(item.eventType || '').toLowerCase() === 'code_change' ? [] : [{ icon: 'time-outline', label: 'Duration', value: `${resolveEventDurationDays(item)} day${resolveEventDurationDays(item) === 1 ? '' : 's'}` }]),
     { icon: String(item.shift || '').toLowerCase() === 'night' ? 'moon-outline' : 'sunny-outline', label: 'Shift', value: item.shift ? capitalize(item.shift) : 'Not required' },
     { icon: 'business-outline', label: 'Area', value: formatArea(item.area) },
@@ -346,7 +356,7 @@ export function EventDetailSections({ item }: { item: ShiftEvent }) {
   return (
     <>
       <View style={styles.detailCard}>
-        <Text style={styles.sectionTitle}>Event Details</Text>
+        <Text style={styles.sectionTitle}>Event information</Text>
         {rows.map((row, index) => (
           <View key={`${row.label}-${index}`} style={[styles.detailRow, index === rows.length - 1 && styles.detailRowLast]}>
             <View style={styles.detailIcon}>
@@ -469,15 +479,17 @@ const baseReviewedStyles = StyleSheet.create({
   heroMetaRevision: { borderRadius: 999, borderWidth: 1, borderColor: 'rgba(232,226,255,0.34)', backgroundColor: 'rgba(102,81,199,0.22)', paddingHorizontal: 8, paddingVertical: 5 },
   heroMetaText: { color: 'rgba(255,255,255,0.82)', fontSize: 11.5, fontWeight: '800' },
   heroMetaTextStrong: { color: colors.white, fontWeight: '900' },
-  journeyCard: { backgroundColor: colors.white, borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, marginBottom: 10, ...shadow.soft },
-  sectionKicker: { color: eventExperienceColors.coralText, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.8, marginBottom: 10 },
+  journeyCard: { backgroundColor: colors.white, borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, padding: 10, marginBottom: 10, ...shadow.soft },
+  journeyHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 7 },
+  journeyNow: { flexShrink: 1, color: colors.text, fontSize: 11, fontWeight: '800', textAlign: 'right' },
+  sectionKicker: { color: eventExperienceColors.coralText, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.8 },
   journeyRow: { flexDirection: 'row', alignItems: 'flex-start' },
   journeyVertical: { gap: 0 },
-  journeyVerticalRow: { minHeight: 34, flexDirection: 'row', alignItems: 'flex-start' },
+  journeyVerticalRow: { minHeight: 29, flexDirection: 'row', alignItems: 'flex-start' },
   journeyVerticalRail: { width: 28, alignSelf: 'stretch', alignItems: 'center' },
-  journeyDotCompact: { width: 24, height: 24, borderRadius: 12 },
-  journeyVerticalLine: { position: 'absolute', top: 24, bottom: 0, width: 2, backgroundColor: colors.lightBorder },
-  journeyVerticalLabel: { flex: 1, color: eventExperienceColors.mutedText, fontSize: 12, lineHeight: 17, fontWeight: '800', paddingTop: 3, paddingBottom: 8 },
+  journeyDotCompact: { width: 21, height: 21, borderRadius: 11 },
+  journeyVerticalLine: { position: 'absolute', top: 21, bottom: 0, width: 2, backgroundColor: colors.lightBorder },
+  journeyVerticalLabel: { flex: 1, color: eventExperienceColors.mutedText, fontSize: 11.5, lineHeight: 16, fontWeight: '800', paddingTop: 2, paddingBottom: 5 },
   journeyStep: { flex: 1, minWidth: 0, alignItems: 'center' },
   journeyDot: { width: 32, height: 32, borderRadius: 16, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
   journeyDotDone: { backgroundColor: colors.sage, borderColor: colors.sage },

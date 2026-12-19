@@ -6,7 +6,8 @@ const fs=require('node:fs');
 const path=require('node:path');
 const root=path.resolve(__dirname,'..');
 const gate=require('./firebase-production-release-gate');
-const contract=require('./firebase-production-release-gate.contract.json');
+const contract=require('./b138-protection/firebase-production-release-gate.b138.contract.json');
+const historicalContract=require('./firebase-production-release-gate.contract.json');
 const read=p=>fs.readFileSync(path.join(root,p));
 const sha=p=>crypto.createHash('sha256').update(read(p)).digest('hex').toUpperCase();
 const text=p=>read(p).toString('utf8');
@@ -32,9 +33,11 @@ const originalRules='B7D7F98D1A563A6823AC85E58916A3A406FE5239058830502A42FDC4C89
 const originalIndexes='30B72726D97025B67B7FEE1C9A4439DDE9143D43362E31DBDECEB8A00FFEC625';
 // Rules source is unchanged from the matching protected contract. The fallback
 // default deny provides no client read/write for the new direct-entry collection.
-const approved=require('./helpers/b137-approved18-source-provenance.cjs');approved.verify();
+check(crypto.createHash('sha256').update(read('scripts/firebase-production-release-gate.contract.json')).digest('hex').toUpperCase()===contract.lastReviewedChange.historicalContractSha256,
+  'immutable historical B137 contract remains preserved');
 check(sha('firestore.rules')===contract.protectedFiles['firestore.rules'],'Current secure Rules match reviewed protected contract');
-check(sha('firestore.indexes.json')==='8F3F62FF645E89F0F0FB89C1A2C292A4042DAEFF7A9FF4F8183E941615272CD0','52 indexes preserve original 50 and approved two Events indexes');
+check(sha('firestore.indexes.json')==='388E6E49B27CB5C96F691F6380B5F9B9479D050C4E77DD011F1F537EEC2EF675'
+  && JSON.parse(text('firestore.indexes.json')).indexes.length===53,'B138 indexes match reviewed 53-entry topology');
 check(/match \/\{document=\*\*\} \{\s*allow read, write: if false;/m.test(text('firestore.rules')),
   'default deny covers new direct-entry collection');
 check(!/manpowerNeededDirectEntries/.test(text('firestore.rules')),'no new client allow grants');

@@ -189,7 +189,7 @@ export function EventDetailsModal({
           style={[
             styles.sheet,
             Platform.OS === 'web' && styles.sheetWeb,
-            { paddingTop: Math.max(14, insets.top + 4), paddingBottom: Math.max(14, insets.bottom + 8) },
+            { paddingTop: Math.max(8, insets.top - 8), paddingBottom: Math.max(14, insets.bottom + 8) },
           ]}
           onTouchStart={() => onDiagnosticTrace('Modal sheet touchStart')}
           onLayout={(event) => recordLayout('sheet', event)}
@@ -256,7 +256,7 @@ export function EventDetailsModal({
                 onDisable={() => onDiagnosticsEnabledChange(false)}
               />
               <EventDetailHero item={item} actionRequired={canReview || canCompleteFollowUp || canOperationClose} />
-              <EventWorkflowJourney item={item} />
+              <EventWorkflowJourney item={item} actionRequired={canReview || canCompleteFollowUp || canOperationClose} />
               <EventDetailSections item={item} />
             </DiagnosticLayoutContainer>
           </ScrollView>
@@ -433,7 +433,7 @@ export function EventDetailsModal({
 const baseReviewedStyles = StyleSheet.create({
   overlay: { flex: 1, backgroundColor: 'rgba(7,20,38,0.5)', justifyContent: 'flex-end' },
   overlayWeb: { justifyContent: 'center', padding: 24 },
-  sheet: { height: '94%', backgroundColor: colors.cream, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.lightBorder },
+  sheet: { height: '97%', backgroundColor: colors.cream, borderTopLeftRadius: 28, borderTopRightRadius: 28, paddingHorizontal: 14, borderWidth: 1, borderColor: colors.lightBorder },
   sheetWeb: { width: '100%', maxWidth: 920, height: '90%', alignSelf: 'center', borderRadius: 24 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, marginBottom: 9 },
   scroll: { flex: 1, minHeight: 0 },

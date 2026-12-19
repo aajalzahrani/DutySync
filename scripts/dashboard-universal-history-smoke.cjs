@@ -1,6 +1,9 @@
 'use strict';
 const assert=require('assert/strict'),fs=require('fs'),path=require('path'),crypto=require('crypto'),root=path.resolve(__dirname,'..'),sha=b=>crypto.createHash('sha256').update(b).digest('hex').toUpperCase(),bridge=require('./helpers/reviewed-dashboard-universal-visibility-r1.cjs'),detail=require('./dashboard-universal-visibility-r1.contract.json');
-const current=fs.readFileSync(root+'/functions/dashboardCoverageRead.js');
+const gitSource=(revision,file)=>require('node:child_process').execFileSync('git',['show',`${revision}:${file}`],{cwd:root});
+const active=fs.readFileSync(root+'/functions/dashboardCoverageRead.js');
+assert.equal(active.toString('utf8').replace(/\r\n/g,'\n'),gitSource('1bb6a31c032ff1059ffb10d485c4708a1ca31f67','functions/dashboardCoverageRead.js').toString('utf8').replace(/\r\n/g,'\n'));
+const current=gitSource('b42990349e256642cf1ea98e9ccd55120fe169f7','functions/dashboardCoverageRead.js');
 assert.equal(sha(current),detail.delta['functions/dashboardCoverageRead.js'].afterSha256);console.log('PASS Reviewed New Source');
 const historical=bridge.originalCoverageRead(current);assert.equal(sha(historical),'7DAA04485DF7890788C455E999C171CDC0F4BC3AAC15313060D8A33F1E066EC5');console.log('PASS Historical Source');
 let forward=historical.toString('utf8');for(const [before,after]of detail.delta['functions/dashboardCoverageRead.js'].pairs){assert.equal(forward.split(before).length,2);forward=forward.replace(before,after);}assert.deepEqual(Buffer.from(forward),current);console.log('PASS Exact Inverse Reconstruction');

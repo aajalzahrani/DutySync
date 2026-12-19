@@ -10,6 +10,7 @@ const settings={normalizeCoverageSettings:()=>({}),getAreaIdealHours:()=>17,comp
 const policy={AREA_ORDER:{er:['ER']},createTarget:({service,dateKey,shift})=>{assert.equal(service,'ambulatory_er');assert.match(dateKey,/^\d{4}-\d{2}-\d{2}$/);assert.equal(shift,'DAY');return {};} };
 const mockReq=r=>{
   if(r==='firebase-admin/firestore')return {FieldValue:field};
+  if(r==='./rosterOperationScope.cjs')return {createRosterOperationScope:({db})=>({transactionCollections:async()=>name=>db.collection(name)})};
   if(r==='node:crypto')return crypto;
   if(r==='./employeeDirectoryRead')return {principalHasCurrentAccess:(p,uid)=>p?.uid===uid&&p.isActive===true&&p.accessApproved===true&&!p.manuallyDisabled&&p.sourceAccessRequired===true&&p.sourceRecordEligible===true};
   if(r==='./employeeIdentity')return identity;
