@@ -1,7 +1,7 @@
 // Pure helper: turn an arbitrary error into a short, non-technical, operator-
 // friendly string the end user can act on. The caller passes a fallback that
 // MUST already be a plain operational sentence; the helper either returns a
-// friendly mapping of a recognized error code, a cleaned-up raw message, or
+// friendly mapping of a recognized error code, an explicitly approved operational message, or
 // the fallback. The raw error itself is never returned verbatim when it looks
 // technical, is long, contains stack/line markers, or names backend services.
 //
@@ -65,16 +65,11 @@ function pickUserFacingErrorCopy(err, fallback) {
     return FRIENDLY_BY_CODE[normalizedCode];
   }
 
-  const raw = String(err.message == null ? '' : err.message).trim();
-  if (!raw) return safeFallback;
-  if (raw.length > 160) return safeFallback;
-  if (FORBIDDEN_RE.test(raw)) return safeFallback;
-  if (/\n|\{|\}/.test(raw)) return safeFallback;
-  if (/\.[a-z][A-Za-z0-9]*\(/.test(raw)) return safeFallback;
-  if (/[A-Za-z]\.(js|ts|tsx|cjs|mjs):\d+/.test(raw)) return safeFallback;
-  if (/^[A-Z_]{4,}$/.test(raw)) return safeFallback;
-
-  return raw;
+  // Only explicitly reviewed operational copy may cross the UI boundary.
+  const raw = typeof err.message === 'string' ? err.message.trim() : '';
+  if (raw === 'This employee is outside your current Event access scope.') return raw;
+  if (raw === 'Please try a different code.') return raw;
+  return safeFallback;
 }
 
 module.exports = {

@@ -48,8 +48,11 @@ const cases = [
   // Both code and message: code wins when known.
   { name: 'code wins over message when both present', input: { code: 'not-found', message: 'at Firestore.foo' }, expect: 'This item was not found.' },
 
-  // Unknown code with safe message -> message passes.
-  { name: 'unknown code with plain message', input: { code: 'xyz', message: 'Please retry.' }, expect: 'Please retry.' },
+  // Unknown code and unapproved message -> fallback.
+  { name: 'unknown code with plain message', input: { code: 'xyz', message: 'Please retry.' }, expect: FALLBACK },
+  { name: 'unknown sensitive text', input: { message: 'Employee 123 private record' }, expect: FALLBACK },
+  { name: 'unknown internal URL', input: { message: 'https://internal.example/token=secret' }, expect: FALLBACK },
+  { name: 'unknown plain technical text', input: { message: 'Query cursor mismatch' }, expect: FALLBACK },
 ];
 
 let failed = 0;
