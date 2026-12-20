@@ -257,7 +257,7 @@ export function EventDetailsModal({
               />
               <EventDetailHero item={item} actionRequired={canReview || canCompleteFollowUp || canOperationClose} />
               <EventWorkflowJourney item={item} actionRequired={canReview || canCompleteFollowUp || canOperationClose} />
-              <EventDetailSections item={item} />
+              <EventDetailSections item={item} summaryShown />
             </DiagnosticLayoutContainer>
           </ScrollView>
 

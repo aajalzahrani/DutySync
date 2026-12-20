@@ -153,7 +153,7 @@ export function EventCard({
             <Meta icon="business-outline" text={formatArea(item.area)} />
           </View>
 
-          {supporting && (
+          {supporting && (supporting.kind !== 'waiting' || !/review/i.test(statusLabel)) && !(featured && !selectionMode && supporting.kind === 'action') && (
             <View style={[styles.supporting, supporting.kind === 'action' ? styles.supportingAction
               : supporting.kind === 'waiting' ? styles.supportingWaiting : styles.supportingCode]}>
               <Ionicons name={supporting.icon as any} size={15} color={supporting.kind === 'waiting' ? appearance.color(eventExperienceColors.mutedText, 'secondary') : tone.fg} />
@@ -192,7 +192,7 @@ const baseReviewedStyles = StyleSheet.create({
   card: { backgroundColor: colors.white, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, overflow: 'hidden', flexDirection: 'row', ...shadow.soft },
   featuredCard: { borderColor: colors.coral, borderRadius: 22, backgroundColor: colors.white },
   accentRail: { width: 4, alignSelf: 'stretch', opacity: 0.72 },
-  content: { flex: 1, minWidth: 0, paddingHorizontal: 12, paddingVertical: 11 },
+  content: { flex: 1, minWidth: 0, paddingHorizontal: 12, paddingVertical: 9 },
   featuredHeading: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 12 },
   featuredHeadingDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.coral },
   featuredHeadingText: { color: colors.coral, fontSize: 10, fontWeight: '900', letterSpacing: 0.8 },
@@ -207,7 +207,7 @@ const baseReviewedStyles = StyleSheet.create({
   statusPill: { alignSelf: 'flex-start', minHeight: 27, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5, marginTop: 9, flexDirection: 'row', alignItems: 'center', gap: 6, maxWidth: '100%' },
   statusDot: { width: 6, height: 6, borderRadius: 3, flexShrink: 0 },
   statusText: { fontSize: 11.5, lineHeight: 15, fontWeight: '900', flexShrink: 1 },
-  metaRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, rowGap: 7, marginTop: 10 },
+  metaRow: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 10, rowGap: 5, marginTop: 7 },
   metaItem: { flexDirection: 'row', alignItems: 'center', gap: 4, minHeight: 23 },
   metaItemDay: { borderRadius: 999, backgroundColor: eventShiftIdentityColors.day.background, paddingHorizontal: 7 },
   metaItemNight: { borderRadius: 999, backgroundColor: eventShiftIdentityColors.night.background, paddingHorizontal: 7 },

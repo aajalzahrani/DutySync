@@ -334,16 +334,16 @@ export function EventWorkflowJourney({ item, actionRequired = false }: { item: S
   );
 }
 
-export function EventDetailSections({ item }: { item: ShiftEvent }) {
+export function EventDetailSections({ item, summaryShown = false }: { item: ShiftEvent; summaryShown?: boolean }) {
   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventExperience);
   const styles = appearance.styles;
   const linkedCoverage = String(item.source || '').trim().toLowerCase() === 'time_balance_coverage'
     && String(item.coverageLinkMode || '').trim().toLowerCase() === 'atomic_event';
   const rows = [
     { icon: 'id-card-outline', label: 'Employee ID', value: item.employeeId || 'Not available' },
-    { icon: 'calendar-outline', label: item.startDate === resolveEventEndDate(item) ? 'Date' : 'Dates', value: item.startDate === resolveEventEndDate(item) ? formatHumanDate(item.startDate) : `${formatHumanDate(item.startDate)} – ${formatHumanDate(resolveEventEndDate(item))}` },
-    ...(String(item.eventType || '').toLowerCase() === 'code_change' ? [] : [{ icon: 'time-outline', label: 'Duration', value: `${resolveEventDurationDays(item)} day${resolveEventDurationDays(item) === 1 ? '' : 's'}` }]),
-    { icon: String(item.shift || '').toLowerCase() === 'night' ? 'moon-outline' : 'sunny-outline', label: 'Shift', value: item.shift ? capitalize(item.shift) : 'Not required' },
+    ...(!summaryShown ? [{ icon: 'calendar-outline', label: item.startDate === resolveEventEndDate(item) ? 'Date' : 'Dates', value: item.startDate === resolveEventEndDate(item) ? formatHumanDate(item.startDate) : `${formatHumanDate(item.startDate)} – ${formatHumanDate(resolveEventEndDate(item))}` }] : []),
+    ...(summaryShown || String(item.eventType || '').toLowerCase() === 'code_change' ? [] : [{ icon: 'time-outline', label: 'Duration', value: `${resolveEventDurationDays(item)} day${resolveEventDurationDays(item) === 1 ? '' : 's'}` }]),
+    ...(!summaryShown ? [{ icon: String(item.shift || '').toLowerCase() === 'night' ? 'moon-outline' : 'sunny-outline', label: 'Shift', value: item.shift ? capitalize(item.shift) : 'Not required' }] : []),
     { icon: 'business-outline', label: 'Area', value: formatArea(item.area) },
     ...(linkedCoverage ? [{ icon: 'link-outline', label: 'Coverage', value: 'Time Balance · Linked' }] : []),
     ...(item.originalShiftCode ? [{ icon: 'return-down-back-outline', label: 'Current Code', value: item.originalShiftCode }] : []),

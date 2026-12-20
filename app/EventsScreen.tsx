@@ -3619,7 +3619,7 @@ function EventWorkspaceHero({
           <Text style={s.heroSubtitle}>{focus.detail}</Text>
         </View>
 
-        <EventWorkspaceHeroGraphic night={isNight} />
+        <View style={{ transform: [{ scale: 0.8 }], width: 90, height: 66, alignItems: 'center', justifyContent: 'center' }}><EventWorkspaceHeroGraphic night={isNight} /></View>
       </View>
 
       <View style={s.heroContextRail}>
@@ -3630,12 +3630,7 @@ function EventWorkspaceHero({
         <ShiftIdentityChip shift={operationalContext.shift} current compact />
       </View>
 
-      <View pointerEvents="none" style={s.heroPulseTrack}>
-        <View style={s.heroPulseLine} />
-        <View style={[s.heroPulseDot, s.heroPulseDotFirst]} />
-        <View style={[s.heroPulseDot, s.heroPulseDotActive]} />
-        <View style={[s.heroPulseDot, s.heroPulseDotLast]} />
-      </View>
+
     </LinearGradient>
   );
 }
@@ -4251,7 +4246,7 @@ function parseIsoDate(value: string) {
 }
 
 const baseScreenStyles = StyleSheet.create({
-  eventsHero: { borderRadius: 28, padding: 14, marginBottom: 10, minHeight: 182, overflow: 'hidden', ...shadow.soft },
+  eventsHero: { borderRadius: 28, padding: 11, marginBottom: 8, minHeight: 0, overflow: 'hidden', ...shadow.soft },
   heroOrbLarge: { position: 'absolute', width: 214, height: 214, borderRadius: 107, right: -90, top: -104 },
   heroOrbLargeDay: { backgroundColor: 'rgba(245,166,35,0.14)' },
   heroOrbLargeNight: { backgroundColor: 'rgba(102,81,199,0.20)' },
@@ -4265,10 +4260,10 @@ const baseScreenStyles = StyleSheet.create({
   heroBrandText: { color: 'rgba(255,255,255,0.86)', fontSize: 11.5, fontWeight: '900' },
   heroCreateButton: { minHeight: 36, borderRadius: 13, backgroundColor: 'rgba(255,111,97,0.90)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: 'rgba(255,181,171,0.24)' },
   heroCreateTitle: { color: colors.white, fontSize: 12.5, fontWeight: '900' },
-  heroContentRow: { minHeight: 84, flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
+  heroContentRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
   heroCopy: { flex: 1, minWidth: 0, paddingRight: 3 },
   heroKicker: { color: '#FFB0A6', fontSize: 9.5, lineHeight: 13, fontWeight: '900', letterSpacing: 0.9 },
-  heroTitle: { color: colors.white, fontSize: 31, lineHeight: 35, fontWeight: '900', letterSpacing: -0.9, marginTop: 2 },
+  heroTitle: { color: colors.white, fontSize: 26, lineHeight: 30, fontWeight: '900', letterSpacing: -0.9, marginTop: 2 },
   heroSubtitle: { color: 'rgba(255,255,255,0.68)', fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 3, maxWidth: 190 },
   heroVisual: { width: 112, height: 82, flexShrink: 0, position: 'relative', alignItems: 'center', justifyContent: 'center' },
   heroVisualOrbitOuter: { position: 'absolute', width: 108, height: 82, borderRadius: 42, borderWidth: 1, borderColor: 'rgba(169,216,255,0.18)' },
@@ -4298,8 +4293,8 @@ const baseScreenStyles = StyleSheet.create({
   heroPulseDotFirst: { left: 4 },
   heroPulseDotActive: { left: '48%', width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,111,97,0.92)' },
   heroPulseDotLast: { right: 4 },
-  workspaceCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 11, marginBottom: 14, ...shadow.soft },
-  segmentedTabs: { flexDirection: 'row', gap: 5, borderRadius: 17, backgroundColor: colors.cream2, padding: 3, marginBottom: 13, alignItems: 'center' },
+  workspaceCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 9, marginBottom: 9, ...shadow.soft },
+  segmentedTabs: { flexDirection: 'row', gap: 5, borderRadius: 17, backgroundColor: colors.cream2, padding: 3, marginBottom: 8, alignItems: 'center' },
   segmentedTab: { minHeight: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   segmentedTabActive: { backgroundColor: colors.navy, ...shadow.soft },
   segmentedTabText: { color: eventExperienceColors.mutedText, fontSize: 13.5, fontWeight: '900', textAlign: 'center' },
@@ -4352,7 +4347,7 @@ const baseScreenStyles = StyleSheet.create({
   reviewSummaryKicker: { color: colors.purple, fontSize: 9, fontWeight: '900', letterSpacing: 0.9 },
   reviewSummaryTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', marginTop: 2 },
   reviewSummarySub: { color: eventExperienceColors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 2 },
-  filterHead: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 12 },
+  filterHead: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 7 },
   dateButton: { flex: 1, minHeight: 48, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
   dateButtonText: { color: colors.text, fontSize: 12.5, fontWeight: '900', flexShrink: 1 },
   newButton: { minHeight: 48, borderRadius: 18, backgroundColor: colors.navy, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },

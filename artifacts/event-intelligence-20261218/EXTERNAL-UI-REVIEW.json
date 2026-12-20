@@ -1,0 +1,20 @@
+{
+  "sourceCommitBeforePatch": "4887f62c2a1e2c56ebccbb09f4fb86fac06f3ab9",
+  "patchAppliedBy": "project owner before this review",
+  "patchPath": "C:/Users/abdul/Downloads/DutySync-B138-4887-UI-Review-Fixes.cjs",
+  "diffEvidence": "EXTERNAL-UI-PATCH-4887.patch",
+  "file": "app/EventsScreen.tsx",
+  "previousReviewedSha256": "A540EB8E35486407A1215B36D863898A3BAC0B7F6064620CF99862F375B7A3AE",
+  "newReviewedSha256": "38F2A04A7FD5160118803C0C81A7EF49C908F1A9EA46A9B736531EA59824AE0D",
+  "semanticReview": {
+    "hero": "Reduces padding, title size and graphic footprint; removes decorative pulse row.",
+    "workspace": "Reduces panel/tab/filter spacing while retaining all controls and minimum tab touch height.",
+    "authorization": "No role guard, View As guard, action eligibility or server permission edit in the five-file patch.",
+    "queries": "No query-bearing code edit; 76-file query surface remains unchanged.",
+    "navigationAndActions": "No route, handler, transaction or button-action edit.",
+    "data": "Detail date, duration and shift remain in hero; duplicated rows in detail information are omitted on Android/iOS.",
+    "risk": "The condensed layout and removed waiting hint need fresh visual and accessibility checks on the final source."
+  },
+  "historicalManifestChanged": false,
+  "productionPublicationApproved": false
+}

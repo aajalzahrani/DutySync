@@ -13,6 +13,7 @@ const oldBytes = fs.readFileSync(path.join(__dirname, 'firebase-production-relea
 const current = JSON.parse(fs.readFileSync(path.join(__dirname, 'b138-protection/firebase-production-release-gate.b138.contract.json')));
 const reviewed = JSON.parse(fs.readFileSync(path.join(evidence, 'protection-review/THREE-WAY-REGISTER.json')));
 const queries = JSON.parse(fs.readFileSync(path.join(evidence, 'protection-review/QUERY-SURFACE-REGISTER.json')));
+const externalUi = JSON.parse(fs.readFileSync(path.join(evidence, 'EXTERNAL-UI-REVIEW.json')));
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase();
 const report = () => ({rows: [], pass(label, detail) {this.rows.push({status:'PASS',label,detail});},
   fail(label, detail) {this.rows.push({status:'FAIL',label,detail});}});
@@ -45,8 +46,13 @@ for (const file of ['app/EventsScreen.tsx','app/notifications/NotificationRespon
   assert.equal(negative.rows[0].status, 'FAIL', `${file}: protected gate must reject an altered digest`);
 }
 for (const row of reviewed.rows) {
-  assert.equal(current.protectedFiles[row.file], row.candidateSha256);
+  const expected = row.file === externalUi.file ? externalUi.newReviewedSha256 : row.candidateSha256;
+  if (row.file === externalUi.file) assert.equal(row.candidateSha256, externalUi.previousReviewedSha256);
+  assert.equal(current.protectedFiles[row.file], expected);
   const historical = fs.readFileSync(path.join(evidence, 'historical-protected-source', row.file));
   assert.equal(sha(historical), row.historicalSha256, `${row.file}: historical preimage must stay reviewable`);
 }
+assert.equal(current.lastReviewedChange.externalUiReview, 'artifacts/event-intelligence-20261218/EXTERNAL-UI-REVIEW.json');
+assert.notEqual(current.protectedFiles[externalUi.file], externalUi.previousReviewedSha256,
+  'Pre-patch EventsScreen must not qualify after the owner-reviewed UI change');
 console.log(`B138 PROTECTION MIGRATION: ${verified.rows.length} pinned files, ${queries.count} reviewed query changes, 5 negative tamper checks PASS; original B137 contract preserved`);
