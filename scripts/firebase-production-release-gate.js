@@ -387,7 +387,7 @@ process.stdout.write('__DUTYSYNC_LOCAL_FUNCTIONS__' + JSON.stringify(rows));
   return JSON.parse(output.slice(markerIndex + marker.length).trim());
 }
 
-function compareFunctionContract(contract, localRows, deployedRows, mode, report, productionDiscoveryAvailable = true) {
+function compareFunctionContract(contract, localRows, deployedRows, mode, report, productionDiscoveryAvailable = true, productionRows = null) {
   const expected = new Map(contract.expectedFunctions.map((item) => [item.name, item]));
   const local = new Map(localRows.map((item) => [item.name, item]));
   const deployed = new Map(deployedRows.map((item) => [item.name, item]));
@@ -419,7 +419,8 @@ function compareFunctionContract(contract, localRows, deployedRows, mode, report
     report.fail('Production Function pending-create allowance', 'duplicate Function names are not allowed');
     allowedPendingCreate = new Set();
   }
-  const unknownPendingCreates = [...allowedPendingCreate].filter((name) => !expected.has(name));
+  const productionExpected = productionRows ? new Map(productionRows.map((item) => [item.name, item])) : expected;
+  const unknownPendingCreates = [...allowedPendingCreate].filter((name) => !productionExpected.has(name));
   if (unknownPendingCreates.length) {
     report.fail('Production Function pending-create allowance', `unknown Functions=[${unknownPendingCreates.join(', ')}]`);
     allowedPendingCreate = new Set();
@@ -430,17 +431,17 @@ function compareFunctionContract(contract, localRows, deployedRows, mode, report
   }
   const runtimeRollout = loadRuntimeRolloutManifest(contract, mode, report);
   const functionChanges = loadFunctionChangeManifest(contract, mode, report);
-  const missingDeployed = [...expected.keys()].filter((name) => !deployed.has(name) && !allowedPendingCreate.has(name));
-  const extraDeployed = [...deployed.keys()].filter((name) => !expected.has(name));
+  const missingDeployed = [...productionExpected.keys()].filter((name) => !deployed.has(name) && !allowedPendingCreate.has(name));
+  const extraDeployed = [...deployed.keys()].filter((name) => !productionExpected.has(name));
   if (missingDeployed.length || extraDeployed.length) {
     report.fail('Production Function inventory', `missing=[${missingDeployed.join(', ')}] extra=[${extraDeployed.join(', ')}]`);
   } else {
-    const allowed = [...expected.keys()].filter((name) => !deployed.has(name) && allowedPendingCreate.has(name));
+    const allowed = [...productionExpected.keys()].filter((name) => !deployed.has(name) && allowedPendingCreate.has(name));
     report.pass('Production Function inventory', `${deployed.size} deployed; pending-create allowance=[${allowed.join(', ')}]`);
   }
 
   const drift = [];
-  for (const [name, expectedItem] of expected) {
+  for (const [name, expectedItem] of productionExpected) {
     const actual = deployed.get(name);
     if (!actual) continue;
     const plannedChange = functionChanges?.get(name);
@@ -468,6 +469,44 @@ function compareFunctionContract(contract, localRows, deployedRows, mode, report
   } else {
     report.pass('Production Function generation/runtime contract', 'version/trigger/location/memory/runtime all match');
   }
+}
+
+function loadReviewedProductionBaseline(contract, mode, report) {
+  if (!contract.reviewedProductionBaseline) return null;
+  const pin = contract.reviewedProductionBaseline;
+  const baselinePath = path.join(ROOT, pin.file);
+  const verifierPath = path.join(ROOT, pin.verifier);
+  for (const [label, file, expectedHash] of [
+    ['baseline', baselinePath, pin.sha256],
+    ['verifier', verifierPath, pin.verifierSha256],
+  ]) {
+    if (!fs.existsSync(file) || sha256(fs.readFileSync(file)) !== expectedHash) {
+      report.fail('Reviewed production baseline integrity', `${label} SHA256 differs from the fixed contract`);
+      return null;
+    }
+  }
+  const baseline = readJson(baselinePath);
+  const rows = baseline.functions || [];
+  const names = rows.map((row) => row.firebaseCli?.name);
+  if (baseline.project !== contract.projectId || baseline.kind !== 'owner-approved-current-production-recertification' ||
+      rows.length !== 174 || new Set(names).size !== 174 || rows.some((row) => !row.metadata?.build || !row.metadata?.serviceAccount || !row.iam)) {
+    report.fail('Reviewed production baseline integrity', '174 unique, sourced, IAM-pinned production Functions are required');
+    return null;
+  }
+  report.pass('Reviewed production baseline integrity', '174 fixed production rows and verifier hashes match');
+  if (mode === 'strict') {
+    try {
+      const output = run('python', [pin.verifier]);
+      const result = parseJsonFromOutput(output);
+      if (result.status !== 'PASS' || result.count !== 174 || result.metadataVerified !== 174 || result.iamVerified !== 174) {
+        throw new Error(`unexpected verifier result: ${JSON.stringify(result)}`);
+      }
+      report.pass('Reviewed production metadata/IAM', '174 active Function builds, sources, accounts, revisions and IAM policies match');
+    } catch (error) {
+      report.fail('Reviewed production metadata/IAM', error.message);
+    }
+  }
+  return rows.map((row) => row.firebaseCli);
 }
 
 function loadRuntimeRolloutManifest(contract, mode, report) {
@@ -903,6 +942,7 @@ function main() {
 
   verifyRuntimeContract(contract, report);
   verifyProtectedFiles(contract, report);
+  const reviewedProductionRows = loadReviewedProductionBaseline(contract, mode, report);
 
   const localIndexes = loadLocalIndexConfig();
   verifyQuerySurface(contract, report);
@@ -947,7 +987,7 @@ function main() {
     }
   }
 
-  if (localFunctions.length) compareFunctionContract(contract, localFunctions, deployedFunctions, mode, report, deployedFunctionsAvailable);
+  if (localFunctions.length) compareFunctionContract(contract, localFunctions, deployedFunctions, mode, report, deployedFunctionsAvailable, reviewedProductionRows);
   compareIndexes(contract, localIndexes, deployedIndexes, indexStates, mode, report, {
     deployedIndexesAvailable,
     indexStatesAvailable,

@@ -50,7 +50,13 @@ for (const file of ['app/EventsScreen.tsx','app/notifications/NotificationRespon
 for (const row of reviewed.rows) {
   const expected = row.file === diagnosticsReview.file ? diagnosticsReview.newReviewedSha256 : row.candidateSha256;
   if (row.file === externalUi.file) assert.equal(row.candidateSha256, externalUi.previousReviewedSha256);
-  assert.equal(current.protectedFiles[row.file], expected);
+  if (row.file === 'scripts/firebase-production-release-gate.js') {
+    assert.equal(expected, current.reviewedProductionBaseline.previousGateSha256,
+      'The pre-recertification gate must remain attributable');
+    assert.equal(current.protectedFiles[row.file], sha(fs.readFileSync(path.join(root, row.file))));
+  } else {
+    assert.equal(current.protectedFiles[row.file], expected);
+  }
   const historical = fs.readFileSync(path.join(evidence, 'historical-protected-source', row.file));
   assert.equal(sha(historical), row.historicalSha256, `${row.file}: historical preimage must stay reviewable`);
 }
@@ -63,4 +69,25 @@ assert.equal(sha(execFileSync('git', ['show', `${diagnosticsReview.preChangeComm
 assert.equal(current.lastReviewedChange.diagnosticsViewAsReview, 'artifacts/event-intelligence-20261218/DIAGNOSTICS-VIEWAS-REVIEW.json');
 assert.notEqual(current.protectedFiles[externalUi.file], externalUi.previousReviewedSha256,
   'Pre-patch EventsScreen must not qualify after the owner-reviewed UI change');
+const production = JSON.parse(fs.readFileSync(path.join(root, current.reviewedProductionBaseline.file)));
+assert.equal(sha(fs.readFileSync(path.join(root, current.reviewedProductionBaseline.file))), current.reviewedProductionBaseline.sha256);
+assert.equal(sha(fs.readFileSync(path.join(root, current.reviewedProductionBaseline.verifier))), current.reviewedProductionBaseline.verifierSha256);
+const localRows = current.expectedFunctions.map((row) => ({name:row.name, version:'unknown', triggerClass:'unknown'}));
+const deployedRows = production.functions.map((row) => row.firebaseCli);
+const compareProduction = (rows) => {
+  const result = report();
+  gate.compareFunctionContract(current, localRows, rows, 'strict', result, true, deployedRows);
+  return result.rows.filter((row) => row.status === 'FAIL');
+};
+assert.equal(compareProduction(deployedRows).length, 0);
+const alteredProduction = (mutate) => {
+  const rows = structuredClone(deployedRows);
+  mutate(rows);
+  assert(compareProduction(rows).length > 0, 'Production topology and contract drift must be rejected');
+};
+alteredProduction((rows) => rows.push({...rows[0], name:'unauthorizedFunction'}));
+alteredProduction((rows) => rows.pop());
+alteredProduction((rows) => {rows[0].runtime = 'nodejs22';});
+alteredProduction((rows) => {rows[0].version = 'v1';});
+alteredProduction((rows) => {rows[0].trigger = 'https';});
 console.log(`B138 PROTECTION MIGRATION: ${verified.rows.length} pinned files, ${queries.count} reviewed query changes, 5 negative tamper checks PASS; original B137 contract preserved`);
