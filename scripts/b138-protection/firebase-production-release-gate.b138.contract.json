@@ -1370,7 +1370,7 @@
   },
   "protectedFiles": {
     "app/EducatorSpotCheckDetailsScreen.tsx": "E096AD4D028A45321E3EE133CEB9F5F54647691461F1A6336D685BB3753B3A22",
-    "app/EventsScreen.tsx": "F66D60DEB84F8DFFB26BB5F7C921531DFD3E455702316F4CB80D0CA8852CA3AC",
+    "app/EventsScreen.tsx": "BECC92D557327602F4C166A481F2C52D7A1119959BB870BCD5B7CA2801BF494C",
     "app/HomeScreen.tsx": "FC5C445142A73088B5CAB2FC1DE09FA21DBF449AEC71CF095A7D867E35809124",
     "app/MyEvaluationDetailsScreen.tsx": "067EFDBB8547EB0483F48132759C0C56B8E228E8DF41C16E1A99456BA58C15B3",
     "app/OperationsDashboardScreen.tsx": "9A7905AFB76F107A907A8F0C3AA7B34511CFD3F8A0CBA3C14E553273F2D5D626",
@@ -1647,7 +1647,7 @@
     "scripts/events-globalread-b138-compat-smoke.cjs": "D78763A8921628D31E91405CCFAAB3845F60B3674D66DA6ADC5B75CB963C1183",
     "scripts/events-shift-mutation-b138-lineage-smoke.cjs": "E7BDDFE05BE0257438A740FF0F98A824C0BA3DEE6F131724DF295B9F5F026DFF",
     "scripts/node-runtime-22-b138-smoke.js": "EDF5223EBB9E47F2E26FAB3A3B84ECE0B0F4F92E582254367C73D298CA715C82",
-    "scripts/firebase-production-release-gate-b138-smoke.js": "573D2088EF67B67A25B5AFD4ED77AFB96669B5654E03D4B3F54197D6E944EA75",
+    "scripts/firebase-production-release-gate-b138-smoke.js": "931BD9D7B1ADDB919488DBD8BDE6FC6A98B9862BC99C5A6CCFAC549907863974",
     "scripts/events-review-visibility-b138-smoke.ts": "CF9D136B17857CCEDCFE789ECF62967A2CCCA09F343DB56034223688C7582BCF"
   },
   "criticalQueryIndexes": [
@@ -2556,7 +2556,8 @@
       "scripts/firebase-production-release-gate-b138-smoke.js",
       "scripts/events-review-visibility-b138-smoke.ts"
     ],
-    "productionPublicationApproved": false
+    "productionPublicationApproved": false,
+    "diagnosticsViewAsReview": "artifacts/event-intelligence-20261218/DIAGNOSTICS-VIEWAS-REVIEW.json"
   },
   "smartSwapPermanentPolicy": {
     "schemaVersion": 1,

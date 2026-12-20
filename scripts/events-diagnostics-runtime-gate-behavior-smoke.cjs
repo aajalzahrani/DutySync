@@ -39,9 +39,9 @@ const cases = [
   { name: 'channel qastage- (wrong prefix)', input: { dev: false, channel: 'qastage-release', extraFlag: undefined }, expected: false },
   { name: 'channel internalish-test', input: { dev: false, channel: 'internalish-test', extraFlag: undefined }, expected: false },
 
-  // Explicit Expo config flag overrides channel.
-  { name: 'extraFlag true true-bool on production', input: { dev: false, channel: 'premium-store-candidate', extraFlag: true }, expected: true },
-  { name: 'extraFlag string "true" on production', input: { dev: false, channel: 'premium-store-candidate', extraFlag: 'true' }, expected: true },
+  // Expo config cannot override the production channel boundary.
+  { name: 'extraFlag true true-bool on production', input: { dev: false, channel: 'premium-store-candidate', extraFlag: true }, expected: false },
+  { name: 'extraFlag string "true" on production', input: { dev: false, channel: 'premium-store-candidate', extraFlag: 'true' }, expected: false },
   { name: 'extraFlag string "yes" is NOT allowed', input: { dev: false, channel: 'premium-store-candidate', extraFlag: 'yes' }, expected: false },
   { name: 'extraFlag 1 is NOT allowed', input: { dev: false, channel: 'premium-store-candidate', extraFlag: 1 }, expected: false },
   { name: 'extraFlag object is NOT allowed', input: { dev: false, channel: 'premium-store-candidate', extraFlag: { ok: true } }, expected: false },

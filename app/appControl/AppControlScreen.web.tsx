@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import Ionicons from '../icons/DutySyncIonicons';
+import { pickUserFacingErrorCopy } from '../ui/userFacingError';
 
 import { useAppSession } from '../session/AppSessionContext';
 import { PortalButton, PortalCard, PortalEmptyState, PortalField, PortalPage, PortalStatusBadge, PortalToolbar } from '../portal/ui/PortalPrimitives';
@@ -158,10 +159,10 @@ export default function AppControlScreen({ navigation }: any) {
   const runtimeRevision = Number(snapshot?.runtime?.revision || 0);
   const runtimeSource = snapshot?.runtimeSource || 'none';
   const runtimeSourceLabel = runtimeSource === 'appControlRuntime/current'
-    ? 'App Control runtime'
+    ? 'Current release policy'
     : runtimeSource === 'settings/appVersionControl'
-      ? 'Legacy Firebase state'
-      : 'No runtime configured';
+      ? 'Previous release settings'
+      : 'No release policy configured';
   const runtimeSourceTone: 'success' | 'warning' = runtimeSource === 'appControlRuntime/current' ? 'success' : 'warning';
   const announcements = [...(snapshot?.advertisementDrafts || []), ...(snapshot?.advertisements || [])];
 
@@ -281,13 +282,13 @@ function Overview({ snapshot, draft, onOpen }: { snapshot: AppControlSnapshot | 
                 label={legacy.forceUpdate ? 'Force update enabled' : 'Force update disabled'}
                 tone={legacy.forceUpdate ? 'danger' : 'success'}
               />
-              <Text style={styles.body}>Firebase document: settings/appVersionControl</Text>
+              <Text style={styles.body}>Previous version settings</Text>
               <Text style={styles.body}>iOS minimum build: {legacy.minimumIosBuildNumber || 'Not set'}</Text>
               <Text style={styles.body}>Android minimum code: {legacy.minimumAndroidVersionCode || 'Not set'}</Text>
               <Text style={styles.body}>Latest version: {legacy.latestVersionName || 'Not set'}</Text>
               <Text style={styles.body}>Sync revision: {legacy.appControlRevision || 'Legacy / not synced'}</Text>
               {source === 'settings/appVersionControl' ? (
-                <Text style={styles.warningText}>The form is populated from the current legacy Firebase state. Save Draft and Publish to migrate it into App Control and keep both runtimes synchronized.</Text>
+                <Text style={styles.warningText}>These settings come from the previous version control. Review them, then save and publish a draft to use the current release policy.</Text>
               ) : null}
             </>
           ) : (
@@ -360,9 +361,9 @@ function MobileAdsPanel({ snapshot, value, onChange, busyAction, runAction }: an
 
         <PortalCard style={styles.column}>
           <Text style={styles.sectionTitle}>Delivery Details</Text>
-          <Text style={styles.body}>Firebase document: appSettings/ads</Text>
+          <Text style={styles.body}>Advertisement settings</Text>
           <Text style={styles.body}>Revision: {current.revision || 0}</Text>
-          <Text style={styles.body}>Source: {current.source === 'appSettings/ads' ? 'Firebase' : 'Default enabled state'}</Text>
+          <Text style={styles.body}>Source: {current.source === 'appSettings/ads' ? 'Saved settings' : 'Default enabled state'}</Text>
           <View style={styles.adsNotice}>
             <Ionicons name="information-circle-outline" size={18} color={portalTheme.colors.warning} />
             <Text style={styles.adsNoticeText}>The setting is read by existing mobile banner components. Users see the new state when the banner next mounts or the screen is reopened.</Text>
@@ -405,10 +406,10 @@ function dateInput(value: unknown) { if (!value) return ''; const millis = typeo
 function list(value: string, lower = false) { return value.split(',').map((item) => lower ? item.trim().toLowerCase() : item.trim()).filter(Boolean); }
 function errorMessage(error: any) {
   const code = String(error?.code || '').toLowerCase();
-  if (code.includes('permission-denied')) return 'Your Firebase session is valid, but the Owner employee record could not be verified. Refresh after the App Control backend update is deployed.';
-  if (code.includes('not-found') || code.includes('unimplemented')) return 'The App Control backend is not deployed for this Firebase project.';
+  if (code.includes('permission-denied')) return 'Your account could not be verified for App Control. Refresh or contact an administrator.';
+  if (code.includes('unimplemented')) return 'App Control is temporarily unavailable. Please try again later.';
   if (code.includes('unauthenticated')) return 'Your session expired. Sign out, sign in again, and retry.';
-  return String(error?.message || error || 'Request failed.').replace(/^Firebase:\s*/i, '').replace(/\(functions\/[a-z-]+\)\.?/i, '').trim();
+  return pickUserFacingErrorCopy(error, 'The request could not be completed. Please try again.');
 }
 
 const createPortalStyles = (portalTheme:PortalTheme) => StyleSheet.create({

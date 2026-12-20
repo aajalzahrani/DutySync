@@ -1,6 +1,6 @@
 {
   "task": "Event Intelligence Center 2.0",
-  "checkedUtc": "2026-12-18T19:35:23.443653+00:00",
+  "checkedUtc": "2026-12-18T22:35:23.443653+03:00",
   "headAtStart": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
   "branchAtStart": "safety/pre-multitenant-20260814-134304",
   "newFixes": [
@@ -16,7 +16,7 @@
     "change": "FakeTransaction.getAll implements current Firestore API with ordered parallel reads",
     "historicalIntermediateFailure": "After getAll correction, validation and several more suites pass; trainerHomeSuite now fails on missing current Preceptor assignment fixture. Not masked or published."
   },
-  "releaseDecision": "HOLD: active B138 source proven and local candidate exported; OTA routing hash, Firebase protected hashes/query surface and device-dependent qualification remain unresolved. No deployment.",
+  "releaseDecision": "DO_NOT_PUBLISH_PENDING_INDEPENDENT_REVIEW_AND_LIVE_GATE",
   "productionSavingsMeasured": false,
   "measurementsOrDeployedRevisionsChanged": false,
   "additionalHarnessFix": {
@@ -24,12 +24,12 @@
     "finding": "Harness omitted newly imported versionedScheduleReader dependency",
     "result": "10/10 PASS after supplying subscription interface; production source untouched"
   },
-  "updatedUtc": "2026-12-19T03:45:50.321Z",
+  "updatedUtc": "2026-12-20T03:50:51.669930+00:00",
   "designComplete": false,
   "productionModified": false,
   "currentDeltaPatch": "current-delta.patch",
   "originalBaselineStatus": "RELEASE_BLOCKED_BY_EIGHT_BASELINE_FAILURES at intake; all eight now locally PASS after current-contract/harness corrections; historical logs retained",
-  "status": "LOCAL_CANDIDATE_EXPORTED_RELEASE_GATES_BLOCKED",
+  "status": "LOCAL_CANDIDATE_COMMITTED_REVIEW_HOLD",
   "historicalBaselineFailures": [
     {
       "name": "events-workflow-smoke.ts",
@@ -500,5 +500,72 @@
       }
     },
     "evidence": "FINAL-QUALIFICATION-20261219.md"
+  },
+  "finalIndependentReview20261219": {
+    "candidateCommit": "317e253f3ea275020dd950ebd2dbbf1a44135be2",
+    "activeB138Commit": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+    "package": "DutySync-B138-Event-Intelligence-Independent-Review.zip",
+    "packageSha256": "8fd38a50d3df02e7eb0de88b2737801131fc6095c4b48283c84c2fc6c5e71300",
+    "frozenCandidateChecksPassed": 23,
+    "remainingFirebaseChecksPassed": 38,
+    "remainingFirebaseChecksFailed": 13,
+    "firebaseGate": "BLOCKED",
+    "physicalDevice": "UNVERIFIED",
+    "independentReview": "PENDING",
+    "productionPublication": "NOT_PERFORMED"
+  },
+  "candidateCommit": "4887f62c2a1e2c56ebccbb09f4fb86fac06f3ab9",
+  "localCandidateSuite": "23/23 PASS",
+  "firebaseOfflineGate": "PASS",
+  "firebaseStrictGate": "BLOCKED: 2 production-contract differences",
+  "androidIosExports": "PASS from final candidate commit",
+  "releaseBlockers": "RELEASE-BLOCKERS.json",
+  "finalAcceptance20261219": {
+    "candidateCommit": "4887f62c2a1e2c56ebccbb09f4fb86fac06f3ab9",
+    "activeB138Commit": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+    "package": "DutySync-B138-Event-Intelligence-Final-Independent-Review.zip",
+    "localSuite": "23/23 PASS",
+    "firebaseOffline": "PASS",
+    "firebaseStrict": "BLOCKED: 2 production contract differences",
+    "physicalDevice": "UNVERIFIED",
+    "independentReview": "PENDING",
+    "ownerApproval": "PENDING",
+    "productionPublication": "NOT_PERFORMED",
+    "checklistCounts": {
+      "PASS": 368,
+      "FAIL": 0,
+      "BLOCKED": 4,
+      "NOT_RUN": 45,
+      "NOT_APPLICABLE": 0
+    }
+  },
+  "finalPerformanceEvidence": "PERFORMANCE-EVIDENCE.json (synthetic local only)",
+  "finalCandidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e",
+  "offlineGate": "PASS",
+  "strictLiveGate": "BLOCKED_2_CONTRACT_MISMATCHES",
+  "finalCandidateSuites": "23_PASS",
+  "remainingRequiredSmokes": "52_PASS",
+  "androidExport": "PASS",
+  "iosExport": "PASS",
+  "currentSourceVisual": "BLOCKED_NATIVE_ERROR",
+  "masterAudit20261220": {
+    "startingCommit": "851489648c94046457d73b219d10175193aab311",
+    "activeHistoricalB138Source": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+    "fixes": ["production-channel diagnostics extraFlag override removed", "View As diagnostics isolation", "App Control operational error and status copy"],
+    "historicalSeven": "Failed identically on baseline and candidate; classified in SEVEN-REGRESSION-CLASSIFICATION.json and original scripts preserved",
+    "currentB138Regression": "23/23 PASS on final source",
+    "requiredSmokeChecks": "88/88 PASS on final source, including 52 additional checks",
+    "typeScript": "PASS on final source",
+    "androidHermesExport": "PASS on final source",
+    "iosHermesExport": "PASS on final source",
+    "localAndroidDevClient": "LOCAL_DEBUG_BUILD_SUCCESS; installation interrupted on owner OTA-only clarification; visual not verified",
+    "strictLiveContract": "HOLD pending approved deployed-source/runtime lineage; no production mutation",
+    "physicalAndroidAndIos": "NOT_VERIFIED",
+    "realPush": "NOT_VERIFIED",
+    "independentReview": "PENDING",
+    "ownerApproval": "PENDING",
+    "productionPublication": "NOT_PERFORMED",
+    "productionSavingsMeasured": false,
+    "report": "MASTER-FINAL-REVIEW.md"
   }
 }

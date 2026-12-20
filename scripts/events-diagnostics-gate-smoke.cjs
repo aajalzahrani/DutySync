@@ -64,8 +64,17 @@ void activationBlock;
 // 3 EventsScreen now gates on the env-only runtime constant and no longer
 //   consults role or inlines __DEV__ for the diagnostics entry.
 must(
-  /canActivateDiagnostics=\{\s*DIAGNOSTICS_RUNTIME_ALLOWED\s*\}/.test(screenSrc),
-  'EventsScreen passes canActivateDiagnostics=DIAGNOSTICS_RUNTIME_ALLOWED'
+  /canActivateDiagnostics=\{\s*DIAGNOSTICS_RUNTIME_ALLOWED\s*&&\s*!session\.isViewAsActive\s*\}/.test(screenSrc),
+  'EventsScreen denies diagnostics while View As is active'
+);
+must(
+  /session\.isViewAsActive\s*\?\s*'view-as'\s*:\s*'direct'/.test(screenSrc)
+    && /eventDiagnosticsEnabledRef\.current = false;\s*setEventDiagnosticsEnabled\(false\)/.test(screenSrc),
+  'View As identity change clears an open diagnostic panel'
+);
+must(
+  /diagnosticsEnabled=\{eventDiagnosticsEnabled\s*&&\s*DIAGNOSTICS_RUNTIME_ALLOWED\s*&&\s*!session\.isViewAsActive\}/.test(screenSrc),
+  'View As immediately suppresses an already open diagnostic panel'
 );
 must(
   /import\s*\{\s*DIAGNOSTICS_RUNTIME_ALLOWED\s*\}\s*from\s*'\.\/events\/diagnosticsRuntimeGate'/

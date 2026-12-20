@@ -463,6 +463,7 @@ export default function EventsScreen({ navigation, route }: any) {
       currentRole,
       normalizeCanonicalEmployeeId(user?.employeeId),
       demo ? 'demo' : 'live',
+      session.isViewAsActive ? 'view-as' : 'direct',
     ].join('|');
     if (sessionIdentityRef.current !== sessionIdentity) {
       sessionCacheRef.current.clear();
@@ -504,7 +505,7 @@ export default function EventsScreen({ navigation, route }: any) {
     setManagedEmployeeIds([]);
     setScopeReady(true);
 
-  }, [actorUid, currentRole, demo, user?.employeeId]);
+  }, [actorUid, currentRole, demo, user?.employeeId, session.isViewAsActive]);
 
   useEffect(() => {
     // Global read does not depend on the separate manager decision scope.
@@ -1857,10 +1858,10 @@ export default function EventsScreen({ navigation, route }: any) {
         canAmend={!demo && !session.isViewAsActive && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole, user?.employeeId)}
         canCompleteFollowUp={!demo && !session.isViewAsActive && !!selectedEvent && canTakeEventAction(selectedEvent, currentRole, user?.employeeId, managedEmployeeIds) && canCompleteEventFollowUp(selectedEvent as any, currentRole)}
         canOperationClose={!demo && !session.isViewAsActive && !!selectedEvent && canOperationCloseEvent(selectedEvent, currentRole)}
-        canActivateDiagnostics={DIAGNOSTICS_RUNTIME_ALLOWED}
+        canActivateDiagnostics={DIAGNOSTICS_RUNTIME_ALLOWED && !session.isViewAsActive}
         actionInProgress={selectedEvent?.id === actionInProgress}
         actionMessage={selectedEvent ? actionMessage : ''}
-        diagnosticsEnabled={eventDiagnosticsEnabled}
+        diagnosticsEnabled={eventDiagnosticsEnabled && DIAGNOSTICS_RUNTIME_ALLOWED && !session.isViewAsActive}
         diagnosticTrace={eventDiagnosticTrace}
         currentAction={activeEventActionRef.current}
         actionGuardActive={selectedEvent ? actionGuardRef.current.has(selectedEvent.id) : false}

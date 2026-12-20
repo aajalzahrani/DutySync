@@ -28,10 +28,9 @@ function matchesQaChannel(channel) {
 function resolveDiagnosticsRuntimeAllowed(input) {
   if (!input || typeof input !== 'object') return false;
   if (input.dev === true) return true;
-  if (input.extraFlag === true) return true;
-  if (input.extraFlag === 'true') return true;
   const channel = normalizeChannel(input.channel);
   if (!channel) return false;
+  // An OTA config value alone must never unlock diagnostics on a public channel.
   return matchesQaChannel(channel);
 }
 
