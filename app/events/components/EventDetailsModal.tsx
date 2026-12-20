@@ -59,6 +59,7 @@ export function EventDetailsModal({
   canAmend,
   canCompleteFollowUp,
   canOperationClose,
+  canActivateDiagnostics,
   actionInProgress,
   actionMessage,
   diagnosticsEnabled,
@@ -85,6 +86,7 @@ export function EventDetailsModal({
   canAmend: boolean;
   canCompleteFollowUp: boolean;
   canOperationClose: boolean;
+  canActivateDiagnostics: boolean;
   actionInProgress: boolean;
   actionMessage: string;
   diagnosticsEnabled: boolean;
@@ -199,6 +201,13 @@ export function EventDetailsModal({
               style={{ flex: 1, minWidth: 0 }}
               delayLongPress={3000}
               onLongPress={() => {
+                // Diagnostics is an engineering surface. The long-press alone must
+                // never enable it: an ordinary user who guesses the gesture must
+                // see nothing. Owner/Operation (or a dev build) only.
+                if (!canActivateDiagnostics) {
+                  onDiagnosticTrace('diagnostics activation denied');
+                  return;
+                }
                 onDiagnosticsEnabledChange(true);
                 onDiagnosticTrace('diagnostics activated');
               }}

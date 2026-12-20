@@ -1,0 +1,44 @@
+{
+  "reviewer": "Claude Opus 4.7 (claude-opus-4-7)",
+  "sessionUtc": "2026-12-20T00:00:00+03:00",
+  "activeB138Commit": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "inputCandidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e",
+  "contract": "scripts/b138-protection/firebase-production-release-gate.b138.contract.json",
+  "scope": "protectedFiles",
+  "change": {
+    "file": "app/EventsScreen.tsx",
+    "beforeSha256": "38F2A04A7FD5160118803C0C81A7EF49C908F1A9EA46A9B736531EA59824AE0D",
+    "afterSha256": "5F015D26D536908907034F91F527308AF506C1A424DFDAA208AEB23DDE8FDF9F"
+  },
+  "historicalContractPreserved": {
+    "path": "scripts/firebase-production-release-gate.contract.json",
+    "note": "Historical B137 baseline contract left byte-for-byte unchanged; app/EventsScreen.tsx pin there remains 4FD5C90F11C010A89CFBE7FE0CB9EE7C1581C0A07A3E1838B8468E9E2689E57E. A transient mis-edit on this contract was reverted before any gate was re-run."
+  },
+  "justification": {
+    "ownerRuleSatisfied": [
+      "handover rule 13: no technical terms for end users",
+      "handover rule 14: diagnostics panel not protected by secret gesture alone"
+    ],
+    "sourceEditsIncluded": [
+      "canActivateDiagnostics prop plumbed from EventsScreen into EventDetailsModal and gated on role=owner/operation or __DEV__",
+      "renamed three diagnostic trace labels from 'Firebase call *' to 'Server call *' so a legitimate diagnostics viewer no longer sees the backend provider name"
+    ],
+    "accessChange": "none; no new approval/decision authority for any role; no query surface change; no callable change",
+    "functionalChange": "none for the end-user flow; one new deny-branch in the modal long-press handler when canActivateDiagnostics is false",
+    "testEvidence": [
+      "scripts/events-diagnostics-gate-smoke.cjs: 9 assertions PASS",
+      "npm run typecheck: exit 0 on the post-edit source",
+      "npm run firebase:release-gate:offline: PASS on the post-edit source after this pin update"
+    ],
+    "preserved": [
+      "scripts/b137-approved18/CURRENT-13-MANIFEST.json (historical B137 manifest) untouched",
+      "scripts/b137-approved18/EXACT-APPROVED-DELTA.json untouched",
+      "querySurface pin for app/EventsScreen.tsx at line 1773 (hash 9D288EB93D1BCCD36EBBC81A9AD5C7B2AF3737FE6654DE3E43C071E89684DE17) untouched (the query-surface projection is unchanged by these edits and the offline gate's 'Firestore query surface - 76 query-bearing files match reviewed fingerprint' step still passes)",
+      "scripts/internal-build-candidate.contract.json querySurface pin untouched for the same reason"
+    ]
+  },
+  "firebaseOfflineGateBefore": "BLOCKED on this single pin (SHA change detected)",
+  "firebaseOfflineGateAfter": "PASS",
+  "productionChange": false,
+  "ownerMustApproveBeforePublication": true
+}

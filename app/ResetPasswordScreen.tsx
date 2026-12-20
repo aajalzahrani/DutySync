@@ -76,7 +76,7 @@ export default function ResetPasswordScreen({ navigation, route }: any) {
           <PremiumCard>
             <Text style={s.cardTitle}>Email reset link</Text>
             <Text style={s.text}>
-              Enter your username or work email. DutySync will send the official Firebase password reset link to your inbox.
+              Enter your username or work email. DutySync will send the official password reset link to your inbox.
             </Text>
 
             <SemanticTextInput

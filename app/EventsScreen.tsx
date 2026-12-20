@@ -927,7 +927,7 @@ export default function EventsScreen({ navigation, route }: any) {
         recordEventDiagnostic('UI state committed', 'demo local action', decision);
         return true;
       }
-      recordEventDiagnostic('Firebase call started', '', decision);
+      recordEventDiagnostic('Server call started', '', decision);
       const result = await applyEventDecisionTransaction({
         eventId: item.id,
         expectedStatus: item.status,
@@ -940,7 +940,7 @@ export default function EventsScreen({ navigation, route }: any) {
         },
         managedEmployeeIds,
       });
-      recordEventDiagnostic('Firebase call resolved', '', decision);
+      recordEventDiagnostic('Server call resolved', '', decision);
 
       // A range or pending query may have started before this transaction.
       // Invalidate those responses and their single-flight keys before committing
@@ -985,7 +985,7 @@ export default function EventsScreen({ navigation, route }: any) {
       recordEventDiagnostic('UI state committed', 'decision result', decision);
       return true;
     } catch (err: any) {
-      recordEventDiagnostic('Firebase call rejected', err instanceof EventDecisionError ? err.code : 'unclassified', decision);
+      recordEventDiagnostic('Server call rejected', err instanceof EventDecisionError ? err.code : 'unclassified', decision);
       if (!screenMountedRef.current) {
         recordEventDiagnostic('UI state skipped because unmounted', 'error result', decision);
         return false;
@@ -1856,6 +1856,11 @@ export default function EventsScreen({ navigation, route }: any) {
         canAmend={!demo && !session.isViewAsActive && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole, user?.employeeId)}
         canCompleteFollowUp={!demo && !session.isViewAsActive && !!selectedEvent && canTakeEventAction(selectedEvent, currentRole, user?.employeeId, managedEmployeeIds) && canCompleteEventFollowUp(selectedEvent as any, currentRole)}
         canOperationClose={!demo && !session.isViewAsActive && !!selectedEvent && canOperationCloseEvent(selectedEvent, currentRole)}
+        canActivateDiagnostics={
+          (typeof __DEV__ !== 'undefined' && __DEV__)
+          || currentRole === 'owner'
+          || currentRole === 'operation'
+        }
         actionInProgress={selectedEvent?.id === actionInProgress}
         actionMessage={selectedEvent ? actionMessage : ''}
         diagnosticsEnabled={eventDiagnosticsEnabled}

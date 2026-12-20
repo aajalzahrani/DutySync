@@ -232,7 +232,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
             await refreshSnapshot();
             Alert.alert(result.writeResult.totalFailed ? 'Completed with failures' : 'Done', `${result.written} staff profile(s) synced from Staff Directory.${result.writeResult.totalFailed ? ` ${result.writeResult.totalFailed} profile(s) remain unchanged and can be retried.` : ''}`);
           } catch (error: any) {
-            Alert.alert('Action failed', error?.message || 'Could not save staff profiles. Check Firestore access and try again.');
+            Alert.alert('Action failed', error?.message || 'Could not save staff profiles. Check your access and try again.');
           } finally {
             setActionLoading(null);
           }
@@ -279,7 +279,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
       await refreshSnapshot();
       Alert.alert(writeResult.totalFailed ? 'Completed with failures' : 'Done', `${writeResult.totalSucceeded} staff profile(s) updated.${writeResult.totalFailed ? ` ${writeResult.totalFailed} profile(s) remain unchanged and can be retried.` : ''}`);
     } catch (error: any) {
-      Alert.alert('Action failed', error?.message || 'Could not save staff profiles. Check Firestore access and try again.');
+      Alert.alert('Action failed', error?.message || 'Could not save staff profiles. Check your access and try again.');
     } finally {
       setActionLoading(null);
     }

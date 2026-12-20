@@ -1,0 +1,18 @@
+{
+  "reviewer": "Claude Opus 4.7 (claude-opus-4-7)",
+  "createdUtc": "2026-12-20T00:00:00+03:00",
+  "zipPath": "C:\\Users\\abdul\\Downloads\\DutySync-B138-Event-Intelligence-Claude-Final-Review.zip",
+  "sha256": "see sidecar file DutySync-B138-Event-Intelligence-Claude-Final-Review.zip.sha256",
+  "filesIncluded": 864,
+  "filesExcluded": 14,
+  "exclusionReasons": {
+    ".hbc bundles": "Raw native JS bundles; hashes and metadata.json kept in export-*/ directories",
+    "emulator-RKStorage*.db and journals": "May contain locally cached employee data; owner rule and B138-19-004 pin"
+  },
+  "inputCandidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e",
+  "activeB138Commit": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "sessionEditsIncluded": true,
+  "productionChange": false,
+  "publication": false,
+  "status": "FINAL_INDEPENDENT_REVIEW_READY_RELEASE_BLOCKED"
+}
