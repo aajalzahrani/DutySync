@@ -8,7 +8,9 @@
   "change": {
     "file": "app/EventsScreen.tsx",
     "beforeSha256": "38F2A04A7FD5160118803C0C81A7EF49C908F1A9EA46A9B736531EA59824AE0D",
-    "afterSha256": "5F015D26D536908907034F91F527308AF506C1A424DFDAA208AEB23DDE8FDF9F"
+    "afterSha256": "F66D60DEB84F8DFFB26BB5F7C921531DFD3E455702316F4CB80D0CA8852CA3AC",
+    "intermediateSha256": "5F015D26D536908907034F91F527308AF506C1A424DFDAA208AEB23DDE8FDF9F",
+    "intermediateNote": "First edit of the session (text-leak fixes + role-based canActivateDiagnostics). Superseded by the env-only gate wiring; only the final afterSha256 is pinned."
   },
   "historicalContractPreserved": {
     "path": "scripts/firebase-production-release-gate.contract.json",

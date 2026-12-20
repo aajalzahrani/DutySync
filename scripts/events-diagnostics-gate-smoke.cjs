@@ -61,15 +61,47 @@ must(
 );
 void activationBlock;
 
-// 3 EventsScreen passes the prop with a role+dev gate.
+// 3 EventsScreen now gates on the env-only runtime constant and no longer
+//   consults role or inlines __DEV__ for the diagnostics entry.
 must(
-  /canActivateDiagnostics=\{[\s\S]{0,400}currentRole === 'owner'[\s\S]{0,200}currentRole === 'operation'/
-    .test(screenSrc),
-  'EventsScreen computes canActivateDiagnostics from role=owner|operation'
+  /canActivateDiagnostics=\{\s*DIAGNOSTICS_RUNTIME_ALLOWED\s*\}/.test(screenSrc),
+  'EventsScreen passes canActivateDiagnostics=DIAGNOSTICS_RUNTIME_ALLOWED'
 );
 must(
-  /canActivateDiagnostics=\{[\s\S]{0,200}__DEV__/.test(screenSrc),
-  'EventsScreen allows __DEV__ builds through canActivateDiagnostics'
+  /import\s*\{\s*DIAGNOSTICS_RUNTIME_ALLOWED\s*\}\s*from\s*'\.\/events\/diagnosticsRuntimeGate'/
+    .test(screenSrc),
+  "EventsScreen imports DIAGNOSTICS_RUNTIME_ALLOWED from './events/diagnosticsRuntimeGate'"
+);
+must(
+  !/canActivateDiagnostics=\{[\s\S]{0,400}currentRole\s*===\s*'(owner|operation)'/
+    .test(screenSrc),
+  'EventsScreen no longer references currentRole in canActivateDiagnostics'
+);
+
+// 3b The pure gate module exists and exports the expected API.
+const pureSrc = read('app/events/diagnosticsRuntimeGate.cjs');
+must(
+  /module\.exports\s*=\s*\{[\s\S]{0,400}resolveDiagnosticsRuntimeAllowed[\s\S]{0,200}\}/
+    .test(pureSrc),
+  "diagnosticsRuntimeGate.cjs exports resolveDiagnosticsRuntimeAllowed"
+);
+// Strip all comments so the check only inspects executable code; the file
+// is allowed to mention "role" in its rationale comment.
+const pureSrcCode = pureSrc
+  .replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/^\s*\/\/.*$/gm, '');
+must(
+  !/\b(role|currentRole|user\?\.role|employeeId|identity)\b/i.test(pureSrcCode),
+  "diagnosticsRuntimeGate.cjs executable code never reads role or identity"
+);
+const tsSrc = read('app/events/diagnosticsRuntimeGate.ts');
+must(
+  /export\s+const\s+DIAGNOSTICS_RUNTIME_ALLOWED/.test(tsSrc),
+  "diagnosticsRuntimeGate.ts exports DIAGNOSTICS_RUNTIME_ALLOWED"
+);
+must(
+  !/currentRole|user\?\.role|employeeId/.test(tsSrc),
+  "diagnosticsRuntimeGate.ts never consults role, user or employee identity"
 );
 
 // 4 User-facing technical-term leaks the owner called out specifically.

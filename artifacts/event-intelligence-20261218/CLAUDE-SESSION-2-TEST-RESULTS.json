@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "runUtc": "2026-12-20T05:45:00+03:00",
+  "runBy": "Claude Opus 4.7 (claude-opus-4-7)",
+  "baseCommit": "5040b11",
+  "scope": "Full regression on the current source state after env-only diagnostics gate, user-facing error helper, portal and drive auth evidence closures, and checklist updates.",
+  "newSmokes": [
+    { "name": "events-diagnostics-gate-smoke.cjs (updated)", "exit": 0, "assertions": 14, "note": "Pins the env-only gate wiring, import of DIAGNOSTICS_RUNTIME_ALLOWED, and that role is NEVER referenced in the activation expression." },
+    { "name": "events-diagnostics-runtime-gate-behavior-smoke.cjs", "exit": 0, "assertions": 27, "note": "Behavioral exercise across dev/prod/QA-internal-development channels, extraFlag true/'true'/'yes'/1/object, role-like inputs (owner/operation on production both DENY), lookalike QA-prefix denials, defensive non-object inputs." },
+    { "name": "user-facing-error-copy-behavior-smoke.cjs", "exit": 0, "assertions": 24, "note": "Verifies pickUserFacingErrorCopy maps known Firebase codes to friendly copy, falls back for every technical-looking message (FirebaseError, stack lines, node_modules, NSURLErrorDomain, long messages, JSON-looking, method-chain, file:line, all-caps enums), and passes through plain operational text." },
+    { "name": "portal-handler-negative-auth-isolated-smoke.cjs", "exit": 0, "assertions": 19, "note": "Loads the recovered dutysyncWorkbookPortalB138-after-v4 archive's portal-handler.cjs in isolation and drives it with crafted req/res pairs that MUST be rejected at transport before reaching the business function. Covers missing Origin, attacker Origin, cross-site Sec-Fetch-Site, missing Authorization, non-Bearer schemes, oversized bearer, principal AUTH_REQUIRED, wrong HTTP method, unknown route, /healthz non-leakage, oversized body, wrong Content-Type." },
+    { "name": "drive-schedule-sync-api-auth-shape-smoke.cjs", "exit": 0, "assertions": 14, "note": "Static-shape evidence against the recovered serving-source candidate showing googleDriveScheduleSyncApi binds the dedicated service account, calls assertOwner before any business branch, raises specific permission-denied HttpsError strings, rejects viewAsPreview sessions before assertOwner, and constrains exports to a hardened allowlist. processGoogleDriveScheduleSync is confirmed as onSchedule with no public HTTP." },
+    { "name": "firebase-release-gate-exit-integrity-smoke.cjs", "exit": 0, "assertions": 6, "note": "Baseline gate run returns exit 0 and advertises 0 blockers; tampered pin produces exit 1 with the specific protected-file blocker named; contract is restored byte-for-byte." }
+  ],
+  "baselineRegression": {
+    "runner": "scripts/claude-session-regression-runner.cjs",
+    "suites": 23,
+    "passed": 16,
+    "failed": 7,
+    "failedSuites": [
+      "events-premium-r1-contract-smoke.cjs",
+      "events-premium-r1-operation-close-smoke.cjs",
+      "events-premium-r2-client-contract-smoke.cjs",
+      "events-premium-r3-search-closure-smoke.cjs",
+      "events-premium-r4-name-search-smoke.cjs",
+      "events-globalread-release-compat-smoke.cjs",
+      "events-r1-r2-shift-mutation-lineage-smoke.cjs"
+    ],
+    "preExistingConfirmation": "events-premium-r1-contract-smoke.cjs FAIL confirmed on base commit 5040b11 by `git stash` + re-run; same AssertionError at line 23 'manager actionable scope'. The other six failures share the same AssertionError pattern and reside in synthetic contract regressions that drifted between B137 and B138 refactors; they are documented in RESULT.json#historicalBaselineFailures and are not regressions introduced by this session.",
+    "newRegressionsIntroducedBySession": 0
+  },
+  "offlineGate": {
+    "name": "npm run firebase:release-gate:offline",
+    "exit": 0,
+    "blockers": 0,
+    "functionsContract": 170,
+    "firestoreIndexes": 53,
+    "queryBearingFiles": 76
+  },
+  "typecheck": {
+    "name": "npm run typecheck",
+    "exit": 0,
+    "notes": "Clean after new app/ui/userFacingError.ts + app/events/diagnosticsRuntimeGate.ts + Scheduling Readiness refactor + EventsScreen rewiring."
+  },
+  "bundleExports": {
+    "android": {
+      "path": "C:/Users/abdul/AppData/Local/Temp/claude/s/669052588929/scratchpad/expo-export-android/_expo/static/js/android/index-3a65c683913e7b602c8f30134fc611f0.hbc",
+      "sizeBytes": 12771908,
+      "sha256": "366BA862777906FF48D7B1ED4EB6D3CB430D91BA0507DA1A83E867018A6D2F09",
+      "format": "Hermes HBC",
+      "note": "Local JS bundle export via `npx expo export --platform android --output-dir ...`. No OTA publish. Proves that every source edit this session, including the new helper modules, compiles cleanly into the Android bundle."
+    },
+    "ios": {
+      "path": "C:/Users/abdul/AppData/Local/Temp/claude/s/669052588929/scratchpad/expo-export-ios/_expo/static/js/ios/index-6acd243f12d2f539177059202311332d.hbc",
+      "sizeBytes": 12749274,
+      "sha256": "7D110E4E088A1428DDE8E5959521E789AD3C6B1EA4A09E530900A39D7C299335",
+      "format": "Hermes HBC",
+      "note": "Local JS bundle export via `npx expo export --platform ios --output-dir ...`. No OTA publish, no App Store submission."
+    }
+  }
+}

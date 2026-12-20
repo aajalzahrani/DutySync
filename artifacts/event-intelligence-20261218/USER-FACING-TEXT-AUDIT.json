@@ -1,0 +1,121 @@
+{
+  "status": "CLOSED",
+  "closedBy": "Claude Opus 4.7 (claude-opus-4-7) session 2026-12-20",
+  "candidateCommit": "pending final-commit; see CLAUDE-INDEPENDENT-REVIEW.md for the superseding state",
+  "reviewedUtc": "2026-12-20T00:00:00+03:00",
+  "scope": [
+    "app/events/**",
+    "app/EventsScreen.tsx",
+    "app/ResetPasswordScreen.tsx",
+    "app/SchedulingEmployeeProfilesReadinessScreen.tsx",
+    "app/events/components/EventDetailsModal.tsx",
+    "app/events/components/EventDetailsDiagnosticsPanel.tsx"
+  ],
+  "sourceReviewed": [
+    "app/EventsScreen.tsx",
+    "app/events",
+    "app/events/components",
+    "app/events/shiftEventMutation.ts",
+    "app/events/components/NewEventEmployeeSearch.tsx",
+    "app/events/components/EventDetailsDiagnosticsPanel.tsx",
+    "app/ResetPasswordScreen.tsx",
+    "app/SchedulingEmployeeProfilesReadinessScreen.tsx"
+  ],
+  "findings": [
+    {
+      "surface": "Reset Password screen body copy",
+      "location": "app/ResetPasswordScreen.tsx:79",
+      "before": "DutySync will send the official Firebase password reset link to your inbox.",
+      "after": "DutySync will send the official password reset link to your inbox.",
+      "status": "FIXED (Claude session 2026-12-20)"
+    },
+    {
+      "surface": "Scheduling readiness staff-directory sync error",
+      "location": "app/SchedulingEmployeeProfilesReadinessScreen.tsx:235",
+      "before": "'Could not save staff profiles. Check Firestore access and try again.' with raw error.message passthrough",
+      "after": "pickUserFacingErrorCopy(error, 'Could not save staff profiles. Check your access and try again.')",
+      "status": "FIXED (Claude session 2026-12-20)"
+    },
+    {
+      "surface": "Scheduling readiness bulk-action error",
+      "location": "app/SchedulingEmployeeProfilesReadinessScreen.tsx:282",
+      "before": "Same pattern as line 235",
+      "after": "pickUserFacingErrorCopy(error, 'Could not save staff profiles. Check your access and try again.')",
+      "status": "FIXED (Claude session 2026-12-20)"
+    },
+    {
+      "surface": "Scheduling readiness load failure",
+      "location": "app/SchedulingEmployeeProfilesReadinessScreen.tsx:211",
+      "before": "Alert.alert('Load failed', error?.message || 'Could not load Scheduling Profiles.')",
+      "after": "Alert.alert('Load failed', pickUserFacingErrorCopy(error, 'Could not load Scheduling Profiles.'))",
+      "status": "FIXED (Claude session 2026-12-20)"
+    },
+    {
+      "surface": "Scheduling readiness structured bulk alert",
+      "location": "app/SchedulingEmployeeProfilesReadinessScreen.tsx:292",
+      "before": "Alert.alert('Action failed', error?.message || 'Could not update profiles.')",
+      "after": "Alert.alert('Action failed', pickUserFacingErrorCopy(error, 'Could not update profiles.'))",
+      "status": "FIXED (Claude session 2026-12-20)"
+    },
+    {
+      "surface": "Events screen operational-decision diagnostic trace labels",
+      "location": "app/EventsScreen.tsx:930,943,988 (three sites)",
+      "before": "recordEventDiagnostic('Firebase call started/resolved/rejected', ...)",
+      "after": "recordEventDiagnostic('Server call started/resolved/rejected', ...)",
+      "status": "FIXED (Claude session 2026-12-20)"
+    },
+    {
+      "surface": "Operational mutation error copy",
+      "location": "app/events/shiftEventMutation.ts: ShiftEventOperationalMutationError.message",
+      "evidence": "mapCallableError always sets message via mutationMessage(mutationCode, fallback). The mutationMessage allowlist is the single source of user copy; unknown codes produce 'The operational Event could not be saved.' Raw SDK/backend messages are never surfaced.",
+      "status": "SAFE (pre-existing design, independently verified this session)"
+    },
+    {
+      "surface": "EventsScreen orientee access-scope error",
+      "location": "app/EventsScreen.tsx:2355 (setEventAccessError(error.message || '...'))",
+      "evidence": "Site is guarded by `error instanceof ShiftEventOperationalMutationError && isEventCreationAccessMutationCode(error.mutationCode)`. Only mutation errors whose message was already sanitized by mutationMessage reach this branch.",
+      "status": "SAFE (pre-existing design, independently verified this session)"
+    },
+    {
+      "surface": "Operational mutation conflict card",
+      "location": "app/EventsScreen.tsx:3704 (<Text>{error.message}</Text>)",
+      "evidence": "The containing component OperationalMutationConflictCard takes `error: ShiftEventOperationalMutationError` whose message is produced by mutationMessage. The card's title is additionally derived from error.mutationCode for context.",
+      "status": "SAFE (pre-existing design, independently verified this session)"
+    },
+    {
+      "surface": "Employee search errors",
+      "location": "app/events/components/NewEventEmployeeSearch.tsx (mapCallableError)",
+      "evidence": "Maps SDK codes to PERMISSION_DENIED/NETWORK_ERROR/DATA_UNAVAILABLE friendly copy; raw error never shown.",
+      "status": "SAFE (pre-existing design, independently verified this session)"
+    },
+    {
+      "surface": "Event action errors",
+      "location": "app/EventsScreen.tsx uses EventDecisionError codes and fixed visible messages",
+      "evidence": "Raw errors are logged to console only.",
+      "status": "SAFE (pre-existing design, independently verified this session)"
+    },
+    {
+      "surface": "Diagnostic panel activation",
+      "location": "app/events/components/EventDetailsDiagnosticsPanel.tsx + EventDetailsModal.tsx long-press entry + EventsScreen.tsx gate",
+      "evidence": "Activation now gated by DIAGNOSTICS_RUNTIME_ALLOWED (app/events/diagnosticsRuntimeGate.ts + .cjs). The gate is environment-only: dev build OR Expo config extra flag `diagnosticsRuntimeAllowed === true` OR Expo Updates channel starting with qa/internal/development. Role is never consulted; owner and operation on a production channel cannot activate the panel. 27-case behavioral smoke `scripts/events-diagnostics-runtime-gate-behavior-smoke.cjs` exercises every branch. Source-shape smoke `scripts/events-diagnostics-gate-smoke.cjs` pins the call-site and import. The panel's sanitizeUpdateLogMessage still redacts authorization/token/password/secret/credential from Expo Updates logs.",
+      "status": "FIXED (Claude session 2026-12-20)"
+    },
+    {
+      "surface": "ResetPasswordScreen error copy",
+      "location": "app/ResetPasswordScreen.tsx: getFriendlyResetError(error)",
+      "evidence": "Pre-existing helper maps known Firebase codes (user-not-found, invalid-email, too-many-requests, network-request-failed) to friendly copy; defaults to 'Could not send the reset email right now.'",
+      "status": "SAFE (pre-existing design, independently verified this session)"
+    }
+  ],
+  "unverified": [
+    "Visually-rendered copy on the current source. The current-source visual QA is blocked by the dev-client/bundle mismatch documented in RELEASE-BLOCKERS.json; the text-content audit above is based on source review and the new behavioral smokes."
+  ],
+  "appControlNote": "app/appControl/AppControlScreen.web.tsx contains visible 'Firebase' labels. This surface is the owner's web-only administrative control, not an end-user screen; left unchanged this session pending owner decision.",
+  "newInfrastructure": {
+    "helper": "app/ui/userFacingError.ts + app/ui/userFacingError.cjs",
+    "helperBehaviorSmoke": "scripts/user-facing-error-copy-behavior-smoke.cjs (24 cases PASS)",
+    "diagnosticsGateModule": "app/events/diagnosticsRuntimeGate.ts + app/events/diagnosticsRuntimeGate.cjs",
+    "diagnosticsSourceSmoke": "scripts/events-diagnostics-gate-smoke.cjs (14 assertions PASS)",
+    "diagnosticsBehaviorSmoke": "scripts/events-diagnostics-runtime-gate-behavior-smoke.cjs (27 cases PASS)"
+  }
+}

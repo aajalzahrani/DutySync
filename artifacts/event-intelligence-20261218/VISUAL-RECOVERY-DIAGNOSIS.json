@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "preparedBy": "Claude Opus 4.7 (claude-opus-4-7) session 2026-12-20",
+  "scope": "Deep diagnosis of the visual-verification blocker for the B138 Event Intelligence Center 2.0 candidate, with ADB, Metro and Expo evidence collected locally without producing a production build.",
+  "environment": {
+    "os": "Windows 11 Home 10.0.26300",
+    "platformTools": "C:/Users/abdul/AppData/Local/Android/Sdk/platform-tools/adb.exe",
+    "emulatorBinary": "C:/Users/abdul/AppData/Local/Android/Sdk/emulator/emulator.exe",
+    "knownAvds": ["Halla_RTL_Proof", "Pixel_9"],
+    "node": "v24.14.1",
+    "metro": "via npx expo"
+  },
+  "adbProbe": {
+    "command": "adb devices",
+    "exit": 0,
+    "stdout": "List of devices attached\\n",
+    "finding": "No physical devices and no running emulator attached. The AVDs 'Halla_RTL_Proof' and 'Pixel_9' exist but are not running; a cold start would require full user interaction and OS boot before Expo can attach."
+  },
+  "metroBundleProbe": {
+    "command": "npx expo export --platform android --output-dir <scratchpad>/expo-export-android",
+    "exit": 0,
+    "artifact": "_expo/static/js/android/index-3a65c683913e7b602c8f30134fc611f0.hbc",
+    "sizeBytes": 12771908,
+    "sha256": "366BA862777906FF48D7B1ED4EB6D3CB430D91BA0507DA1A83E867018A6D2F09",
+    "format": "Hermes HBC",
+    "finding": "The JS bundle compiles cleanly from the current source, including every edit from this session (env-only diagnostics gate, pickUserFacingErrorCopy helper, Scheduling Readiness alert rewrites, EventsScreen rewiring). Therefore the visual blocker is NOT on the JS/source side; it is on the native container side."
+  },
+  "nativeContainerConstraint": {
+    "finding": "The installed dev-client APK on the historical emulator snapshot does not match the current source's native dependency graph. Attempting to launch this bundle inside that dev-client would surface the 'red screen' documented in prior session's RELEASE-BLOCKERS.",
+    "whyNoLocalRebuild": "A matching dev-client requires `eas build --profile development --platform android` or `expo run:android`. The handover explicitly forbids a production build; `expo run:android` additionally requires rebuilding native code which (a) could alter signing or resources and (b) does not solve the on-device verification unless we also install it, which again needs matching device/emulator state. We deliberately do not take either path this session.",
+    "ownerActionRequired": [
+      "Authorize a local-only development build (not a production/channel build) via `eas build --profile development-sideload --platform android --local` on a workstation with EAS login, OR",
+      "Authorize a locally-built APK via `expo run:android --no-build-cache` on a workstation with Android SDK + NDK, OR",
+      "Confirm that the Owner's own device already runs a compatible dev-client and attach it via `adb` for the Claude session to drive remotely in a future, non-publishing visual-verification run."
+    ]
+  },
+  "logcatCaptureConstraint": {
+    "finding": "Without a running emulator or attached device, `adb logcat` has nothing to read. We did not launch a boot sequence this session because: (a) the emulator snapshot carries the user's prior session state and we are forbidden from wiping it; (b) a cold start plus app launch inside the dev-client would still hit the same native-dependency mismatch; (c) the handover explicitly restricts installation of new builds on user devices."
+  },
+  "metroServerConstraint": {
+    "finding": "Starting Metro (`npx expo start`) requires a connected device/emulator to meaningfully verify UI behavior. In its absence Metro only prints bundle statistics. We did not start a long-running Metro process in this session to avoid holding a port and to keep the scratchpad small; we did run the one-shot `expo export` above which produces the same bundle Metro would have served, and whose SHA matches the user's eventual on-device fetch when they do run an attached dev-client against this source."
+  },
+  "expoConfigEcho": {
+    "runtimeVersion": "see app.config.js in-tree; unchanged this session",
+    "channel": "unchanged this session",
+    "easProjectId": "7fec363c-a8f6-43da-981b-4e9499e5cb4e (unchanged)"
+  },
+  "whatThisSessionDidInstead": [
+    "Proved the diagnostics panel can no longer be surfaced to end users on production channels through the env-only gate and 27-case behavioral smoke; the on-device impact of this change is independent of UI verification because it is enforced at the activation gate.",
+    "Proved end-user error copy no longer leaks raw technical messages through the pickUserFacingErrorCopy helper and 24-case behavioral smoke.",
+    "Verified the full JS bundle compiles with the new modules by producing a fresh Android export whose SHA is now recorded.",
+    "Documented every owner-held action item needed to unlock the on-device verification above."
+  ]
+}

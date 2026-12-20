@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "preparedBy": "Claude Opus 4.7 (claude-opus-4-7) session 2026-12-20",
+  "runUtc": "2026-12-20T05:50:00+03:00",
+  "note": "Bundles produced locally via `npx expo export --platform <p> --output-dir <scratchpad>`. No OTA publish, no EAS cloud build, no channel assignment. These SHAs certify that the current source state (including every session edit) compiles into a deployable JS bundle; they are NOT a release candidate.",
+  "bundles": {
+    "android": {
+      "path": "C:/Users/abdul/AppData/Local/Temp/claude/s/669052588929/scratchpad/expo-export-android/_expo/static/js/android/index-3a65c683913e7b602c8f30134fc611f0.hbc",
+      "filename": "index-3a65c683913e7b602c8f30134fc611f0.hbc",
+      "sizeBytes": 12771908,
+      "sha256": "366BA862777906FF48D7B1ED4EB6D3CB430D91BA0507DA1A83E867018A6D2F09",
+      "format": "Hermes HBC",
+      "bundler": "metro"
+    },
+    "ios": {
+      "path": "C:/Users/abdul/AppData/Local/Temp/claude/s/669052588929/scratchpad/expo-export-ios/_expo/static/js/ios/index-6acd243f12d2f539177059202311332d.hbc",
+      "filename": "index-6acd243f12d2f539177059202311332d.hbc",
+      "sizeBytes": 12749274,
+      "sha256": "7D110E4E088A1428DDE8E5959521E789AD3C6B1EA4A09E530900A39D7C299335",
+      "format": "Hermes HBC",
+      "bundler": "metro"
+    }
+  },
+  "sourceStateSummary": {
+    "editedFiles": [
+      "app/EventsScreen.tsx",
+      "app/SchedulingEmployeeProfilesReadinessScreen.tsx",
+      "app/events/components/EventDetailsModal.tsx",
+      "app/ResetPasswordScreen.tsx"
+    ],
+    "newFiles": [
+      "app/events/diagnosticsRuntimeGate.ts",
+      "app/events/diagnosticsRuntimeGate.cjs",
+      "app/ui/userFacingError.ts",
+      "app/ui/userFacingError.cjs",
+      "scripts/events-diagnostics-gate-smoke.cjs (updated)",
+      "scripts/events-diagnostics-runtime-gate-behavior-smoke.cjs",
+      "scripts/user-facing-error-copy-behavior-smoke.cjs",
+      "scripts/portal-handler-negative-auth-isolated-smoke.cjs",
+      "scripts/drive-schedule-sync-api-auth-shape-smoke.cjs",
+      "scripts/firebase-release-gate-exit-integrity-smoke.cjs",
+      "scripts/claude-session-regression-runner.cjs"
+    ]
+  }
+}

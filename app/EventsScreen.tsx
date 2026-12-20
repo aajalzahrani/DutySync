@@ -82,6 +82,7 @@ import {
 import { normalizeExactEmployeeSearch, normalizeIndexedEmployeeSearchId } from './events/eventQueryPagination';
 import { loadAdministrativeClosureStates } from './events/historicalAdministrativeOverlay';
 import { loadProgressivePendingFeed } from './events/progressivePendingFeed';
+import { DIAGNOSTICS_RUNTIME_ALLOWED } from './events/diagnosticsRuntimeGate';
 import {
   EVENT_NAME_SEARCH_RESULT_LIMIT,
   employeeNameSearchPrefix,
@@ -1856,11 +1857,7 @@ export default function EventsScreen({ navigation, route }: any) {
         canAmend={!demo && !session.isViewAsActive && !!selectedEvent && canAmendProductionEvent(selectedEvent as any, currentRole, user?.employeeId)}
         canCompleteFollowUp={!demo && !session.isViewAsActive && !!selectedEvent && canTakeEventAction(selectedEvent, currentRole, user?.employeeId, managedEmployeeIds) && canCompleteEventFollowUp(selectedEvent as any, currentRole)}
         canOperationClose={!demo && !session.isViewAsActive && !!selectedEvent && canOperationCloseEvent(selectedEvent, currentRole)}
-        canActivateDiagnostics={
-          (typeof __DEV__ !== 'undefined' && __DEV__)
-          || currentRole === 'owner'
-          || currentRole === 'operation'
-        }
+        canActivateDiagnostics={DIAGNOSTICS_RUNTIME_ALLOWED}
         actionInProgress={selectedEvent?.id === actionInProgress}
         actionMessage={selectedEvent ? actionMessage : ''}
         diagnosticsEnabled={eventDiagnosticsEnabled}
