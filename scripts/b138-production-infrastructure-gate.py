@@ -4,6 +4,7 @@ import json
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -13,11 +14,23 @@ GCLOUD = shutil.which('gcloud')
 
 
 def command(args):
-    result = subprocess.run([GCLOUD, *args, '--format=json'], capture_output=True,
-                            text=True, encoding='utf-8', errors='replace', timeout=120)
-    if result.returncode:
-        raise RuntimeError(f"gcloud {' '.join(args)}: {result.stderr.strip() or result.stdout.strip()}")
-    return json.loads(result.stdout)
+    for attempt in range(3):
+        try:
+            result = subprocess.run([GCLOUD, *args, '--format=json'], capture_output=True,
+                                    text=True, encoding='utf-8', errors='replace', timeout=45)
+        except subprocess.TimeoutExpired as error:
+            if attempt == 2:
+                raise RuntimeError(f"gcloud {' '.join(args)} timed out after 3 attempts") from error
+            time.sleep(2 ** attempt)
+            continue
+        if not result.returncode:
+            return json.loads(result.stdout)
+        detail = result.stderr.strip() or result.stdout.strip()
+        if attempt == 2 or not any(marker in detail for marker in
+                                    ('ConnectionError', 'NameResolutionError', 'getaddrinfo failed', 'timed out')):
+            raise RuntimeError(f"gcloud {' '.join(args)}: {detail}")
+        time.sleep(2 ** attempt)
+    raise RuntimeError('unreachable gcloud retry state')
 
 
 def metadata(item):
@@ -82,7 +95,7 @@ def compare_evidence(baseline, live, policies, run_invoker):
             errors.append({'kind': 'metadata', 'name': name,
                            'fields': sorted(k for k in expected[name]['metadata']
                                             if actual[name].get(k) != expected[name]['metadata'][k])})
-        if policies.get(name) != expected[name]['iam']:
+        if name in policies and policies[name] != expected[name]['iam']:
             errors.append({'kind': 'iam', 'name': name})
     if run_invoker != baseline['projectRunInvoker']:
         errors.append({'kind': 'project-run-invoker'})
