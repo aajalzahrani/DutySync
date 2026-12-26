@@ -6,7 +6,7 @@ import { premiumScreenSlots } from './appearance/premiumScreenSlots';
 import * as Application from 'expo-application';
 import * as Updates from 'expo-updates';
 import { LinearGradient } from 'expo-linear-gradient';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -28,7 +28,6 @@ import { isDemoUser } from './demoData';
 import { useAppSession } from './session/AppSessionContext';
 import { useDemoMode } from './demo/DemoModeContext';
 import ViewAsSheet from './viewAs/ViewAsSheet';
-import OperationsPulseContent from './operationsPulse/OperationsPulseContent';
 import AdaptiveGrid from './components/AdaptiveGrid';
 import { getResponsiveColumnCount, getTabScreenContentBottomPadding } from './layout/responsiveLayout';
 import TimeBalanceEntryCard from './timeBalance/TimeBalanceEntryCard';
@@ -91,7 +90,6 @@ export default function ProfileScreen({ navigation, route }: any) {
   const demoMode = useDemoMode();
   const [viewAsOpen, setViewAsOpen] = useState(false);
   const [releaseInfoOpen, setReleaseInfoOpen] = useState(false);
-  const [profileView, setProfileView] = useState<'profile' | 'pulse'>('profile');
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
   const showcase = session.isShowcaseActive;
@@ -258,65 +256,6 @@ export default function ProfileScreen({ navigation, route }: any) {
   });
   const singleColumnTileRhythm = profileTileColumns === 1;
 
-  useEffect(() => {
-    if (!ownerOrOperation && profileView === 'pulse') setProfileView('profile');
-  }, [ownerOrOperation, profileView]);
-
-  function renderProfileTabs(onDark = false) {
-    if (!ownerOrOperation) return null;
-    return (
-      <View style={[s.profileTabs, onDark && s.profileTabsDark]} accessibilityRole="tablist">
-        <TouchableOpacity
-          style={[s.profileTab, profileView === 'profile' && (onDark ? s.profileTabActiveLight : s.profileTabActive)]}
-          onPress={() => setProfileView('profile')}
-          activeOpacity={0.86}
-          hitSlop={TAP_HIT_SLOP}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: profileView === 'profile' }}
-          accessibilityLabel="Profile view"
-        >
-          <Ionicons
-            name="person-outline"
-            size={17}
-            color={profileView === 'profile' ? (onDark ? appearanceColor(colors.navy, 'text') : colors.white) : (onDark ? '#D9E7F9' : appearanceColor(colors.mutedText, 'secondary'))}
-          />
-          <Text
-            style={[
-              s.profileTabText,
-              onDark && s.profileTabTextDark,
-              profileView === 'profile' && (onDark ? s.profileTabTextActiveLight : s.profileTabTextActive),
-            ]}
-          >
-            Profile
-          </Text>
-        </TouchableOpacity>
-        <TouchableOpacity
-          style={[s.profileTab, profileView === 'pulse' && (onDark ? s.profileTabActiveLight : s.profileTabActive)]}
-          onPress={() => setProfileView('pulse')}
-          activeOpacity={0.86}
-          hitSlop={TAP_HIT_SLOP}
-          accessibilityRole="tab"
-          accessibilityState={{ selected: profileView === 'pulse' }}
-          accessibilityLabel="Operations Pulse report"
-        >
-          <Ionicons
-            name="pulse-outline"
-            size={17}
-            color={profileView === 'pulse' ? (onDark ? appearanceColor(colors.navy, 'text') : colors.white) : (onDark ? '#B9EBCF' : appearanceColor(colors.coral, 'accent'))}
-          />
-          <Text
-            style={[
-              s.profileTabText,
-              onDark && s.profileTabTextDark,
-              profileView === 'pulse' && (onDark ? s.profileTabTextActiveLight : s.profileTabTextActive),
-            ]}
-          >
-            Pulse
-          </Text>
-        </TouchableOpacity>
-      </View>
-    );
-  }
 
   function openGroup(group: GroupRow) {
     if (group.key === 'about') {
@@ -526,38 +465,7 @@ export default function ProfileScreen({ navigation, route }: any) {
             <Text style={s.heroPreviewNoticeText}>You are previewing this employee experience. Account-level changes remain protected.</Text>
           </View>
         )}
-
-        {renderProfileTabs(true)}
       </LinearGradient>
-    );
-  }
-
-  if (profileView === 'pulse' && ownerOrOperation) {
-    return (
-      <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-        <View style={s.pulseHeaderWrap}>
-          <LinearGradient colors={['#071C38', '#0B2347', '#06172D']} style={s.pulseModeCard}>
-            <View style={s.pulseModeCopy}>
-              <Text style={s.pulseModeKicker}>OPERATIONS INTELLIGENCE</Text>
-              <Text style={s.pulseModeTitle}>Operations Pulse</Text>
-              <Text style={s.pulseModeSubtitle} numberOfLines={1}>{displayName} · {roleLabel}</Text>
-            </View>
-            <View style={s.pulseModeIcon}>
-              <Ionicons name="pulse-outline" size={23} color="#9EE4BE" />
-            </View>
-            {renderProfileTabs(true)}
-          </LinearGradient>
-        </View>
-        <View style={s.pulseBody}>
-          <OperationsPulseContent
-            user={user}
-            navigation={navigation}
-            embedded
-            contentBottomPadding={getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true })}
-          />
-        </View>
-        <ViewAsSheet visible={viewAsOpen} onClose={() => setViewAsOpen(false)} />
-      </SafeAreaView>
     );
   }
 
@@ -888,43 +796,6 @@ const baseScreenStyles = StyleSheet.create({
     flex: 1,
   },
 
-  profileTabs: {
-    minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    padding: 5,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.94)',
-    borderWidth: 1,
-    borderColor: colors.lightBorder,
-    ...shadow.soft,
-  },
-  profileTabsDark: {
-    minHeight: 46,
-    marginTop: 11,
-    borderRadius: 17,
-    backgroundColor: 'rgba(5,20,42,0.34)',
-    borderColor: 'rgba(255,255,255,0.12)',
-    shadowOpacity: 0,
-    elevation: 0,
-  },
-  profileTab: {
-    flex: 1,
-    minHeight: 44,
-    borderRadius: 15,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  profileTabActive: { backgroundColor: colors.navy },
-  profileTabActiveLight: { backgroundColor: '#FFFFFF' },
-  profileTabText: { color: colors.mutedText, fontSize: 13.5, fontWeight: '900' },
-  profileTabTextDark: { color: '#D9E7F9' },
-  profileTabTextActive: { color: colors.white },
-  profileTabTextActiveLight: { color: colors.navy },
-
   sectionWrap: { marginBottom: 19 },
   sectionHeading: {
     flexDirection: 'row',
@@ -1065,20 +936,5 @@ const baseScreenStyles = StyleSheet.create({
   releaseWarningText: { flex: 1, color: '#8D4A42', fontSize: 11.5, lineHeight: 17, fontWeight: '700' },
   releaseSupportButton: { minHeight: 50, marginTop: 14, borderRadius: 17, backgroundColor: '#F1F4F8', paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   releaseSupportButtonText: { color: colors.navy, fontSize: 13, fontWeight: '900' },
-
-  pulseHeaderWrap: { paddingHorizontal: 18, paddingTop: 14 },
-  pulseBody: { flex: 1 },
-  pulseModeCard: {
-    borderRadius: 24,
-    padding: 14,
-    overflow: 'hidden',
-    marginBottom: 8,
-    ...shadow.soft,
-  },
-  pulseModeCopy: { paddingRight: 54 },
-  pulseModeKicker: { color: '#9EE4BE', fontSize: 9.5, fontWeight: '900', letterSpacing: 0.7 },
-  pulseModeTitle: { color: '#FFFFFF', fontSize: 22, lineHeight: 26, fontWeight: '900', letterSpacing: -0.4, marginTop: 2 },
-  pulseModeSubtitle: { color: 'rgba(255,255,255,0.70)', fontSize: 11.5, lineHeight: 15, fontWeight: '800', marginTop: 2 },
-  pulseModeIcon: { position: 'absolute', right: 16, top: 17, width: 42, height: 42, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(60,155,115,0.15)', borderWidth: 1, borderColor: 'rgba(158,228,190,0.14)' },
 });
 const s = baseScreenStyles;

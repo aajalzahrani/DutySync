@@ -55,24 +55,16 @@ export const premiumScreenSlots:Record<string,AppearanceSlots>={
     input:'staffSearchInput addStaffInput',selected:'modalTabActive codePillActive',selectedText:'modalTabTextActive codePillTextActive',
     accent:'exportEyebrow weekEyebrow portalKicker recheckMatchesText',divider:'divider sheetHandle',danger:'actionButtonDangerText',
   }),
-  'app/operationsPulse/OperationsPulseContent.tsx':slots({
-    surface:'iconButton filterChip mapDay miniKpi loadCard requestTile domainFact shiftDaysPill reliabilityMetric sourceUnavailableIcon inlineSourceError inlineEmpty skeletonCard customDateButton rangeMetric loadPanel capacityPanel groupCapacityPill eventTypePill eventReportRow eventSlotPill peopleFact sourceHealthItem',
-    raised:'todayButton rangeSignal miniKpi shiftDaysPill',
-    text:'contextTitle filterChipText mapDayText briefTitle briefValue rangeSignalTitle miniKpiLabel waterfallLabel domainTitle domainFactValue clinicLabel sourceUnavailableTitle inlineEmptyTitle loadingTitle errorTitle customDateButtonText planSourceTitle sectionLead loadStatValue groupCapacityValue eventTypeCount eventReportTitle eventSlotText peopleFactValue sourceHealthValue',
-    secondary:'contextSub contextUpdatingText contextEyebrow constellationFactLabel trackLabel sectionSubtitle legendText briefKicker briefLabel briefSub rangeSignalHint rangeSignalDate metricBarLabel miniKpiNote compactMetricLabel flowStatLabel eventDriverSub totalImpactLabel domainFactLabel partialNote outlookLabel shiftDaysText reliabilityLabel sourceUnavailableMessage footerMetaText inlineEmptySub loadingSub errorSub customDateLabel planSourceText rangeMetricLabel rangeMetricNote miniKicker loadStatLabel groupCapacityKey eventTypeLabel eventReportMeta peopleFactLabel sourceHealthLabel',
-    selected:'filterChipSelected mapDaySelected customDateButtonActive',selectedText:'filterChipTextSelected mapDayTextSelected',
-    accent:'todayButtonText eventReportExpandText',danger:'negativeText inlineSourceErrorText',success:'positiveText',
-  }),
   'app/AlertsScreen.tsx':slots({
     surface:'alertCard emptyCard skeletonCard errorCard',raised:'segmentedControl infoBanner actionCue',
     text:'sectionTitle alertTitle emptyTitle errorTitle',secondary:'segmentText infoText sectionMeta alertMessage alertTime awarenessText emptyText errorText',
     selected:'segmentButtonActive',selectedText:'segmentTextActive',accent:'sectionEyebrow loadMoreText',
   }),
   'app/ProfileScreen.tsx':slots({
-    surface:'supportCard releaseModalCard releaseFacts releaseIdBox',raised:'profileTabs sectionHeadingIcon supportIcon releaseModalClose releaseSupportButton',
-    text:'sectionHeadingTitle instrumentTitle gatewayTitle supportTitle releaseModalTitle releaseFactValue releaseIdValue pulseModeTitle',
-    secondary:'sectionHeadingSubtitle instrumentSubtitle gatewaySubtitle supportSubtitle releaseModalSubtitle releaseFactLabel releaseIdLabel releaseIdHint pulseModeSubtitle',
-    selected:'profileTabActiveLight',selectedText:'profileTabTextActiveLight',danger:'logoutText',
+    surface:'supportCard releaseModalCard releaseFacts releaseIdBox',raised:'sectionHeadingIcon supportIcon releaseModalClose releaseSupportButton',
+    text:'sectionHeadingTitle instrumentTitle gatewayTitle supportTitle releaseModalTitle releaseFactValue releaseIdValue',
+    secondary:'sectionHeadingSubtitle instrumentSubtitle gatewaySubtitle supportSubtitle releaseModalSubtitle releaseFactLabel releaseIdLabel releaseIdHint',
+    danger:'logoutText',
   }),
   'app/components/EmployeeSearchPicker.tsx':slots({
     surface:'trigger sheet closeBtn row',raised:'searchBox',text:'triggerValue title name',
@@ -168,10 +160,9 @@ const reviewedStateSlots: Record<string, AppearanceSlots> = {
     disabled: 'skeletonLine skeletonLineStrong',
   }),
   'app/ProfileScreen.tsx': slots({
-    secondary: 'profileTabText', bottomDivider: 'supportRowDivider releaseFactRow',
+    bottomDivider: 'supportRowDivider releaseFactRow',
     dangerSurface: 'logoutButton releaseWarning', danger: 'releaseWarningText',
-    successSurface: 'pulseModeIcon',
-    raised: 'supportIconCoral releaseModalIcon profileTabsDark', text: 'releaseSupportButtonText',
+    raised: 'supportIconCoral releaseModalIcon', text: 'releaseSupportButtonText',
   }),
 };
 for (const [file, additions] of Object.entries(reviewedStateSlots)) {
