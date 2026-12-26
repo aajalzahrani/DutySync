@@ -69,10 +69,10 @@ export const premiumScreenSlots:Record<string,AppearanceSlots>={
     selected:'segmentButtonActive',selectedText:'segmentTextActive',accent:'sectionEyebrow loadMoreText',
   }),
   'app/ProfileScreen.tsx':slots({
-    surface:'supportCard releaseModalCard releaseFacts releaseIdBox',raised:'profileTabs sectionHeadingIcon supportIcon releaseModalClose releaseSupportButton',
-    text:'sectionHeadingTitle instrumentTitle gatewayTitle supportTitle releaseModalTitle releaseFactValue releaseIdValue pulseModeTitle',
-    secondary:'sectionHeadingSubtitle instrumentSubtitle gatewaySubtitle supportSubtitle releaseModalSubtitle releaseFactLabel releaseIdLabel releaseIdHint pulseModeSubtitle',
-    selected:'profileTabActiveLight',selectedText:'profileTabTextActiveLight',danger:'logoutText',
+    surface:'supportCard releaseModalCard releaseFacts releaseIdBox',raised:'sectionHeadingIcon supportIcon releaseModalClose releaseSupportButton',
+    text:'sectionHeadingTitle instrumentTitle gatewayTitle supportTitle releaseModalTitle releaseFactValue releaseIdValue',
+    secondary:'sectionHeadingSubtitle instrumentSubtitle gatewaySubtitle supportSubtitle releaseModalSubtitle releaseFactLabel releaseIdLabel releaseIdHint',
+    danger:'logoutText',
   }),
   'app/components/EmployeeSearchPicker.tsx':slots({
     surface:'trigger sheet closeBtn row',raised:'searchBox',text:'triggerValue title name',
@@ -168,10 +168,9 @@ const reviewedStateSlots: Record<string, AppearanceSlots> = {
     disabled: 'skeletonLine skeletonLineStrong',
   }),
   'app/ProfileScreen.tsx': slots({
-    secondary: 'profileTabText', bottomDivider: 'supportRowDivider releaseFactRow',
+    bottomDivider: 'supportRowDivider releaseFactRow',
     dangerSurface: 'logoutButton releaseWarning', danger: 'releaseWarningText',
-    successSurface: 'pulseModeIcon',
-    raised: 'supportIconCoral releaseModalIcon profileTabsDark', text: 'releaseSupportButtonText',
+    raised: 'supportIconCoral releaseModalIcon', text: 'releaseSupportButtonText',
   }),
 };
 for (const [file, additions] of Object.entries(reviewedStateSlots)) {
