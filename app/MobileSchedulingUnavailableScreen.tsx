@@ -1,5 +1,8 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useRef } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { roleKey } from './DutySyncUI';
 import {
@@ -10,6 +13,8 @@ import {
 import { colors } from './theme';
 
 export default function MobileSchedulingUnavailableScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.mobileSchedulingUnavailable);
+  const s = appearance.styles;
   const user = route?.params?.user || {};
   const redirected = useRef(false);
 
@@ -32,15 +37,15 @@ export default function MobileSchedulingUnavailableScreen({ navigation, route }:
   }, [navigation, route?.name, user]);
 
   return (
-    <View style={s.screen}>
+    <SafeAreaView style={s.screen} edges={['top', 'bottom']}>
       <ActivityIndicator color={colors.coral} />
       <Text style={s.title}>{MOBILE_SCHEDULING_DISABLED_TITLE}</Text>
       <Text style={s.message}>{MOBILE_SCHEDULING_DISABLED_MESSAGE}</Text>
-    </View>
+    </SafeAreaView>
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: {
     flex: 1,
     alignItems: 'center',

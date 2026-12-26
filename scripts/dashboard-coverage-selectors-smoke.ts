@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { defaultCoverageSettings } from '../app/coverageSettings';
+import { selectEducationCoverageForDate } from '../app/dashboard/educationCalendarContext';
+import { resolveOrienteeTargetContext } from '../app/orienteeUtils';
 import {
   selectCoverageDayFromDocuments,
   selectCoverageDayWithAdjustments,
@@ -102,6 +104,13 @@ assert.equal(fixtures.length, 30);
 const settings = deepFreeze(defaultCoverageSettings());
 const loadStatsByContext = deepFreeze({});
 
+// The legacy oracle remains authoritative for schedule, Event, exclusion and
+// ordering behavior. Only the deliberately retired Profile-demand fields change.
+function withoutLegacyProfileDemand(block: ReturnType<typeof legacyBuildCoverageShiftBlock>) {
+  return {...block,items:block.items.map(item=>({...item,ideal:0,minimumCoverage:0,
+    needByHours:null,finalNeed:null,gap:null,idealLabel:'Actual need'}))};
+}
+
 fixtures.forEach((fixture) => {
   test(`legacy/new parity: ${fixture.name}`, () => {
     const input = deepFreeze({ date: fixture.date || DATE, docs: fixture.docs, forcedShift: fixture.forcedShift, currentSlot });
@@ -111,7 +120,7 @@ fixtures.forEach((fixture) => {
     (['day', 'night'] as const).forEach((shift) => {
       compare(
         selectCoverageShiftBlock({ day: selectedDay, shift, coverageSettings: settings, loadStatsByContext, keyPrefix: fixture.name }),
-        legacyBuildCoverageShiftBlock({ day: legacyDay, shift, coverageSettings: settings, loadStatsByContext, keyPrefix: fixture.name }),
+        withoutLegacyProfileDemand(legacyBuildCoverageShiftBlock({ day: legacyDay, shift, coverageSettings: settings, loadStatsByContext, keyPrefix: fixture.name })),
         `${fixture.name} ${shift} block`,
       );
     });
@@ -141,7 +150,6 @@ const eventCases = [
   { name: 'booking exclusion', fixture: fixtures[21], events: [event('BOOKING-1', { employeeId: 'EMP-020', employeeIdNormalized: 'EMP020' })] },
   { name: 'active shift event exclusion', fixture: fixtures[22], events: [event('EVENT-1', { employeeId: 'EMP-021', employeeIdNormalized: 'EMP021', shift: 'night', area: 'gc' })] },
   { name: 'inactive event ignored', fixture: fixtures[23], events: [event('EVENT-2', { employeeId: 'EMP-022', employeeIdNormalized: 'EMP022', status: 'inactive', area: 'er' })] },
-  { name: 'code change impact', fixture: fixtures[24], events: [event('EVENT-3', { employeeId: 'EMP-023', employeeIdNormalized: 'EMP023', eventType: 'code_change', eventTypeLabel: 'Code Change', newShiftCode: 'D40', area: 'er' })] },
   { name: 'support event impact', fixture: fixtures[8], events: [event('EVENT-4', { employeeId: 'EMP-024', employeeIdNormalized: 'EMP024', employeeName: 'TEST SUPPORT', eventType: 'overtime', eventTypeLabel: 'Overtime', code: 'N5', shift: 'night', area: 'cc' })] },
 ];
 
@@ -153,6 +161,39 @@ eventCases.forEach((eventCase) => {
     compare(selectCoverageDayWithEventImpacts(day, events), legacyApplyEventImpacts(day, events), eventCase.name);
     compare(selectCoverageDayWithEventImpacts(day, events), selectCoverageDayWithEventImpacts(day, events), `${eventCase.name} deterministic`);
   });
+});
+
+test('code change to D40 moves the employee to ER duty without retaining a stale coverage category', () => {
+  const fixture = fixtures[24];
+  const day = selectCoverageDayFromDocuments(deepFreeze({
+    date: fixture.date || DATE,
+    docs: fixture.docs,
+    forcedShift: fixture.forcedShift,
+    currentSlot,
+  }));
+  const events = deepFreeze([
+    event('EVENT-3', {
+      employeeId: 'EMP-023',
+      employeeIdNormalized: 'EMP023',
+      eventType: 'code_change',
+      eventTypeLabel: 'Code Change',
+      newShiftCode: 'D40',
+      area: 'er',
+    }),
+  ]);
+  const actual = selectCoverageDayWithEventImpacts(day, events);
+  const member = actual.onDutyStaffDay[0];
+
+  assert.equal(actual.ccDay, 0);
+  assert.equal(actual.erDay, 1);
+  assert.equal(actual.dayShift, 1);
+  assert.equal(actual.coverageStaff.length, 0);
+  assert.equal(member?.area, 'er');
+  assert.equal(member?.areaLabel, 'ER');
+  assert.equal(member?.shiftCode, 'D40');
+  assert.equal(member?.category, undefined);
+  assert.equal(member?.categoryLabel, undefined);
+  compare(actual, selectCoverageDayWithEventImpacts(day, events), 'code change impact deterministic');
 });
 
 test('manual adjustment exclude/add/transfer parity', () => {
@@ -228,6 +269,48 @@ test('supervisors remain separate from CC GC ER card rows', () => {
   assert.equal(day.coverageStaff.length, 2);
   const block = selectCoverageShiftBlock({ day, shift: 'day', coverageSettings: settings, loadStatsByContext, keyPrefix: 'supervisor' });
   assert.deepEqual(block.items.map((item) => item.staff.length), [0, 0, 0]);
+});
+
+test('legacy Ambulatory 9O coverageStaff is promoted into 9D Coverage orientees without backfill or duplication', () => {
+  const day = selectCoverageDayFromDocuments(deepFreeze({
+    date: DATE,
+    currentSlot,
+    docs: [{
+      date: DATE,
+      rosterType: 'ambulatory',
+      coverageDocumentId: `${DATE}_ambulatory`,
+      coverageStaff: [
+        staff('TR-9OL', 'Legacy 9OL Trainee', 'ambulatory', '9OL', { rosterType: 'ambulatory', category: 'ambulatory' }),
+        staff('TR-9OR', 'Legacy 9OR Trainee', 'ambulatory', '9OR', { rosterType: 'ambulatory', category: 'ambulatory' }),
+        staff('TR-9OS', 'Legacy 9OS Trainee', 'ambulatory', '9OS', { rosterType: 'ambulatory', category: 'ambulatory' }),
+        staff('TR-9OH', 'Legacy 9OH Trainee', 'ambulatory', '9OH', { rosterType: 'ambulatory', category: 'ambulatory' }),
+        staff('TRAINER-9P', 'Ambulatory 9P Trainer', 'ambulatory', '9P', { rosterType: 'ambulatory', category: 'ambulatory' }),
+        staff('TRAINER-9DA', 'Ambulatory 9DA Trainer', 'ambulatory', '9DA', { rosterType: 'ambulatory', category: 'ambulatory' }),
+      ],
+      orienteeStaff: [
+        orientee('TR-9OL', 'Canonical 9OL Trainee', '9OL', { sourceRosterType: 'ambulatory', rosterType: 'ambulatory' }),
+      ],
+    }],
+  }));
+
+  assert.deepEqual(day.coverageStaff.map((row) => row.shiftCode).sort(), ['9DA', '9P']);
+  assert.deepEqual(day.orienteeStaff.map((row) => row.orienteeCode).sort(), ['9OH', '9OL', '9OR', '9OS']);
+  assert.equal(day.orienteeStaff.filter((row) => row.orienteeCode === '9OL').length, 1);
+  assert.ok(day.orienteeStaff.every((row) => row.sourceRosterType === 'ambulatory'));
+
+  const selected = selectEducationCoverageForDate([day], DATE);
+  assert.equal(selected.orientees.length, 4);
+
+  const contexts = Object.fromEntries(selected.orientees.map((entry) => [
+    entry.orienteeCode,
+    resolveOrienteeTargetContext(entry, DATE, 'day', 'ambulatory'),
+  ]));
+  assert.equal(contexts['9OL']?.targetResolutionType, 'special_schedule_code');
+  assert.equal(contexts['9OL']?.specialTargetCode, '9P');
+  assert.equal(contexts['9OR']?.targetResolutionType, 'special_schedule_code');
+  assert.equal(contexts['9OR']?.specialTargetCode, '9DA');
+  assert.equal(contexts['9OS']?.targetResolutionType, 'self_attendance');
+  assert.equal(contexts['9OH']?.targetResolutionType, 'self_attendance');
 });
 
 test('source boundary is pure and excludes runtime services', () => {

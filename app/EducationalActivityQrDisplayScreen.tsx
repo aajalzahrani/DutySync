@@ -20,12 +20,13 @@ import {
   EducationalButton,
   EducationalErrorState,
   EducationalLoading,
-  educationalStyles,
+  useEducationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
 
 export default function EducationalActivityQrDisplayScreen({ navigation, route }: any) {
+  const educationalStyles = useEducationalStyles();
   const appSession = useAppSession();
-  const user = appSession.currentUser || route?.params?.user || {};
+  const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const sessionId = String(route?.params?.sessionId || '');
   const [payload, setPayload] = useState('');
   const [activity, setActivity] = useState<EducationalActivity | null>(null);
@@ -43,7 +44,7 @@ export default function EducationalActivityQrDisplayScreen({ navigation, route }
         setActivity(result.activity);
         setSession(result.session);
       })
-      .catch((loadError) => setError(loadError.message))
+      .catch((loadError) => { console.log('Educational QR load error:', loadError); setError('Could not open this QR code. Please try again.'); })
       .finally(() => setLoading(false));
   }, [sessionId]);
 
@@ -64,7 +65,7 @@ export default function EducationalActivityQrDisplayScreen({ navigation, route }
             setSession(result.session);
             Alert.alert('QR code replaced');
           } catch (replaceError: any) {
-            Alert.alert('Could not replace QR code', replaceError.message);
+            Alert.alert('Could not replace QR code', 'Please try again.');
           } finally {
             setBusy(false);
           }
@@ -87,7 +88,7 @@ export default function EducationalActivityQrDisplayScreen({ navigation, route }
       });
       if (!shared) Alert.alert('Sharing unavailable', 'Full-screen QR display remains available.');
     } catch (shareError: any) {
-      Alert.alert('Could not share QR code', shareError.message);
+      Alert.alert('Could not share QR code', 'Please try again.');
     } finally {
       setBusy(false);
     }
@@ -96,7 +97,17 @@ export default function EducationalActivityQrDisplayScreen({ navigation, route }
   return (
     <SafeAreaView style={educationalStyles.screen} edges={['top', 'bottom']}>
       <ScrollView contentContainerStyle={educationalStyles.scroll}>
-        <AppHeader title="Session QR" subtitle="Attendance" user={user} navigation={navigation} showBack />
+        <AppHeader
+          title="Session QR"
+          subtitle="Attendance"
+          user={user}
+          navigation={navigation}
+          backFallback={{
+            name: 'EducationalActivityManagementDetails',
+            params: { user, activityId: activity?.id || '' },
+          }}
+          showBack
+        />
         {loading ? <EducationalLoading /> : !!error ? (
           <EducationalErrorState message={error} onRetry={load} />
         ) : (
@@ -112,7 +123,12 @@ export default function EducationalActivityQrDisplayScreen({ navigation, route }
               />
             )}
             {!!session?.location && <FieldRow label="Location" value={session.location} />}
-            {!!session && <FieldRow label="Attendance" value={session.attendanceOpen ? 'Open' : 'Closed'} />}
+            {!!session && <FieldRow
+              label="Attendance"
+              value={session.attendancePolicy === 'fixed_time_window'
+                ? `Fixed window: ${session.attendanceOpenMinutesBefore || 0} min before to ${session.attendanceCloseMinutesAfter || 0} min after start`
+                : session.attendanceOpen ? 'Open' : 'Closed'}
+            />}
             <EducationalQrCode value={payload} size={280} />
             <View style={{ height: 18 }} />
             <EducationalButton

@@ -1,0 +1,17 @@
+--- active-b138/scripts/m13-onedrive-certification-smoke.cjs
++++ candidate/scripts/m13-onedrive-certification-smoke.cjs
+@@ -47,6 +47,13 @@
+  await test('Missing next day proof prevents unchanged skip',async()=>{const h=fixture({now:at('2026-10-26T13:00:00'),change:rows=>rows.delete('manpowerRosterAttestations/2026-10-27_admin')});assert.equal(await needs(h),true);});
+  await test('Transport/permission error cannot turn into valid certification',async()=>{const h=fixture();h.db.collection=()=>({doc:()=>({get:async()=>{throw Error('permission-denied')}})});await assert.rejects(()=>needs(h),/permission-denied/);});
+  await test('Gate has no Firestore writer or synthetic proof generator',()=>{const s=fs.readFileSync(require.resolve('../functions/shared/domain/manpowerOneDriveCertificationGate'),'utf8');assert.doesNotMatch(s,/\.set\(|\.create\(|\.update\(|\.delete\(|attestationForRoster\(/);});
+- await test('Exact inverse link retains every existing M13 function and rejects unrelated edits',()=>{const r=require('./helpers/reviewed-m13-production-delta.cjs'),s=fs.readFileSync(require.resolve('../functions/index.js'));assert.equal(r.verifyOneDriveLink(s),true);assert.throws(()=>r.verifyOneDriveLink(Buffer.concat([s,Buffer.from('\n// unreviewed change')])));});
++ await test('B138 published OneDrive link retains three bounded certification checks and rejects edits',()=>{
++  const s=fs.readFileSync(require.resolve('../functions/index.js'),'utf8');
++  const published=require('node:child_process').execFileSync('git',['show','1bb6a31c032ff1059ffb10d485c4708a1ca31f67:functions/index.js'],{cwd:require('node:path').resolve(__dirname,'..')}).toString('utf8');
++  const normal=value=>value.replace(/\r\n/g,'\n');
++  assert.equal(normal(s),normal(published));
++  assert.equal((s.match(/await needsOneDriveCertificationImport\(\{db, rosterType\}\)/g)||[]).length,3);
++  assert.notEqual(normal(s+'\n// unreviewed change'),normal(published));
++ });
+  assert.equal(count,31);console.log(`M13 ONEDRIVE CERTIFICATION: ${count}/31 PASS; no network or Production access`);
+ })().catch(e=>{console.error(e);process.exitCode=1});

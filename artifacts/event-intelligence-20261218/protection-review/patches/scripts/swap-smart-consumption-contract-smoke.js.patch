@@ -1,0 +1,30 @@
+--- historical/scripts/swap-smart-consumption-contract-smoke.js
++++ active-b138/scripts/swap-smart-consumption-contract-smoke.js
+@@ -5,7 +5,7 @@
+ const assert = require('assert/strict');
+ 
+ const root = path.resolve(__dirname, '..');
+-const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
++const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8').replace(/\r\n/g, '\n');
+ const suggestions = read('app/useSwapSuggestions.ts');
+ const request = read('app/SwapRequestScreen.tsx');
+ const service = read('app/swapDecisionService.ts');
+@@ -33,7 +33,8 @@
+ has(suggestions, 'const verifiedCached = await validateAuthoritatively(cachedRows);', 'Cached rows are revalidated before reuse');
+ lacks(suggestions, 'setCandidates(cachedRows)', 'Cached Smart matches are never rendered without revalidation');
+ has(suggestions, 'setCandidates([]);\n        setFromCache(false);\n        setStale(true);', 'Schedule mutation invalidates verified names fail-closed');
+-const scheduleSignalBlock = suggestions.slice(suggestions.indexOf("doc(db, 'systemSignals', 'scheduleChanges')"));
++require('./consumption-schedule-invalidation-behavior.cjs');
++const scheduleSignalBlock = suggestions.slice(suggestions.indexOf('return subscribeScheduleSignals('));
+ check(!scheduleSignalBlock.includes('void loadSuggestions()'), 'Schedule signal listener does not create an automatic Firestore fan-out');
+ 
+ // Single + Linked use exact exchange dates and grouped authoritative validation.
+@@ -66,7 +67,7 @@
+ // Submit/client write budget remains unchanged.
+ lacks(request, 'personnelFileService', 'Swap submit does not duplicate Personnel rules on the client');
+ lacks(request, 'checkPersonnelFileRequestAllowed', 'Swap submit does not duplicate Personnel eligibility checks on the client');
+-check((request.match(/collection\(db, 'employeeRosters'\)/g) || []).length === 1, 'Requester roster remains one bounded bundle query surface');
++has(request, ".readQuery('employeeRosters', where('employeeIdNormalized', '==', normalized), limit(20))", 'Requester roster remains one bounded version-aware bundle query surface');
+ has(request, 'loadEmployeeRosterBundle', 'Requester schedule dates reuse one in-memory roster bundle');
+ lacks(request, 'setDoc(', 'Smart Check performs no Firestore progress writes');
+ lacks(request, 'updateDoc(', 'Smart Check performs no direct Firestore updates');

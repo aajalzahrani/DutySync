@@ -1,0 +1,179 @@
+{
+  "apiVersion": "serving.knative.dev/v1",
+  "kind": "Service",
+  "metadata": {
+    "annotations": {
+      "cloudfunctions.googleapis.com/function-id": "traineeAttendanceApi",
+      "run.googleapis.com/build-base-image": "us-central1-docker.pkg.dev/serverless-runtimes/google-24-full/runtimes/nodejs24",
+      "run.googleapis.com/build-enable-automatic-updates": "true",
+      "run.googleapis.com/build-environment-variables": "{\"GOOGLE_NODE_RUN_SCRIPTS\":\"\"}",
+      "run.googleapis.com/build-function-target": "traineeAttendanceApi",
+      "run.googleapis.com/build-id": "746d9380-9c66-4ba7-ad74-d505ed90e38f",
+      "run.googleapis.com/build-image-uri": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/traineeattendanceapi",
+      "run.googleapis.com/build-name": "projects/440521834388/locations/us-central1/builds/746d9380-9c66-4ba7-ad74-d505ed90e38f",
+      "run.googleapis.com/build-service-account": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+      "run.googleapis.com/build-source-location": "gs://gcf-v2-sources-440521834388-us-central1/services/traineeattendanceapi/1797346350.507923-09e9eb39880340648b10268cb417b52b.zip#1797346350907914",
+      "run.googleapis.com/client-name": "gcloud",
+      "run.googleapis.com/client-version": "564.0.0",
+      "run.googleapis.com/custom-audiences": "[\"https://us-central1-staff-request-app.cloudfunctions.net/traineeAttendanceApi\"]",
+      "run.googleapis.com/ingress": "all",
+      "run.googleapis.com/ingress-status": "all",
+      "run.googleapis.com/maxScale": "20",
+      "run.googleapis.com/operation-id": "03422f5c-ce69-4af6-a335-fb13c68f3748",
+      "run.googleapis.com/urls": "[\"https://traineeattendanceapi-440521834388.us-central1.run.app\",\"https://us-central1-staff-request-app.cloudfunctions.net/traineeAttendanceApi\",\"https://traineeattendanceapi-7g3bsunxka-uc.a.run.app\"]",
+      "serving.knative.dev/creator": "service-440521834388@gcf-admin-robot.iam.gserviceaccount.com",
+      "serving.knative.dev/lastModifier": "Aajalzahrani@gmail.com"
+    },
+    "creationTimestamp": "2026-09-16T10:29:56.535406Z",
+    "generation": 33,
+    "labels": {
+      "cloud.googleapis.com/location": "us-central1",
+      "deployment-callable": "true",
+      "firebase-functions-hash": "e0b6b4d878a0cb4052a112695a0923755dad162a",
+      "goog-cloudfunctions-runtime": "nodejs24",
+      "goog-drz-cloudfunctions-id": "traineeattendanceapi",
+      "goog-drz-cloudfunctions-location": "us-central1",
+      "goog-managed-by": "cloudfunctions"
+    },
+    "name": "traineeattendanceapi",
+    "namespace": "440521834388",
+    "resourceVersion": "AAZi0hXDGRc",
+    "selfLink": "/apis/serving.knative.dev/v1/namespaces/440521834388/services/traineeattendanceapi",
+    "uid": "56d61d1c-a203-468a-8cc1-479fbbe7083f"
+  },
+  "spec": {
+    "template": {
+      "metadata": {
+        "annotations": {
+          "autoscaling.knative.dev/minScale": "0",
+          "cloudfunctions.googleapis.com/trigger-type": "HTTP_TRIGGER",
+          "run.googleapis.com/base-images": "{\"worker\":\"us-central1-docker.pkg.dev/serverless-runtimes/google-24-full/runtimes/nodejs24\"}",
+          "run.googleapis.com/client-name": "gcloud",
+          "run.googleapis.com/client-version": "564.0.0",
+          "run.googleapis.com/cpu-throttling": "true",
+          "run.googleapis.com/sessionAffinity": "false",
+          "run.googleapis.com/startup-cpu-boost": "true"
+        },
+        "labels": {
+          "deployment-callable": "true",
+          "firebase-functions-hash": "e0b6b4d878a0cb4052a112695a0923755dad162a",
+          "goog-drz-cloudfunctions-id": "traineeattendanceapi",
+          "goog-drz-cloudfunctions-location": "us-central1",
+          "run.googleapis.com/startupProbeType": "Default"
+        },
+        "name": "traineeattendanceapi-con-report-18fac15b"
+      },
+      "spec": {
+        "containerConcurrency": 80,
+        "containers": [
+          {
+            "env": [
+              {
+                "name": "DUTYSYNC_MANPOWER_RELEASE",
+                "valueSHA256": "fb9cf75606b4070dd6a9705810906bba28d0e2ea74ff301b999a91dbb68c7d98"
+              },
+              {
+                "name": "FIREBASE_CONFIG",
+                "valueSHA256": "2d46f1365df92b273164410058825f945b464c5933fca5813f03ab76455c567e"
+              },
+              {
+                "name": "GCLOUD_PROJECT",
+                "valueSHA256": "de74e8912c13cbf56a36f9183cd280eca97ffc187f2ca1d1e3463f1edfbde7ad"
+              },
+              {
+                "name": "EVENTARC_CLOUD_EVENT_SOURCE",
+                "valueSHA256": "5a77768a7cb234891103e56bc767d4d34fd49f4a4675654e49a088102230be75"
+              },
+              {
+                "name": "FUNCTION_TARGET",
+                "valueSHA256": "68f91a9053e0f4972f5152c3df56c994fe435680c10b72bc0a82bf9bf4bcfdf7"
+              },
+              {
+                "name": "LOG_EXECUTION_ID",
+                "valueSHA256": "b5bea41b6c623f7c09f1bf24dcae58ebab3c0cdd90ad966bc43a45b44867e12b"
+              },
+              {
+                "name": "FUNCTION_SIGNATURE_TYPE",
+                "valueSHA256": "e0603c499aae47eb89343ad0ef3178e044c62e70ae2309b35591d1d49a3211ec"
+              }
+            ],
+            "image": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/traineeattendanceapi-consumption@sha256:b26ef4ada233afb2eb7840f74dfd289200811c7c6d7de53a8c522973a51db275",
+            "name": "worker",
+            "ports": [
+              {
+                "containerPort": 8080,
+                "name": "http1"
+              }
+            ],
+            "resources": {
+              "limits": {
+                "cpu": "1",
+                "memory": "256Mi"
+              }
+            },
+            "startupProbe": {
+              "failureThreshold": 1,
+              "periodSeconds": 240,
+              "tcpSocket": {
+                "port": 8080
+              },
+              "timeoutSeconds": 240
+            }
+          }
+        ],
+        "runtimeClassName": "run.googleapis.com/linux-base-image-update",
+        "serviceAccountName": "440521834388-compute@developer.gserviceaccount.com",
+        "timeoutSeconds": 60
+      }
+    },
+    "traffic": [
+      {
+        "percent": 100,
+        "revisionName": "traineeattendanceapi-con-report-18fac15b"
+      },
+      {
+        "revisionName": "traineeattendanceapi-con-report-18fac15b",
+        "tag": "con-report"
+      }
+    ]
+  },
+  "status": {
+    "address": {
+      "url": "https://traineeattendanceapi-7g3bsunxka-uc.a.run.app"
+    },
+    "conditions": [
+      {
+        "lastTransitionTime": "2026-12-17T10:45:08.024179Z",
+        "status": "True",
+        "type": "Ready"
+      },
+      {
+        "severity": "Info",
+        "status": "True",
+        "type": "BaseImageValidated"
+      },
+      {
+        "lastTransitionTime": "2026-12-17T10:41:19.261084Z",
+        "status": "True",
+        "type": "ConfigurationsReady"
+      },
+      {
+        "lastTransitionTime": "2026-12-17T10:45:07.980825Z",
+        "status": "True",
+        "type": "RoutesReady"
+      }
+    ],
+    "latestCreatedRevisionName": "traineeattendanceapi-con-report-18fac15b",
+    "latestReadyRevisionName": "traineeattendanceapi-con-report-18fac15b",
+    "observedGeneration": 33,
+    "traffic": [
+      {
+        "percent": 100,
+        "revisionName": "traineeattendanceapi-con-report-18fac15b",
+        "tag": "con-report",
+        "url": "https://con-report---traineeattendanceapi-7g3bsunxka-uc.a.run.app"
+      }
+    ],
+    "url": "https://traineeattendanceapi-7g3bsunxka-uc.a.run.app"
+  }
+}

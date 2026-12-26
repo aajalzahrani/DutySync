@@ -17,21 +17,24 @@ import {
   resolveEventEndDate,
   resolveEventRange,
   riyadhDateKey,
+  riyadhOperationalContext,
 } from '../app/events/eventDateRange';
 import {
   activeTodayCount,
   applyEventFilters,
   dedupeEvents,
+  selectEventsForSection,
   sortPendingEvents,
   updateTodayEventCache,
 } from '../app/events/eventFilters';
-import { presentationStatusFor } from '../app/events/eventStatus';
+import { belongsInHistory, presentationStatusFor } from '../app/events/eventStatus';
 import { defaultDurationForEventType, validateEventDraft } from '../app/events/eventValidation';
 import {
   EventDecisionError,
   createEventActionGuard,
   createEventDeepLinkGuard,
   executeEventDecision,
+  initialEventWorkflowState,
   isActionableEvent,
   nextDecisionStatus,
   resolveDeepLinkedEvent,
@@ -105,9 +108,10 @@ function mockBoundary(initial: ShiftEvent | null) {
 }
 
 async function main() {
-  await test('date presets use Riyadh date and Sunday week convention', () => {
-    const now = new Date('2026-07-26T02:30:00.000Z');
+  await test('date presets use Riyadh operational service date and Sunday week convention', () => {
+    const now = new Date('2026-07-26T08:30:00.000Z');
     assert.equal(riyadhDateKey(now), '2026-07-26');
+    assert.deepEqual(riyadhOperationalContext(now), { serviceDate: '2026-07-26', shift: 'day' });
     assert.deepEqual(resolveEventRange('today', now), { preset: 'today', startDate: '2026-07-26', endDate: '2026-07-26' });
     assert.deepEqual(resolveEventRange('this_week', now), { preset: 'this_week', startDate: '2026-07-26', endDate: '2026-08-01' });
     assert.deepEqual(resolveEventRange('next_7', now), { preset: 'next_7', startDate: '2026-07-26', endDate: '2026-08-01' });
@@ -118,9 +122,31 @@ async function main() {
     assert.throws(() => resolveEventRange('custom', now, { startDate: '2026-08-02', endDate: '2026-07-20' }), /invalid_custom_range/);
   });
 
-  await test('Riyadh calendar boundary is independent of device timezone', () => {
+  await test('Riyadh operational boundaries keep early-morning Night on the prior service date', () => {
     assert.equal(riyadhDateKey(new Date('2026-07-25T20:59:59.999Z')), '2026-07-25');
     assert.equal(riyadhDateKey(new Date('2026-07-25T21:00:00.000Z')), '2026-07-26');
+    assert.deepEqual(riyadhOperationalContext(new Date('2026-07-26T03:59:59.999Z')), { serviceDate: '2026-07-25', shift: 'night' });
+    assert.deepEqual(riyadhOperationalContext(new Date('2026-07-26T04:00:00.000Z')), { serviceDate: '2026-07-26', shift: 'day' });
+    assert.deepEqual(riyadhOperationalContext(new Date('2026-07-26T15:59:59.999Z')), { serviceDate: '2026-07-26', shift: 'day' });
+    assert.deepEqual(riyadhOperationalContext(new Date('2026-07-26T16:00:00.000Z')), { serviceDate: '2026-07-26', shift: 'night' });
+    assert.deepEqual(resolveEventRange('today', new Date('2026-07-26T02:30:00.000Z')), { preset: 'today', startDate: '2026-07-25', endDate: '2026-07-25' });
+  });
+
+  await test('Ongoing and History partition by service date plus Day/Night shift', () => {
+    const dayApproved = event({ id: 'day-approved', status: 'approved_schedule_pending_update', startDate: '2026-07-26', endDate: '2026-07-26', shift: 'day' });
+    const nightApproved = event({ id: 'night-approved', status: 'approved_schedule_pending_update', startDate: '2026-07-26', endDate: '2026-07-26', shift: 'night' });
+    const oldUnderReview = event({ id: 'old-review', status: 'pending_operation_review', startDate: '2026-07-25', endDate: '2026-07-25', shift: 'day' });
+    const closed = event({ id: 'closed', status: 'closed', startDate: '2026-07-27', endDate: '2026-07-27', shift: 'night' });
+    const dayContext = { serviceDate: '2026-07-26', shift: 'day' } as const;
+    const nightContext = { serviceDate: '2026-07-26', shift: 'night' } as const;
+    assert.equal(belongsInHistory(dayApproved, dayContext), false);
+    assert.equal(belongsInHistory(dayApproved, nightContext), false, 'an approved Event still awaiting schedule update remains active after its shift');
+    assert.equal(belongsInHistory(nightApproved, nightContext), false);
+    assert.equal(belongsInHistory(oldUnderReview, nightContext), false, 'unresolved review remains operational until acted on');
+    assert.equal(belongsInHistory(closed, dayContext), true, 'terminal workflow state is always History');
+    const range = { preset: 'today', startDate: '2026-07-26', endDate: '2026-07-26' } as const;
+    assert.deepEqual(selectEventsForSection([dayApproved, nightApproved], 'events', range, nightContext).map((row) => row.id), ['day-approved', 'night-approved']);
+    assert.deepEqual(selectEventsForSection([dayApproved, nightApproved], 'history', range, nightContext).map((row) => row.id), []);
   });
 
   await test('multi-day overlap is inclusive and produces one result', () => {
@@ -190,6 +216,12 @@ async function main() {
     assert.equal(filter({ search: 'gc' }).length, 1);
     assert.equal(filter({ shift: 'night', area: 'gc' }).length, 1);
     assert.equal(filter({ eventType: 'absence', duration: '2_3', shift: 'night', area: 'gc' }).length, 1);
+    const cctt = event({ id: 'cctt', area: 'cctt_bronch', status: 'approved_schedule_pending_update' });
+    assert.equal(applyEventFilters([cctt], { ...DEFAULT_EVENT_FILTERS, area: 'cctt_bronch' }).length, 1);
+    const cancelled = event({ id: 'cancelled', status: 'cancelled' });
+    assert.equal(applyEventFilters([cancelled], { ...DEFAULT_EVENT_FILTERS }).length, 0);
+    assert.equal(applyEventFilters([cancelled], { ...DEFAULT_EVENT_FILTERS, presentationStatus: 'cancelled' }).length, 1, 'explicit Cancelled status must not require a second Include Cancelled toggle');
+    assert.equal(applyEventFilters([cancelled], { ...DEFAULT_EVENT_FILTERS, includeCancelled: true }).length, 1);
     assert.deepEqual({ ...DEFAULT_EVENT_FILTERS }, DEFAULT_EVENT_FILTERS);
   });
 
@@ -227,15 +259,28 @@ async function main() {
     assert.equal(validateEventDraft(validDraft({ startDate: '2026-02-30' })).errors.startDate.length > 0, true);
     ['', '0', '-1', '1.5'].forEach((durationDays) => assert.equal(validateEventDraft(validDraft({ durationDays })).valid, false));
     assert.equal(validateEventDraft(validDraft({ durationDays: '2' })).valid, true);
-    ['absence', 'code_change', 'early_leave', 'late_coming', 'overtime', 'time_owing'].forEach((eventType) => {
-      assert.equal(validateEventDraft(validDraft({ eventType, reason: '', code: 'X', hours: '1' })).valid, false);
+    ['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave', 'absence', 'code_change', 'early_leave', 'late_coming', 'overtime', 'time_owing'].forEach((eventType) => {
+      const draft = eventType === 'code_change'
+        ? validDraft({ eventType, reason: '', newShiftCode: 'N18' })
+        : ['overtime', 'time_owing'].includes(eventType)
+          ? validDraft({ eventType, reason: '', code: 'D1', hours: '1' })
+          : validDraft({ eventType, reason: '' });
+      assert.equal(validateEventDraft(draft).valid, true, `${eventType} must allow an empty Reason`);
     });
-    assert.equal(validateEventDraft(validDraft({ eventType: 'annual_leave', reason: '' })).valid, true);
     ['overtime', 'time_owing'].forEach((eventType) => {
-      assert.equal(validateEventDraft(validDraft({ eventType, reason: 'Support', code: '', hours: '1' })).valid, false);
-      ['', '0', '-2', 'abc'].forEach((hours) => assert.equal(validateEventDraft(validDraft({ eventType, reason: 'Support', code: 'D1', hours })).valid, false));
-      assert.equal(validateEventDraft(validDraft({ eventType, reason: 'Support', code: 'D1', hours: '1.5' })).valid, true);
+      assert.equal(validateEventDraft(validDraft({ eventType, reason: '', code: '', hours: '1' })).valid, false);
+      ['', '0', '-2', 'abc'].forEach((hours) => assert.equal(validateEventDraft(validDraft({ eventType, reason: '', code: 'D1', hours })).valid, false));
+      assert.equal(validateEventDraft(validDraft({ eventType, reason: '', code: 'D1', hours: '1.5' })).valid, true);
     });
+    assert.equal(validateEventDraft(validDraft({ eventType: 'code_change', reason: '', newShiftCode: '' })).errors.newShiftCode, 'New shift code is required.');
+    const codeChange = validateEventDraft(validDraft({ eventType: 'code_change', reason: '', newShiftCode: ' n 18 ', durationDays: '9' }));
+    assert.equal(codeChange.valid, true);
+    assert.equal(codeChange.normalized?.newShiftCode, 'N18');
+    assert.equal(codeChange.normalized?.durationDays, 1, 'Code Change is always a single shift regardless of stale duration input');
+    assert.equal(codeChange.normalized?.endDate, codeChange.normalized?.startDate, 'Code Change starts and ends on the selected date');
+    const codeChangeWithoutDuration = validateEventDraft(validDraft({ eventType: 'code_change', reason: '', newShiftCode: 'N19', durationDays: '' }));
+    assert.equal(codeChangeWithoutDuration.valid, true, 'Code Change does not require a Duration field');
+    assert.equal(codeChangeWithoutDuration.normalized?.durationDays, 1);
     const valid = validateEventDraft(validDraft());
     assert.equal(valid.valid, true);
     assert.equal(valid.normalized?.notes, '');
@@ -244,6 +289,18 @@ async function main() {
     assert.equal(defaultDurationForEventType('death_leave'), 5);
     assert.equal(valid.normalized?.employeeId, '001306');
     assert.equal(valid.normalized?.employeeIdNormalized, '1306');
+  });
+
+  await test('Code Change starts applied while other Events keep the approval workflow', () => {
+    assert.deepEqual(initialEventWorkflowState('code_change'), {
+      status: 'approved_schedule_pending_update',
+      requiresOperationApproval: false,
+    });
+    assert.deepEqual(initialEventWorkflowState('sick_leave'), {
+      status: 'pending_operation_review',
+      requiresOperationApproval: true,
+    });
+    assert.equal(isActionableEvent(event({ eventType: 'code_change', status: initialEventWorkflowState('code_change').status }), 'operation'), false);
   });
 
   await test('every stored status has an explicit presentation group', () => {
@@ -258,7 +315,7 @@ async function main() {
       schedule_updated_pending_line_manager_followup: 'approved',
       schedule_updated_pending_operation_closure: 'approved',
       schedule_updated_pending_line_manager_closure: 'approved',
-      line_manager_followup_completed: 'approved',
+      line_manager_followup_completed: 'closed',
       operation_closed: 'closed',
       line_manager_closed: 'closed',
       cancelled: 'cancelled',
@@ -279,58 +336,38 @@ async function main() {
       event({ id: 'absence', eventType: 'absence' }),
       event({ id: 'approved', status: 'approved_schedule_pending_update' }),
     ];
-    assert.deepEqual(selectActionableEvents(ownerRows, 'operation', '9001').map((row) => row.id), ['leave']);
+    assert.deepEqual(selectActionableEvents(ownerRows, 'operation', '9001').map((row) => row.id), ['leave', 'absence']);
     const managerRows = [
       event({ id: 'managed-leave', status: 'pending_line_manager_approval', employeeIdNormalized: '1306' }),
       event({ id: 'managed-absence', eventType: 'absence', employeeIdNormalized: '7' }),
       event({ id: 'other', eventType: 'absence', employeeIdNormalized: '8' }),
     ];
-    assert.deepEqual(selectActionableEvents(managerRows, 'line_manager', '99', ['1306', '7']).map((row) => row.id), ['managed-leave', 'managed-absence']);
+    assert.deepEqual(selectActionableEvents(managerRows, 'line_manager', '99', ['1306', '7']).map((row) => row.id), [], 'Line Manager retains read scope without mutation authority');
     assert.equal(selectActionableEvents(ownerRows, 'supervisor', '9001').length, 0);
     const sorted = sortPendingEvents([
       event({ id: 'future', startDate: '2026-08-01', createdAt: { seconds: 1 } }),
       event({ id: 'started-newer', startDate: '2026-07-25', createdAt: { seconds: 2 } }),
       event({ id: 'started-oldest', startDate: '2026-07-25', createdAt: { seconds: 1 } }),
     ], '2026-07-26');
-    assert.deepEqual(sorted.map((row) => row.id), ['started-oldest', 'started-newer', 'future']);
+    assert.deepEqual(sorted.map((row) => row.id), ['started-oldest', 'future', 'started-newer']);
     assert.equal(dedupeEvents([managerRows[0], managerRows[0]]).length, 1);
   });
 
-  await test('only approved Leave Events enter the Line Manager approval stage', () => {
+  await test('Operation approval follows the current server status contract', () => {
     EVENT_TYPE_OPTIONS.forEach(({ key }) => {
-      if (key === 'absence') {
-        assert.throws(
-          () => nextDecisionStatus(
-            event({ eventType: key, status: 'pending_operation_review' }),
-            'operation',
-            'approve',
-          ),
-          (error: unknown) => error instanceof EventDecisionError && error.code === 'not_allowed',
-          'Absence bypasses the Operation approval transition',
-        );
-        return;
-      }
       const next = nextDecisionStatus(
         event({ eventType: key, status: 'pending_operation_review' }),
         'operation',
         'approve',
       );
-      if (LEAVE_EVENT_TYPES.has(key)) {
-        assert.equal(next, 'pending_line_manager_approval', `${key} must enter the Line Manager Leave stage`);
-      } else {
-        assert.notEqual(next, 'pending_line_manager_approval', `${key} must not enter the Line Manager Leave stage`);
-      }
+      assert.equal(next, 'approved_schedule_pending_update', `${key} must match the server Operation decision`);
     });
   });
 
   const decisions: Array<[string, ShiftEvent, string, 'approve' | 'reject', string]> = [
-    ['Operation approves leave', event(), 'operation', 'approve', 'pending_line_manager_approval'],
+    ['Operation approves leave', event(), 'operation', 'approve', 'approved_schedule_pending_update'],
     ['Operation approves nonleave', event({ eventType: 'code_change' }), 'operation', 'approve', 'approved_schedule_pending_update'],
     ['Operation rejects', event(), 'owner', 'reject', 'rejected_schedule_pending_update'],
-    ['Line Manager approves leave', event({ status: 'pending_line_manager_approval' }), 'line_manager', 'approve', 'line_manager_approved'],
-    ['Line Manager rejects leave', event({ status: 'pending_line_manager_approval' }), 'line_manager', 'reject', 'line_manager_rejected'],
-    ['Line Manager approves Absence', event({ eventType: 'absence' }), 'line_manager', 'approve', 'approved_schedule_pending_update'],
-    ['Line Manager rejects Absence', event({ eventType: 'absence' }), 'line_manager', 'reject', 'line_manager_rejected'],
   ];
   for (const [name, row, role, decision, expected] of decisions) {
     await test(name, async () => {
@@ -347,6 +384,15 @@ async function main() {
       assert.equal('notification' in result.patch, false);
     });
   }
+  await test('Line Manager read access never grants Operation mutation authority', async () => {
+    const row = event({ status: 'pending_line_manager_approval' });
+    const mock = mockBoundary(row);
+    await assert.rejects(executeEventDecision(mock.boundary, {
+      eventId: row.id, expectedStatus: row.status, decision: 'approve',
+      actor: { employeeId: '99', name: 'Manager', role: 'line_manager' },
+    }), (error: unknown) => error instanceof EventDecisionError && error.code === 'not_allowed');
+    assert.equal(mock.writes, 0);
+  });
 
   await test('cancellation preserves current cancelled status contract', async () => {
     const mock = mockBoundary(event({ status: 'line_manager_approved' }));
@@ -459,12 +505,15 @@ async function main() {
     assert.match(screen, /applyEventFilters/);
     assert.match(screen, /applyEventDecisionTransaction/);
     assert.match(screen, /resolveDeepLinkedEvent/);
-    assert.match(screen, /onPress=\{\(\) => openEventDetails\(item\)\}/);
+    assert.match(screen, /onPress=\{\(\) => bulkSelectionMode \? toggleBulkSelection\(row\.item\) : openEventDetails\(row\.item\)\}/);
     assert.match(screen, /navigation\?\.navigate\?\.\('IosEventDetails', \{ eventId: item\.id \}\)/);
     assert.match(screen, /failedDeepLinkId && void openDeepLinkedEvent\(failedDeepLinkId\)/);
     assert.match(screen, /<FlatList/);
-    assert.match(screen, /keyExtractor=\{\(item\) => item\.id\}/);
-    assert.match(screen, /disabled=\{saving \|\| !draftValidation\.valid\}/);
+    assert.match(screen, /keyExtractor=\{\(row\) => row\.key\}/);
+    assert.match(screen, /<OperationalSlotHeader slot=\{row\.slot\} relation=\{row\.relation\} section=\{section\} \/>/);
+    assert.match(screen, /const traineeCoverageBlocked = traineeCoverageLoading \|\| !!traineeCoverageError \|\| !!eventAccessError \|\| \(traineeCoverage\?\.required === true && !traineeCoverageComplete\);/);
+    assert.match(screen, /const submitBlocked = saving \|\| !draftValidation\.valid \|\| traineeCoverageBlocked\s*\|\| \(managedEventSchedule && \(scheduleContextLoading \|\| !!scheduleContextError \|\| !scheduleContext/);
+    assert.match(screen, /disabled=\{submitBlocked\}/);
     assert.match(screen, /InlineFieldError/);
     assert.doesNotMatch(screen, /type ShiftEvent\s*=/);
     assert.doesNotMatch(screen, /const EVENT_TYPES\s*=/);

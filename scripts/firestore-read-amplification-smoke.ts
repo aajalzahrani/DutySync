@@ -569,7 +569,7 @@ async function main() {
     assert.equal((source.match(/buildCanonicalNotificationQuery\(db, notificationIdentity, pageLimit\)/g) || []).length, 2);
     assert.match(
       source,
-      /where\('employeeIdNormalized', '==', employeeId\),\s*limit\(3\)/,
+      /where\('employeeIdNormalized', '==', notificationEmployeeId\),\s*limit\(3\)/,
     );
     assert.match(source, /loadNotificationReadBatch\(\{/);
     assert.match(source, /refresh\(\{ includeCanonical: false \}\)/);
@@ -582,7 +582,8 @@ async function main() {
     const source = read('app/useRoster.ts');
     assert.doesNotMatch(source, /\bgetDoc\b/);
     assert.match(source, /subscribeInitialSnapshotBatch/);
-    assert.match(source, /await directBatch\.initial/);
+    assert.match(source, /directInitial: directBatch\.initial/);
+    assert.match(source, /Promise\.all\(\[fallbackPromise, directInitial\]\)/);
     assert.equal((source.match(/onSnapshot\(/g) || []).length, 3);
   });
 
@@ -676,7 +677,9 @@ async function main() {
     assert.match(source, /\{ \.\.\.coreCoverageDocs, \.\.\.remainingCoverageDocs \}/);
     assert.match(source, /const \{ weeklyCoverage, current: baseTodayCoverage, next: baseNextCoverage \} = rosterCoverage/);
     assert.doesNotMatch(source, /loadOperationalCoveragePair/);
-    assert.match(source, /loadLiveRequestsSnapshot/);
+    assert.doesNotMatch(source, /loadLiveRequestsSnapshot/);
+    assert.doesNotMatch(source, /collection\(db, ['\"]requests['\"]/);
+    assert.doesNotMatch(source, /collection\(db, ['\"]swaps['\"]/);
   });
 
   await test('read reduction diff adds no client listeners writes or periodic timers', () => {
@@ -693,22 +696,27 @@ async function main() {
     assert.doesNotMatch(additions, /setInterval\s*\(/);
   });
 
-  await test('roster unmount and calendar stale-load guards run before listener attachment', () => {
+  await test('roster concurrent initial sources and calendar stale-load guards retain lifecycle protection', () => {
     const roster = read('app/useRoster.ts');
     const calendar = read('app/useRosterCalendar.ts');
-    const fallbackPosition = roster.indexOf('const fallbackSnap');
-    const guardPosition = roster.indexOf('if (!mounted) return;', fallbackPosition);
+    const fallbackPosition = roster.indexOf('const fallbackPromise = getDocs(fallbackQuery);');
     const subscriptionPosition = roster.indexOf('const directBatch = subscribeInitialSnapshotBatch', fallbackPosition);
-    assert.ok(fallbackPosition >= 0 && guardPosition > fallbackPosition && subscriptionPosition > guardPosition);
+    const combinedAwaitPosition = roster.indexOf('const initialSources = await awaitHomeRosterInitialSources({', subscriptionPosition);
+    assert.ok(fallbackPosition >= 0 && subscriptionPosition > fallbackPosition && combinedAwaitPosition > subscriptionPosition);
+    assert.match(roster, /isActive: \(\) => mounted/);
+    assert.match(roster, /if \(!isActive\(\)\) return \{ completed: false as const, fallback: null \};/);
+    assert.match(roster, /unsubscribers\.forEach\(\(unsub\) => unsub\?\.\(\)\);/);
     assert.match(calendar, /if \(loadSequence !== loadSequenceRef\.current\) return;/);
     assert.match(calendar, /loadSequenceRef\.current \+= 1;/);
   });
 
-  await test('current roster discovery retains its shared in-flight promise', () => {
+  await test('current roster discovery retains a context-scoped shared in-flight promise', () => {
     const source = read('app/currentRosterUploads.ts');
-    assert.match(source, /let cachedPromise:/);
-    assert.match(source, /if \(!force && cachedPromise\) return cachedPromise;/);
-    assert.match(source, /cachedPromise = loadCurrentRosterUploadsInternal\(now\)/);
+    assert.match(source, /const entries = new Map<string, CurrentRosterUploadsCacheEntry>\(\);/);
+    assert.match(source, /const contextKey = getCurrentRosterSelectionContextKey\(now\);/);
+    assert.match(source, /if \(!force && entry\?\.cachedPromise\) return entry\.cachedPromise;/);
+    assert.match(source, /entry\.cachedPromise = promise;/);
+    assert.match(source, /createCurrentRosterUploadsCache\(loadCurrentRosterUploadsInternal\)/);
   });
 
   await test('client Firebase initialization remains single-instance', () => {

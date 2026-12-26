@@ -1,0 +1,63 @@
+{
+  "status": "PASS",
+  "scope": "New isolated missing-duty diagnostic only; no existing regression suite repeated",
+  "knownNotFoundSites": [
+    {
+      "function": "actor",
+      "line": 1400,
+      "message": "Preview employee was not found."
+    },
+    {
+      "function": "assertResolved",
+      "line": 1626,
+      "message": "No orientee duty was found for this attendance session."
+    },
+    {
+      "function": "assertTraineeRelationship",
+      "line": 1633,
+      "message": "No orientee duty was found for this attendance session."
+    },
+    {
+      "function": "handleAttendanceManualCorrection",
+      "line": 1801,
+      "message": "The authoritative orientee duty could not be found for this correction."
+    },
+    {
+      "function": "handleTraineeHome",
+      "line": 2127,
+      "message": "No orientee duty was found for My Attendance."
+    },
+    {
+      "function": "handleLatenessDecision",
+      "line": 3308,
+      "message": "Attendance record was not found."
+    },
+    {
+      "function": "readChangeRequest",
+      "line": 3809,
+      "message": "This request is no longer available."
+    },
+    {
+      "function": "handleAssignmentSave",
+      "line": 3902,
+      "message": "The selected orientee was not uniquely verified in the authoritative duty roster."
+    }
+  ],
+  "allContainingFunctionsByteEquivalentToCapturedParent": true,
+  "missingDutyReproduction": [
+    {
+      "source": "parent",
+      "code": "not-found",
+      "httpStatus": 404,
+      "message": "No orientee duty was found for My Attendance."
+    },
+    {
+      "source": "candidate",
+      "code": "not-found",
+      "httpStatus": 404,
+      "message": "No orientee duty was found for My Attendance."
+    }
+  ],
+  "productionCause": "UNDETERMINED: request action and response body were not logged. This reproduction proves a possible intentional application404, not the actual action or cause of either observed request.",
+  "noProductionMutation": true
+}

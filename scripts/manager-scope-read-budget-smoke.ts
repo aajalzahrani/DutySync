@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 
 import {
   MANAGER_REFERENCE_FIELDS,
@@ -230,12 +231,24 @@ async function main() {
   check(!/where\(['"]isActive['"],\s*['"]==['"],\s*true\)[\s\S]{0,80}limit\(700\)/.test(source), 'production manager scope has no active-employees limit-700 scan');
   check(!/limit\(700\)/.test(source), 'manager-scope limit 700 is removed');
   check(!/setInterval|setTimeout|AppState|onSnapshot|addDoc|setDoc|updateDoc|deleteDoc|writeBatch/.test(source), 'manager-scope adds no timers listeners AppState refresh or writes');
-  check(events.includes('loadManagedEmployeeIds(user, true)'), 'Events uses shared manager-scope load');
-  check(events.includes('refreshManagedEmployeeIds(user, true)'), 'Events retry is the explicit scope refresh path');
+  check(!events.includes('loadManagedEmployeeIds(user, true)'), 'Global Events reading does not pre-load manager-only scope');
+  check(events.includes('refreshManagedEmployeeIds(user, true)'), 'Explicit manager-scope retry remains available for actionable queue without blocking global reading');
+  check(events.includes("canAccess: (event) => canReadEvent(event, currentRole)"), 'Events deep links enforce authorized global read');
   check(!events.includes('manager-scope:${sessionIdentity}'), 'Events-specific manager-scope coalescing is removed');
   check(requests.includes('loadManagedEmployeeIds(user, true)'), 'Requests reuses shared manager-scope cache');
   check(bookings.includes('loadManagedEmployeeIds(user, true)'), 'Bookings reuses shared manager-scope cache');
-  check(session.match(/clearManagedEmployeeScopeCache\(\)/g)?.length === 2, 'logout and account deletion clear shared scope memory');
+  // Additional preview entry/exit boundaries now clear the same cache. Prove
+  // the original two callbacks individually instead of forbidding extra clears.
+  const sessionAst = ts.createSourceFile('AppSessionContext.tsx', session, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const clearingCallbacks = new Set<string>();
+  const inspect = (node: ts.Node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer
+      && node.initializer.getText(sessionAst).includes('clearManagedEmployeeScopeCache()')) clearingCallbacks.add(node.name.text);
+    ts.forEachChild(node, inspect);
+  };
+  inspect(sessionAst);
+  check(clearingCallbacks.has('signOutSafely') && clearingCallbacks.has('completeAccountDeletionLocally'), 'logout and account deletion each clear shared scope memory');
+  check(['exitViewAs', 'startViewAsRole', 'startViewAsEmployee'].every(name => clearingCallbacks.has(name)), 'preview boundaries additionally clear shared scope memory');
 
   console.log(`Manager scope read-budget smoke passed: ${assertions} assertions`);
   console.log(JSON.stringify({

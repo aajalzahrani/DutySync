@@ -1,0 +1,92 @@
+--- historical/app/SwapRequestScreen.tsx
++++ active-b138/app/SwapRequestScreen.tsx
+@@ -1,3 +1,4 @@
++import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
+ import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+ import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+ import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
+@@ -113,6 +114,7 @@
+       && !analysis.isNineDuty
+       && !SMART_SWAP_EXCLUDED_SHIFT_CODES.has(normalizedSmartSwapCode(code))
+       && analysis.durationHours === 12
++    && analysis.classification !== "clinic"
+       && (analysis.shift === 'day' || analysis.shift === 'night')
+     ),
+   };
+@@ -152,7 +154,7 @@
+ async function loadEmployeeRosterBundle(employeeId: string): Promise<RosterBundleRow[]> {
+   const normalized = normalizeEmployeeId(employeeId);
+   if (!normalized) return [];
+-  const snap = await getDocs(query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', normalized), limit(20)));
++  const snap = await (await openScheduleReadForCurrentMode(db)).readQuery('employeeRosters', where('employeeIdNormalized', '==', normalized), limit(20));
+   return snap.docs.map((docSnap) => ({ id: docSnap.id, data: docSnap.data() || {} }));
+ }
+ 
+@@ -652,7 +654,7 @@
+                 >
+                   {showYourPicker && <DatePickerShell value={yourShiftDate} onChange={(date) => { setYourShiftDate(date); if (formatDate(date) === colDateTxt) setColleagueShiftDate(addDays(date, 1)); setLinkedEditingLeg('primary'); }} onDone={() => setShowYourPicker(false)} />}
+                   {showColPicker && <DatePickerShell value={colleagueShiftDate} onChange={(date) => { setColleagueShiftDate(date); setLinkedEditingLeg('primary'); }} onDone={() => setShowColPicker(false)} />}
+-                  <SmartMatchSection title="Eligible Matches" candidates={primarySuggestions.candidates} loading={primarySuggestions.loading} fromCache={primarySuggestions.fromCache} stale={primarySuggestions.stale} selectedId={colleague?.employeeId} excludeId={linkedColleague?.employeeId} shiftType={smartShiftType} date={colDateTxt} onSelect={(candidate) => applySuggestion(candidate, 'primary')} onRefresh={primarySuggestions.refresh} previewLimit={LINKED_MATCH_PREVIEW_LIMIT} />
++                  <SmartMatchSection title="Eligible Matches" candidates={primarySuggestions.candidates} loading={primarySuggestions.loading} fromCache={primarySuggestions.fromCache} stale={primarySuggestions.stale} loadError={primarySuggestions.loadError} onPersonnelFile={() => navigation.navigate('PersonnelFile', { user })} selectedId={colleague?.employeeId} excludeId={linkedColleague?.employeeId} shiftType={smartShiftType} date={colDateTxt} onSelect={(candidate) => applySuggestion(candidate, 'primary')} onRefresh={primarySuggestions.refresh} previewLimit={LINKED_MATCH_PREVIEW_LIMIT} />
+                 </LinkedLegBuilder>
+               )}
+ 
+@@ -689,7 +691,7 @@
+                 >
+                   {showLinkedYourPicker && <DatePickerShell value={linkedYourShiftDate} onChange={(date) => { setLinkedYourShiftDate(date); if (formatDate(date) === linkedColDateTxt) setLinkedColleagueShiftDate(addDays(date, 1)); setLinkedEditingLeg('linked'); }} onDone={() => setShowLinkedYourPicker(false)} />}
+                   {showLinkedColPicker && <DatePickerShell value={linkedColleagueShiftDate} onChange={(date) => { setLinkedColleagueShiftDate(date); setLinkedEditingLeg('linked'); }} onDone={() => setShowLinkedColPicker(false)} />}
+-                  <SmartMatchSection title="Eligible Matches" candidates={linkedSuggestions.candidates} loading={linkedSuggestions.loading} fromCache={linkedSuggestions.fromCache} stale={linkedSuggestions.stale} selectedId={linkedColleague?.employeeId} excludeId={colleague?.employeeId} shiftType={linkedSmartShiftType} date={linkedColDateTxt} onSelect={(candidate) => applySuggestion(candidate, 'linked')} onRefresh={linkedSuggestions.refresh} previewLimit={LINKED_MATCH_PREVIEW_LIMIT} />
++                  <SmartMatchSection title="Eligible Matches" candidates={linkedSuggestions.candidates} loading={linkedSuggestions.loading} fromCache={linkedSuggestions.fromCache} stale={linkedSuggestions.stale} loadError={linkedSuggestions.loadError} onPersonnelFile={() => navigation.navigate('PersonnelFile', { user })} selectedId={linkedColleague?.employeeId} excludeId={colleague?.employeeId} shiftType={linkedSmartShiftType} date={linkedColDateTxt} onSelect={(candidate) => applySuggestion(candidate, 'linked')} onRefresh={linkedSuggestions.refresh} previewLimit={LINKED_MATCH_PREVIEW_LIMIT} />
+                 </LinkedLegBuilder>
+               ))}
+             </>
+@@ -704,7 +706,7 @@
+               {showColPicker && <DatePickerShell value={colleagueShiftDate} onChange={setColleagueShiftDate} onDone={() => setShowColPicker(false)} />}
+               {demo && <View style={s.demoToggleWrap}><ShiftToggle value={yourShiftType} onChange={(next) => { setYourShiftType(next); setColleagueShiftType(next); setColleague(null); }} /></View>}
+               {mode === 'smart' ? (
+-                <SmartMatchSection title="Smart Matches" candidates={primarySuggestions.candidates} loading={primarySuggestions.loading} fromCache={primarySuggestions.fromCache} stale={primarySuggestions.stale} selectedId={colleague?.employeeId} shiftType={smartShiftType} date={colDateTxt} onSelect={(candidate) => applySuggestion(candidate, 'primary')} onRefresh={primarySuggestions.refresh} />
++                <SmartMatchSection title="Smart Matches" candidates={primarySuggestions.candidates} loading={primarySuggestions.loading} fromCache={primarySuggestions.fromCache} stale={primarySuggestions.stale} loadError={primarySuggestions.loadError} onPersonnelFile={() => navigation.navigate('PersonnelFile', { user })} selectedId={colleague?.employeeId} shiftType={smartShiftType} date={colDateTxt} onSelect={(candidate) => applySuggestion(candidate, 'primary')} onRefresh={primarySuggestions.refresh} />
+               ) : (
+                 <View style={s.compactSection}>
+                   <View style={s.sectionHead}><View style={s.sectionTitleRow}><View style={[s.sparkDot, { backgroundColor: appearanceColor(colors.sageSoft, "successSoft") }]}><Ionicons name="person-outline" size={14} color={appearanceColor(colors.sage, 'success')} /></View><Text style={s.sectionTitle}>Swap With</Text></View></View>
+@@ -855,13 +857,14 @@
+   );
+ }
+ 
+-function SmartMatchSection({ title, candidates, loading, fromCache, stale, selectedId, excludeId, shiftType, date, onSelect, onRefresh, previewLimit = 8 }: any) {
++function SmartMatchSection({ title, candidates, loading, fromCache, stale, loadError, selectedId, excludeId, shiftType, date, onSelect, onRefresh, onPersonnelFile, previewLimit = 8 }: any) {
+   const appearanceColor = useAppearanceColor();
+   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.swapRequest);
+   const s = appearance.styles;
+   const [showAll, setShowAll] = useState(false);
+   const visible = (candidates || []).filter((candidate: SwapCandidate) => normalizeEmployeeId(candidate.employeeId) !== normalizeEmployeeId(excludeId));
+   const shown = showAll ? visible : visible.slice(0, previewLimit);
++  const restricted = Array.isArray(loadError) && loadError.length > 0;
+ 
+   useEffect(() => {
+     setShowAll(false);
+@@ -873,14 +876,20 @@
+         <View style={s.sectionTitleRow}><View style={s.sparkDot}><Ionicons name="sparkles-outline" size={14} color={appearanceColor(colors.purple, 'violet')} /></View><View><Text style={s.sectionTitle}>{title}</Text><Text style={s.sectionSubtitle}>{visible.length ? `${visible.length} eligible` : 'Only relevant matches appear here'}</Text></View></View>
+         <View style={s.sectionMetaRow}>{fromCache && <Text style={s.cacheLabel}>Saved</Text>}{!!shiftType && <Text style={s.shiftGuardLabel}>{shiftType}</Text>}{loading && <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" />}</View>
+       </View>
+-      {stale && !loading && <TouchableOpacity style={s.refreshHint} onPress={onRefresh} activeOpacity={0.85}><Ionicons name="refresh" size={15} color={appearanceColor(colors.purple, 'violet')} /><Text style={s.refreshHintText}>Schedule changed · Refresh matches</Text></TouchableOpacity>}
+-      {shown.length ? <View style={s.smartList}>{shown.map((candidate: SwapCandidate) => {
++      {restricted && !loading && <View style={s.compactSection}>
++        <View style={s.sectionTitleRow}><Ionicons name="shield-outline" size={22} color={appearanceColor(colors.coral, 'accent')} /><View style={{ flex: 1 }}><Text style={s.sectionTitle}>Swap eligibility restricted</Text><Text style={s.sectionSubtitle}>Your Personnel File requires attention.</Text></View></View>
++        {loadError.map((reason: string) => { const [kind, key] = reason.split(':'); return <View key={reason} style={s.refreshHint}><Text style={s.refreshHintText}>{key.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())} · {kind === 'personnel_expired' ? 'Expired' : kind === 'personnel_missing' ? 'Missing' : 'Expiring'}</Text></View>; })}
++        <TouchableOpacity style={s.refreshHint} onPress={onPersonnelFile} accessibilityRole="button"><Text style={s.refreshHintText}>View Personnel File</Text><Ionicons name="chevron-forward" size={16} color={appearanceColor(colors.purple, 'violet')} /></TouchableOpacity>
++        <TouchableOpacity style={s.refreshHint} onPress={onRefresh} accessibilityRole="button"><Text style={s.refreshHintText}>Recheck eligibility</Text></TouchableOpacity>
++      </View>}
++      {!restricted && (stale || loadError) && !loading && <TouchableOpacity style={s.refreshHint} onPress={onRefresh} activeOpacity={0.85}><Ionicons name="refresh" size={15} color={appearanceColor(colors.purple, 'violet')} /><Text style={s.refreshHintText}>{loadError ? 'Unable to load current matches · Retry' : 'Schedule changed · Refresh matches'}</Text></TouchableOpacity>}
++      {!restricted && (shown.length ? <View style={s.smartList}>{shown.map((candidate: SwapCandidate) => {
+         const selected = normalizeEmployeeId(selectedId) === normalizeEmployeeId(candidate.employeeId);
+         const area = readableArea(candidate.area || candidate.rosterType);
+         const shiftLabel = candidate.shift === 'night' ? 'NIGHT' : 'DAY';
+         return <TouchableOpacity key={`${candidate.employeeId}_${candidate.date}_${candidate.shiftCode}`} style={[s.smartRow, selected && s.smartRowOn]} onPress={() => onSelect(candidate)} activeOpacity={0.86} disabled={loading}><View style={s.avatarDot}><Text style={s.avatarText}>{String(candidate.employeeName || 'E').trim().charAt(0).toUpperCase()}</Text></View><View style={s.smartIdentity}><Text numberOfLines={1} style={s.smartName}>{candidate.employeeName || 'Employee'}</Text><Text numberOfLines={1} style={s.smartMeta}>{area || `${shiftType || 'Shift'} match`}</Text></View><View style={s.smartShiftBlock}><Text style={s.smartShiftBadge}>{shiftLabel}</Text><Text style={s.smartShiftDate}>{formatHumanDate(candidate.date || date, { month: 'short', day: 'numeric' })}</Text></View><Ionicons name={selected ? 'checkmark-circle' : 'chevron-forward'} size={19} color={selected ? appearanceColor(colors.sage, 'success') : appearanceColor(colors.mutedText, 'secondary')} /></TouchableOpacity>;
+-      })}</View> : <View style={s.emptySmart}><Ionicons name={loading ? 'hourglass-outline' : 'sparkles-outline'} size={18} color={appearanceColor(colors.mutedText, 'secondary')} /><Text style={s.emptySmartText}>{loading ? 'Finding current matches...' : 'No eligible matches for this day.'}</Text></View>}
+-      {visible.length > previewLimit && <TouchableOpacity style={s.showMoreMatches} onPress={() => setShowAll((value) => !value)} activeOpacity={0.86}><Text style={s.showMoreMatchesText}>{showAll ? 'Show fewer' : `Show ${visible.length - previewLimit} more matches`}</Text><Ionicons name={showAll ? 'chevron-up' : 'chevron-down'} size={16} color={appearanceColor(colors.purple, 'violet')} /></TouchableOpacity>}
++      })}</View> : <View style={s.emptySmart}><Ionicons name={loading ? 'hourglass-outline' : 'sparkles-outline'} size={18} color={appearanceColor(colors.mutedText, 'secondary')} /><Text style={s.emptySmartText}>{loading ? 'Finding current matches...' : loadError ? 'Could not verify current matches. Please retry.' : 'No eligible matches for this day.'}</Text></View>)}
++      {!restricted && visible.length > previewLimit && <TouchableOpacity style={s.showMoreMatches} onPress={() => setShowAll((value) => !value)} activeOpacity={0.86}><Text style={s.showMoreMatchesText}>{showAll ? 'Show fewer' : `Show ${visible.length - previewLimit} more matches`}</Text><Ionicons name={showAll ? 'chevron-up' : 'chevron-down'} size={16} color={appearanceColor(colors.purple, 'violet')} /></TouchableOpacity>}
+     </View>
+   );
+ }

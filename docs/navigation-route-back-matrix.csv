@@ -16,12 +16,14 @@ RequestSettings,RequestSettingsScreen,Root Stack,Profile operation group,Form wi
 IdealSettings,IdealSettingsScreen,Root Stack,Profile operation group,Form with unsaved data,Accessible AppHeader back,Enabled through beforeRemove,Pop through beforeRemove,Yes,MainTabs/HomeTab,Corrected guarded form
 LoadStats,LoadStatsScreen,Root Stack,"Home/dashboard cards",Stack detail,Accessible AppHeader back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected
 AccessRequests,AccessRequestsScreen,Root Stack,"Owner profile; Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
+AppControl,AppControlScreen,Root Stack,"Owner profile; Operations Portal",Stack detail,"Native stack gesture; guarded Go Back when access is restricted",Enabled,Pop one route,No,OperationsPortal,Approved owner-only entry
 OperationsPortal,OperationsPortalScreen,Root Stack,"management web destination; Profile operation group",Stack detail,Accessible custom back,Enabled on native,Pop one route,No,MainTabs/HomeTab,Corrected hybrid entry
 Reports,ReportsScreen,Root Stack,Profile operation group,Stack detail,Accessible AppHeader back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected
 Calendar,CalendarScreen,Root Stack,Home calendar action,Stack detail,Accessible custom back,"Enabled edge-only; horizontal calendar remains usable",Pop one route,No,MainTabs/HomeTab,Corrected horizontal-content contract
 ResourceTable,ResourceTableScreen,Root Stack,Profile directory/help/legal actions,Stack detail,Accessible custom back,"Enabled edge-only; horizontal content unaffected",Pop one route,No,MainTabs/HomeTab,Corrected
 HelpfulTools,HelpfulToolsScreen,Root Stack,Profile helpful tools action,Stack detail,Accessible AppHeader back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected
 ProfileGroupDetail,ProfileGroupDetailWrapper / ProfileGroupDetailScreen,Root Stack,Profile group cards,Stack detail,Existing custom back wrapped by safe history contract,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected without changing protected account-deletion screen
+TimeBalance,TimeBalanceScreen,Root Stack,"Home; Profile; Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
 Bookings,BookingsScreen,Root Stack,"notification/Alerts booking target",Deep-link/notification entry,"AppHeader back only on stack route",Enabled,Pop one route,No,MainTabs/HomeTab,Corrected dual registration
 Events,EventsScreen,Root Stack,"notification/Alerts event target",Deep-link/notification entry,"AppHeader back only on stack route",Enabled,Pop one route,No,MainTabs/HomeTab,Corrected dual registration
 IosEventDetails,IosEventDetailsScreen,Root Stack,iOS Events list or Event notification,Stack detail,Accessible fixed-header back,Enabled,Pop one route,No,MainTabs/EventsTab,Approved iOS full-screen Event details
@@ -41,6 +43,8 @@ SchedulingOwnerWorkflow,MobileSchedulingUnavailableScreen,Root Stack,Legacy sche
 SwapRequest,SwapRequestScreen,Root Stack,"Requests tab; Swap Inbox",Form with unsaved data,Accessible custom back,Enabled through beforeRemove,Pop through beforeRemove,Yes,MainTabs/HomeTab,Corrected guarded form
 SwapInbox,SwapInboxScreen,Root Stack,"Home/Requests tab; Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
 SwapApprovals,SwapApprovalsScreen,Root Stack,"Alerts; notification",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Corrected safe fallback
+ExecutiveShowcaseControl,ExecutiveShowcaseControlScreen,Root Stack,Owner Profile internal control,Stack detail,Accessible custom back,Enabled,Pop one route,No,N/A internal-only,Approved internal-only
+PortalNotFound,PortalNotFoundScreen,Root Stack,Unknown browser portal path,Deep-link fallback,"Native stack gesture; explicit Operations Dashboard replacement",Enabled,Pop or replace with Operations Portal,No,OperationsPortal,Approved portal fallback
 EducationalActivities,EducationalActivitiesScreen,Root Stack,"Home shortcut; direct navigation",Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
 EducationalActivityDetails,EducationalActivityDetailsScreen,Root Stack,"Educational Activities; mandatory notification; session reminder",Deep-link/notification entry,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved safe fallback
 EducationalActivityManagement,EducationalActivityManagementScreen,Root Stack,Profile Management Tools,Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
@@ -48,6 +52,23 @@ EducationalActivityEditor,EducationalActivityEditorScreen,Root Stack,Educational
 EducationalActivityManagementDetails,EducationalActivityManagementDetailsScreen,Root Stack,"Management list; Speaker Activities",Stack detail,Accessible custom back,Enabled,Pop one route,No,EducationalActivities,Approved
 EducationalActivityQrScanner,EducationalActivityQrScannerScreen,Root Stack,Educational Activity details,Camera detail,Accessible close,Enabled,Pop one route,No,EducationalActivities,Approved
 EducationalActivityQrDisplay,EducationalActivityQrDisplayScreen,Root Stack,Assigned session management,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducationalActivities,Approved
+TraineeAttendance,TraineeAttendanceScreen,Root Stack,Home Attendance card,Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
+TraineeAttendanceQrDisplay,TraineeAttendanceQrDisplayScreen,Root Stack,Trainee Attendance trainer action,Stack detail,Accessible custom back,Enabled,Pop one route,No,TraineeAttendance,Approved
+TraineeAttendanceQrScanner,TraineeAttendanceQrScannerScreen,Root Stack,Trainee Attendance trainee action,Camera detail,Accessible custom back,Enabled,Pop one route,No,TraineeAttendance,Approved
+EducatorHub,EducatorHubScreen,Root Stack,Home Educator Hub card,Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
+EducatorAttendanceControl,EducatorHubScreen,Root Stack,Educator Hub Attendance Control card,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorHub,Approved
+EducatorTraineeEvents,EducatorHubScreen,Root Stack,Educator Hub Trainee Events card,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorHub,Approved
+EducatorSpotCheckCenter,EducatorHubScreen,Root Stack,Educator Hub Spot Check card,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorHub,Approved
+EducatorTraineeProfile,EducatorTraineeProfileScreen,Root Stack,Educator Hub trainee card,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorHub,Approved
+EducatorSpotCheck,EducatorSpotCheckScreen,Root Stack,Educator Hub or trainee profile,Form with unsaved data,Accessible custom back,Enabled through beforeRemove,Pop through beforeRemove,Yes,EducatorHub,Approved guarded form
+EducatorSpotCheckDetails,EducatorSpotCheckDetailsScreen,Root Stack,Trainee Spot Check history,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorTraineeProfile,Approved
+EducatorEvaluationCenter,EducatorEvaluationCenterScreen,Root Stack,Educator Hub Summative card,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorHub,Approved
+EducatorSummative,EducatorSummativeScreen,Root Stack,Evaluation Center or revision action,Form with unsaved data,Accessible custom back,Enabled through beforeRemove,Pop through beforeRemove,Yes,EducatorEvaluationCenter,Approved guarded form
+EducatorEvaluationDetails,EducatorEvaluationDetailsScreen,Root Stack,Evaluation Center or Summative submit,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorEvaluationCenter,Approved
+EducatorTrainingDashboard,EducatorTrainingDashboardScreen,Root Stack,Evaluation Center analytics action,Stack detail,Accessible custom back,Enabled,Pop one route,No,EducatorEvaluationCenter,Approved
+MyEvaluations,MyEvaluationsScreen,Root Stack,Orientee Home My Evaluations card,Stack detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
+MyEvaluationDetails,MyEvaluationDetailsScreen,Root Stack,My Evaluations list,Form with unsaved data,Accessible custom back,Enabled through beforeRemove,Pop through beforeRemove,Yes,MyEvaluations,Approved guarded form
+DailyClinicalProgress,DailyClinicalProgressScreen,Root Stack,"Trainee Home card; attendance checkout action; notification",Wizard / review detail,Accessible custom back,Enabled,Pop one route,No,MainTabs/HomeTab,Approved
 HomeTab,HomeScreen,Bottom Tabs,MainTabs default,Tab root,None expected,N/A,"Tab/root behavior; no custom interception",No,N/A,Approved tab root
 RequestsTab,RequestsScreen,Bottom Tabs,"Tab bar; notification request target",Tab root,None expected,N/A,"Tab/root behavior; no custom interception",No,N/A,Approved tab root
 BookingsTab,BookingsScreen,Bottom Tabs,Role-gated tab bar,Tab root,None expected,N/A,"Tab/root behavior; no custom interception",No,N/A,Approved tab root

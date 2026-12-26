@@ -1,0 +1,19 @@
+{
+  "requests": [
+    {
+      "timestamp": "2026-12-17T10:50:59.111089Z",
+      "revision": "traineeattendanceapi-con-report-18fac15b",
+      "method": "POST",
+      "pathClass": "other_redacted",
+      "pathSHA256": "13d39c3a090e2e41c826fe617574ab1e4970511a9ea00c4c13aab4fc62a8b0ec"
+    },
+    {
+      "timestamp": "2026-12-17T10:50:50.766822Z",
+      "revision": "traineeattendanceapi-con-report-18fac15b",
+      "method": "POST",
+      "pathClass": "other_redacted",
+      "pathSHA256": "13d39c3a090e2e41c826fe617574ab1e4970511a9ea00c4c13aab4fc62a8b0ec"
+    }
+  ],
+  "note": "Raw URLs, query strings and payloads excluded. HTTP404 is not automatically a crash/5xx regression."
+}

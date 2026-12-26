@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../../appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import {
   ActivityIndicator,
@@ -8,51 +10,35 @@ import {
   Text,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '../../icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import { FieldRow, PremiumCard, StatusBadge, formatDateTime, formatHumanDate } from '../../DutySyncUI';
 import { goBackOrFallback } from '../../navigation/navigationBackPolicy';
-import { colors } from '../../theme';
-import { resolveEventDurationDays, resolveEventEndDate } from '../eventDateRange';
+import { colors, shadow } from '../../theme';
 import {
   getEventDetailsRouteSnapshot,
+  runEventDetailsRouteAmend,
   runEventDetailsRouteDecision,
+  runEventDetailsRouteFollowUp,
+  runEventDetailsRouteOperationClose,
   subscribeEventDetailsRoute,
 } from '../eventDetailsRouteStore';
-import { presentationStatusLabel } from '../eventStatus';
-import type { EventDecision } from '../eventTypes';
+import { EventDetailHero, EventDetailSections, EventWorkflowJourney } from './EventDetailExperience';
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
 const EVENTS_FALLBACK = { name: 'MainTabs', params: { screen: 'EventsTab' } };
-
-function capitalize(value: unknown) {
-  const text = String(value || '').trim();
-  return text ? text.charAt(0).toUpperCase() + text.slice(1) : '';
-}
-
-function formatArea(value: unknown) {
-  const raw = String(value || '').trim().toLowerCase();
-  const labels: Record<string, string> = {
-    cc: 'Critical Care',
-    gc: 'General Care',
-    er: 'ER',
-    ambulatory: 'Ambulatory / ED / Tech',
-    admin: 'Admin / On Call',
-    education: 'Education',
-    other: 'Other',
-  };
-  return labels[raw] || capitalize(raw) || 'Not available';
-}
+type PendingAction = 'approve' | 'reject' | 'cancel' | 'follow_up' | 'operation_close';
 
 export default function IosEventDetailsScreen({ navigation, route }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.iosEvent);
+  const styles = appearance.styles;
   const eventId = String(route?.params?.eventId || '').trim();
   const snapshot = useSyncExternalStore(
     (listener) => subscribeEventDetailsRoute(eventId, listener),
     () => getEventDetailsRouteSnapshot(eventId),
     () => getEventDetailsRouteSnapshot(eventId),
   );
-  const [pendingAction, setPendingAction] = useState<EventDecision | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingAction | null>(null);
   const [touchCount, setTouchCount] = useState(0);
 
   useEffect(() => {
@@ -62,15 +48,20 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
 
   const item = snapshot?.event;
   const actionInProgress = snapshot?.actionInProgress === true;
+  const attendanceClosureAction = !!snapshot?.canCompleteFollowUp
+    && ['early_leave', 'late_coming'].includes(String(item?.eventType || '').trim().toLowerCase())
+    && String(item?.status || '').trim().toLowerCase() === 'schedule_updated_pending_line_manager_closure';
   const approveLabel = snapshot?.reviewMode === 'line_manager' ? 'LM Approve' : 'Approve';
   const rejectLabel = snapshot?.reviewMode === 'line_manager' ? 'LM Reject' : 'Reject';
   const pendingLabel = pendingAction === 'approve'
     ? approveLabel
     : pendingAction === 'reject'
       ? rejectLabel
-      : 'Cancel Event';
+      : pendingAction === 'follow_up'
+        ? attendanceClosureAction ? 'Close Event' : 'Complete follow-up'
+        : pendingAction === 'operation_close' ? 'Close Event' : 'Cancel Event';
 
-  function requestAction(action: EventDecision, allowed: boolean) {
+  function requestAction(action: PendingAction, allowed: boolean) {
     if (!allowed || actionInProgress) return;
     setPendingAction(action);
   }
@@ -79,7 +70,11 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
     const action = pendingAction;
     if (!action || actionInProgress) return;
     setPendingAction(null);
-    await runEventDetailsRouteDecision(eventId, action);
+    const succeeded = action === 'follow_up'
+      ? await runEventDetailsRouteFollowUp(eventId)
+      : action === 'operation_close' ? await runEventDetailsRouteOperationClose(eventId)
+      : await runEventDetailsRouteDecision(eventId, action);
+    if (succeeded) goBackOrFallback(navigation, EVENTS_FALLBACK);
   }
 
   if (Platform.OS !== 'ios') {
@@ -132,11 +127,11 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
             accessibilityLabel="Back to Events"
             testID="ios-event-details-back"
           >
-            <Ionicons name="arrow-back" size={23} color={colors.text} />
+            <Ionicons name="arrow-back" size={22} color={colors.text} />
           </Pressable>
           <View style={styles.heading}>
-            <Text numberOfLines={1} style={styles.title}>{item.eventTypeLabel || 'Shift Event'}</Text>
-            <Text numberOfLines={1} style={styles.subtitle}>{item.employeeName}</Text>
+            <Text style={styles.kicker}>SHIFT EVENT</Text>
+            <Text numberOfLines={1} style={styles.title}>Event Details</Text>
             {snapshot.openedFromNotification && <Text style={styles.deepLinkBadge}>Opened from notification</Text>}
           </View>
         </View>
@@ -149,32 +144,9 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
           keyboardShouldPersistTaps="handled"
           testID="ios-event-details-scroll"
         >
-          <PremiumCard>
-            <View style={styles.status}>
-              <StatusBadge status={presentationStatusLabel(item.status)} />
-            </View>
-            <FieldRow label="Employee" value={`${item.employeeName} (${item.employeeId})`} />
-            <FieldRow label="Period" value={`${formatHumanDate(item.startDate)} - ${formatHumanDate(resolveEventEndDate(item))}`} />
-            <FieldRow label="Duration" value={`${resolveEventDurationDays(item)} day(s)`} />
-            <FieldRow label="Shift" value={item.shift ? capitalize(item.shift) : 'Not required'} />
-            <FieldRow label="Area" value={formatArea(item.area)} />
-            <FieldRow label="Schedule impact" value={item.affectsCoverage === false ? 'No coverage adjustment' : 'Active from creation'} />
-            <FieldRow label="Current shift" value={item.originalShiftCode || 'Not available'} />
-            <FieldRow label="New code" value={item.newShiftCode || 'Not available'} />
-            <FieldRow label="Hours" value={item.hours ? String(item.hours) : 'Not required'} />
-            <FieldRow label="Reason" value={item.reason || 'Not available'} />
-            <FieldRow label="Notes" value={item.notes || 'Not available'} />
-          </PremiumCard>
-
-          <PremiumCard>
-            <Text style={styles.cardTitle}>Timeline</Text>
-            <FieldRow label="Created" value={`${formatDateTime(item.createdAt)}${item.createdByName ? ` by ${item.createdByName}` : ''}`} />
-            {!!item.updatedAt && <FieldRow label="Last updated" value={`${formatDateTime(item.updatedAt)}${item.updatedByName ? ` by ${item.updatedByName}` : ''}`} />}
-            {!!item.approvedAt && <FieldRow label="Approved" value={`${formatDateTime(item.approvedAt)}${item.approvedByName ? ` by ${item.approvedByName}` : ''}`} />}
-            {!!item.lineManagerApprovedAt && <FieldRow label="Line Manager approved" value={`${formatDateTime(item.lineManagerApprovedAt)}${item.lineManagerApprovedByName ? ` by ${item.lineManagerApprovedByName}` : ''}`} />}
-            {!!item.rejectedAt && <FieldRow label="Rejected" value={`${formatDateTime(item.rejectedAt)}${item.rejectedByName ? ` by ${item.rejectedByName}` : ''}`} />}
-            {!!item.cancelledAt && <FieldRow label="Cancelled" value={`${formatDateTime(item.cancelledAt)}${item.cancelledByName ? ` by ${item.cancelledByName}` : ''}`} />}
-          </PremiumCard>
+          <EventDetailHero item={item} actionRequired={snapshot.canReview || snapshot.canCompleteFollowUp || snapshot.canOperationClose} />
+          <EventWorkflowJourney item={item} actionRequired={snapshot.canReview || snapshot.canCompleteFollowUp || snapshot.canOperationClose} />
+          <EventDetailSections item={item} summaryShown />
         </ScrollView>
 
         <View style={styles.footer} testID="ios-event-details-footer">
@@ -224,11 +196,11 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                 <Pressable
                   style={({ pressed }) => [
                     styles.primaryButton,
-                    pendingAction !== 'approve' && styles.rejectButton,
-                    actionInProgress && styles.buttonDisabled,
-                    pressed && !actionInProgress && styles.buttonPressed,
+                    (pendingAction === 'reject' || pendingAction === 'cancel') && styles.rejectButton,
+                    (pendingAction === 'follow_up' || pendingAction === 'operation_close') && styles.followUpButton,
+                    pressed && styles.buttonPressed,
                   ]}
-                  onPress={() => void confirmAction()}
+                  onPress={confirmAction}
                   disabled={actionInProgress}
                   hitSlop={HIT_SLOP}
                   accessibilityRole="button"
@@ -236,8 +208,8 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                   testID={`ios-event-action-confirm-${pendingAction}`}
                 >
                   {actionInProgress
-                    ? <ActivityIndicator color={pendingAction === 'approve' ? '#fff' : colors.red} />
-                    : <Text style={pendingAction === 'approve' ? styles.primaryText : styles.rejectText}>Confirm</Text>}
+                    ? <ActivityIndicator color={(pendingAction === 'follow_up' || pendingAction === 'operation_close') ? colors.white : pendingAction === 'approve' ? appearance.color(colors.navy, 'onAction') : colors.red} />
+                    : <Text style={(pendingAction === 'approve' || pendingAction === 'follow_up' || pendingAction === 'operation_close') ? [styles.primaryText, (pendingAction === 'follow_up' || pendingAction === 'operation_close') && { color: colors.white }] : styles.rejectText}>Confirm</Text>}
                 </Pressable>
               </View>
             </View>
@@ -246,12 +218,7 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
               {snapshot.canReview && (
                 <View style={styles.actionRow}>
                   <Pressable
-                    style={({ pressed }) => [
-                      styles.secondaryButton,
-                      styles.rejectButton,
-                      actionInProgress && styles.buttonDisabled,
-                      pressed && !actionInProgress && styles.buttonPressed,
-                    ]}
+                    style={({ pressed }) => [styles.secondaryButton, styles.rejectButton, pressed && styles.buttonPressed]}
                     onPress={() => requestAction('reject', snapshot.canReview)}
                     disabled={actionInProgress}
                     hitSlop={HIT_SLOP}
@@ -260,16 +227,10 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                     accessibilityLabel={rejectLabel}
                     testID="ios-event-action-reject"
                   >
-                    {actionInProgress
-                      ? <ActivityIndicator color={colors.red} />
-                      : <Text style={styles.rejectText}>{rejectLabel}</Text>}
+                    <Text style={styles.rejectText}>{rejectLabel}</Text>
                   </Pressable>
                   <Pressable
-                    style={({ pressed }) => [
-                      styles.primaryButton,
-                      actionInProgress && styles.buttonDisabled,
-                      pressed && !actionInProgress && styles.buttonPressed,
-                    ]}
+                    style={({ pressed }) => [styles.primaryButton, pressed && styles.buttonPressed]}
                     onPress={() => requestAction('approve', snapshot.canReview)}
                     disabled={actionInProgress}
                     hitSlop={HIT_SLOP}
@@ -278,34 +239,79 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
                     accessibilityLabel={approveLabel}
                     testID="ios-event-action-approve"
                   >
-                    {actionInProgress
-                      ? <ActivityIndicator color="#fff" />
-                      : <Text style={styles.primaryText}>{approveLabel}</Text>}
+                    {actionInProgress ? <ActivityIndicator color={appearance.color(colors.navy, 'onAction')} /> : <Text style={styles.primaryText}>{approveLabel}</Text>}
                   </Pressable>
                 </View>
               )}
+              {snapshot.canOperationClose && (
+                <Pressable
+                  style={({ pressed }) => [styles.followUpAction, pressed && styles.buttonPressed]}
+                  onPress={() => requestAction('operation_close', snapshot.canOperationClose)}
+                  disabled={actionInProgress}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: actionInProgress }}
+                  accessibilityLabel="Close Event"
+                  testID="ios-event-action-operation-close"
+                >
+                  <Text style={styles.followUpTitle}>Close Event</Text>
+                </Pressable>
+              )}
+              {snapshot.canCompleteFollowUp && (
+                <Pressable
+                  style={({ pressed }) => [styles.followUpAction, pressed && styles.buttonPressed]}
+                  onPress={() => requestAction('follow_up', snapshot.canCompleteFollowUp)}
+                  disabled={actionInProgress}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: actionInProgress }}
+                  accessibilityLabel={attendanceClosureAction ? "Close Event" : "Complete follow-up"}
+                  testID="ios-event-action-follow-up"
+                >
+                  <View style={styles.followUpIcon}><Ionicons name="checkmark-done-outline" size={18} color={colors.sage} /></View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.followUpTitle}>{attendanceClosureAction ? "Close Event" : "Complete follow-up"}</Text>
+                    <Text style={styles.followUpSub}>{attendanceClosureAction ? "Confirm this attendance Event is complete" : "Confirm the required follow-up is done"}</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.sage} />
+                </Pressable>
+              )}
+              {snapshot.canAmend && (
+                <Pressable
+                  style={({ pressed }) => [styles.amendButton, pressed && styles.buttonPressed]}
+                  onPress={() => {
+                    if (actionInProgress) return;
+                    const opened = runEventDetailsRouteAmend(eventId);
+                    if (opened) goBackOrFallback(navigation, EVENTS_FALLBACK);
+                  }}
+                  disabled={actionInProgress}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: actionInProgress }}
+                  accessibilityLabel="Amend Event"
+                  testID="ios-event-action-amend"
+                >
+                  <View style={styles.amendIcon}><Ionicons name="create-outline" size={17} color={colors.purple} /></View>
+                  <View style={{ flex: 1, minWidth: 0 }}>
+                    <Text style={styles.amendTitle}>Amend Event</Text>
+                    <Text style={styles.amendSub}>Update event details</Text>
+                  </View>
+                  <Ionicons name="chevron-forward" size={18} color={colors.purple} />
+                </Pressable>
+              )}
               {snapshot.canCancel && (
-                <View style={styles.actionRow}>
-                  <Pressable
-                    style={({ pressed }) => [
-                      styles.secondaryButton,
-                      styles.rejectButton,
-                      actionInProgress && styles.buttonDisabled,
-                      pressed && !actionInProgress && styles.buttonPressed,
-                    ]}
-                    onPress={() => requestAction('cancel', snapshot.canCancel)}
-                    disabled={actionInProgress}
-                    hitSlop={HIT_SLOP}
-                    accessibilityRole="button"
-                    accessibilityState={{ disabled: actionInProgress }}
-                    accessibilityLabel="Cancel Event"
-                    testID="ios-event-action-cancel"
-                  >
-                    {actionInProgress
-                      ? <ActivityIndicator color={colors.red} />
-                      : <Text style={styles.rejectText}>Cancel Event</Text>}
-                  </Pressable>
-                </View>
+                <Pressable
+                  style={({ pressed }) => [styles.cancelLink, pressed && styles.buttonPressed]}
+                  onPress={() => requestAction('cancel', snapshot.canCancel)}
+                  disabled={actionInProgress}
+                  hitSlop={HIT_SLOP}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: actionInProgress }}
+                  accessibilityLabel="Cancel Event"
+                  testID="ios-event-action-cancel"
+                >
+                  <Text style={styles.cancelText}>Cancel Event</Text>
+                </Pressable>
               )}
             </>
           )}
@@ -315,42 +321,50 @@ export default function IosEventDetailsScreen({ navigation, route }: any) {
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
-  container: { flex: 1, paddingHorizontal: 18, paddingTop: 10 },
-  header: { flexShrink: 0, flexDirection: 'row', alignItems: 'center', gap: 12, paddingBottom: 12 },
-  backButton: { width: 48, height: 48, borderRadius: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
+  container: { flex: 1, paddingHorizontal: 14, paddingTop: 7 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 9 },
+  backButton: { width: 42, height: 42, borderRadius: 15, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   heading: { flex: 1, minWidth: 0 },
-  title: { color: colors.text, fontSize: 24, fontWeight: '900' },
-  subtitle: { color: colors.mutedText, fontSize: 13, fontWeight: '800', marginTop: 3 },
-  deepLinkBadge: { alignSelf: 'flex-start', marginTop: 5, borderRadius: 8, backgroundColor: colors.coralSoft, color: colors.coral, paddingHorizontal: 8, paddingVertical: 4, fontSize: 11, fontWeight: '900' },
+  kicker: { color: colors.coral, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.85 },
+  title: { color: colors.text, fontSize: 19, fontWeight: '900', letterSpacing: -0.35, marginTop: 1 },
+  deepLinkBadge: { alignSelf: 'flex-start', marginTop: 5, borderRadius: 999, backgroundColor: colors.coralSoft, color: colors.coral, paddingHorizontal: 9, paddingVertical: 4, fontSize: 10, fontWeight: '900' },
   scroll: { flex: 1, minHeight: 0 },
-  scrollContent: { paddingTop: 4, paddingBottom: 12 },
-  status: { marginBottom: 8 },
-  cardTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: 10 },
-  footer: { flexShrink: 0, borderTopWidth: 1, borderTopColor: colors.lightBorder, backgroundColor: colors.cream, paddingTop: 10, paddingBottom: 4 },
-  actionRow: { flexShrink: 0, flexDirection: 'row', gap: 10, paddingTop: 8 },
-  primaryButton: { flex: 1, minHeight: 54, borderRadius: 8, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
-  primaryText: { color: '#fff', fontSize: 15, fontWeight: '900' },
-  secondaryButton: { flex: 1, minHeight: 54, borderRadius: 8, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  scrollContent: { paddingBottom: 12 },
+  footer: { flexShrink: 0, paddingTop: 8, paddingBottom: 2 },
+  actionRow: { flexDirection: 'row', gap: 10 },
+  primaryButton: { flex: 1, minHeight: 54, borderRadius: 20, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  primaryText: { color: colors.navy, fontSize: 15, fontWeight: '900' },
+  secondaryButton: { flex: 1, minHeight: 54, borderRadius: 20, backgroundColor: colors.white, borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center' },
   secondaryText: { color: colors.text, fontSize: 15, fontWeight: '900' },
-  rejectButton: { backgroundColor: colors.redSoft, borderColor: colors.redSoft },
+  rejectButton: { borderColor: 'rgba(228,82,74,0.4)' },
   rejectText: { color: colors.red, fontSize: 15, fontWeight: '900' },
-  buttonDisabled: { opacity: 0.45 },
-  buttonPressed: { opacity: 0.72 },
-  confirmation: { flexShrink: 0 },
-  confirmationTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
-  confirmationText: { color: colors.mutedText, fontSize: 13, lineHeight: 18, fontWeight: '800', marginTop: 3 },
-  message: { flexShrink: 0, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, marginBottom: 4 },
+  followUpButton: { backgroundColor: colors.sage, borderColor: colors.sage },
+  followUpAction: { minHeight: 56, borderRadius: 18, backgroundColor: colors.sageSoft, borderWidth: 1, borderColor: 'rgba(60,155,115,0.28)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 7 },
+  followUpIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.white, alignItems: 'center', justifyContent: 'center' },
+  followUpTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  followUpSub: { color: colors.mutedText, fontSize: 10.5, fontWeight: '800', marginTop: 2 },
+  amendButton: { minHeight: 54, borderRadius: 18, backgroundColor: '#F8F6FF', borderWidth: 1, borderColor: 'rgba(102,81,199,0.20)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 7 },
+  amendIcon: { width: 36, height: 36, borderRadius: 12, backgroundColor: colors.purpleSoft, alignItems: 'center', justifyContent: 'center' },
+  amendTitle: { color: colors.text, fontSize: 13.5, fontWeight: '900' },
+  amendSub: { color: colors.mutedText, fontSize: 10.5, fontWeight: '800', marginTop: 2 },
+  cancelLink: { minHeight: 40, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  cancelText: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
+  confirmation: { borderRadius: 20, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: colors.white, padding: 12 },
+  confirmationTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },
+  confirmationText: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3, marginBottom: 10 },
+  message: { borderRadius: 13, paddingHorizontal: 11, paddingVertical: 9, marginBottom: 8 },
   successMessage: { backgroundColor: colors.sageSoft },
   errorMessage: { backgroundColor: colors.redSoft },
-  successText: { color: colors.sage, fontSize: 13, lineHeight: 18, fontWeight: '800' },
-  errorText: { color: colors.red, fontSize: 13, lineHeight: 18, fontWeight: '800' },
-  touchTest: { minHeight: 42, borderRadius: 8, backgroundColor: colors.sageSoft, borderWidth: 1, borderColor: colors.sage, alignItems: 'center', justifyContent: 'center', marginBottom: 4 },
-  touchTestText: { color: colors.text, fontSize: 12, fontWeight: '900' },
+  successText: { color: colors.sage, fontSize: 12, fontWeight: '900' },
+  errorText: { color: colors.red, fontSize: 12, fontWeight: '900' },
+  touchTest: { minHeight: 36, borderRadius: 12, backgroundColor: colors.sageSoft, borderWidth: 1, borderColor: colors.sage, alignItems: 'center', justifyContent: 'center', marginBottom: 8 },
+  touchTestText: { color: colors.text, fontSize: 11, fontWeight: '900' },
+  buttonPressed: { opacity: 0.72 },
   unavailable: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
-  unavailableTitle: { color: colors.text, fontSize: 22, fontWeight: '900', textAlign: 'center' },
-  unavailableText: { color: colors.mutedText, fontSize: 14, fontWeight: '700', textAlign: 'center', marginTop: 8 },
-  backTextButton: { minHeight: 50, borderRadius: 8, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, marginTop: 18 },
-  backText: { color: '#fff', fontSize: 15, fontWeight: '900' },
+  unavailableTitle: { color: colors.text, fontSize: 22, fontWeight: '900' },
+  unavailableText: { color: colors.mutedText, fontSize: 13, lineHeight: 19, fontWeight: '800', textAlign: 'center', marginTop: 7 },
+  backTextButton: { minHeight: 46, borderRadius: 18, backgroundColor: colors.navy, paddingHorizontal: 18, alignItems: 'center', justifyContent: 'center', marginTop: 16 },
+  backText: { color: colors.white, fontSize: 14, fontWeight: '900' },
 });

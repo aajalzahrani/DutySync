@@ -15,6 +15,7 @@ export type CoverageSettingsDoc = {
   ccAreas: Record<string, AreaConfig>;
   gcAreas: Record<string, AreaConfig>;
   erArea: AreaConfig;
+  ccttBronchArea: AreaConfig;
   clinics: Record<string, ClinicConfig>;
   education: {
     educator9DIdealCount: number;
@@ -62,6 +63,12 @@ const DEFAULT_ER_AREA: AreaConfig = {
   minNight: 2,
 };
 
+const DEFAULT_CCTT_BRONCH_AREA: AreaConfig = {
+  idealHours: DEFAULT_IDEAL_HOURS,
+  minDay: 0,
+  minNight: 0,
+};
+
 const DEFAULT_CLINICS: Record<string, ClinicConfig> = {
   pft: { idealCount: 4 },
   pr: { idealCount: 1 },
@@ -75,6 +82,7 @@ export function defaultCoverageSettings(): CoverageSettingsDoc {
     ccAreas: cloneAreaMap(DEFAULT_CC_AREAS),
     gcAreas: cloneAreaMap(DEFAULT_GC_AREAS),
     erArea: { ...DEFAULT_ER_AREA },
+    ccttBronchArea: { ...DEFAULT_CCTT_BRONCH_AREA },
     clinics: cloneClinicMap(DEFAULT_CLINICS),
     education: { educator9DIdealCount: 1 },
     ccIdealCount: 19,
@@ -97,6 +105,7 @@ export function normalizeCoverageSettings(raw: any, legacyLoadStatsRaw?: any): C
     ccAreas: normalizeAreaMap(raw?.ccAreas, defaults.ccAreas, legacyLoadStatsRaw?.cc),
     gcAreas: normalizeAreaMap(raw?.gcAreas, defaults.gcAreas, legacyLoadStatsRaw?.gc),
     erArea: normalizeArea(raw?.erArea, defaults.erArea),
+    ccttBronchArea: normalizeArea(raw?.ccttBronchArea, defaults.ccttBronchArea),
     clinics: normalizeClinicMap(raw?.clinics, defaults.clinics, raw),
     education: {
       educator9DIdealCount: safeNumber(raw?.education?.educator9DIdealCount, safeNumber(raw?.educator9DIdealCount, defaults.education.educator9DIdealCount)),
@@ -121,6 +130,7 @@ export function coverageSettingsToFirestore(settings: CoverageSettingsDoc) {
     ccAreas: normalized.ccAreas,
     gcAreas: normalized.gcAreas,
     erArea: normalized.erArea,
+    ccttBronchArea: normalized.ccttBronchArea,
     clinics: normalized.clinics,
     education: normalized.education,
     ccIdealCount: normalized.ccIdealCount,
@@ -198,6 +208,7 @@ function applyLegacyMirror(settings: CoverageSettingsDoc, raw?: any) {
     ccAreas: cloneAreaMap(settings.ccAreas),
     gcAreas: cloneAreaMap(settings.gcAreas),
     erArea: { ...settings.erArea },
+    ccttBronchArea: { ...settings.ccttBronchArea },
     clinics: cloneClinicMap(settings.clinics),
     education: { ...settings.education },
   };

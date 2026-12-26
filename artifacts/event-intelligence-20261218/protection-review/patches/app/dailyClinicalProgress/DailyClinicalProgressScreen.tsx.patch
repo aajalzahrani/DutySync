@@ -1,0 +1,57 @@
+--- historical/app/dailyClinicalProgress/DailyClinicalProgressScreen.tsx
++++ active-b138/app/dailyClinicalProgress/DailyClinicalProgressScreen.tsx
+@@ -27,6 +27,7 @@
+ import { isViewAsEmployeePreview } from '../viewAs/viewAsRuntime';
+ import {
+   loadDailyClinicalProgressHome,
++  loadDailyClinicalOwnHistory,
+   openDailyClinicalProgress,
+   saveDailyClinicalProgressDraft,
+   submitDailyClinicalProgress,
+@@ -34,6 +35,7 @@
+ import type { DailyClinicalHomeData, DailyClinicalProgressRecord } from './dailyClinicalProgressTypes';
+ import DailyClinicalProgressTimeline from './DailyClinicalProgressTimeline';
+ import DailyClinicalIdentityStrip from './DailyClinicalIdentityStrip';
++import { currentEducationMonth, shiftEducationMonth } from '../educatorHub/DailyPreceptorMonitoringWorkspace';
+ 
+ const DOMAIN = require('../../functions/shared/domain/dailyClinicalProgress');
+ const MIN_NOTE_CHARACTERS = Number(DOMAIN.MIN_NOTE_CHARACTERS || 50);
+@@ -55,7 +57,19 @@
+   | { key: 'reflection'; title: string }
+   | { key: 'review'; title: string };
+ 
+-export default function DailyClinicalProgressScreen({ navigation, route }: any) {
++export default function DailyClinicalProgressScreen(props: any) {
++  if (props.route?.params?.historyOnly) return <OwnDailyHistory navigation={props.navigation} />;
++  return <DailyClinicalEntryScreen {...props} />;
++}
++function OwnDailyHistory({ navigation }: any) {
++  const ui = useDutySyncUI(); const color = useAppearanceColor();
++  const [month, setMonth] = useState(currentEducationMonth); const [items, setItems] = useState<Awaited<ReturnType<typeof loadDailyClinicalOwnHistory>>['items']>([]);
++  const [loading, setLoading] = useState(true); const [error, setError] = useState(false); const [refresh, setRefresh] = useState(0);
++  useEffect(() => { let active = true; setLoading(true); setItems([]); setError(false); loadDailyClinicalOwnHistory(month).then(result => { if (active) setItems(result.items || []); }).catch(() => { if (active) setError(true); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [month, refresh]);
++  const text = color(colors.text, 'text'); const accent = color(colors.purple, 'violet');
++  return <SafeAreaView style={ui.screen} edges={['top','bottom']}><ScrollView contentContainerStyle={{padding:16,gap:12}}><PremiumCard style={{gap:12}}><TouchableOpacity accessibilityLabel="Go back" onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} style={{minHeight:44}}><Ionicons name="chevron-back" size={22} color={accent}/></TouchableOpacity><Text style={{color:text,fontSize:25,fontWeight:'900'}}>Daily Evaluation History</Text><View style={{flexDirection:'row',alignItems:'center',justifyContent:'space-between'}}><TouchableOpacity accessibilityLabel="Previous month" onPress={() => setMonth(m=>shiftEducationMonth(m,-1))} style={{padding:12}}><Ionicons name="chevron-back" size={22} color={accent}/></TouchableOpacity><Text style={{color:text,fontWeight:'800'}}>{month}</Text><TouchableOpacity accessibilityLabel="Next month" disabled={month>=currentEducationMonth()} onPress={() => setMonth(m=>shiftEducationMonth(m,1))} style={{padding:12}}><Ionicons name="chevron-forward" size={22} color={accent}/></TouchableOpacity></View></PremiumCard>{loading ? <ActivityIndicator color={accent}/> : error ? <TouchableOpacity onPress={()=>setRefresh(v=>v+1)}><Text style={{color:text}}>Could not load history. Tap to retry.</Text></TouchableOpacity> : !items.length ? <EmptyBox title="No submitted evaluations" subtitle="Your submitted records remain available here."/> : items.map(item=><TouchableOpacity key={item.id} accessibilityRole="button" onPress={()=>navigation.push('DailyClinicalProgress',{dateKey:item.dateKey,historyOnly:false})}><PremiumCard style={{gap:5}}><Text style={{color:text,fontSize:17,fontWeight:'800'}}>{item.dateKey} · {STATUS_LABELS[item.status]}</Text><Text style={{color:text}}>{item.trackLabel || item.area}</Text><Text style={{color:color(colors.mutedText,'secondary')}}>{item.trainerName || 'Educator review'}{item.trainerEmployeeId ? ` · ID ${item.trainerEmployeeId}` : ''}</Text></PremiumCard></TouchableOpacity>)}</ScrollView></SafeAreaView>;
++}
++function DailyClinicalEntryScreen({ navigation, route }: any) {
+   const appearanceColor = useAppearanceColor();
+   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalDaily);
+   const styles = appearance.styles;
+@@ -286,7 +300,7 @@
+             {!!error && <ErrorBanner text={error} />}
+             <DailyClinicalIdentityStrip
+               orienteeName={context?.traineeName || 'Orientee'}
+-              preceptorName={context?.trainerName || ''}
++              preceptorName={context?.trainerName || ''} preceptorEmployeeId={context?.trainerEmployeeId}
+               assignedEducatorName={context?.assignedEducatorName || ''}
+               requiresTrainer={context?.requiresTrainer !== false}
+               compact={compact}
+@@ -327,7 +341,7 @@
+ 
+           <DailyClinicalIdentityStrip
+             orienteeName={record.traineeName || 'Orientee'}
+-            preceptorName={record.trainerName || ''}
++            preceptorName={recordEditable ? (home?.context?.trainerName || '') : (record.trainerName || '')} preceptorEmployeeId={recordEditable ? home?.context?.trainerEmployeeId : record.trainerEmployeeId}
+             assignedEducatorName={record.assignedEducatorName || ''}
+             requiresTrainer={record.requiresTrainer}
+             compact={compact}

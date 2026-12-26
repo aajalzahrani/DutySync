@@ -1,6 +1,6 @@
 export type EventRole = 'owner' | 'operation' | 'line_manager' | 'supervisor' | string;
 export type EventShift = 'day' | 'night' | string;
-export type EventArea = 'all' | 'cc' | 'gc' | 'er' | 'ambulatory' | 'admin' | 'education' | 'other' | string;
+export type EventArea = 'all' | 'cc' | 'gc' | 'er' | 'cctt_bronch' | 'ambulatory' | 'admin' | 'education' | 'other' | string;
 
 export type StoredEventStatus =
   | 'pending_operation_review'
@@ -27,8 +27,20 @@ export type PresentationStatus =
   | 'closed'
   | 'unknown';
 
-export type EventSection = 'events' | 'pending' | 'history';
+export type EventSection = 'events' | 'pending' | 'review' | 'upcoming' | 'history';
 export type EventRangePreset = 'today' | 'this_week' | 'next_7' | 'next_30' | 'this_month' | 'previous_30' | 'custom';
+
+export type EventTraineeCoverageAssignment = {
+  itemKey: string;
+  date: string;
+  orienteeKey: string;
+  traineeEmployeeId: string;
+  traineeName: string;
+  coverageDocumentId: string;
+  displacedTrainerEmployeeId: string;
+  replacementTrainerEmployeeId: string;
+  replacementTrainerName: string;
+};
 export type EventTypeFilter = 'all' | 'leave' | string;
 export type DurationFilter = 'all' | '1' | '2_3' | '4_7' | '8_plus';
 
@@ -58,6 +70,7 @@ export type ShiftEvent = {
   newShiftCode?: string;
   code?: string;
   hours?: number;
+  codeChangeSequence?: number;
   affectedDates?: string[];
   reason?: string;
   notes?: string;
@@ -67,6 +80,30 @@ export type ShiftEvent = {
   hrEntryStatus?: string;
   closurePath?: string;
   source?: string;
+  coverageClaimId?: string;
+  coverageOpportunityId?: string;
+  coverageStartAt?: string;
+  coverageEndAt?: string;
+  timeBalanceCoverageType?: string;
+  coverageLinkMode?: string;
+  approvalSource?: string;
+  scheduleLinkedAt?: any;
+  scheduleLinkedBy?: string;
+  scheduleLinkedByName?: string;
+  lifecycleAutomationVersion?: string;
+  lifecycleDueAt?: string | null;
+  lifecycleStage?: string;
+  followUpDueDate?: string;
+  followUpDueAt?: string;
+  followUpCompletedAt?: any;
+  followUpCompletedBy?: string;
+  followUpCompletedByName?: string;
+  autoClosedAt?: any;
+  lastAutomatedAction?: string;
+  lastAutomatedAt?: any;
+  lastAutomatedBy?: string;
+  lastAutomatedByName?: string;
+  lastAutomatedReason?: string;
   createdAt?: any;
   createdBy?: string;
   createdByName?: string;
@@ -80,8 +117,23 @@ export type ShiftEvent = {
   lineManagerApprovedByName?: string;
   lineManagerRejectedAt?: any;
   lineManagerRejectedByName?: string;
+  operationClosedAt?: any;
+  operationClosedBy?: string;
+  operationClosedByName?: string;
+  lineManagerClosedAt?: any;
+  lineManagerClosedBy?: string;
+  lineManagerClosedByName?: string;
   cancelledAt?: any;
   cancelledByName?: string;
+  // Verified sidecar display state; never persisted into shiftEvents.
+  administrativeClosureState?: 'closed' | 'review_required';
+  operationalRevision?: number;
+  amendmentCount?: number;
+  lastAmendedAt?: any;
+  lastAmendedBy?: string;
+  lastAmendedByName?: string;
+  traineeCoverageRequired?: boolean;
+  traineeCoverageAssignments?: EventTraineeCoverageAssignment[];
 };
 
 export type EventFilters = {
@@ -107,6 +159,7 @@ export type EventDecisionActor = {
 export type EventDecisionRequest = {
   eventId: string;
   expectedStatus: string;
+  expectedRevision?: number;
   decision: EventDecision;
   actor: EventDecisionActor;
   managedEmployeeIds?: string[];
@@ -147,10 +200,21 @@ export const EVENT_AREA_OPTIONS = [
   { key: 'other', label: 'Other' },
 ] as const;
 
+export const EVENT_FILTER_AREA_OPTIONS = [
+  { key: 'all', label: 'All' },
+  { key: 'cc', label: 'CC' },
+  { key: 'gc', label: 'GC' },
+  { key: 'ambulatory', label: 'AMB' },
+  { key: 'er', label: 'ER' },
+  { key: 'cctt_bronch', label: 'CCTT + Bronch' },
+  { key: 'admin', label: 'Admin' },
+  { key: 'education', label: 'Education' },
+  { key: 'other', label: 'Other' },
+] as const;
+
 export const RECOGNIZED_EVENT_TYPES = new Set(EVENT_TYPE_OPTIONS.map((item) => item.key as string));
 export const LEAVE_EVENT_TYPES = new Set(['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave']);
 export const SUPPORT_EVENT_TYPES = new Set(['overtime', 'time_owing']);
-export const REASON_REQUIRED_EVENT_TYPES = new Set(['absence', 'code_change', 'early_leave', 'late_coming', 'overtime', 'time_owing']);
 
 export const ACTIVE_EVENT_IMPACT_STATUSES = new Set([
   'pending_operation_review',
@@ -225,6 +289,7 @@ export function normalizeEvent(id: string, raw: any): ShiftEvent {
     newShiftCode: String(raw?.newShiftCode || '').trim(),
     code: String(raw?.code || '').trim(),
     hours: Number(raw?.hours) || 0,
+    codeChangeSequence: Math.max(0, Number(raw?.codeChangeSequence) || 0),
     affectedDates: Array.isArray(raw?.affectedDates) ? raw.affectedDates.map((item: any) => String(item || '').trim()).filter(Boolean) : [],
     reason: String(raw?.reason || '').trim(),
     notes: String(raw?.notes || '').trim(),
@@ -234,6 +299,30 @@ export function normalizeEvent(id: string, raw: any): ShiftEvent {
     hrEntryStatus: String(raw?.hrEntryStatus || '').trim(),
     closurePath: String(raw?.closurePath || '').trim(),
     source: String(raw?.source || 'app').trim(),
+    coverageClaimId: String(raw?.coverageClaimId || '').trim(),
+    coverageOpportunityId: String(raw?.coverageOpportunityId || '').trim(),
+    coverageStartAt: String(raw?.coverageStartAt || '').trim(),
+    coverageEndAt: String(raw?.coverageEndAt || '').trim(),
+    timeBalanceCoverageType: String(raw?.timeBalanceCoverageType || '').trim(),
+    coverageLinkMode: String(raw?.coverageLinkMode || '').trim(),
+    approvalSource: String(raw?.approvalSource || '').trim(),
+    scheduleLinkedAt: raw?.scheduleLinkedAt,
+    scheduleLinkedBy: String(raw?.scheduleLinkedBy || '').trim(),
+    scheduleLinkedByName: String(raw?.scheduleLinkedByName || '').trim(),
+    lifecycleAutomationVersion: String(raw?.lifecycleAutomationVersion || '').trim(),
+    lifecycleDueAt: raw?.lifecycleDueAt == null ? null : String(raw.lifecycleDueAt).trim(),
+    lifecycleStage: String(raw?.lifecycleStage || '').trim(),
+    followUpDueDate: String(raw?.followUpDueDate || '').trim(),
+    followUpDueAt: String(raw?.followUpDueAt || '').trim(),
+    followUpCompletedAt: raw?.followUpCompletedAt,
+    followUpCompletedBy: String(raw?.followUpCompletedBy || '').trim(),
+    followUpCompletedByName: String(raw?.followUpCompletedByName || '').trim(),
+    autoClosedAt: raw?.autoClosedAt,
+    lastAutomatedAction: String(raw?.lastAutomatedAction || '').trim(),
+    lastAutomatedAt: raw?.lastAutomatedAt,
+    lastAutomatedBy: String(raw?.lastAutomatedBy || '').trim(),
+    lastAutomatedByName: String(raw?.lastAutomatedByName || '').trim(),
+    lastAutomatedReason: String(raw?.lastAutomatedReason || '').trim(),
     createdAt: raw?.createdAt,
     createdBy: String(raw?.createdBy || '').trim(),
     createdByName: String(raw?.createdByName || '').trim(),
@@ -247,7 +336,32 @@ export function normalizeEvent(id: string, raw: any): ShiftEvent {
     lineManagerApprovedByName: String(raw?.lineManagerApprovedByName || '').trim(),
     lineManagerRejectedAt: raw?.lineManagerRejectedAt,
     lineManagerRejectedByName: String(raw?.lineManagerRejectedByName || '').trim(),
+    operationClosedAt: raw?.operationClosedAt,
+    operationClosedBy: String(raw?.operationClosedBy || '').trim(),
+    operationClosedByName: String(raw?.operationClosedByName || '').trim(),
+    lineManagerClosedAt: raw?.lineManagerClosedAt,
+    lineManagerClosedBy: String(raw?.lineManagerClosedBy || '').trim(),
+    lineManagerClosedByName: String(raw?.lineManagerClosedByName || '').trim(),
     cancelledAt: raw?.cancelledAt,
     cancelledByName: String(raw?.cancelledByName || '').trim(),
+    operationalRevision: Math.max(1, Number(raw?.operationalRevision) || 1),
+    amendmentCount: Math.max(0, Number(raw?.amendmentCount) || 0),
+    lastAmendedAt: raw?.lastAmendedAt,
+    lastAmendedBy: String(raw?.lastAmendedBy || '').trim(),
+    lastAmendedByName: String(raw?.lastAmendedByName || '').trim(),
+    traineeCoverageRequired: raw?.traineeCoverageRequired === true,
+    traineeCoverageAssignments: Array.isArray(raw?.traineeCoverageAssignments)
+      ? raw.traineeCoverageAssignments.map((item: any) => ({
+          itemKey: String(item?.itemKey || '').trim(),
+          date: String(item?.date || '').trim(),
+          orienteeKey: String(item?.orienteeKey || '').trim(),
+          traineeEmployeeId: String(item?.traineeEmployeeId || '').trim(),
+          traineeName: String(item?.traineeName || 'Orientee').trim(),
+          coverageDocumentId: String(item?.coverageDocumentId || '').trim(),
+          displacedTrainerEmployeeId: String(item?.displacedTrainerEmployeeId || '').trim(),
+          replacementTrainerEmployeeId: String(item?.replacementTrainerEmployeeId || '').trim(),
+          replacementTrainerName: String(item?.replacementTrainerName || '').trim(),
+        })).filter((item: EventTraineeCoverageAssignment) => item.itemKey && item.date && item.replacementTrainerEmployeeId)
+      : [],
   };
 }

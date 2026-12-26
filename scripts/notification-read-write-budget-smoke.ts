@@ -7,11 +7,17 @@ const source = (relativePath: string) => fs.readFileSync(path.join(ROOT, relativ
 const tests: Array<{ name: string; run: () => void }> = [];
 const test = (name: string, run: () => void) => tests.push({ name, run });
 
-test('notification provider owns exactly one listener and no polling timer', () => {
+test('notification provider has no direct Firestore listener and one cleaned-up active timer', () => {
   const provider = source('app/notifications/NotificationProvider.tsx');
-  assert.equal((provider.match(/onSnapshot\(/g) || []).length, 1);
-  assert.equal((provider.match(/setInterval\(/g) || []).length, 0);
-  assert(provider.includes('refresh({ includeCanonical: false })'));
+  const history = source('app/notifications/notificationHistoryService.ts');
+  assert.equal((provider.match(/onSnapshot\(/g) || []).length, 0);
+  assert.equal((provider.match(/setInterval\(/g) || []).length, 1);
+  assert.equal((provider.match(/clearInterval\(/g) || []).length, 1);
+  assert(provider.includes("AppState.currentState === 'active'"));
+  assert(provider.includes('setInterval(refreshActive, 30000)'));
+  assert(provider.includes('createServerNotificationHistoryPager()'));
+  assert(history.includes("cloudFunctions, 'getMyNotificationHistory'"));
+  assert(!history.includes("collection(db, 'notifications')"));
 });
 
 test('routing adds no listener and performs at most one direct entity read', () => {
@@ -23,28 +29,30 @@ test('routing adds no listener and performs at most one direct entity read', () 
   assert(!coordinator.includes('where(\'date\''));
 });
 
-test('schema-v2 push taps do not run employee identity queries', () => {
+test('UID-less push taps and record recovery do not run client identity queries', () => {
   const coordinator = source('app/notifications/NotificationResponseCoordinator.tsx');
-  const legacyBlock = coordinator.slice(
-    coordinator.indexOf('if (!responseBelongsToUser && pending.recipientIdentitySchemaVersion < 2)'),
-    coordinator.indexOf('if (!responseBelongsToUser)'),
-  );
-  assert(legacyBlock.includes("where('employeeIdNormalized', '==', employeeId)"));
-  assert(legacyBlock.includes('limit(3)'));
-  assert.equal((coordinator.match(/collection\(db, 'employees'\)/g) || []).length, 1);
+  const start = coordinator.indexOf('if (!pending.recipientAuthUid && !pending.notificationId');
+  const end = coordinator.indexOf('const record=pending.notificationId', start);
+  assert(start >= 0 && end > start, 'UID-less legacy branch and server recovery must exist');
+  const legacyBlock = coordinator.slice(start, end);
+  assert(legacyBlock.includes("navigationRef.navigate('Alerts'"));
+  assert(!legacyBlock.includes('getDocs('), 'UID-less legacy tap must not query identities');
+  assert(coordinator.includes('resolveNotificationResponseRecord(pending.notificationId)'));
+  assert(coordinator.includes("String(record.recipientAuthUid||'')!==authUid"));
+  assert.equal((coordinator.match(/collection\(db, 'employees'\)/g) || []).length, 0);
+  assert.equal((coordinator.match(/collection\(db, 'employeeNotificationIdentities'\)/g) || []).length, 0);
 });
 
 test('mark read is one notification read and at most one notification write', () => {
   const functions = source('functions/index.js');
-  const block = functions.slice(
-    functions.indexOf('exports.markNotificationRead'),
-    functions.indexOf('async function loadBroadcastAudience'),
-  );
-  assert.equal((block.match(/tx\.get\(notifRef\)/g) || []).length, 1);
-  assert.equal((block.match(/tx\.update\(notifRef/g) || []).length, 1);
-  assert(!block.includes('notificationSummaries'));
-  assert(!block.includes('refreshNotificationSummaryCount'));
-  assert(!block.includes('tx.getAll'));
+  const serverAck = source('functions/notificationServerAck.js');
+  assert(functions.includes("require('./notificationServerAck').createNotificationAckHandler"));
+  assert.equal((functions.match(/exports\.markNotificationRead\s*=/g) || []).length, 1);
+  assert.equal((serverAck.match(/transaction\.get\(ref\)/g) || []).length, 1);
+  assert.equal((serverAck.match(/transaction\.update\(ref/g) || []).length, 1);
+  assert(serverAck.includes('ownsInboxNotification(snapshot.data(),reader)'));
+  assert(!serverAck.includes('notificationSummaries'));
+  assert(!serverAck.includes('transaction.getAll'));
 });
 
 test('push tap mark-read requests are single-flight and account-keyed', () => {
@@ -57,19 +65,35 @@ test('push tap mark-read requests are single-flight and account-keyed', () => {
   assert.equal((service.match(/httpsCallable\(cloudFunctions, 'markNotificationRead'\)/g) || []).length, 1);
 });
 
-test('direct notification producers use one document builder', () => {
+test('client workflows add zero direct notification document writes', () => {
   const files = [
     'app/BookingsScreen.tsx',
     'app/OperationsPortalScreen.tsx',
     'app/RequestsScreen.tsx',
-    'app/SwapInboxScreen.tsx',
-    'app/SwapRequestScreen.tsx',
   ];
   files.forEach((file) => {
     const body = source(file);
-    assert(body.includes('buildClientNotificationDocument'), file);
-    assert(!body.includes("collection(db, 'notifications'), {\n"), file);
+    assert(body.includes('mutateTrustedWorkflow'), file);
+    assert(!body.includes("collection(db, 'notifications')"), file);
+    assert(!body.includes('buildClientNotificationDocument'), file);
   });
+});
+
+test('swap workflow adds no client-side notification write budget', () => {
+  const files = [
+    'app/SwapInboxScreen.tsx',
+    'app/SwapRequestScreen.tsx',
+    'app/SwapApprovalsScreen.tsx',
+  ];
+  files.forEach((file) => {
+    const body = source(file);
+    assert(body.includes('swapDecisionService'), `${file} must use the callable swap service`);
+    assert(!body.includes('buildClientNotificationDocument'), `${file} must not build swap notifications on the client`);
+    assert(!body.includes("collection(db, 'notifications')"), `${file} must not write swap notifications on the client`);
+  });
+
+  const service = source('app/swapDecisionService.ts');
+  assert.equal((service.match(/httpsCallable\(cloudFunctions,/g) || []).length >= 3, true);
 });
 
 test('device registration single-flight and cooldown implementation is unchanged', () => {

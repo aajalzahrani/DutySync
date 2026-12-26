@@ -42,6 +42,7 @@ export type HomeOrienteeManualAssignment = {
 export type HomeTraineeSummary = {
   name: string;
   code: string;
+  employeeId: string;
 };
 
 export type HomeOrienteeTrainerSummary = {
@@ -336,6 +337,7 @@ export function resolveHomeRosterLink(input: {
   }).map((entry) => ({
     name: String(entry.employeeName || '').trim(),
     code: String(entry.orienteeCode || entry.shiftCode || 'O').trim(),
+    employeeId: memberIdentity(entry),
   })).filter((entry) => entry.name);
 
   return {

@@ -1,0 +1,16 @@
+{
+  "baseline": "bbf1ba328a23e89a5e870d05802263f6fd530e9e",
+  "candidatePreFix": "851489648c94046457d73b219d10175193aab311",
+  "result": "All seven historical scripts fail on both baseline and candidate; they are not new failures from this audit. Original scripts remain unchanged.",
+  "evidence": "seven-regressions/results.json; seven-regressions/*.log; master-23-regression.log",
+  "historicalFailures": [
+    {"script": "events-premium-r1-contract-smoke.cjs", "cause": "B137 manager-action assertion conflicts with B138 owner and operations action scope", "currentCheck": "events-workflow-smoke.ts"},
+    {"script": "events-premium-r1-operation-close-smoke.cjs", "cause": "B137 owner-denial assertion conflicts with B138 owner action scope; fixture also omits principal documents", "currentCheck": "events-operational-mutation-transaction-smoke.js"},
+    {"script": "events-premium-r2-client-contract-smoke.cjs", "cause": "B137 owner-denial and manager follow-up assumptions plus old Hero pin", "currentCheck": "events-role-scope-ux-smoke.ts"},
+    {"script": "events-premium-r3-search-closure-smoke.cjs", "cause": "B137 three-stream pin predates B138 seven-stream Under Review queries", "currentCheck": "events-data-source-pagination-smoke.ts"},
+    {"script": "events-premium-r4-name-search-smoke.cjs", "cause": "B137 four-stream manager pin predates B138 global read and seven-stream query model", "currentCheck": "events-review-visibility-b138-smoke.ts"},
+    {"script": "events-globalread-release-compat-smoke.cjs", "cause": "Historical B137 firestore.rules SHA pin", "currentCheck": "events-globalread-b138-compat-smoke.cjs"},
+    {"script": "events-r1-r2-shift-mutation-lineage-smoke.cjs", "cause": "Historical B137 shiftEventMutation.js SHA pin", "currentCheck": "events-shift-mutation-b138-lineage-smoke.cjs"}
+  ],
+  "safetyDecision": "Current B138 23-suite runner must pass; historical failures remain documented and cannot be reported as passing. Neither B137 protected file was changed."
+}

@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Application from 'expo-application';
+import * as Updates from 'expo-updates';
 import * as Device from 'expo-device';
 import * as Notifications from 'expo-notifications';
 import Constants from 'expo-constants';
 import { Platform } from 'react-native';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from '../viewAs/guardedFunctions';
 
 import { auth, cloudFunctions } from '../firebaseConfig';
 import {
@@ -89,7 +90,7 @@ function desiredEnabledKey(user: any) {
   return `${DEVICE_ENABLED_PREFIX}:${String(user?.employeeId || user?.employeeIdNormalized || user?.id || '').trim()}`;
 }
 
-async function readDesiredEnabled(user: any) {
+export async function readDesiredEnabled(user: any) {
   const stored = await AsyncStorage.getItem(desiredEnabledKey(user)).catch(() => null);
   if (stored === 'enabled') return true;
   if (stored === 'disabled') return false;
@@ -224,6 +225,8 @@ export async function registerCurrentNotificationDevice(
     platform: Platform.OS === 'ios' ? 'ios' : 'android',
     appVersion: String(Application.nativeApplicationVersion || Constants.expoConfig?.version || ''),
     buildNumber: String(Application.nativeBuildVersion || ''),
+    runtimeVersion: String(Updates.runtimeVersion || '').trim(),
+    updateId: String(Updates.updateId || '').trim(),
   });
 }
 

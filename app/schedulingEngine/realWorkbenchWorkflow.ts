@@ -1,4 +1,4 @@
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '../icons/DutySyncIonicons';
 
 export type RealWorkbenchStatus = 'Ready' | 'Needs Review' | 'Blocked' | 'Not Started' | 'Advanced';
 export type RealWorkbenchAccess = 'enabled' | 'readinessOnly' | 'locked';

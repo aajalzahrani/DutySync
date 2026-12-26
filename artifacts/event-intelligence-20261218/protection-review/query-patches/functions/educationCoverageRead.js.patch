@@ -1,0 +1,30 @@
+--- historical/functions/educationCoverageRead.js
++++ active-b138/functions/educationCoverageRead.js
+@@ -214,7 +214,9 @@
+   return ['overtime', 'time_owing'].includes(event.eventType) && education9DCode(event.code || event.newShiftCode);
+ }
+ 
+-async function loadEducationCoverageSnapshot({ db, todayDateKey, HttpsError }) {
++async function loadEducationCoverageSnapshot({ db, todayDateKey, HttpsError, dutyView }) {
++  const collection = dutyView ? dutyView.collection : name => db.collection(name);
++  const get = dutyView ? dutyView.get : ref => ref.get();
+   if (!dateOk(todayDateKey)) throw new HttpsError('failed-precondition', 'Education date is unavailable.');
+   const dates = [todayDateKey, nextDate(todayDateKey, 1), nextDate(todayDateKey, 2)];
+   const docsByDate = {};
+@@ -222,12 +224,12 @@
+   const availabilityByDate = {};
+   const uniqueBookingLabels = Array.from(new Set(dates.map(periodLabelForDate)));
+   const [coverageSnaps, settingsSnap, bookingSnaps, eventSnaps] = await Promise.all([
+-    Promise.all(dates.flatMap((date) => COVERAGE_TYPES.map((type) => db.collection('rosterDailyCoverage').doc(`${date}_${type}`).get()))),
+-    db.collection('settings').doc('coverage').get(),
+-    Promise.all(uniqueBookingLabels.map((label) => db.collection('bookings').where('periodLabels', 'array-contains', label).limit(LIMIT_BOOKING + 1).get())),
++    Promise.all(dates.flatMap((date) => COVERAGE_TYPES.map((type) => get(collection('rosterDailyCoverage').doc(`${date}_${type}`))))),
++    get(collection('settings').doc('coverage')),
++    Promise.all(uniqueBookingLabels.map((label) => get(collection('bookings').where('periodLabels', 'array-contains', label).limit(LIMIT_BOOKING + 1)))),
+     // Single-field array index already used by the application. Filter status
+     // only AFTER enforcing the entire result bound; never truncate evidence.
+-    Promise.all(dates.map((date) => db.collection('shiftEvents').where('affectedDates', 'array-contains', date).limit(LIMIT_EVENT + 1).get())),
++    Promise.all(dates.map((date) => get(collection('shiftEvents').where('affectedDates', 'array-contains', date).limit(LIMIT_EVENT + 1)))),
+   ]);
+   const bookings = new Map();
+   bookingSnaps.forEach((snap) => {

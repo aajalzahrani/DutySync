@@ -1,0 +1,828 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null
+        && request.auth.token.get('firebase', {}).get('tenant', null) == null;
+    }
+
+    function ownsEmployeeRecord() {
+      return signedIn()
+        && resource.data.authUid is string
+        && resource.data.authUid == request.auth.uid
+        && request.resource.data.authUid == resource.data.authUid;
+    }
+
+    function changesOnlyEmployeeSelfServiceFields() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+        'policyAcceptedVersion',
+        'privacyAcceptedVersion',
+        'policyAcceptedAt',
+        'mustChangePassword',
+        'passwordChangedAt'
+      ]);
+    }
+
+    function currentAccessPrincipal() {
+      return get(/databases/$(database)/documents/employeeAccessPrincipals/$(request.auth.uid));
+    }
+
+    function principalHasCurrentAccess(principal) {
+      return principal.data.uid == request.auth.uid
+        && principal.data.isActive == true
+        && principal.data.accessApproved == true
+        && principal.data.get('manuallyDisabled', false) != true
+        && (principal.data.get('accessStartsAt', null) == null || request.time >= principal.data.accessStartsAt)
+        && (principal.data.get('accessEndsAt', null) == null || request.time < principal.data.accessEndsAt)
+        && (
+          (principal.data.sourceAccessRequired == false && principal.data.legacyAccessAllowed == true)
+          || (
+            principal.data.sourceAccessRequired == true
+            && principal.data.sourceRecordEligible == true
+            && (principal.data.accessStartsAt == null || request.time >= principal.data.accessStartsAt)
+            && (principal.data.accessEndsAt == null || request.time < principal.data.accessEndsAt)
+          )
+        );
+    }
+
+    function canReadOperationalEmployeeDirectory() {
+      let principal = currentAccessPrincipal();
+      return signedIn()
+        && principalHasCurrentAccess(principal)
+        && (
+          principal.data.role in ['owner', 'operation', 'supervisor']
+          || (
+            principal.data.role == 'line_manager'
+            && (
+              resource.data.employeeId == principal.data.employeeId
+              || resource.data.lineManagerId == principal.data.employeeId
+              || resource.data.secondLevelManagerId == principal.data.employeeId
+            )
+          )
+        );
+    }
+
+    function canReadStaffEmployeeDirectory() {
+      let principal = currentAccessPrincipal();
+      return signedIn()
+        && principalHasCurrentAccess(principal)
+        && principal.data.role in ['owner', 'operation', 'line_manager', 'supervisor', 'admin', 'management'];
+    }
+
+    function canReadNotificationEmployeeIdentity() {
+      let principal = currentAccessPrincipal();
+      return signedIn()
+        && principalHasCurrentAccess(principal)
+        && (
+          principal.data.role == 'owner'
+          || resource.data.employeeIdNormalized == principal.data.employeeId
+        );
+    }
+
+    function canReadPersonnelFile(personnelEmployeeId) {
+      let principal = currentAccessPrincipal();
+      return signedIn()
+        && principalHasCurrentAccess(principal)
+        && (
+          principal.data.employeeId == personnelEmployeeId
+          || principal.data.role in ['owner', 'operation']
+          || (principal.data.role == 'line_manager'
+            && principal.data.employeeId in get(/databases/$(database)/documents/employeeAccessScopes/$(personnelEmployeeId)).data.managerIds)
+        );
+    }
+
+    // Local least-privilege candidate. Production rollout requires the matching
+    // client/server compatibility and minimum-supported-version transition.
+    function rehearsalAccess() {
+      let p = currentAccessPrincipal().data;
+      return signedIn() && p.uid == request.auth.uid
+        && p.isActive == true && p.accessApproved == true
+        && p.get('manuallyDisabled', false) != true
+        && (p.get('accessStartsAt', null) == null || request.time >= p.accessStartsAt)
+        && (p.get('accessEndsAt', null) == null || request.time < p.accessEndsAt)
+        && ((p.get('sourceAccessRequired', true) == false && p.get('legacyAccessAllowed', false) == true)
+          || (p.get('sourceAccessRequired', false) == true && p.get('sourceRecordEligible', false) == true));
+    }
+    function rehearsalScope(employeeId) {
+      let p = currentAccessPrincipal().data;
+      return rehearsalAccess() && (p.role in ['owner', 'operation']
+        || (p.role == 'line_manager'
+          && rehearsalManagerContains(p.employeeId, employeeId)));
+    }
+    function rehearsalManagerContains(managerId, employeeId) {
+      let indexPath = /databases/$(database)/documents/employeeAccessScopes/$(managerId);
+      return exists(indexPath)
+          && get(indexPath).data.get('managedScopeReady', false) == true
+          && get(indexPath).data.get('managedEmployeeIds', null) is list
+        ? employeeId in get(indexPath).data.managedEmployeeIds
+        : managerId in get(/databases/$(database)/documents/employeeAccessScopes/$(employeeId)).data.managerIds;
+    }
+    function rehearsalNotificationOwner() {
+      // UID-less history and acknowledgement use the authenticated server
+      // bridge, including protected uniqueness and both seven-day timestamps.
+      // Rules cannot treat a client-written alias as proof of ownership.
+      // LOCAL CANDIDATE ONLY: old OR-query clients require a proven transition
+      // before this file may be considered for separately authorized release.
+      return rehearsalAccess()
+        && resource.data.get('recipientAuthUid', '') == request.auth.uid
+        && rehearsalNotificationConsistent();
+    }
+    function rehearsalNotificationConsistent() {
+      let p = currentAccessPrincipal().data;
+      let d = resource.data;
+      let aliases = [null, '', p.employeeId, p.get('employeeIdExact', p.employeeId)];
+      return d.get('recipientEmployeeDocumentId', '') in [null, '', p.get('employeeDocumentId', '')]
+        && d.get('employeeDocId', '') in [null, '', p.get('employeeDocumentId', '')]
+        && d.get('recipientEmployeeIdExact', '') in [null, '', p.get('employeeIdExact', p.employeeId)]
+        && d.get('recipientEmployeeId', '') in aliases
+        && d.get('userId', '') in aliases && d.get('employeeId', '') in aliases
+        && d.get('receiverEmployeeId', '') in aliases;
+    }
+    // Compatibility with Build 136/137 direct notification writers: only
+    // authenticated management within their actual employee scope may write a
+    // narrowly-shaped linked notification. A new UID is NOT accepted from a
+    // client; the authenticated Gen2 bridge creates a separate, server-bound
+    // canonical notification. The UID-less source stays invisible to History.
+    function r3ClientLinkedNotification() {
+      let d = request.resource.data;
+      let entityId = d.type == 'booking'
+        ? d.get('bookingId', d.get('relatedId', ''))
+        : d.get('requestId', d.get('relatedId', ''));
+      let source = d.type == 'booking'
+        ? getAfter(/databases/$(database)/documents/bookings/$(entityId)).data
+        : getAfter(/databases/$(database)/documents/requests/$(entityId)).data;
+      return d.type in ['request', 'booking']
+        && entityId is string && entityId.size() > 0 && entityId.size() <= 400
+        && rehearsalScope(source.employeeId)
+        && d.get('recipientAuthUid', null) == null
+        && d.get('recipientEmployeeDocumentId', null) == null
+        && d.get('recipientEmployeeIdExact', '') == ''
+        && d.get('recipientIdentitySchemaVersion', 1) == 1
+        && d.get('userId', '') == source.employeeId
+        && d.get('recipientEmployeeId', source.employeeId) == source.employeeId
+        && d.get('employeeId', source.employeeId) == source.employeeId
+        && d.get('entityId', entityId) == entityId
+        && d.get('relatedId', entityId) == entityId
+        && d.get('targetId', entityId) == entityId
+        && d.get('entityType', d.type) == d.type
+        && d.get('targetType', d.type) == d.type
+        && d.get('bookingId', d.type == 'booking' ? entityId : '') == (d.type == 'booking' ? entityId : '')
+        && d.get('requestId', '') == (d.type == 'request' ? entityId : '')
+        && d.get('swapId', '') == ''
+        && d.get('eventId', '') == ''
+        && d.get('activityId', '') == ''
+        && d.get('sessionId', '') == ''
+        && d.isRead == false && d.get('read', false) == false
+        && d.get('hiddenFromAlerts', false) == false
+        && d.get('shouldPush', true) == true
+        && d.get('delivery', {'inApp': true, 'push': true}).get('push', true) == true
+        && d.title is string && d.title.size() <= 200 && d.title.size() > 0
+        && d.message is string && d.message.size() <= 2500
+        && d.get('body', d.message) == d.message
+        && d.createdAt is timestamp
+        && (d.type != 'request' || (
+          (source.status == 'Approved' && d.get('status', 'approved') in ['Approved', 'approved'])
+          || (source.status == 'Rejected' && d.get('status', 'rejected') in ['Rejected', 'rejected'])
+        ));
+    }
+    // Client request audit entries need authenticated scoped reads/writes.
+    // Do not inherit the open wildcard grant. The real client still sends
+    // entries directly, so create is limited to the actor's own manager ID.
+    function r3AuditRequestScope(row) {
+      let requestRow = get(/databases/$(database)/documents/requests/$(row.requestId)).data;
+      return rehearsalAccess() && row.requestId is string
+        && row.requestId.size() > 0 && row.requestId.size() <= 400
+        && (requestRow.employeeId == currentAccessPrincipal().data.employeeId
+          || rehearsalScope(requestRow.employeeId));
+    }
+    match /auditLogs/{auditId} {
+      allow get, list: if r3AuditRequestScope(resource.data);
+      allow create: if r3AuditRequestScope(request.resource.data)
+        && request.resource.data.managerId == currentAccessPrincipal().data.employeeId
+        && currentAccessPrincipal().data.role in ['owner', 'operation', 'line_manager']
+        && request.resource.data.action in ['created', 'approved', 'rejected', 'edited', 'cancelled']
+        && request.resource.data.changedAt is timestamp
+        && request.resource.data.keys().hasOnly(['requestId', 'action', 'fromStatus', 'toStatus', 'managerId', 'managerName', 'changedAt', 'note', 'changes']);
+      allow update, delete: if false;
+    }
+    // Phase 1: server-owned inbox. No compatibility exception may reopen it.
+    // A recursive match also closes subcollection and collection-group reads.
+    match /notifications/{notificationPath=**} {
+      allow read, write: if false;
+    }
+    match /rosterDailyCoverage/{coverageId} {
+      allow read: if rehearsalAccess();
+      // Preserve the existing management importer, not employee writes.
+      // A client coverage document is still NOT a protected roster attestation.
+      allow create, update: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation']
+        && request.resource.data.date is string
+        && request.resource.data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && request.resource.data.rosterType in ['admin', 'cc', 'gc', 'ambulatory']
+        && coverageId == request.resource.data.date + '_' + request.resource.data.rosterType
+        && request.resource.data.summaryHash is string
+        && request.resource.data.summaryHash.size() > 0
+        && request.resource.data.totalRows is int && request.resource.data.totalRows >= 0
+        && request.resource.data.uploadedAt == request.time;
+      allow delete: if false;
+    }
+    function rehearsalManagedOrSelf(employeeId) {
+      return rehearsalAccess() && (employeeId == currentAccessPrincipal().data.employeeId
+        || rehearsalScope(employeeId));
+    }
+    function rehearsalOperationalReader() {
+      return rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation', 'supervisor'];
+    }
+    match /requests/{requestId} {
+      allow read: if rehearsalManagedOrSelf(resource.data.employeeId);
+      allow create: if rehearsalAccess()
+        && request.resource.data.employeeId == currentAccessPrincipal().data.employeeId
+        && request.resource.data.status == 'Pending'
+        && request.resource.data.keys().hasOnly(['requestType', 'type', 'employeeId',
+          'employeeName', 'lineManagerId', 'startDate', 'endDate', 'requestedStartDate',
+          'requestedEndDate', 'adjustedToOperationalWeek', 'from', 'to', 'totalDays',
+          'notes', 'status', 'period', 'periodYear', 'periodLabel', 'createdAt',
+          'updatedAt', 'timeline']);
+      allow update: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation']
+        && resource.data.status == 'Pending'
+        && request.resource.data.status in ['Approved', 'Rejected']
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'decisionBy', 'decisionDate', 'updatedAt', 'timeline']);
+      allow delete: if rehearsalAccess() && currentAccessPrincipal().data.role == 'owner';
+    }
+    match /swaps/{swapId} {
+      allow read: if rehearsalOperationalReader()
+        || rehearsalManagedOrSelf(resource.data.fromUserId)
+        || rehearsalManagedOrSelf(resource.data.toUserId);
+      // Current create/respond/finalize paths use authenticated Callables.
+      allow write: if false;
+    }
+    match /employeeRosters/{rosterId} {
+      allow read: if rehearsalOperationalReader()
+        || rehearsalManagedOrSelf(resource.data.get('employeeIdNormalized', resource.data.get('employeeId', '')));
+      allow create, update: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation'];
+      allow delete: if false;
+    }
+    match /summaries/{summaryId} {
+      allow read: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation', 'supervisor', 'line_manager'];
+      allow write: if false;
+    }
+    match /respiratoryDevices/{deviceId} {
+      allow read: if rehearsalAccess();
+      allow create: if rehearsalAccess() && currentAccessPrincipal().data.role in ['owner', 'operation'];
+      allow update: if rehearsalAccess()
+        && (currentAccessPrincipal().data.role in ['owner', 'operation']
+          || (currentAccessPrincipal().data.role in ['employee', 'supervisor', 'line_manager']
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+              'statusId', 'statusName', 'locationId', 'locationName', 'locationType',
+              'soiledRoomId', 'soiledRoomName', 'storeId', 'storeName', 'notes',
+              'currentCycleId', 'lastClosedCycleId', 'cycleStatus', 'cycleStartedAt',
+              'cycleClosedAt', 'assetTag', 'assetTagNormalized', 'searchKey',
+              'searchTokens', 'updatedAt', 'updatedByEmployeeId', 'updatedByName'])));
+      allow delete: if false;
+    }
+    match /respiratoryDeviceLogs/{logId} {
+      function emptyOr(value, fallback) {
+        return value == null || value == '' ? fallback : value;
+      }
+      function matchesState(summary, device) {
+        return summary is map
+          && summary.keys().hasOnly(['statusId', 'statusName', 'locationId',
+            'locationName', 'soiledRoomId', 'soiledRoomName', 'storeId',
+            'storeName', 'locationType', 'cycleId', 'cycleStatus'])
+          && summary.statusId == emptyOr(device.get('statusId', null), null)
+          && summary.statusName == emptyOr(device.get('statusName', ''), '')
+          && summary.locationId == emptyOr(device.get('locationId', null), null)
+          && summary.locationName == emptyOr(device.get('locationName', ''), '')
+          && summary.soiledRoomId == emptyOr(device.get('soiledRoomId', null), null)
+          && summary.soiledRoomName == emptyOr(device.get('soiledRoomName', ''), '')
+          && summary.storeId == emptyOr(device.get('storeId', null), null)
+          && summary.storeName == emptyOr(device.get('storeName', ''), '')
+          && summary.locationType == emptyOr(device.get('locationType', ''), '')
+          && summary.cycleId == emptyOr(device.get('currentCycleId', null), null)
+          && summary.cycleStatus == emptyOr(device.get('cycleStatus', ''), '');
+      }
+      allow read: if rehearsalAccess();
+      // Audit creation is accepted only with the real atomic device mutation.
+      // UI-provided names are never authorization or immutable identity proof.
+      allow create: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation', 'line_manager', 'supervisor', 'employee']
+        && request.resource.data.changedByEmployeeId == currentAccessPrincipal().data.employeeId
+        && request.resource.data.changedAt == request.time
+        && getAfter(/databases/$(database)/documents/respiratoryDevices/$(request.resource.data.assetTag)).data.updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/respiratoryDevices/$(request.resource.data.assetTag)).data.updatedByEmployeeId == currentAccessPrincipal().data.employeeId
+        && ((currentAccessPrincipal().data.role in ['owner', 'operation']
+            && request.resource.data.action in ['device_create', 'device_master_update', 'device_retired'])
+          || (request.resource.data.action in ['cycle_started', 'cycle_completed', 'device_update']
+            && matchesState(request.resource.data.before,
+              get(/databases/$(database)/documents/respiratoryDevices/$(request.resource.data.assetTag)).data)
+            && matchesState(request.resource.data.after,
+              getAfter(/databases/$(database)/documents/respiratoryDevices/$(request.resource.data.assetTag)).data)));
+      allow update, delete: if false;
+    }
+    match /employees/{employeeId} {
+      // P0-B strict preview: employee records are private to the authenticated owner.
+      // Login/activation must resolve its UID-bound identity before a principal
+      // has been synchronized. Existing revoked/unapproved principals never
+      // regain access via this bootstrap branch; no alias/global LIST allowed.
+      allow read: if signedIn()
+        && resource.data.authUid is string
+        && resource.data.authUid == request.auth.uid
+        && (!exists(/databases/$(database)/documents/employeeAccessPrincipals/$(request.auth.uid))
+          || rehearsalAccess());
+      allow create, delete: if false;
+      allow update: if rehearsalAccess() && ownsEmployeeRecord() && changesOnlyEmployeeSelfServiceFields();
+    }
+
+    match /employeeDirectory/{employeeDocumentId} {
+      allow read: if rehearsalAccess();
+      allow write: if false;
+    }
+
+    match /employeeOperationalDirectory/{employeeDocumentId} {
+      allow read: if canReadOperationalEmployeeDirectory();
+      allow write: if false;
+    }
+
+    match /employeeStaffDirectory/{employeeDocumentId} {
+      allow read: if canReadStaffEmployeeDirectory();
+      allow write: if false;
+    }
+
+    match /employeeNotificationIdentities/{employeeDocumentId} {
+      allow read: if canReadNotificationEmployeeIdentity();
+      allow write: if false;
+    }
+
+    match /employeeAccessPrincipals/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /employeeAccessScopes/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /employeeAuthUidBindings/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /deviceAccountBindings/{document=**} {
+      allow read, write: if false;
+    }
+
+    // DutySync technical support is callable-only. Requests and screenshots are
+    // never read or mutated directly by the mobile client.
+    match /technicalSupportRequests/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelFiles/{employeeId} {
+      allow read: if canReadPersonnelFile(employeeId);
+      allow write: if false;
+    }
+
+    match /appControlRuntime/{runtimeId} {
+      allow read: if rehearsalAccess() && runtimeId == 'current';
+      allow write: if false;
+    }
+    match /appControlAdvertisements/{advertisementId} {
+      allow read: if rehearsalAccess() && resource.data.status == 'published'
+        && (resource.data.get('allowedRoles', []).size() == 0
+          || 'all' in resource.data.allowedRoles
+          || currentAccessPrincipal().data.role in resource.data.allowedRoles);
+      allow write: if false;
+    }
+    match /accessRequests/{requestId} {
+      allow read: if rehearsalAccess() && currentAccessPrincipal().data.role == 'owner';
+      allow write: if false;
+    }
+    match /notificationDevices/{document=**} { allow read, write: if false; }
+    match /notificationIdentityRepairLogs/{document=**} { allow read, write: if false; }
+    match /loadStatsShiftAttestations/{document=**} { allow read, write: if false; }
+    match /loadStatsShiftAuditLogs/{document=**} { allow read, write: if false; }
+    match /loadStatsShifts/{shiftId} {
+      allow read: if rehearsalAccess();
+      allow write: if false;
+    }
+    match /pushDeliveryReceipts/{document=**} { allow read, write: if false; }
+    match /broadcasts/{document=**} { allow read, write: if false; }
+    match /appControlDrafts/{document=**} { allow read, write: if false; }
+    match /appControlPolicyHistory/{document=**} { allow read, write: if false; }
+    match /appControlKnownReleases/{document=**} { allow read, write: if false; }
+    match /appControlAdvertisementDrafts/{document=**} { allow read, write: if false; }
+    match /appControlAdvertisementHistory/{document=**} { allow read, write: if false; }
+    match /appControlAuditLogs/{document=**} { allow read, write: if false; }
+    match /settings/{settingId} {
+      // Secrets cannot share the employee-readable settings policy.
+      allow read: if rehearsalAccess()
+        && (settingId != 'oneDriveScheduleSync'
+          || currentAccessPrincipal().data.role in ['owner', 'operation']);
+      // Only these reviewed legacy operational writers are preserved here.
+      // Other settings remain a migration HOLD, not an implicit permission.
+      allow create, update: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation']
+        && settingId in ['coverage', 'loadStatsIdealHours', 'requestPolicy',
+          'resource_rcaDirectory', 'resource_leaveCommunication', 'resource_about'];
+      allow create: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation']
+        && settingId == 'oneDriveScheduleSync'
+        && request.resource.data.keys().hasOnly(['enabled', 'folderUrl', 'folderName',
+          'webhookSecret', 'lastStatus', 'updatedAt', 'updatedBy', 'updatedByName']);
+      allow update: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation']
+        && settingId == 'oneDriveScheduleSync'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'enabled', 'folderUrl', 'folderName', 'webhookSecret', 'lastStatus',
+          'updatedAt', 'updatedBy', 'updatedByName']);
+      allow delete: if false;
+    }
+
+    match /personnelRequirementCatalog/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelRequirementAssignments/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelAuditEvents/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelFileSyncRuns/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelCredentialSubmissions/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelBookingSubmissions/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnelVerificationSources/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Shift Events remain directly readable by authenticated clients for the existing
+    // bounded Home/Dashboard/Calendar queries. Every mutation (including revisions)
+    // is server-authoritative through mutateShiftEventOperational / lifecycle workers.
+    // Phase 4A: authoritative historical closure sidecars are server-owned.
+    // All client reads/writes/lists are blocked. A bounded authenticated
+    // callable performs verified, least-privilege presence checks instead.
+    match /shiftEventAdministrativeClosures/{eventId} {
+      allow read, write: if false;
+    }
+
+    match /shiftEvents/{eventId} {
+      // Global Events reading for verified operational roles only.
+      // Creation, approval, closure and revisions stay server-authoritative.
+      allow read: if (rehearsalAccess()
+          && currentAccessPrincipal().data.role in ['owner', 'operation', 'line_manager', 'supervisor'])
+        || rehearsalManagedOrSelf(resource.data.get('employeeIdNormalized', resource.data.get('employeeId', '')));
+      allow write: if false;
+    }
+
+    // Non-PII, server-owned date revisions only. Never Event data or staff rows.
+    match /dashboardCoverageRevisions/{dateKey} {
+      function activeActingSignalGrant() {
+        let p = currentAccessPrincipal().data;
+        let grant = get(/databases/$(database)/documents/dashboardCoverageActorGrants/$(request.auth.uid)).data;
+        return p.role == 'employee' && grant.schemaVersion == 1
+          && grant.get('revoked', true) == false
+          && grant.employeeId == p.employeeId && grant.dates is list
+          && dateKey in grant.dates && grant.expiresAt is timestamp
+          && request.time < grant.expiresAt;
+      }
+      allow get: if dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && rehearsalAccess()
+        && (currentAccessPrincipal().data.role in ['owner','operation','supervisor','line_manager']
+          || activeActingSignalGrant());
+      allow list, write: if false;
+    }
+    match /dashboardCoverageActorGrants/{uid} {
+      allow get: if signedIn() && uid == request.auth.uid && rehearsalAccess();
+      allow list, write: if false;
+    }
+    match /dashboardCoverageSignalReceipts/{document=**} { allow read, write: if false; }
+
+    match /shiftEventOperationalLocks/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Event-scoped trainee coverage is attendance authority and is server-only.
+    match /traineeEventTrainerCoverage/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Trainer reassignment is attendance authority. Clients may retain the
+    // existing bounded read UX, but every mutation must pass the authenticated
+    // server transaction and actor audit in traineeAttendanceApi.
+    match /orienteeManualAssignments/{assignmentId} {
+      allow read: if rehearsalAccess();
+      allow write: if false;
+    }
+
+    match /orienteeManualAssignmentAudits/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Trainee Attendance, QR secrets, and transition evidence are callable-only.
+    match /traineeAttendance/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /traineeAttendanceAudits/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /traineeAttendanceSecrets/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /traineeAttendanceQrApprovals/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /educationalActivities/{activityId} {
+      allow read, write: if false;
+
+      match /audienceSnapshots/{snapshotId} {
+        allow read, write: if false;
+      }
+
+      match /reports/{reportId} {
+        allow read, write: if false;
+      }
+
+      match /reportChunks/{chunkId} {
+        allow read, write: if false;
+      }
+
+      match /attendanceHistory/{historyId} {
+        allow read, write: if false;
+      }
+
+      match /completionOperations/{operationId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /educationalActivitySessions/{sessionId} {
+      allow read, write: if false;
+
+      match /endingOperations/{operationId} {
+        allow read, write: if false;
+      }
+    }
+
+    match /educationalActivityBookings/{bookingId} {
+      allow read: if rehearsalAccess() && resource.data.employeeAuthUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /educationalActivityAttendanceRequests/{requestId} {
+      allow read: if rehearsalAccess() && resource.data.employeeAuthUid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /educationalActivitySessionSecrets/{sessionId} {
+      allow read, write: if false;
+    }
+
+    // Time Balance / Open Coverage are server-authoritative. All reads and writes
+    // go through authenticated Cloud Functions so role, On-Call, manager-scope,
+    // eligibility, reservations, and ledger invariants are revalidated centrally.
+    match /timeBalanceAccounts/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBalanceLedger/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBalancePolicy/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBalancePolicyRevisions/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /coverageOpportunities/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /coverageClaims/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBackRequests/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /educationTimeBalanceSettings/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /educationTimeBalanceSessionSnapshots/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBalanceMigrations/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /timeBalanceCapacityLocks/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /educatorHub/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Orientee Directory is readable to authenticated clients for the existing
+    // directory/search experience. Mutations are server-authoritative so Assigned
+    // Educator changes can enforce Owner / 8994 / effective Education 9D access.
+    match /orienteeDirectory/{document=**} {
+      allow read: if rehearsalAccess();
+      allow write: if false;
+    }
+
+
+    // RCA Challenges are callable-only. Challenge content, answers, attempts,
+    // scoreboards, profiles and audit events are never read or written directly
+    // by the mobile client.
+    match /rcaChallenges/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /rcaChallengeSecrets/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /rcaChallengeSeasons/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Chairperson assignments are server-authoritative; direct client writes
+    // must not grant Manpower Needed routing authority.
+    match /manpowerNeededChairpersons/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Manpower Acting grants are written/read ONLY by authenticated backend
+    // operations. Legacy client-writable Vacation Booking fields must NEVER
+    // become delegation authority simply by containing an Acting employee ID.
+    // Exact approved organizational dates, revisions, and request proofs are
+    // server-authoritative. The permissive wildcard MUST exclude each one.
+    match /manpowerOfficialCalendar/{document=**} {
+      allow read, write: if false;
+    }
+    match /manpowerOfficialCalendarAudits/{document=**} {
+      allow read, write: if false;
+    }
+    match /manpowerNeededRequests/{document=**} {
+      allow read, write: if false;
+    }
+    // Immutable server-import roster proofs; legacy client roster documents
+    // are never routing authority without a matching protected digest.
+    match /manpowerRosterAttestations/{document=**} {
+      allow read, write: if false;
+    }
+    match /manpowerNeededAuditLogs/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /manpowerActingDelegations/{document=**} {
+      allow read, write: if false;
+    }
+
+    // Existing Bookings keep their current client path. A Booking that carries
+    // a verified Acting grant is different: it must remain server-authoritative
+    // for its entire lifecycle. Explicitly exclude Bookings from the wildcard
+    // rule below, or its allow would bypass this protection.
+    match /bookings/{bookingId} {
+      allow read: if rehearsalAccess() && (resource.data.employeeId == currentAccessPrincipal().data.employeeId || rehearsalScope(resource.data.employeeId));
+      allow create: if rehearsalScope(request.resource.data.employeeId)
+        && !request.resource.data.keys().hasAny(['manpowerBookingManaged', 'manpowerDelegationRevision']);
+      allow update: if rehearsalScope(resource.data.employeeId)
+        && request.resource.data.employeeId == resource.data.employeeId
+        && !resource.data.keys().hasAny(['manpowerBookingManaged', 'manpowerDelegationRevision'])
+        && !request.resource.data.keys().hasAny(['manpowerBookingManaged', 'manpowerDelegationRevision']);
+      allow delete: if false;
+    }
+
+    // Additional isolated review candidate. Never deployed automatically.
+    // These client surfaces explicitly permit Owner/Operation, not employees.
+    match /employeeSchedulingProfiles/{profileId} {
+      allow read: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation'];
+      // Preserve R3's existing own-profile GET, with both document key and
+      // stored employee binding checked against the protected principal.
+      allow get: if rehearsalAccess()
+        && profileId == currentAccessPrincipal().data.employeeId
+        && resource.data.employeeId == currentAccessPrincipal().data.employeeId;
+      allow create, update: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation'];
+      allow delete: if false;
+    }
+    match /systemSettings/{settingId} {
+      // Request settings are consumed by current employee clients. Swap and
+      // attendance settings remain under their existing authenticated Backend.
+      allow read: if rehearsalAccess() && settingId == 'requestPolicy';
+      allow create, update: if rehearsalAccess()
+        && currentAccessPrincipal().data.role in ['owner', 'operation']
+        && settingId == 'requestPolicy'
+        && request.resource.data.keys().hasOnly([
+          'dayOffOpen', 'vacationOpen', 'dayOffDeadline', 'vacationDeadline',
+          'maxDayOffDays', 'appliesToPeriod', 'appliesToYear', 'updatedAt',
+          'updatedById', 'updatedByName', 'updatedByRole'
+        ]);
+      allow delete: if false;
+    }
+
+    // Explicit, reviewed legacy surfaces only. This candidate is NOT deployed.
+    // Unknown collections and subcollections no longer inherit signed-in access.
+    function closureManager() {
+      return rehearsalAccess() && currentAccessPrincipal().data.role in ['owner', 'operation'];
+    }
+    match /{operationalCollection}/{recordId} {
+      allow read: if rehearsalAccess() && operationalCollection in [
+        'onCallDaily', 'rosterUploads', 'swapAvailabilityIndex',
+        'respiratoryEquipmentDeviceTypes', 'respiratoryEquipmentStatuses',
+        'respiratoryEquipmentLocations', 'respiratoryEquipmentSoiledRooms',
+        'respiratoryEquipmentStores'
+      ];
+      allow create, update: if closureManager() && operationalCollection in [
+        'onCallDaily', 'rosterUploads', 'rosterUploadDailyLimits', 'swapAvailabilityIndex',
+        'officialScheduleExports', 'oneDriveScheduleSyncEvents',
+        'respiratoryEquipmentDeviceTypes', 'respiratoryEquipmentStatuses',
+        'respiratoryEquipmentLocations', 'respiratoryEquipmentSoiledRooms',
+        'respiratoryEquipmentStores'
+      ];
+      allow get, list: if closureManager() && operationalCollection in [
+        'rosterUploadDailyLimits', 'officialScheduleExports', 'oneDriveScheduleSyncEvents'
+      ];
+      allow delete: if false;
+    }
+    match /{schedulingCollection}/{recordId}/{nested=**} {
+      // Full draft inputs and immutable-version payloads contain other employees.
+      // They are not employee-readable merely because a version is published.
+      allow read, create, update: if closureManager() && schedulingCollection in [
+        'schedulingDrafts', 'scheduleVersions', 'schedulingDemandPlans',
+        'schedulingAvailabilityBlocks', 'schedulingPeriodOverrides',
+        'schedulingEmployeeExceptions', 'schedulingCodeExceptions', 'schedulingRuleSets',
+        'schedulingCodeCatalog', 'schedulingPublishes', 'schedulingRollbackSnapshots'
+      ];
+      allow delete: if false;
+    }
+    match /scheduleActivePeriods/{periodId} {
+      allow read: if rehearsalAccess();
+      allow create, update: if closureManager();
+      allow delete: if false;
+    }
+    match /scheduleVersions/{versionId}/employees/{projectionId} {
+      // A scoped projection may be read by its protected principal only.
+      // Missing documents fail closed; no client-supplied employeeId grants access.
+      allow get: if rehearsalAccess()
+        && resource.data.employeeId == currentAccessPrincipal().data.employeeId;
+      allow list, write: if false;
+    }
+    match /shiftStaffAdjustments/{adjustmentId} {
+      allow read: if rehearsalAccess();
+      allow create, update: if closureManager();
+      allow delete: if false;
+    }
+    match /systemSignals/{signalId} {
+      allow get: if rehearsalAccess() && signalId == 'scheduleChanges';
+      allow list, write: if false;
+    }
+    match /resources/{resourceId} {
+      allow get: if rehearsalAccess()
+        && resourceId in ['rcaDirectory', 'leaveCommunication', 'about'];
+      allow list, write: if false;
+    }
+    match /appSettings/{settingId} {
+      // Existing login/startup ads preference is non-sensitive public config.
+      allow get: if settingId == 'ads';
+      allow list, write: if false;
+    }
+    match /config/{configId} {
+      allow get: if rehearsalAccess() && configId == 'systemStatus';
+      allow create, update: if closureManager() && configId == 'systemStatus'
+        && request.resource.data.keys().hasOnly([
+          'isOpen', 'closedAt', 'reopenAt', 'closedBy', 'closedByName', 'reason'
+        ]) && request.resource.data.isOpen is bool;
+      allow list, delete: if false;
+    }
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

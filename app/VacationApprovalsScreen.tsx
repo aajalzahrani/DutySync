@@ -1,11 +1,12 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from './icons/DutySyncIonicons';
 import { colors, shadow } from './theme';
-import { PremiumCard, ui } from './DutySyncUI';
+import { PremiumCard, useDutySyncUI } from './DutySyncUI';
 
 export default function VacationApprovalsScreen({ navigation }: any) {
+  const ui = useDutySyncUI();
   return (
 <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <ScrollView contentContainerStyle={ui.scroll}>

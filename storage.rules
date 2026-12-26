@@ -1,0 +1,18 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Personnel Storage is reserved in Patch 1 but remains fail-closed until
+    // Patch 2 creates the server-authoritative submission contract.
+    match /personnel-submissions/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /personnel-id-captures/{document=**} {
+      allow read, write: if false;
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

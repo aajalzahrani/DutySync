@@ -1,0 +1,270 @@
+[
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:55:07.348240Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "1.067956808s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:55:07.342019Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:55:07.227254Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "0.727909993s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:55:07.221965Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:55:06.451599Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "1.148911748s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:55:06.438563Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:54:02.005998Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "1.021271610s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:54:02.001406Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:53:53.223467Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "1.044422677s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:53:53.217601Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:53:52.134015Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "0.794550702s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:53:52.128588Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:53:51.143265Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "0.883536716s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:53:51.129292Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:52:07.641704Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "1.049271143s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:52:07.635483Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:52:06.572179Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "0.786045205s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:52:06.566050Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:52:05.746087Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "0.779605695s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:52:05.737116Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:51:44.836274Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "0.690967196s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:51:44.828510Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:51:43.649898Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "1.040259490s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:51:43.633265Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:50:59.117708Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "0.985085888s",
+      "status": 404
+    },
+    "severity": "WARNING",
+    "timestamp": "2026-12-17T10:50:59.111089Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:50:50.777723Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "0.890453875s",
+      "status": 404
+    },
+    "severity": "WARNING",
+    "timestamp": "2026-12-17T10:50:50.766822Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:50:49.501658Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "1.033311224s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:50:49.475978Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:50:49.008486Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "0.843288788s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:50:48.992206Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:47:45.568664Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "1.753210902s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:47:45.562011Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:47:42.577345Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "1.561022793s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:47:42.570735Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:47:38.316199Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "2.080063330s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:47:38.293177Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:47:36.444302Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "2.933728086s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:47:35.738598Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:47:35.696707Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "3.174476256s",
+      "status": 200
+    },
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:47:35.611697Z"
+  },
+  {
+    "severity": "DEBUG",
+    "timestamp": "2026-12-17T10:45:17.002957Z"
+  },
+  {
+    "httpRequest": {
+      "latency": "0.005746890s",
+      "status": 401
+    },
+    "severity": "WARNING",
+    "timestamp": "2026-12-17T10:45:16.989963Z"
+  },
+  {
+    "severity": "INFO",
+    "timestamp": "2026-12-17T10:45:06.687112Z"
+  }
+]

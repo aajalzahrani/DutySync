@@ -174,7 +174,7 @@ async function main() {
 
   const publicGroups = (groups, keyType = 'identity') => groups.map((group) => ({
     key: keyType === 'email' ? maskEmail(group.key) : group.key,
-    items: group.items.map(({ emailKey, ...item }) => item),
+    items: group.items.map((source) => { const item = { ...source }; delete item.emailKey; return item; }),
   }));
 
   const report = {

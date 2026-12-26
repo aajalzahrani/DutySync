@@ -1,9 +1,12 @@
 const functions = require('firebase-functions');
 const functionsV1 = require('firebase-functions/v1');
-const { onRequest } = require('firebase-functions/v2/https');
+const { onCall, onRequest } = require('firebase-functions/v2/https');
+const { onSchedule } = require('firebase-functions/v2/scheduler');
 const crypto = require('crypto');
 const admin = require('firebase-admin');
+const { getFunctions } = require('firebase-admin/functions');
 const { normalizeCallableInvocation } = require('./callableInvocation');
+const { createEducationCoverageCallable } = require('./educationCoverageCallable');
 const {
   importScheduleFromBase64,
   detectRosterType,
@@ -13,6 +16,7 @@ const {
   importPersonnelFileFromBase64,
   isPersonnelFileName,
 } = require('./personnelFileSync');
+const { createPersonnelFilePlatform } = require('./personnelFilePlatform');
 const {
   STAFF_DATA_ROSTER_TYPE,
   ORIENTEE_DATA_ROSTER_TYPE,
@@ -32,8 +36,10 @@ const {
   educationReminderDedupeKey,
   evaluateEducationMatches,
   isEducation9DCode,
+  resolveTargetContext,
 } = require('./orienteeMatching');
 const { normalizeRole } = require('./roles');
+const viewAsConfig = require('./shared/viewAsConfig.json');
 const {
   collectDeliveryTargets,
   createNotificationOnce,
@@ -42,15 +48,40 @@ const {
   isValidExpoPushToken,
   maskPushToken,
   notificationEligibility,
+  notificationDocumentId,
   registerDevice,
   updateOwnedDevice,
 } = require('./notificationReliability');
 const { buildCanonicalNotificationFields } = require('./notificationContract');
+const { resolveNotificationRecipientAuthority } = require('./notificationRecipientAuthority');
+const { createTrustedWorkflow } = require('./r3TrustedWorkflow');
 const {
   SwapDecisionError,
+  closeStartedSwapRequests,
+  createSwapRequestTransaction,
+  validateSmartSwapDiscovery,
   finalizeSwapDecisionTransaction,
+  reconcileLegacySwapAcceptanceTransaction,
+  respondToSwapTransaction,
+  shouldReconcileLegacyAcceptanceWrite,
 } = require('./swapDecision');
-const { createSelfDeleteAccountHandler } = require('./selfDeleteAccount');
+const {
+  DEFAULT_SWAP_AUTO_APPROVAL_SETTINGS,
+  SWAP_AUTO_APPROVAL_CONFIG_VERSION,
+  normalizeSwapAutoApprovalSettings,
+} = require('./swapAutoApproval');
+const { SwapDerivedScheduleError } = require('./swapDerivedScheduleSync');
+const { createSelfDeleteAccountHandler: createSelfDeleteAccountCoreHandler } = require('./selfDeleteAccount');
+const { createTechnicalSupportHandler } = require('./technicalSupport');
+const { createPublishedSchedulingCalendarHandler } = require('./publishedSchedulingCalendarRead');
+
+function createSelfDeleteAccountHandler(options) {
+  const handler = createSelfDeleteAccountCoreHandler(options);
+  return async (requestOrData, responseOrContext) => {
+    const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+    return handler(payload, context);
+  };
+}
 const {
   buildOneDriveContentBaselinePatch,
   decideOneDriveQueueImport,
@@ -58,6 +89,7 @@ const {
   hashWorkbookSemanticContent,
   shouldPersistOneDriveContentBaselineForSkip,
 } = require('./oneDriveContentHash');
+const { needsOneDriveCertificationImport } = require('./shared/domain/manpowerOneDriveCertificationGate');
 const {
   acquireOneDriveImportLease,
   releaseOneDriveImportLease,
@@ -67,13 +99,134 @@ const {
   pushContentForNotification,
 } = require('./eventNotificationContract');
 const { createEducationalActivitiesFunctions } = require('./educationalActivities');
+const { createEducatorHubCallable, createEducatorHubHandler, buildDutyRosterSnapshot, applyOperationalLocksToDutySnapshot } = require('./educatorHub');
+const { createTraineeAttendanceAutoCheckoutFunctions, createTraineeAttendanceCallable, createTraineeAttendanceHandler } = require('./traineeAttendance');
+const {
+  getDailyClinicalTemplate,
+  normalizeDailyClinicalArea,
+  resolveAmbulatoryTrack: resolveDailyClinicalAmbulatoryTrack,
+  isDailyClinicalSubmittedStatus,
+  dailyClinicalTraineeKey,
+  dailyClinicalProgressRecordId,
+} = require('./shared/domain/dailyClinicalProgress');
+const { createEducatorSummativeCallable, createEducatorSummativeHandler } = require('./educatorSummative');
+const { createAppControlHandlers } = require('./appControl');
+const { createOperationsPulseReadModel } = require('./operationsPulseReadModel');
+const { createPlanBaselineService } = require('./planBaselineService');
+const { createLoadStatsReminderFunctions } = require('./loadStatsReminder');
+const { createNotificationHealthHandler } = require('./notificationHealth');
+const { createActingSupervisorAccessHandler } = require('./actingSupervisorAccess');
+const { createShiftEventMutationHandler, processDueEventLifecycle, ACTIVE_EVENT_STATUSES } = require('./shiftEventMutation');
+// P01+P02 staged operational bridge. Secrets are NOT generated or deployed by this patch.
+const {principalHasCurrentAccess} = require('./employeeDirectoryRead');
+const {createNewEventSearchAuthority} = require('./newEventSearchAuthority');
+const {createNewEventEmployeeSearch} = require('./newEventEmployeeSearch');
+const {createNewEventSelectionTransactionGuard} = require('./newEventSelectionTransactionGuard');
+const {createNewEventEffectiveDutyAdapter} = require('./newEventEffectiveDutyAdapter');
+const {
+  keyFromEnv, invalidateOnImport,recordTrustedImport,createTrustedIndexOrchestrator,
+} = require('./newEventTrustedImportPipeline');
+const NEW_EVENT_SOURCE_BRIDGE_ENABLED = process.env.DUTYSYNC_NEW_EVENT_SOURCE_BRIDGE_ENABLED === 'true';
+// Capture real import provenance even while client search is closed. This
+// cannot enable Event search or auto-check OneDrive; only the existing trusted
+// import callback can write verified receipts. An emergency capture kill switch
+// remains available without altering any user's OneDrive check setting.
+const NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED =
+  process.env.DUTYSYNC_NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_DISABLED !== 'true';
+
+const { buildEventTraineeCoverageNotificationPlan, coverageRowsFingerprint } = require('./eventTraineeCoverageNotifications');
+const { createTimeBalanceFunctions } = require('./timeBalance');
+const { runDailyPersonnelNotifications } = require('./personnelNotifications');
+const { createRcaChallengesHandler } = require('./rcaChallenges');
+const {
+  audienceLabel: getBroadcastAudienceLabel,
+  normalizeAudience: normalizeBroadcastAudience,
+  loadBroadcastEmployeeDirectory,
+  resolveBroadcastAudience,
+  searchBroadcastEmployees,
+} = require('./broadcastAudience');
+const {
+  createAccessPrincipalHandlers,
+  syncAccessPrincipalForEmployee,
+} = require('./accessPrincipal');
+const { createEmployeeAuthorityMutationHandler } = require('./employeeAuthorityMutation');
+const { createEmployeeDirectoryReadHandler } = require('./employeeDirectoryRead');
+const { createManpowerVacationBookingMutationHandler } = require('./manpowerVacationBookingMutation');
+const { createManpowerOfficialCalendarHandler } = require('./manpowerOfficialCalendar');
+const { createManpowerOperationalReadModelHandler } = require('./manpowerOperationalReadModel');
+const { issueRequests: issueManpowerNeededRequests } = require('./manpowerOperationalDispatcher');
+const { createManpowerResponseHandler } = require('./manpowerOperationalResponse');
+// Coordinator remains disabled until calendar, Emulator, and on-device gates PASS.
+const { isReleaseEnvironmentEnabled } = require('./shared/domain/manpowerFeatureRollout');
+const { createManpowerFeatureAvailabilityHandler } = require('./manpowerFeatureAvailability');
+const MANPOWER_OPERATIONAL_RELEASE_ENABLED = isReleaseEnvironmentEnabled();
+const { claimEmployeeAuthUidBinding } = require('./employeeAuthUidBinding');
+const {
+  DeviceAccountBindingError,
+  claimDeviceAccountBinding,
+  releaseDeviceAccountBindingsForAuthUid,
+} = require('./deviceAccountBinding');
 
 admin.initializeApp();
 
 const db = admin.firestore();
+// Let the transaction runner receive ABORTED instead of retry-request replaying
+// a transactional read against a closed transaction ID. Use the installed GAX
+// status-aware streaming implementation; never retry INVALID_ARGUMENT ourselves.
+db.settings({ gaxServerStreamingRetries: true });
 const auth = admin.auth();
 const storage = admin.storage();
 const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
+
+const rcaChallengesHandler = createRcaChallengesHandler({
+  admin,
+  db,
+  HttpsError: functions.https.HttpsError,
+  resolveAuthenticatedEmployee: (...args) => resolveAuthenticatedEmployee(...args),
+  normalizeRole,
+});
+
+exports.rcaChallengesApi = onCall({ timeoutSeconds: 60, memory: '256MiB' }, async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return rcaChallengesHandler(payload, context);
+});
+
+async function enqueueDailyClinicalProgressTimeoutTask({ recordId, directoryId, dueAtMs, expectedStatus = '', expectedRevision = 0 }) {
+  const cleanRecordId = String(recordId || '').trim();
+  const cleanDirectoryId = String(directoryId || '').trim();
+  const scheduledAtMs = Number(dueAtMs || 0);
+  if (!cleanRecordId || !cleanDirectoryId || !Number.isFinite(scheduledAtMs)) {
+    throw new Error('Daily Clinical Progress timeout task identity is invalid.');
+  }
+  // Cloud Tasks accepts a schedule in the immediate future. If a safety reconciler
+  // discovers an already-due record, dispatch it immediately rather than failing.
+  const scheduleTimeMs = Math.max(Date.now() + 1000, scheduledAtMs);
+  const queue = getFunctions().taskQueue('processDailyClinicalProgressTimeoutTask');
+  await queue.enqueue(
+    {
+      recordId: cleanRecordId,
+      directoryId: cleanDirectoryId,
+      dueAtMs: scheduledAtMs,
+      expectedStatus: String(expectedStatus || '').trim(),
+      expectedRevision: Number(expectedRevision || 0),
+    },
+    { scheduleTime: new Date(scheduleTimeMs), dispatchDeadlineSeconds: 120 },
+  );
+}
+
+const educatorHubHandler = createEducatorHubHandler({
+  admin,
+  db,
+  HttpsError: functions.https.HttpsError,
+  canonicalEmployeeId,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  isEducation9DCode,
+  scheduleDailyProgressTimeoutTask: enqueueDailyClinicalProgressTimeoutTask,
+  loadEffectivePreceptorAuthority: (dateKey) => traineeAttendanceHandler.loadEffectivePreceptorAuthority(dateKey),
+  assertEffectivePreceptorAuthority: (transaction, relationship) => traineeAttendanceHandler.assertEffectivePreceptorAuthority(transaction, relationship),
+});
 
 const educationalActivityFunctions = createEducationalActivitiesFunctions({
   functions,
@@ -82,11 +235,530 @@ const educationalActivityFunctions = createEducationalActivitiesFunctions({
   db,
   evaluateEmployeeAccess,
   todayIsoRiyadh,
+  resolveEducatorHubAccess: (context, payload = {}) => educatorHubHandler({
+    ...(payload?.viewAsPreview ? { viewAsPreview: payload.viewAsPreview } : {}),
+    action: 'access',
+  }, context),
 });
+
+const educatorHubCallable = createEducatorHubCallable({
+  handler: educatorHubHandler,
+  normalizeCallableInvocation,
+});
+
+async function enqueueTraineeAttendanceTask({ sessionId, dueAtMs, taskType = 'auto_checkout', activeBreakId = '' }) {
+  const cleanSessionId = String(sessionId || '').trim();
+  const scheduledAtMs = Number(dueAtMs || 0);
+  const cleanTaskType = String(taskType || 'auto_checkout').trim().toLowerCase();
+  const cleanBreakId = String(activeBreakId || '').trim();
+  if (!cleanSessionId || !Number.isFinite(scheduledAtMs) || scheduledAtMs <= Date.now()) {
+    throw new Error('Orientee Attendance task schedule is invalid.');
+  }
+  if (cleanTaskType !== 'auto_checkout' && cleanTaskType !== 'break_timeout') {
+    throw new Error('Orientee Attendance task type is invalid.');
+  }
+  if (cleanTaskType === 'break_timeout' && !cleanBreakId) {
+    throw new Error('Orientee Attendance break timeout identity is required.');
+  }
+  const queue = getFunctions().taskQueue('processTraineeAttendanceAutoCheckoutTask');
+  const payload = cleanTaskType === 'break_timeout'
+    ? { sessionId: cleanSessionId, dueAtMs: scheduledAtMs, taskType: cleanTaskType, activeBreakId: cleanBreakId }
+    : { sessionId: cleanSessionId, dueAtMs: scheduledAtMs };
+  await queue.enqueue(
+    payload,
+    { scheduleTime: new Date(scheduledAtMs), dispatchDeadlineSeconds: 120 },
+  );
+}
+
+function enqueueTraineeAttendanceAutoCheckoutTask(input) {
+  return enqueueTraineeAttendanceTask({ ...input, taskType: 'auto_checkout' });
+}
+
+function enqueueTraineeAttendanceBreakTimeoutTask(input) {
+  return enqueueTraineeAttendanceTask({ ...input, taskType: 'break_timeout' });
+}
+
+const traineeAttendanceHandler = createTraineeAttendanceHandler({
+  admin,
+  db,
+  HttpsError: functions.https.HttpsError,
+  resolveAuthenticatedEmployee: (...args) => resolveAuthenticatedEmployee(...args),
+  normalizeRole,
+  canonicalEmployeeId,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  createNotificationOnce,
+  scheduleAutoCheckoutTask: enqueueTraineeAttendanceAutoCheckoutTask,
+  scheduleBreakTimeoutTask: enqueueTraineeAttendanceBreakTimeoutTask,
+  verifyEducatorHubReadAccess: (context) => educatorHubHandler({ action: "access" }, context),
+});
+const traineeAttendanceCallable = createTraineeAttendanceCallable({
+  handler: traineeAttendanceHandler,
+  normalizeCallableInvocation,
+});
+const traineeAttendanceAutoCheckout = createTraineeAttendanceAutoCheckoutFunctions({
+  admin,
+  db,
+  getFunctions,
+  createNotificationOnce,
+});
+
+const educatorSummativeHandler = createEducatorSummativeHandler({
+  db,
+  HttpsError: functions.https.HttpsError,
+  canonicalEmployeeId,
+  evaluateEmployeeAccess,
+  isEducation9DCode,
+  verifyEducatorHubAccess: (context) => educatorHubHandler({ action: "access" }, context),
+});
+const educatorSummativeCallable = createEducatorSummativeCallable({
+  handler: educatorSummativeHandler,
+  normalizeCallableInvocation,
+});
+
+const appControlHandlers = createAppControlHandlers({
+  functions,
+  admin,
+  db,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+});
+
+const accessPrincipalHandlers = createAccessPrincipalHandlers({
+  functions,
+  admin,
+  db,
+  canonicalEmployeeId,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+});
+
+const planBaselineService = createPlanBaselineService({
+  functions,
+  functionsV1,
+  admin,
+  db,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  normalizeCallableInvocation,
+});
+
+const operationsPulseReadModel = createOperationsPulseReadModel({
+  functions,
+  functionsV1,
+  admin,
+  db,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  normalizeCallableInvocation,
+  planBaseline: planBaselineService.helpers,
+});
+
+const loadStatsReminderFunctions = createLoadStatsReminderFunctions({
+  functionsV1,
+  db,
+  admin,
+});
+
+const notificationHealthHandler = createNotificationHealthHandler({
+  functions,
+  db,
+  resolveCaller: resolveAuthenticatedEmployee,
+  normalizeRole,
+});
+
+const validateActingSupervisorAccessHandler = createActingSupervisorAccessHandler({
+  functions,
+  db,
+  resolveAuthenticatedEmployee,
+  normalizeRole,
+});
+
+const historicalAdministrativeClosureReadHandler = require('./historicalAdministrativeClosure')
+  .createAdministrativeClosureReadHandler({
+    db,
+    resolveAuthenticatedEmployee,
+    normalizeRole,
+    canonicalEmployeeId,
+    HttpsError: functions.https.HttpsError,
+  });
+
+// The same transaction-bound adapter is used by search and Event save.
+// Direct SDK fallbacks, client-provided roles, and unsigned import flags are forbidden.
+const readNewEventEffectiveDuty = createNewEventEffectiveDutyAdapter({db,canonicalId:canonicalEmployeeId});
+const verifyNewEventSelection = createNewEventSelectionTransactionGuard({
+  db,principalCurrent:principalHasCurrentAccess,
+  personCurrent:(person)=>evaluateEmployeeAccess(person,todayIsoRiyadh()).allowed === true,
+  normalizeRole,canonicalId:canonicalEmployeeId,readEffectiveDuty:readNewEventEffectiveDuty,
+});
+const resolveNewEventAuthority = createNewEventSearchAuthority({
+  db,HttpsError:functions.https.HttpsError,normalizeRole,principalHasCurrentAccess,
+  evaluateEmployeeAccess,todayIsoRiyadh,canonicalEmployeeId,
+  // Acting is excluded: no verified date/shift-bound Acting resolver was supplied.
+  resolveActing:null,
+});
+
+const mutateShiftEventOperationalHandler = createShiftEventMutationHandler({
+  functions,
+  admin,
+  db,
+  resolveAuthenticatedEmployee,
+  normalizeRole,
+  canonicalEmployeeId,
+  verifyNewEventSelection:NEW_EVENT_SOURCE_BRIDGE_ENABLED ? verifyNewEventSelection
+    : async()=>{throw Error('source_bridge_disabled');},
+  requireVerifiedEventSelection:false, // legacy migration remains explicitly gated
+});
+
+const mutateEmployeeDirectoryHandler = createEmployeeAuthorityMutationHandler({
+  admin,
+  db,
+  canonicalEmployeeId,
+  normalizeRole,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  HttpsError: functions.https.HttpsError,
+  releaseDeviceAccountBindingsForAuthUid,
+  invalidateNewEventDirectoryInTransaction:NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED ? async(transaction)=>{
+    const ref=db.collection('newEventSearchSourceState').doc('event_global');
+    // Read before writing to participate in the transaction retry protocol.
+    await transaction.get(ref);
+    transaction.set(ref,{status:'pending_certification',
+      generation:require('node:crypto').randomBytes(16).toString('hex'),
+      invalidatedAt:admin.firestore.FieldValue.serverTimestamp(),
+      reason:'employee_directory_changed'}, {merge:true});
+  } : undefined,
+});
+
+const readEmployeeDirectoryHandler = createEmployeeDirectoryReadHandler({
+  functions,
+  db,
+  canonicalEmployeeId,
+  normalizeRole,
+});
+
+const publishedSchedulingCalendarHandler = createPublishedSchedulingCalendarHandler({db,functions});
+// R3 scope: readPublishedSchedulingCalendar is deferred, not an active export.
+
+const timeBalanceService = createTimeBalanceFunctions({
+  functions,
+  functionsV1,
+  admin,
+  db,
+  resolveAuthenticatedEmployee,
+  normalizeRole,
+  canonicalEmployeeId,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+});
+
+const personnelFilePlatform = createPersonnelFilePlatform({
+  functionsV1,
+  admin,
+  db,
+  HttpsError: functions.https.HttpsError,
+  resolveAuthenticatedEmployee,
+  normalizeRole,
+  canonicalEmployeeId,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+});
+
+const technicalSupportHandler = createTechnicalSupportHandler({
+  admin,
+  db,
+  HttpsError: functions.https.HttpsError,
+  resolveAuthenticatedEmployee,
+  canonicalEmployeeId,
+  evaluateEmployeeAccess,
+  todayIsoRiyadh,
+  createNotificationOnce,
+  assertPrimaryOwnerActor,
+  primaryOwnerEmployeeId: PRIMARY_OWNER_EMPLOYEE_ID,
+});
+
+Object.entries(timeBalanceService.callables).forEach(([name, handler]) => {
+  exports[name] = functions.https.onCall(async (requestOrData, responseOrContext) => {
+    const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+    return handler(payload, context);
+  });
+});
+Object.entries(timeBalanceService.triggers).forEach(([name, handler]) => {
+  exports[name] = handler;
+});
+
+exports.personnelFileControlApi = onCall({ timeoutSeconds: 300, memory: '1GiB' }, async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return personnelFilePlatform.handler(payload, context);
+});
+exports.technicalSupportApi = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return technicalSupportHandler(payload, context);
+});
+exports.purgeInactivePersonnelFileOnEmployeeInactive = personnelFilePlatform.inactiveTrigger;
 
 Object.entries(educationalActivityFunctions).forEach(([name, handler]) => {
   exports[name] = handler;
 });
+
+exports.educatorHubApi = functions.https.onCall(educatorHubCallable);
+// Deploy this read-only endpoint alone: educatorHubApi's historical approval
+// implementation is deliberately NOT part of the independent 9D cutover.
+exports.readEducation9DCoverage = onCall({ region: 'us-central1', memory: '256MiB', timeoutSeconds: 60 }, createEducationCoverageCallable({
+  admin, db, HttpsError: functions.https.HttpsError, normalizeCallableInvocation,
+  canonicalEmployeeId, normalizeRole, evaluateEmployeeAccess, todayIsoRiyadh, isEducation9DCode,
+}));
+exports.processDailyClinicalProgressTimeoutTask = functionsV1.tasks.taskQueue({
+  retryConfig: { maxAttempts: 5, minBackoffSeconds: 30 },
+  rateLimits: { maxConcurrentDispatches: 10 },
+}).onDispatch(async (payload) => educatorHubHandler.processDailyProgressTimeoutTask(payload || {}));
+exports.reconcileDailyClinicalProgressTimeouts = functionsV1.pubsub
+  .schedule('every 30 minutes')
+  .timeZone('Asia/Riyadh')
+  .onRun(async () => educatorHubHandler.reconcileDailyProgressTimeouts());
+exports.educatorSummativeApi = functions.https.onCall(educatorSummativeCallable);
+exports.traineeAttendanceApi = functions.https.onCall(traineeAttendanceCallable);
+exports.processTraineeAttendanceAutoCheckoutTask = functionsV1.tasks.taskQueue({
+  retryConfig: { maxAttempts: 5, minBackoffSeconds: 30 },
+  rateLimits: { maxConcurrentDispatches: 10 },
+}).onDispatch(traineeAttendanceAutoCheckout.onTask);
+
+Object.entries(planBaselineService.exports).forEach(([name, handler]) => {
+  exports[name] = handler;
+});
+
+Object.entries(operationsPulseReadModel.exports).forEach(([name, handler]) => {
+  exports[name] = handler;
+});
+
+Object.entries(loadStatsReminderFunctions).forEach(([name, handler]) => {
+  exports[name] = handler;
+});
+
+exports.getNotificationHealth = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return notificationHealthHandler(payload, context);
+});
+
+const notificationHistoryHandler = require('./notificationHistory').createNotificationHistoryHandler({db,functions,auth});
+const loadStatsMutationHandler = require('./loadStatsMutation').createLoadStatsMutationHandler({db,admin,functions});
+// Protected Load Stats save. This export never sends reminders or Manpower requests.
+// Deployment is deliberately separate from local patch installation.
+exports.mutateLoadStatsShift = onCall({ region: 'us-central1' }, async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return loadStatsMutationHandler(payload, context);
+});
+exports.getMyNotificationHistory = onCall({secrets:['DUTYSYNC_NOTIFICATION_HISTORY_CURSOR_KEY']}, async (requestOrData, responseOrContext) => {
+  const {payload,context} = normalizeCallableInvocation(requestOrData,responseOrContext);
+  return notificationHistoryHandler(payload,context);
+});
+
+exports.validateActingSupervisorAccess = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return validateActingSupervisorAccessHandler(payload, context);
+});
+
+const dashboardCoverageReadHandler = require('./dashboardCoverageRead').createDashboardCoverageReadHandler({
+  db, admin, HttpsError: functionsV1.https.HttpsError,
+});
+exports.readDashboardEventCoverage = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return dashboardCoverageReadHandler(payload, context);
+});
+Object.assign(exports, require('./dashboardCoverageInvalidation').createDashboardCoverageTriggers({ functionsV1, db, admin }));
+
+// Phase 4A READ ONLY: server validates immutable source updateTime before
+// reporting an administrative History overlay. No closure writer is exported.
+exports.readShiftEventAdministrativeClosures = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return historicalAdministrativeClosureReadHandler(payload, context);
+});
+
+// Dedicated indexed search callable. The secret must be 32 random bytes encoded
+// as 64 hex characters; absent secrets fail closed (not a directory scan).
+// An internal scheduled retry carries the SEAL secret (v1 queue workers do
+// not have an authenticated secret binding). It is disabled by default and
+// never accepts a client payload or self-asserted ready flags.
+exports.certifyNewEventEmployeeSearchIndex = onSchedule({
+  serviceAccount: 'dutysync-event-certifier@staff-request-app.iam.gserviceaccount.com',region:'us-central1',schedule:'every 30 minutes',
+  secrets:['DUTYSYNC_NEW_EVENT_IMPORT_SEAL_KEY'],timeoutSeconds:300,memory:'1GiB'},async()=>{
+  if(!NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED && !NEW_EVENT_SOURCE_BRIDGE_ENABLED)return;
+  // Never generate missing source records; inspect only an already recorded
+  // trusted import state before attempting a private certification.
+  const current=await db.collection('newEventSearchSourceState').doc('event_global').get();
+  if(!current.exists || !['pending_certification','ready'].includes(current.data()?.status))return;
+  const key=keyFromEnv('DUTYSYNC_NEW_EVENT_IMPORT_SEAL_KEY');
+  if(!key){console.warn('New Event index seal key unavailable.');return;}
+  try {await createTrustedIndexOrchestrator({db,sealKey:key}).certifyAndPublish();}
+  catch(error){console.warn('New Event index remains HOLD:',String(error?.code||'source_not_certified').slice(0,80));}
+});
+
+exports.searchNewEventEmployees = onCall({
+  serviceAccount: 'dutysync-event-search@staff-request-app.iam.gserviceaccount.com',
+  invoker: 'public', // Firebase callable transport; requires separately signed IAM approval.
+  region:'us-central1',secrets:['DUTYSYNC_NEW_EVENT_SEARCH_CURSOR_KEY'],
+  timeoutSeconds:60,memory:'512MiB'}, async (requestOrData,responseOrContext)=>{
+  const {payload,context}=normalizeCallableInvocation(requestOrData,responseOrContext);
+  if(!NEW_EVENT_SOURCE_BRIDGE_ENABLED)throw new functions.https.HttpsError('failed-precondition','Employee search is unavailable.');
+  const cursorKey=keyFromEnv('DUTYSYNC_NEW_EVENT_SEARCH_CURSOR_KEY');
+  if(!cursorKey)throw new functions.https.HttpsError('failed-precondition','Employee search is unavailable.');
+  const search=createNewEventEmployeeSearch({db,HttpsError:functions.https.HttpsError,
+    resolveAuthority:resolveNewEventAuthority,cursorKey,
+    readDuty:async(identityKey,form,authority,row)=>{
+      try {
+        return await db.runTransaction(async transaction=>{
+          const manifestSnap=await transaction.get(db.collection('newEventEmployeeSearchManifests').doc(authority.scopeKey));
+          const employeeSnap=await transaction.get(db.collection('employees').doc(identityKey));
+          if(!manifestSnap.exists||!employeeSnap.exists)return {identityCurrent:false,status:'UNKNOWN',complete:false,fresh:false};
+          const person=employeeSnap.data()||{};
+          const currentId=canonicalEmployeeId(person.employeeIdNormalized||person.employeeId);
+          const identityCurrent=Boolean(currentId&&currentId===row?.employeeIdCanonical
+            &&String(person.fullName||person.employeeName||'').trim()===row?.displayName
+            &&evaluateEmployeeAccess(person,todayIsoRiyadh()).allowed===true);
+          if(!identityCurrent)return {identityCurrent:false,status:'UNKNOWN',complete:false,fresh:false};
+          const duty=await readNewEventEffectiveDuty({transaction,identityKey,
+            employeeId:person.employeeIdNormalized||person.employeeId,form,manifest:manifestSnap.data()});
+          return {...duty,identityCurrent:true};
+        });
+      }catch{return {status:'UNKNOWN',complete:false,fresh:false};}
+    },
+  });
+  return search(payload,context);
+});
+
+exports.mutateShiftEventOperational = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const dashboardAckStartedAt = Date.now();
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const result = await mutateShiftEventOperationalHandler(payload, context);
+  // Read-only post-commit projection. Its failure never changes the successful
+  // Event mutation response or causes a duplicate write/push on client retry.
+  if (result?.ok && Array.isArray(payload.dashboardCoverageSlots) && payload.dashboardCoverageSlots.length <= 16 && Date.now() - dashboardAckStartedAt < 20000) {
+    let deadline;
+    try {
+      const projection = await Promise.race([
+        dashboardCoverageReadHandler({ slots: payload.dashboardCoverageSlots }, context),
+        new Promise((_, reject) => { deadline = setTimeout(() => reject(new Error('coverage_read_timeout')), 4000); }),
+      ]);
+      result.dashboardCoverageProjection = projection;
+    } catch { console.warn('Dashboard coverage reconciliation pending after Event commit.'); }
+    finally { if (deadline) clearTimeout(deadline); }
+  }
+  if (result?.ok && MANPOWER_OPERATIONAL_RELEASE_ENABLED) {
+    try {
+      await require('./manpowerRecipientHandoff').reconcileRecipients({db,admin,enabled:true});
+    } catch  {
+      // The Event already committed. Do not misreport it as failed or duplicate
+      // its mutation; the existing Event trigger and reply path can reconcile.
+      console.warn('Manpower recipient reconciliation pending after Event mutation.');
+    }
+  }
+  return result;
+});
+
+const mutateManpowerVacationBookingHandler = createManpowerVacationBookingMutationHandler({ functions, admin, db });
+exports.mutateManpowerVacationBooking = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const {payload,context} = normalizeCallableInvocation(requestOrData,responseOrContext);
+  return mutateManpowerVacationBookingHandler(payload,context);
+});
+
+const bookingHandoffTrigger = require('./manpowerBookingHandoffTrigger').createBookingHandoffTrigger({
+  db, admin, enabled: () => MANPOWER_OPERATIONAL_RELEASE_ENABLED,
+});
+// Certified server-managed Bookings trigger a fresh bounded recipient handoff.
+exports.reconcileManpowerBookingOnWrite = functionsV1
+  .runWith({failurePolicy:true})
+  .firestore.document('bookings/{bookingId}')
+  .onWrite((change) => bookingHandoffTrigger(change));
+
+// Owner-authorized calendar and rollout control. No release is implicit.
+const manpowerAvailabilityHandler = createManpowerFeatureAvailabilityHandler({db,functions});
+exports.getManpowerFeatureAvailability = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const {payload,context} = normalizeCallableInvocation(requestOrData,responseOrContext);
+  return manpowerAvailabilityHandler(payload,context);
+});
+
+// Owner-authorized calendar administration only. Does NOT enable dispatch or responses.
+const manpowerOfficialCalendarHandler = createManpowerOfficialCalendarHandler({ db, admin, functions });
+exports.manpowerOfficialCalendarApi = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const {payload,context} = normalizeCallableInvocation(requestOrData,responseOrContext);
+  return manpowerOfficialCalendarHandler(payload,context);
+});
+
+// A bounded server-only coverage resolver; Dashboard remains on its legacy
+// read path until complete Emulator / calendar / release verification.
+const manpowerOperationalReadModelHandler = createManpowerOperationalReadModelHandler({ db, functions });
+// Existing callable read path is loadOperationsPulseReadModel/action=operational_slot.
+// No extra coverage callable; avoids redundant API and source divergence.
+
+// Same Firestore transaction issues the request and its notification.
+// Uses the EXISTING notifications trigger; no duplicate push sender.
+// Feature-gated OFF for the local candidate build.
+exports.issueManpowerNeededAt1300 = functionsV1.pubsub
+  .schedule('0 13 * * 0-4')
+  .timeZone('Asia/Riyadh')
+  .onRun(async () => {
+    const result = await issueManpowerNeededRequests({
+      db,admin,now:new Date(),enabled:MANPOWER_OPERATIONAL_RELEASE_ENABLED,
+    });
+    // No names, employee IDs, message text or notification tokens in logs.
+    console.log('MANPOWER_1300_RESULT',JSON.stringify({state:result.state,issued:result.issued}));
+    return null;
+  });
+
+const manpowerNeededResponseHandler = createManpowerResponseHandler({
+  db, admin, functions, enabled: MANPOWER_OPERATIONAL_RELEASE_ENABLED,
+});
+exports.submitManpowerNeededResponse = functions.https.onCall(async (requestOrData,responseOrContext) => {
+  const {payload,context} = normalizeCallableInvocation(requestOrData,responseOrContext);
+  return manpowerNeededResponseHandler(payload,context);
+});
+
+exports.mutateEmployeeDirectory = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return mutateEmployeeDirectoryHandler(payload, context);
+});
+
+exports.readEmployeeDirectory = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return readEmployeeDirectoryHandler(payload, context);
+});
+
+const appControlCallableExports = {
+  loadAppControl: appControlHandlers.load,
+  saveAppControlDraft: appControlHandlers.savePolicyDraft,
+  validateAppControlDraft: appControlHandlers.validatePolicyDraft,
+  previewAppControlImpact: appControlHandlers.previewPolicyImpact,
+  publishAppControlPolicy: appControlHandlers.publishPolicy,
+  rollbackAppControlPolicy: appControlHandlers.rollbackPolicy,
+  registerKnownAppRelease: appControlHandlers.registerKnownRelease,
+  saveAdvertisementDraft: appControlHandlers.saveAdvertisementDraft,
+  publishAdvertisement: appControlHandlers.publishAdvertisement,
+  pauseAdvertisement: appControlHandlers.pauseAdvertisement,
+  resumeAdvertisement: appControlHandlers.resumeAdvertisement,
+  archiveAdvertisement: appControlHandlers.archiveAdvertisement,
+  rollbackAdvertisement: appControlHandlers.rollbackAdvertisement,
+  updateAdsSettings: appControlHandlers.updateAdsSettings,
+};
+
+Object.entries(appControlCallableExports).forEach(([name, handler]) => {
+  exports[name] = functions.https.onCall(async (requestOrData, responseOrContext) => {
+    const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+    return handler(payload, context);
+  });
+});
+
+exports.backfillEmployeeAccessPrincipals = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  return accessPrincipalHandlers.backfill(payload, context);
+});
+
+exports.syncEmployeeAccessPrincipalOnWrite = functionsV1.firestore
+  .document('employees/{employeeDocId}')
+  .onWrite((change) => accessPrincipalHandlers.onEmployeeWrite(change));
 
 function normalizeEmail(email) {
   return String(email || '').trim().toLowerCase();
@@ -288,143 +960,6 @@ function getOneDriveDirectoryDataSkip(settings, rosterType, fileHash, contentHas
   return null;
 }
 
-const DASHBOARD_SUMMARY_REF = db.collection('summaries').doc('dashboard_current');
-
-function emptyDashboardRequestsSnapshot() {
-  return {
-    vacationRequests: 0,
-    shiftSwapRequests: 0,
-    pending: 0,
-    approved: 0,
-    rejected: 0,
-  };
-}
-
-function normalizeDashboardStatus(value) {
-  return String(value || '').trim().toLowerCase();
-}
-
-function isDashboardApprovedStatus(value) {
-  const status = normalizeDashboardStatus(value);
-  return status.includes('approved') || status.includes('accept') || status.includes('confirmed');
-}
-
-function isDashboardRejectedStatus(value) {
-  const status = normalizeDashboardStatus(value);
-  return status.includes('reject') || status.includes('cancel') || status.includes('decline');
-}
-
-function summarizeRequestDoc(raw = {}) {
-  const summary = emptyDashboardRequestsSnapshot();
-  const type = normalizeDashboardStatus(raw.requestType || raw.type);
-  const status = normalizeDashboardStatus(raw.status || raw.operationDecision);
-
-  if (type.includes('vacation') || type.includes('annual') || type.includes('leave')) summary.vacationRequests = 1;
-  if (type.includes('swap')) summary.shiftSwapRequests = 1;
-
-  if (isDashboardApprovedStatus(status)) summary.approved = 1;
-  else if (isDashboardRejectedStatus(status)) summary.rejected = 1;
-  else summary.pending = 1;
-
-  return summary;
-}
-
-function summarizeSwapDoc(raw = {}) {
-  const summary = emptyDashboardRequestsSnapshot();
-  const status = normalizeDashboardStatus(raw.status || raw.operationDecision || raw.employeeBResponse);
-  const operationDecision = normalizeDashboardStatus(raw.operationDecision);
-
-  summary.shiftSwapRequests = 1;
-
-  if (isDashboardApprovedStatus(status) || operationDecision.includes('approved')) summary.approved = 1;
-  else if (isDashboardRejectedStatus(status) || operationDecision.includes('rejected')) summary.rejected = 1;
-  else summary.pending = 1;
-
-  return summary;
-}
-
-function subtractDashboardSnapshots(nextValue, prevValue) {
-  const nextSnapshot = nextValue || emptyDashboardRequestsSnapshot();
-  const prevSnapshot = prevValue || emptyDashboardRequestsSnapshot();
-
-  return {
-    vacationRequests: Number(nextSnapshot.vacationRequests || 0) - Number(prevSnapshot.vacationRequests || 0),
-    shiftSwapRequests: Number(nextSnapshot.shiftSwapRequests || 0) - Number(prevSnapshot.shiftSwapRequests || 0),
-    pending: Number(nextSnapshot.pending || 0) - Number(prevSnapshot.pending || 0),
-    approved: Number(nextSnapshot.approved || 0) - Number(prevSnapshot.approved || 0),
-    rejected: Number(nextSnapshot.rejected || 0) - Number(prevSnapshot.rejected || 0),
-  };
-}
-
-function hasDashboardSnapshotDelta(delta) {
-  return Object.values(delta || {}).some((value) => Number(value || 0) !== 0);
-}
-
-async function rebuildDashboardRequestsSnapshot() {
-  const [requestsSnap, swapsSnap] = await Promise.all([
-    db.collection('requests').get(),
-    db.collection('swaps').get().catch(() => ({ docs: [] })),
-  ]);
-
-  const totals = emptyDashboardRequestsSnapshot();
-
-  requestsSnap.docs.forEach((docSnap) => {
-    const item = summarizeRequestDoc(docSnap.data() || {});
-    totals.vacationRequests += item.vacationRequests;
-    totals.shiftSwapRequests += item.shiftSwapRequests;
-    totals.pending += item.pending;
-    totals.approved += item.approved;
-    totals.rejected += item.rejected;
-  });
-
-  (swapsSnap.docs || []).forEach((docSnap) => {
-    const item = summarizeSwapDoc(typeof docSnap.data === 'function' ? (docSnap.data() || {}) : {});
-    totals.vacationRequests += item.vacationRequests;
-    totals.shiftSwapRequests += item.shiftSwapRequests;
-    totals.pending += item.pending;
-    totals.approved += item.approved;
-    totals.rejected += item.rejected;
-  });
-
-  await DASHBOARD_SUMMARY_REF.set({
-    requestsSnapshot: totals,
-    requestsSnapshotInitializedAt: admin.firestore.FieldValue.serverTimestamp(),
-    requestsSnapshotUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
-
-  return totals;
-}
-
-async function ensureDashboardRequestsSnapshotInitialized() {
-  const snap = await DASHBOARD_SUMMARY_REF.get();
-  const data = snap.data() || {};
-  const current = data.requestsSnapshot || null;
-  const hasCurrentCounts = current && ['vacationRequests', 'shiftSwapRequests', 'pending', 'approved', 'rejected']
-    .some((key) => Number(current[key] || 0) > 0);
-
-  if (data.requestsSnapshotInitializedAt || hasCurrentCounts) {
-    return current || emptyDashboardRequestsSnapshot();
-  }
-
-  return rebuildDashboardRequestsSnapshot();
-}
-
-async function applyDashboardRequestsSnapshotDelta(delta) {
-  if (!hasDashboardSnapshotDelta(delta)) return;
-
-  await DASHBOARD_SUMMARY_REF.set({
-    'requestsSnapshot.vacationRequests': admin.firestore.FieldValue.increment(Number(delta.vacationRequests || 0)),
-    'requestsSnapshot.shiftSwapRequests': admin.firestore.FieldValue.increment(Number(delta.shiftSwapRequests || 0)),
-    'requestsSnapshot.pending': admin.firestore.FieldValue.increment(Number(delta.pending || 0)),
-    'requestsSnapshot.approved': admin.firestore.FieldValue.increment(Number(delta.approved || 0)),
-    'requestsSnapshot.rejected': admin.firestore.FieldValue.increment(Number(delta.rejected || 0)),
-    requestsSnapshotInitializedAt: admin.firestore.FieldValue.serverTimestamp(),
-    requestsSnapshotUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
-}
-
 async function getEmployeeByEmployeeId(employeeId) {
   let lookupPlan;
   try {
@@ -498,6 +1033,7 @@ async function notifyPrimaryOwnerAboutAccessRequest(requestId, message) {
 }
 
 async function assertOwner(context, payload = {}) {
+  if (context?.auth?.token?.firebase?.tenant != null) throw new functions.https.HttpsError('permission-denied', 'This account is not available in this application.');
   let uid = context?.auth?.uid || '';
   let tokenEmail = normalizeEmail(context?.auth?.token?.email);
 
@@ -508,6 +1044,7 @@ async function assertOwner(context, payload = {}) {
   if (!uid && suppliedToken) {
     try {
       const decoded = await auth.verifyIdToken(suppliedToken);
+      if (decoded.firebase?.tenant != null) throw new Error('unsupported_auth_tenant');
       uid = decoded.uid || '';
       tokenEmail = normalizeEmail(decoded.email);
     } catch (error) {
@@ -536,6 +1073,7 @@ async function assertOwner(context, payload = {}) {
 }
 
 async function assertRosterUploader(context, payload = {}) {
+  if (context?.auth?.token?.firebase?.tenant != null) throw new functions.https.HttpsError('permission-denied', 'This account is not available in this application.');
   let uid = context?.auth?.uid || '';
   let tokenEmail = normalizeEmail(context?.auth?.token?.email);
 
@@ -543,6 +1081,7 @@ async function assertRosterUploader(context, payload = {}) {
   if (!uid && suppliedToken) {
     try {
       const decoded = await auth.verifyIdToken(suppliedToken);
+      if (decoded.firebase?.tenant != null) throw new Error('unsupported_auth_tenant');
       uid = decoded.uid || '';
       tokenEmail = normalizeEmail(decoded.email);
     } catch (error) {
@@ -573,12 +1112,14 @@ async function assertRosterUploader(context, payload = {}) {
 }
 
 async function resolveAuthenticatedEmployee(context, payload = {}) {
+  if (context?.auth?.token?.firebase?.tenant != null) throw new functions.https.HttpsError('permission-denied', 'This account is not available in this application.');
   let uid = context?.auth?.uid || '';
   let tokenEmail = normalizeEmail(context?.auth?.token?.email);
   const suppliedToken = String(payload.idToken || payload.authToken || '').trim();
   if (!uid && suppliedToken) {
     try {
       const decoded = await auth.verifyIdToken(suppliedToken);
+      if (decoded.firebase?.tenant != null) throw new Error('unsupported_auth_tenant');
       uid = decoded.uid || '';
       tokenEmail = normalizeEmail(decoded.email);
     } catch (error) {
@@ -599,6 +1140,49 @@ async function resolveAuthenticatedEmployee(context, payload = {}) {
   throw new functions.https.HttpsError('permission-denied', 'Employee profile is not linked to this account.');
 }
 
+
+async function resolveSmartSwapDiscoveryEmployee(context, payload = {}) {
+  const realEmployee = await resolveAuthenticatedEmployee(context, payload);
+  const preview = payload?.viewAsPreview && typeof payload.viewAsPreview === 'object' ? payload.viewAsPreview : null;
+  if (!preview) return realEmployee;
+
+  const configuredOwnerEmail = normalizeEmail(viewAsConfig?.ownerEmail);
+  const tokenEmail = normalizeEmail(context?.auth?.token?.email);
+  const realRole = normalizeRole(realEmployee?.data?.role);
+  if (!configuredOwnerEmail || realRole !== 'owner' || tokenEmail !== configuredOwnerEmail) {
+    throw new functions.https.HttpsError('permission-denied', 'View As is restricted to the configured Owner account.');
+  }
+  if (String(preview.mode || '').trim().toLowerCase() !== 'employee') {
+    throw new functions.https.HttpsError('permission-denied', 'Smart Swap View As requires a selected employee.');
+  }
+  const employeeDocumentId = String(preview.employeeDocumentId || '').trim();
+  if (!employeeDocumentId) throw new functions.https.HttpsError('invalid-argument', 'Select an employee to preview.');
+  const target = await db.collection('employees').doc(employeeDocumentId).get();
+  if (!target.exists) throw new functions.https.HttpsError('not-found', 'Preview employee was not found.');
+  const data = target.data() || {};
+  if (!evaluateEmployeeAccess(data, todayIsoRiyadh()).allowed) {
+    throw new functions.https.HttpsError('failed-precondition', 'Preview employee account is not active.');
+  }
+  return { id: target.id, ref: target.ref, data, callerUid: realEmployee.callerUid, viewAsPreview: true, realActorId: realEmployee.id };
+}
+
+function mapDeviceAccountBindingError(error) {
+  if (!(error instanceof DeviceAccountBindingError)) return error;
+  if (error.code === 'device-account-conflict') {
+    return new functions.https.HttpsError('permission-denied', error.message, { reason: 'device-account-conflict' });
+  }
+  if (error.code === 'employee-access-blocked' || error.code === 'employee-auth-mismatch') {
+    return new functions.https.HttpsError('permission-denied', error.message, { reason: error.code });
+  }
+  if (error.code === 'device-identity-unavailable') {
+    return new functions.https.HttpsError('failed-precondition', error.message, { reason: error.code });
+  }
+  if (['invalid-device-platform', 'invalid-device-identifier', 'invalid-application-id', 'invalid-device-binding-actor', 'unsupported-device-binding-schema'].includes(error.code)) {
+    return new functions.https.HttpsError('invalid-argument', error.message, { reason: error.code });
+  }
+  return new functions.https.HttpsError('internal', 'Device verification failed.');
+}
+
 function mapNotificationDeviceError(error) {
   const code = String(error?.message || error || '');
   if (code === 'invalid_device_id' || code === 'invalid_expo_push_token') {
@@ -610,11 +1194,182 @@ function mapNotificationDeviceError(error) {
 }
 
 function mapSwapDecisionError(error) {
-  if (error instanceof SwapDecisionError) {
+  if (error instanceof SwapDecisionError || error instanceof SwapDerivedScheduleError) {
     return new functions.https.HttpsError(error.code, error.message);
   }
   return error;
 }
+
+const SWAP_AUTO_APPROVAL_SETTINGS_REF = db.collection('systemSettings').doc('swapAutoApproval');
+
+function assertOwnerForSwapSettings(employee) {
+  const role = normalizeRole(employee?.data?.role);
+  if (role !== 'owner') {
+    throw new functions.https.HttpsError('permission-denied', 'Only Owner can manage Swap Auto Approval.');
+  }
+}
+
+function swapAutoApprovalSettingsResponse(raw = {}) {
+  const normalized = normalizeSwapAutoApprovalSettings(raw);
+  return {
+    ...normalized,
+    configVersion: SWAP_AUTO_APPROVAL_CONFIG_VERSION,
+    smartSwapsOnly: true,
+    allowSameDaySwap: false,
+    minimumLeadHours: 1,
+    closeAtShiftStart: true,
+    updatedAt: raw.updatedAt?.toDate ? raw.updatedAt.toDate().toISOString() : null,
+    updatedByEmployeeId: String(raw.updatedByEmployeeId || ''),
+    updatedByName: String(raw.updatedByName || ''),
+  };
+}
+
+exports.getSwapAutoApprovalSettings = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const employee = await resolveAuthenticatedEmployee(context, payload);
+  assertOwnerForSwapSettings(employee);
+  const snapshot = await SWAP_AUTO_APPROVAL_SETTINGS_REF.get();
+  return {
+    ok: true,
+    settings: swapAutoApprovalSettingsResponse(snapshot.exists ? snapshot.data() || {} : DEFAULT_SWAP_AUTO_APPROVAL_SETTINGS),
+  };
+});
+
+exports.setSwapAutoApprovalEnabled = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  if (typeof payload.enabled !== 'boolean') {
+    throw new functions.https.HttpsError('invalid-argument', 'enabled must be true or false.');
+  }
+  const employee = await resolveAuthenticatedEmployee(context, payload);
+  assertOwnerForSwapSettings(employee);
+  const access = evaluateEmployeeAccess(employee.data, todayIsoRiyadh());
+  if (!access.allowed) {
+    throw new functions.https.HttpsError('permission-denied', 'This account cannot perform management actions.');
+  }
+
+  const snapshot = await SWAP_AUTO_APPROVAL_SETTINGS_REF.get();
+  const current = normalizeSwapAutoApprovalSettings(snapshot.exists ? snapshot.data() || {} : {});
+  const settings = {
+    ...current,
+    configVersion: SWAP_AUTO_APPROVAL_CONFIG_VERSION,
+    autoApprovalEnabled: payload.enabled,
+    smartSwapsOnly: true,
+    allowSameDaySwap: false,
+    minimumLeadHours: 1,
+    closeAtShiftStart: true,
+  };
+  const updatedByEmployeeId = String(employee.data?.employeeId || employee.data?.employeeIdNormalized || employee.id || '').trim();
+  const updatedByName = String(employee.data?.fullName || employee.data?.employeeName || employee.data?.name || updatedByEmployeeId).trim();
+  await SWAP_AUTO_APPROVAL_SETTINGS_REF.set({
+    ...settings,
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedByEmployeeId,
+    updatedByName,
+    updatedByAuthUid: String(employee.callerUid || ''),
+  }, { merge: true });
+
+  return {
+    ok: true,
+    settings: { ...settings, updatedAt: new Date().toISOString(), updatedByEmployeeId, updatedByName },
+  };
+});
+
+exports.createSwapRequest = onCall({ memory: '512MiB', concurrency: 4, cpu: 1, timeoutSeconds: 60, maxInstances: 20, minInstances: 0 }, async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const requestShape = String(payload.requestShape || 'single').trim().toLowerCase();
+  const discoveryOnly = payload.discoveryOnly === true;
+  if (discoveryOnly) {
+    if (String(payload.requestMode || '').trim().toLowerCase() !== 'smart') {
+      throw new functions.https.HttpsError('invalid-argument', 'Smart discovery validation requires Smart Swap mode.');
+    }
+    const candidates = Array.isArray(payload.candidates) ? payload.candidates : [];
+    if (!candidates.length) return { ok: true, requestShape: requestShape === 'linked' ? 'linked' : 'single', eligibleKeys: [] };
+    const employee = await resolveSmartSwapDiscoveryEmployee(context, payload);
+    try {
+      return await validateSmartSwapDiscovery({
+        db,
+        actor: employee,
+        payload: { ...payload, requestShape: requestShape === 'linked' ? 'linked' : 'single' },
+        now: new Date(),
+      });
+    } catch (error) {
+      throw mapSwapDecisionError(error);
+    }
+  }
+  if (requestShape === 'linked') {
+    const legs = Array.isArray(payload.linkedLegs) ? payload.linkedLegs : [];
+    if (legs.length !== 2 || legs.some((leg) => !String(leg?.toUserId || '').trim() || !String(leg?.yourShiftDate || '').trim() || !String(leg?.colleagueShiftDate || '').trim())) {
+      throw new functions.https.HttpsError('invalid-argument', 'Linked Swap requires two complete swap selections.');
+    }
+  } else {
+    const toUserId = String(payload.toUserId || '').trim();
+    const yourShiftDate = String(payload.yourShiftDate || '').trim();
+    const colleagueShiftDate = String(payload.colleagueShiftDate || '').trim();
+    if (!toUserId || !yourShiftDate || !colleagueShiftDate) {
+      throw new functions.https.HttpsError('invalid-argument', 'toUserId, yourShiftDate, and colleagueShiftDate are required.');
+    }
+  }
+
+  const employee = await resolveAuthenticatedEmployee(context, payload);
+  try {
+    return await createSwapRequestTransaction({
+      db,
+      admin,
+      actor: employee,
+      payload,
+    });
+  } catch (error) {
+    throw mapSwapDecisionError(error);
+  }
+});
+
+exports.respondToSwap = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const swapId = String(payload.swapId || '').trim();
+  const response = String(payload.response || '').trim();
+  if (!swapId || !response) {
+    throw new functions.https.HttpsError('invalid-argument', 'swapId and response are required.');
+  }
+
+  const employee = await resolveAuthenticatedEmployee(context, payload);
+  try {
+    return await respondToSwapTransaction({
+      db,
+      admin,
+      actor: employee,
+      swapId,
+      response,
+      declineReasonCode: String(payload.declineReasonCode || '').trim(),
+    });
+  } catch (error) {
+    throw mapSwapDecisionError(error);
+  }
+});
+
+
+exports.reconcileLegacySwapAcceptance = functionsV1
+  .runWith({ timeoutSeconds: 300, memory: '256MB', failurePolicy: true })
+  .firestore.document('swaps/{swapId}')
+  .onWrite(async (change, context) => {
+    const before = change.before.exists ? change.before.data() || {} : null;
+    const after = change.after.exists ? change.after.data() || {} : null;
+    if (!shouldReconcileLegacyAcceptanceWrite(before, after)) return null;
+
+    const result = await reconcileLegacySwapAcceptanceTransaction({
+      db,
+      admin,
+      swapId: context.params.swapId,
+      now: new Date(),
+      observedBeforeStatus: String(before?.status || '').trim(),
+    });
+    console.log('Legacy swap acceptance reconciliation:', {
+      swapId: context.params.swapId,
+      outcome: result.outcome,
+      idempotent: result.idempotent === true,
+      repairedStatus: result.repairedStatus || null,
+    });
+    return null;
+  });
 
 exports.finalizeSwapDecision = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
@@ -637,9 +1392,49 @@ exports.finalizeSwapDecision = functions.https.onCall(async (requestOrData, resp
       actor: employee,
       swapId,
       decision,
+      reasonContractVersion: Number(payload.reasonContractVersion || 0),
+      reasonCode: String(payload.reasonCode || '').trim(),
+      reasonNote: String(payload.reasonNote || '').trim(),
     });
   } catch (error) {
     throw mapSwapDecisionError(error);
+  }
+});
+
+exports.closeStartedSwapRequests = functionsV1.pubsub
+  .schedule('every 5 minutes')
+  .timeZone('Asia/Riyadh')
+  .onRun(async () => {
+    const result = await closeStartedSwapRequests({ db, admin, now: new Date() });
+    console.log('Closed started swap requests:', result);
+    return null;
+  });
+
+exports.claimCurrentDeviceAccountBinding = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const employee = await resolveAuthenticatedEmployee(context, payload);
+  let employeeId = '';
+  try {
+    employeeId = canonicalEmployeeId(employee.data.employeeIdNormalized || employee.data.employeeId || employee.id);
+  } catch {
+    throw new functions.https.HttpsError('failed-precondition', 'Employee ID is invalid.');
+  }
+  const access = evaluateEmployeeAccess(employee.data, todayIsoRiyadh());
+  try {
+    return await claimDeviceAccountBinding({
+      db,
+      admin,
+      actor: {
+        uid: employee.callerUid,
+        linkedAuthUid: String(employee.data.authUid || ''),
+        employeeId,
+        employeeDocumentId: employee.id,
+        accessAllowed: access.allowed === true,
+      },
+      payload,
+    });
+  } catch (error) {
+    throw mapDeviceAccountBindingError(error);
   }
 });
 
@@ -710,19 +1505,34 @@ exports.syncNotificationDevicesOnEmployeeAccessChange = functionsV1.firestore
     const after = change.after.exists ? change.after.data() || {} : null;
     const wasBlocked = before.isActive === false || before.accessApproved === false || before.manuallyDisabled === true;
     const isBlocked = !after || after.isActive === false || after.accessApproved === false || after.manuallyDisabled === true;
-    if (!isBlocked || wasBlocked) return null;
     const employeeId = String(after?.employeeIdNormalized || after?.employeeId || before.employeeIdNormalized || before.employeeId || change.before.id || '').trim();
+
+    if (!after) {
+      await disableAllNotificationDevicesForEmployee({
+        db,
+        admin,
+        employeeId,
+        reason: 'AccountDeleted',
+      });
+      await releaseDeviceAccountBindingsForAuthUid({
+        db,
+        authUid: String(before.authUid || '').trim(),
+      });
+      return null;
+    }
+
+    if (!isBlocked || wasBlocked) return null;
     await disableAllNotificationDevicesForEmployee({
       db,
       admin,
       employeeId,
-      reason: after ? 'AccountDisabled' : 'AccountDeleted',
+      reason: 'AccountDisabled',
     });
     return null;
   });
 
 exports.activateEmployeeAccount = functions.https.onCall(async (requestOrData, responseOrContext) => {
-  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const { payload } = normalizeCallableInvocation(requestOrData, responseOrContext);
 
 const employeeIdInput = String(payload.employeeIdRaw || payload.employeeId || payload.employeeID || payload.id || '').trim();
 let employeeId = '';
@@ -748,7 +1558,7 @@ const password = String(payload.password || payload.newPassword || '').trim();
     throw new functions.https.HttpsError('failed-precondition', 'Employee ID and email do not match our records.');
   }
 
-  if (employee.data.authUid || employee.data.accountStatus === 'activated') {
+  if (employee.data.accountStatus === 'activated') {
     throw new functions.https.HttpsError('already-exists', 'This account is already activated.');
   }
 
@@ -761,14 +1571,9 @@ const password = String(payload.password || payload.newPassword || '').trim();
   }
 
   let userRecord;
+  let createdAuthUser = false;
   try {
     userRecord = await auth.getUserByEmail(email);
-    // If an Auth user exists but the employee was not linked yet, link it instead of creating duplicate.
-    await auth.updateUser(userRecord.uid, {
-      password,
-      displayName: employee.data.fullName || employee.data.employeeName || employeeId,
-      disabled: false,
-    });
   } catch (error) {
     if (error.code !== 'auth/user-not-found') throw error;
     userRecord = await auth.createUser({
@@ -777,15 +1582,42 @@ const password = String(payload.password || payload.newPassword || '').trim();
       displayName: employee.data.fullName || employee.data.employeeName || employeeId,
       disabled: false,
     });
+    createdAuthUser = true;
+  }
+
+  await claimEmployeeAuthUidBinding({
+    db,
+    admin,
+    uid: userRecord.uid,
+    employeeDocumentId: employee.id,
+    canonicalEmployeeId,
+    HttpsError: functions.https.HttpsError,
+  });
+
+  if (!createdAuthUser) {
+    await auth.updateUser(userRecord.uid, {
+      password,
+      displayName: employee.data.fullName || employee.data.employeeName || employeeId,
+      disabled: false,
+    });
   }
 
   await employee.ref.set({
-    authUid: userRecord.uid,
     accountStatus: 'activated',
     mustChangePassword: false,
     activatedAt: admin.firestore.FieldValue.serverTimestamp(),
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
+
+  await syncAccessPrincipalForEmployee({
+    db,
+    admin,
+    employeeDocumentId: employee.id,
+    employee: { ...employee.data, authUid: userRecord.uid, accountStatus: 'activated' },
+    previousAuthUid: employee.data.authUid,
+    canonicalEmployeeId,
+    normalizeRole,
+  });
 
   return { ok: true };
 });
@@ -813,10 +1645,12 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (requestOr
   }
 
   let uid = employee.data.authUid || '';
+  let resolvedAuthUser = null;
   if (!uid) {
     try {
       const userRecord = await auth.getUserByEmail(email);
       uid = userRecord.uid;
+      resolvedAuthUser = userRecord;
     } catch (error) {
       if (error.code !== 'auth/user-not-found') throw error;
       const created = await auth.createUser({
@@ -826,8 +1660,23 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (requestOr
         disabled: false,
       });
       uid = created.uid;
+      resolvedAuthUser = created;
     }
+  } else {
+    resolvedAuthUser = await auth.getUser(uid);
   }
+  if (normalizeEmail(resolvedAuthUser?.email) !== email) {
+    throw new functions.https.HttpsError('failed-precondition', 'Employee and Firebase account email do not match.');
+  }
+
+  await claimEmployeeAuthUidBinding({
+    db,
+    admin,
+    uid,
+    employeeDocumentId: employee.id,
+    canonicalEmployeeId,
+    HttpsError: functions.https.HttpsError,
+  });
 
   await auth.updateUser(uid, {
     password: temporaryPassword,
@@ -835,13 +1684,22 @@ exports.resetEmployeeTemporaryPassword = functions.https.onCall(async (requestOr
   });
 
   await employee.ref.set({
-    authUid: uid,
     accountStatus: 'activated',
     mustChangePassword: true,
     passwordResetAt: admin.firestore.FieldValue.serverTimestamp(),
     passwordResetByUid: owner.callerUid,
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
+
+  await syncAccessPrincipalForEmployee({
+    db,
+    admin,
+    employeeDocumentId: employee.id,
+    employee: { ...employee.data, authUid: uid, accountStatus: 'activated' },
+    previousAuthUid: employee.data.authUid,
+    canonicalEmployeeId,
+    normalizeRole,
+  });
 
   return { ok: true };
 });
@@ -876,6 +1734,14 @@ exports.deleteEmployeeAccount = functions.https.onCall(async (requestOrData, res
   }
 
   if (uidToDelete) {
+    await claimEmployeeAuthUidBinding({
+      db,
+      admin,
+      uid: uidToDelete,
+      employeeDocumentId: employee.id,
+      canonicalEmployeeId,
+      HttpsError: functions.https.HttpsError,
+    });
     try {
       await auth.deleteUser(uidToDelete);
     } catch (error) {
@@ -897,6 +1763,9 @@ exports.deleteMyAccount = functions.https.onCall(createSelfDeleteAccountHandler(
   db,
   auth,
   functions,
+  admin,
+  canonicalEmployeeId,
+  claimEmployeeAuthUidBinding,
 }));
 
 exports.submitAccessRequest = functions.https.onCall(async (data) => {
@@ -1050,79 +1919,94 @@ async function getEmployeeForPush(userId) {
   return null;
 }
 
+async function resolveEmployeeForNotificationPush(notification) {
+  // R3 boundary: never route private push by employee ID, email or first-match alias.
+  const uid = typeof notification?.recipientAuthUid === 'string'
+    ? notification.recipientAuthUid.trim() : '';
+  if (!uid || uid.includes('/')) return null;
+  const match = await db.collection('employees').where('authUid', '==', uid).limit(2).get();
+  if (match.size !== 1) return null;
+  const employee = match.docs[0];
+  return { id: employee.id, ref: employee.ref, data: employee.data() || {} };
+}
+
+function notificationPushBindingMatches(notification, employee) {
+  const data = employee?.data || {};
+  // Consistency of aliases is not sufficient proof for sending a lock-screen message.
+  // The UID itself must be present and equal to the verified employee Auth UID.
+  const notificationUid = typeof notification?.recipientAuthUid === 'string'
+    ? notification.recipientAuthUid.trim() : '';
+  const employeeUid = typeof data.authUid === 'string' ? data.authUid.trim() : '';
+  if (!notificationUid || notificationUid.includes('/') || notificationUid !== employeeUid) return false;
+  let legacyId;
+  try { legacyId = canonicalEmployeeId(data.employeeIdNormalized || data.employeeId); }
+  catch { return false; }
+  return !require('./notificationIdentityConsistency').historicalBindingConflict(notification, {
+    uid: employeeUid,
+    documentId: typeof employee?.id === 'string' ? employee.id : '',
+    exactId: String(data.employeeIdExact || data.employeeIdRaw || data.employeeId || '')
+      .trim().normalize('NFKC').replace(/\s+/g, '').toUpperCase(),
+    legacyId,
+  });
+}
+
 async function getEmployeeForNotificationPush(notification) {
-  const schemaVersion = Number(notification?.recipientIdentitySchemaVersion || 1);
-  if (schemaVersion < 2) return getEmployeeForPush(pickNotificationUserId(notification));
-
-  const authUid = String(notification?.recipientAuthUid || "").trim();
-  if (authUid) {
-    const byAuthUid = await db.collection("employees")
-      .where("authUid", "==", authUid)
-      .limit(2)
-      .get();
-    if (byAuthUid.size === 1) {
-      const match = byAuthUid.docs[0];
-      return { id: match.id, ref: match.ref, data: match.data() || {} };
-    }
-    return null;
-  }
-
-  const employeeDocumentId = String(
-    notification?.recipientEmployeeDocumentId || "",
-  ).trim();
-  if (employeeDocumentId) {
-    const direct = await db.collection("employees").doc(employeeDocumentId).get();
-    return direct.exists
-      ? { id: direct.id, ref: direct.ref, data: direct.data() || {} }
-      : null;
-  }
-
-  const employeeIdExact = String(notification?.recipientEmployeeIdExact || "")
-    .trim()
-    .normalize("NFKC");
-  if (!employeeIdExact) return null;
-  const exactQueries = await Promise.all([
-    db.collection("employees").where("employeeIdRaw", "==", employeeIdExact).limit(2).get(),
-    db.collection("employees").where("employeeId", "==", employeeIdExact).limit(2).get(),
-  ]);
-  const matches = new Map();
-  exactQueries.forEach((snapshot) => snapshot.docs.forEach((item) => {
-    matches.set(item.id, item);
-  }));
-  if (matches.size !== 1) return null;
-  const match = Array.from(matches.values())[0];
-  return { id: match.id, ref: match.ref, data: match.data() || {} };
+  const employee = await resolveEmployeeForNotificationPush(notification);
+  if (!employee || !notificationPushBindingMatches(notification, employee)) return null;
+  // Active access principal is the server-owned authority; employees.authUid
+  // alone is not sufficient to certify a current recipient.
+  const uid = notification.recipientAuthUid.trim();
+  const principalSnap = await db.collection('employeeAccessPrincipals').doc(uid).get();
+  const principal = principalSnap.exists ? principalSnap.data() : null;
+  const {principalHasCurrentAccess} = require('./employeeDirectoryRead');
+  if (!principalHasCurrentAccess(principal, uid, Date.now())) return null;
+  if (String(principal.employeeDocumentId || '').trim() !== employee.id) return null;
+  return employee;
 }
 
 async function createNotificationForUser(userId, title, message, data = {}) {
   const cleanUserId = String(userId || "").trim();
-  if (!cleanUserId) return;
+  if (!cleanUserId) return { created: false, reason: "missing_identity" };
   const syncNotification = isSystemSyncNotification({ ...data, title, message });
-  const contractFields = buildCanonicalNotificationFields({
-    type: data.type || "schedule_sync",
-    recipientEmployeeId: cleanUserId,
-    entityType: data.targetType || data.entityType,
-    entityId: data.targetId || data.entityId,
-    targetRoute: data.targetRoute,
-    data,
-  });
-  await db.collection("notifications").add({
-    userId: cleanUserId,
-    employeeId: cleanUserId,
-    recipientEmployeeId: cleanUserId,
-    title,
-    message,
-    body: message,
-    requestId: String(data.requestId || ""),
-    bookingId: String(data.bookingId || ""),
-    swapId: String(data.swapId || ""),
-    ...contractFields,
-    read: false,
-    isRead: false,
-    category: syncNotification ? "sync" : String(data.category || data.type || "general"),
-    hiddenFromAlerts: syncNotification,
-    createdAt: admin.firestore.FieldValue.serverTimestamp(),
-  });
+  const notificationRef = db.collection("notifications").doc();
+  try {
+    return await db.runTransaction(async (tx) => {
+      // Authority MUST be resolved before the Firestore document is created.
+      const binding = await resolveNotificationRecipientAuthority({
+        db, tx, recipientEmployeeId: cleanUserId, data,
+      });
+      const contractFields = buildCanonicalNotificationFields({
+        type: data.type || "schedule_sync",
+        recipientEmployeeId: cleanUserId,
+        entityType: data.targetType || data.entityType,
+        entityId: data.targetId || data.entityId,
+        targetRoute: data.targetRoute,
+        data: { ...data, ...binding },
+      });
+      tx.create(notificationRef, {
+        userId: cleanUserId,
+        employeeId: cleanUserId,
+        recipientEmployeeId: cleanUserId,
+        title,
+        message,
+        body: message,
+        requestId: String(data.requestId || ""),
+        bookingId: String(data.bookingId || ""),
+        swapId: String(data.swapId || ""),
+        ...contractFields,
+        read: false,
+        isRead: false,
+        category: syncNotification ? "sync" : String(data.category || data.type || "general"),
+        hiddenFromAlerts: syncNotification,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return { created: true, reason: "created", id: notificationRef.id };
+    });
+  } catch (error) {
+    if (error?.code !== 'notification-recipient-unverified') throw error;
+    console.warn('R3_NOTIFICATION_QUARANTINED', error.reasonCode || 'unknown');
+    return { created: false, reason: 'recipient_unverified' };
+  }
 }
 
 async function createNotificationForUserIfNotRecentDuplicate(userId, title, message, data = {}, minutes = 15) {
@@ -1152,97 +2036,10 @@ async function createNotificationForUserIfNotRecentDuplicate(userId, title, mess
   await createNotificationForUser(cleanUserId, title, message, data);
 }
 
-exports.markNotificationRead = functions.https.onCall(async (requestOrData, responseOrContext) => {
-  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
-  const notificationId = String(payload.notificationId || payload.alertId || "").trim();
-  if (!notificationId) {
-    throw new functions.https.HttpsError("invalid-argument", "notificationId is required.");
-  }
-
-  let uid = context?.auth?.uid || "";
-  let tokenEmail = normalizeEmail(context?.auth?.token?.email);
-  const suppliedToken = String(payload.idToken || payload.authToken || "").trim();
-
-  if (!uid && suppliedToken) {
-    try {
-      const decoded = await auth.verifyIdToken(suppliedToken);
-      uid = decoded.uid || "";
-      tokenEmail = normalizeEmail(decoded.email);
-    } catch (error) {
-      console.log("markNotificationRead token verification failed:", error?.code || error?.message || error);
-    }
-  }
-
-  if (!uid) {
-    throw new functions.https.HttpsError("unauthenticated", "Authentication is required.");
-  }
-
-  let employee = null;
-  const byUid = await db.collection("employees").where("authUid", "==", uid).limit(1).get();
-  if (!byUid.empty) {
-    const doc = byUid.docs[0];
-    employee = { id: doc.id, ref: doc.ref, data: doc.data() || {} };
-  } else if (tokenEmail) {
-    employee = await getEmployeeByEmail(tokenEmail);
-  }
-
-  if (!employee) {
-    throw new functions.https.HttpsError("permission-denied", "Employee profile is not linked to this account.");
-  }
-
-  const employeeKeys = new Set(
-    [
-      employee.id,
-      employee.data.employeeId,
-      employee.data.employeeIdNormalized,
-      employee.data.employeeIdExact,
-      employee.data.employeeIdRaw,
-      uid,
-      tokenEmail,
-    ]
-      .map((v) => String(v || "").trim())
-      .filter(Boolean)
-  );
-
-  const notifRef = db.collection("notifications").doc(notificationId);
-  const result = await db.runTransaction(async (tx) => {
-    const latest = await tx.get(notifRef);
-    if (!latest.exists) return { skipped: true, reason: "not_found" };
-    const row = latest.data() || {};
-    const ownerCandidates = new Set(
-      [
-        row.recipientAuthUid,
-        row.recipientEmployeeDocumentId,
-        row.recipientEmployeeIdExact,
-        row.recipientEmployeeId,
-        row.userId,
-        row.employeeId,
-        row.receiverEmployeeId,
-        row.userEmail,
-        row.email,
-      ]
-        .map((v) => String(v || "").trim())
-        .filter(Boolean)
-    );
-    const canAccess = ownerCandidates.size
-      ? Array.from(ownerCandidates).some((v) => employeeKeys.has(v))
-      : false;
-    if (!canAccess) {
-      throw new functions.https.HttpsError("permission-denied", "You cannot update this notification.");
-    }
-
-    const alreadyRead = row.isRead === true || row.read === true;
-    if (!alreadyRead) {
-      tx.update(notifRef, {
-        isRead: true,
-        read: true,
-        readAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
-    }
-    return { skipped: alreadyRead, reason: alreadyRead ? "already_read" : "marked_read" };
-  });
-
-  return { ok: true, ...result };
+const notificationAckHandler=require('./notificationServerAck').createNotificationAckHandler({db,auth,functions});
+exports.markNotificationRead = functions.https.onCall(async (requestOrData,responseOrContext)=>{
+ const {payload,context}=normalizeCallableInvocation(requestOrData,responseOrContext);
+ return notificationAckHandler(payload,context);
 });
 
 async function loadBroadcastAudience(targetScope) {
@@ -1292,57 +2089,309 @@ async function loadBroadcastAudience(targetScope) {
   };
 }
 
+function broadcastMessageHash(title, body) {
+  return crypto.createHash('sha256').update(`${String(title || '').trim()}\n${String(body || '').trim()}`).digest('hex');
+}
+
+function assertBroadcastId(value) {
+  const clean = String(value || '').trim();
+  if (!/^[A-Za-z0-9_-]{12,80}$/.test(clean)) {
+    throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast identifier.');
+  }
+  return clean;
+}
+
+function broadcastPreviewExpiryMs() {
+  return 5 * 60 * 1000;
+}
+
 exports.previewBroadcastRecipients = functions.https.onCall(async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
-  await assertOwner(context, payload);
-  const targetScope = normalizeBroadcastTargetScope(payload.targetScope || 'all');
-  if (!targetScope) throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast target.');
-  const audience = await loadBroadcastAudience(targetScope);
+  const owner = await assertOwner(context, payload);
+  const action = String(payload.action || '').trim().toLowerCase();
+
+  if (action === 'directory_v1') {
+    const candidates = await loadBroadcastEmployeeDirectory({ db, now: new Date() });
+    return { version: 1, candidates };
+  }
+
+  if (action === 'search_employee') {
+    const query = String(payload.query || '').trim();
+    if (!query) return { candidates: [] };
+    const candidates = await searchBroadcastEmployees({ db, query, now: new Date() });
+    return { candidates };
+  }
+
+  // Backward-compatible v1 preview contract for installed clients that still send targetScope only.
+  if (!payload.audience || typeof payload.audience !== 'object') {
+    const targetScope = normalizeBroadcastTargetScope(payload.targetScope || 'all');
+    if (!targetScope) throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast target.');
+    const audience = await loadBroadcastAudience(targetScope);
+    return {
+      eligibleCount: audience.eligibleCount,
+      excludedCount: audience.excludedCount,
+      excludedReasons: audience.excludedReasons,
+      targetScope,
+      targetLabel: getBroadcastTargetLabel(targetScope),
+    };
+  }
+
+  const title = String(payload.title || '').trim();
+  const body = String(payload.body || '').trim();
+  if (!title || !body) {
+    throw new functions.https.HttpsError('invalid-argument', 'Enter the broadcast title and message before verifying recipients.');
+  }
+  if (title.length > 120 || body.length > 1000) {
+    throw new functions.https.HttpsError('invalid-argument', 'Title or body is too long.');
+  }
+
+  const broadcastId = assertBroadcastId(payload.broadcastId);
+  const normalizedAudience = normalizeBroadcastAudience(payload.audience, payload.targetScope || 'all');
+  if (!normalizedAudience) throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast audience.');
+
+  let resolved;
+  try {
+    resolved = await resolveBroadcastAudience({ db, audience: normalizedAudience, now: new Date() });
+  } catch (error) {
+    if (String(error?.message || '') === 'invalid_audience') {
+      throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast audience.');
+    }
+    throw error;
+  }
+
+  const verifiedAtMs = Date.now();
+  const expiresAtMs = verifiedAtMs + broadcastPreviewExpiryMs();
+  const previewToken = crypto.randomBytes(18).toString('hex');
+  const messageHash = broadcastMessageHash(title, body);
+  const recipientEmployeeIds = resolved.recipients.map((recipient) => recipient.employeeId);
+  const previewRef = db.collection('broadcastRecipientPreviews').doc(broadcastId);
+
+  await previewRef.set({
+    version: 2,
+    status: 'verified',
+    broadcastId,
+    previewToken,
+    ownerUid: owner.callerUid,
+    ownerEmployeeId: String(owner.data.employeeId || owner.id || '').trim(),
+    messageHash,
+    audience: resolved.audience,
+    targetLabel: resolved.targetLabel,
+    context: resolved.context || null,
+    recipientEmployeeIds,
+    eligibleCount: resolved.eligibleCount,
+    excludedCount: resolved.excludedCount,
+    excludedReasons: resolved.excludedReasons,
+    verifiedAtMs,
+    expiresAtMs,
+    createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: false });
+
   return {
-    eligibleCount: audience.eligibleCount,
-    excludedCount: audience.excludedCount,
-    excludedReasons: audience.excludedReasons,
-    targetScope,
-    targetLabel: getBroadcastTargetLabel(targetScope),
+    previewVersion: 2,
+    previewToken,
+    broadcastId,
+    eligibleCount: resolved.eligibleCount,
+    excludedCount: resolved.excludedCount,
+    excludedReasons: resolved.excludedReasons,
+    targetLabel: resolved.targetLabel,
+    audience: resolved.audience,
+    context: resolved.context,
+    recipientPreview: resolved.recipientPreview,
+    hiddenRecipientCount: resolved.hiddenRecipientCount,
+    verifiedAtMs,
+    expiresAtMs,
   };
 });
 
-async function refreshNotificationSummaryCount(summaryId) {
-  const cleanId = String(summaryId || "").trim();
-  if (!cleanId) return 0;
 
-  const [byUserId, byEmployeeId] = await Promise.all([
-    db.collection("notifications").where("userId", "==", cleanId).limit(120).get(),
-    db.collection("notifications").where("employeeId", "==", cleanId).limit(120).get(),
-  ]);
+const BROADCAST_SCHEDULE_MAX_MS = 30 * 24 * 60 * 60 * 1000;
+const BROADCAST_SCHEDULE_MIN_LEAD_MS = 60 * 1000;
 
-  const unread = new Set();
-  [byUserId, byEmployeeId].forEach((snap) => {
-    snap.docs.forEach((docSnap) => {
-      const row = docSnap.data() || {};
-      const isRead = row.isRead === true || row.read === true;
-      if (isRead) return;
-      if (isSystemSyncNotification(row)) return;
-      unread.add(docSnap.id);
-    });
-  });
-
-  await db.collection("notificationSummaries").doc(cleanId).set({
-    unreadCount: unread.size,
-    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    recountedAt: admin.firestore.FieldValue.serverTimestamp(),
-  }, { merge: true });
-
-  return unread.size;
+function scheduledBroadcastSummary(id, row = {}) {
+  return {
+    id,
+    title: String(row.title || '').trim(),
+    body: String(row.body || '').trim(),
+    audience: row.audience && typeof row.audience === 'object' ? row.audience : null,
+    targetLabel: String(row.targetLabel || getBroadcastAudienceLabel(row.audience || {})).trim() || 'Selected audience',
+    status: String(row.status || 'scheduled'),
+    scheduledAtMs: Number(row.scheduledAtMs || 0),
+    revision: Number(row.revision || 1),
+    recipientCount: Math.max(0, Number(row.recipientCount || 0)),
+    excludedCount: Math.max(0, Number(row.excludedCount || 0)),
+    failureReason: String(row.failureReason || ''),
+  };
 }
 
-exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData, responseOrContext) => {
+async function resolveCurrentOwnerByUid(uid) {
+  const cleanUid = String(uid || '').trim();
+  if (!cleanUid) return null;
+  const snap = await db.collection('employees').where('authUid', '==', cleanUid).limit(1).get();
+  if (snap.empty) return null;
+  const docSnap = snap.docs[0];
+  const data = docSnap.data() || {};
+  if (normalizeRole(data.role) !== 'owner') return null;
+  return { id: docSnap.id, data, callerUid: cleanUid };
+}
+
+async function enqueueScheduledBroadcastTask(scheduleId, revision, scheduledAtMs) {
+  const queue = getFunctions().taskQueue('processScheduledBroadcastTask');
+  await queue.enqueue(
+    { scheduleId, revision },
+    { scheduleTime: new Date(scheduledAtMs), dispatchDeadlineSeconds: 300 },
+  );
+}
+
+exports.listScheduledBroadcasts = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const owner = await assertOwner(context, payload);
+  const snap = await db.collection('scheduledBroadcasts').where('ownerUid', '==', owner.callerUid).limit(100).get();
+  const rows = snap.docs
+    .map((docSnap) => scheduledBroadcastSummary(docSnap.id, docSnap.data() || {}))
+    .sort((left, right) => Number(left.scheduledAtMs || 0) - Number(right.scheduledAtMs || 0));
+  return { items: rows };
+});
+
+exports.scheduleBroadcastNotification = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const owner = await assertOwner(context, payload);
+  const title = String(payload.title || '').trim();
+  const body = String(payload.body || '').trim();
+  if (!title || !body) throw new functions.https.HttpsError('invalid-argument', 'Title and body are required.');
+  if (title.length > 120 || body.length > 1000) throw new functions.https.HttpsError('invalid-argument', 'Title or body is too long.');
+  const audience = normalizeBroadcastAudience(payload.audience, payload.targetScope || 'all');
+  if (!audience) throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast audience.');
+  const scheduledAtMs = Number(payload.scheduledAtMs || 0);
+  const nowMs = Date.now();
+  if (!Number.isFinite(scheduledAtMs) || scheduledAtMs < nowMs + BROADCAST_SCHEDULE_MIN_LEAD_MS) {
+    throw new functions.https.HttpsError('invalid-argument', 'Choose a send time at least one minute from now.');
+  }
+  if (scheduledAtMs > nowMs + BROADCAST_SCHEDULE_MAX_MS) {
+    throw new functions.https.HttpsError('invalid-argument', 'Scheduled broadcasts can be created up to 30 days ahead.');
+  }
+  const requestedId = String(payload.scheduleId || '').trim();
+  const ref = requestedId ? db.collection('scheduledBroadcasts').doc(assertBroadcastId(requestedId)) : db.collection('scheduledBroadcasts').doc();
+  let revision = 1;
+  if (requestedId) {
+    const existing = await ref.get();
+    if (!existing.exists) throw new functions.https.HttpsError('not-found', 'Scheduled broadcast was not found.');
+    const row = existing.data() || {};
+    if (String(row.ownerUid || '') !== owner.callerUid) throw new functions.https.HttpsError('permission-denied', 'This scheduled broadcast belongs to another owner.');
+    if (!['scheduled', 'failed'].includes(String(row.status || ''))) throw new functions.https.HttpsError('failed-precondition', 'Only scheduled or failed broadcasts can be edited.');
+    revision = Number(row.revision || 0) + 1;
+  }
+  const targetLabel = getBroadcastAudienceLabel(audience);
+  await ref.set({
+    title, body, audience, targetLabel,
+    scheduledAtMs,
+    scheduledAt: admin.firestore.Timestamp.fromMillis(scheduledAtMs),
+    ownerUid: owner.callerUid,
+    ownerEmployeeId: String(owner.data.employeeId || owner.id || '').trim(),
+    ownerName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || '').trim(),
+    revision,
+    status: 'scheduled',
+    failureReason: '',
+    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    ...(requestedId ? {} : { createdAt: admin.firestore.FieldValue.serverTimestamp() }),
+  }, { merge: true });
+  try {
+    await enqueueScheduledBroadcastTask(ref.id, revision, scheduledAtMs);
+    await ref.set({ taskEnqueuedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  } catch (error) {
+    await ref.set({ status: 'failed', failureReason: 'task_enqueue_failed', updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    console.log('Broadcast task enqueue failed:', error?.message || error);
+    throw new functions.https.HttpsError('internal', 'The scheduled broadcast could not be queued. Try again.');
+  }
+  return { ok: true, item: scheduledBroadcastSummary(ref.id, { title, body, audience, targetLabel, scheduledAtMs, revision, status: 'scheduled' }) };
+});
+
+exports.cancelScheduledBroadcast = functions.https.onCall(async (requestOrData, responseOrContext) => {
+  const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+  const owner = await assertOwner(context, payload);
+  const scheduleId = assertBroadcastId(payload.scheduleId);
+  const ref = db.collection('scheduledBroadcasts').doc(scheduleId);
+  await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    if (!snap.exists) throw new functions.https.HttpsError('not-found', 'Scheduled broadcast was not found.');
+    const row = snap.data() || {};
+    if (String(row.ownerUid || '') !== owner.callerUid) throw new functions.https.HttpsError('permission-denied', 'This scheduled broadcast belongs to another owner.');
+    if (String(row.status || '') === 'sent') throw new functions.https.HttpsError('failed-precondition', 'Sent broadcasts cannot be cancelled.');
+    tx.set(ref, { status: 'cancelled', revision: Number(row.revision || 0) + 1, cancelledAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  });
+  return { ok: true };
+});
+
+exports.processScheduledBroadcastTask = functionsV1.tasks.taskQueue({
+  retryConfig: { maxAttempts: 5, minBackoffSeconds: 30 },
+  rateLimits: { maxConcurrentDispatches: 5 },
+}).onDispatch(async (payload) => {
+  const scheduleId = String(payload?.scheduleId || '').trim();
+  const revision = Number(payload?.revision || 0);
+  if (!scheduleId || !revision) return { skipped: 'invalid_task' };
+  const scheduleRef = db.collection('scheduledBroadcasts').doc(scheduleId);
+  const scheduleSnap = await scheduleRef.get();
+  if (!scheduleSnap.exists) return { skipped: 'missing_schedule' };
+  const row = scheduleSnap.data() || {};
+  if (Number(row.revision || 0) !== revision) return { skipped: 'stale_revision' };
+  if (String(row.status || '') === 'cancelled') return { skipped: 'cancelled' };
+  if (String(row.status || '') === 'sent') return { skipped: 'already_sent' };
+  if (!['scheduled', 'processing'].includes(String(row.status || ''))) return { skipped: 'inactive_status' };
+
+  const owner = await resolveCurrentOwnerByUid(row.ownerUid);
+  if (!owner) {
+    await scheduleRef.set({ status: 'failed', failureReason: 'owner_not_authorized', updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    return { failed: 'owner_not_authorized' };
+  }
+  const audience = normalizeBroadcastAudience(row.audience);
+  if (!audience) {
+    await scheduleRef.set({ status: 'failed', failureReason: 'invalid_audience', updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    return { failed: 'invalid_audience' };
+  }
+  await scheduleRef.set({ status: 'processing', processingAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+  const resolved = await resolveBroadcastAudience({ db, audience, now: new Date() });
+  if (!resolved.recipients.length) {
+    await scheduleRef.set({ status: 'failed', failureReason: 'no_eligible_recipients', recipientCount: 0, excludedCount: resolved.excludedCount, excludedReasons: resolved.excludedReasons, context: resolved.context || null, updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true });
+    return { failed: 'no_eligible_recipients' };
+  }
+  const title = String(row.title || '').trim();
+  const body = String(row.body || '').trim();
+  const targetLabel = resolved.targetLabel || String(row.targetLabel || 'Selected audience');
+  const broadcastRef = db.collection('broadcasts').doc(scheduleId);
+  const employeeIds = resolved.recipients.map((recipient) => normalizeEmployeeIdForSecurity(recipient.employeeId)).filter(Boolean);
+  await broadcastRef.set({
+    title, body, preview: body.length > 240 ? `${body.slice(0, 237)}...` : body,
+    targetScope: null, targetLabel, audience: resolved.audience,
+    recipientSnapshotVersion: 3, recipientEmployeeIds: employeeIds,
+    verifiedPreviewUsed: false, scheduledBroadcast: true, scheduledAtMs: Number(row.scheduledAtMs || 0),
+    sentByUid: owner.callerUid,
+    sentByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || '').trim(),
+    recipientCount: resolved.recipients.length, excludedCount: resolved.excludedCount, excludedReasons: resolved.excludedReasons,
+    context: resolved.context || null, status: 'sending', createdAt: admin.firestore.FieldValue.serverTimestamp(),
+  }, { merge: true });
+  const results = await Promise.all(resolved.recipients.map((employee) => createNotificationOnce({
+    db, admin,
+    eventKey: `broadcast:${scheduleId}:${employee.employeeId}`,
+    recipientEmployeeId: employee.employeeId,
+    type: 'broadcast', title, body, pushTitle: title, pushBody: body,
+    entityType: 'broadcast', entityId: scheduleId, targetRoute: 'Alerts',
+    data: { status: 'sent', targetScope: '', targetLabel, broadcastAudience: resolved.audience, broadcastId: scheduleId, relatedId: scheduleId, broadcastByUid: owner.callerUid, broadcastByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || '').trim(), delivery: { inApp: true, push: true }, shouldPush: true },
+  })));
+  await Promise.all([
+    broadcastRef.set({ status: 'sent', createdNotificationCount: results.filter((result) => result.created).length, completedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true }),
+    scheduleRef.set({ status: 'sent', targetLabel, audience: resolved.audience, context: resolved.context || null, recipientCount: resolved.recipients.length, excludedCount: resolved.excludedCount, excludedReasons: resolved.excludedReasons, sentAt: admin.firestore.FieldValue.serverTimestamp(), updatedAt: admin.firestore.FieldValue.serverTimestamp() }, { merge: true }),
+  ]);
+  return { ok: true, recipientCount: resolved.recipients.length };
+});
+
+
+
+exports.sendBroadcastNotification = onCall({ region: 'us-central1' }, async (requestOrData, responseOrContext) => {
   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
   const owner = await assertOwner(context, payload);
 
   const title = String(payload.title || "").trim();
   const body = String(payload.body || "").trim();
-  const targetScope = normalizeBroadcastTargetScope(payload.targetScope || "all");
 
   if (!title || !body) {
     throw new functions.https.HttpsError("invalid-argument", "Title and body are required.");
@@ -1352,37 +2401,120 @@ exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData,
     throw new functions.https.HttpsError("invalid-argument", "Title or body is too long.");
   }
 
-  if (!targetScope) {
-    throw new functions.https.HttpsError("invalid-argument", "Invalid broadcast target.");
-  }
-
-  const audience = await loadBroadcastAudience(targetScope);
-  const recipients = audience.recipients;
-
-  if (!recipients.length) {
-    throw new functions.https.HttpsError("not-found", `No eligible ${getBroadcastTargetLabel(targetScope).toLowerCase()} found.`);
-  }
-
   const requestedBroadcastId = String(payload.broadcastId || '').trim();
   if (requestedBroadcastId && !/^[A-Za-z0-9_-]{12,80}$/.test(requestedBroadcastId)) {
     throw new functions.https.HttpsError('invalid-argument', 'Invalid broadcast identifier.');
   }
-  const broadcastRef = requestedBroadcastId ? db.collection('broadcasts').doc(requestedBroadcastId) : db.collection("broadcasts").doc();
+
+  const previewToken = String(payload.previewToken || '').trim();
+  let recipients = [];
+  let audience = null;
+  let targetScope = '';
+  let targetLabel = '';
+  let excludedCount = 0;
+  let excludedReasons = {};
+  let previewRef = null;
+  let previewData = null;
+  let broadcastRef = requestedBroadcastId ? db.collection('broadcasts').doc(requestedBroadcastId) : null;
+
+  if (previewToken) {
+    const broadcastId = assertBroadcastId(requestedBroadcastId);
+    broadcastRef = db.collection('broadcasts').doc(broadcastId);
+    previewRef = db.collection('broadcastRecipientPreviews').doc(broadcastId);
+    const previewSnap = await previewRef.get();
+    if (!previewSnap.exists) {
+      // A successful v2 send deletes its temporary preview. If the client lost the
+      // response and retries the exact same request, return the already-sent
+      // broadcast instead of creating a false failure or resolving a new audience.
+      const existingBroadcastSnap = await broadcastRef.get();
+      const existingBroadcast = existingBroadcastSnap.exists ? existingBroadcastSnap.data() || {} : null;
+      if (existingBroadcast
+        && String(existingBroadcast.status || '') === 'sent'
+        && existingBroadcast.verifiedPreviewUsed === true
+        && Number(existingBroadcast.recipientSnapshotVersion || 0) === 2
+        && String(existingBroadcast.sentByUid || '') === owner.callerUid
+        && String(existingBroadcast.title || '').trim() === title
+        && String(existingBroadcast.body || '').trim() === body) {
+        return {
+          ok: true,
+          replayed: true,
+          recipientCount: Math.max(0, Number(existingBroadcast.recipientCount) || 0),
+          excludedCount: Math.max(0, Number(existingBroadcast.excludedCount) || 0),
+          excludedReasons: existingBroadcast.excludedReasons && typeof existingBroadcast.excludedReasons === 'object'
+            ? existingBroadcast.excludedReasons
+            : {},
+          broadcastId,
+          targetScope: existingBroadcast.targetScope || null,
+          targetLabel: String(existingBroadcast.targetLabel || 'Selected audience'),
+          audience: existingBroadcast.audience && typeof existingBroadcast.audience === 'object' ? existingBroadcast.audience : null,
+          recipientSnapshotVersion: 2,
+        };
+      }
+      throw new functions.https.HttpsError('failed-precondition', 'Recipient preview is no longer available. Verify recipients again.');
+    }
+    previewData = previewSnap.data() || {};
+    if (Number(previewData.version || 0) !== 2
+      || String(previewData.status || '') !== 'verified'
+      || String(previewData.ownerUid || '') !== owner.callerUid
+      || String(previewData.previewToken || '') !== previewToken
+      || String(previewData.broadcastId || '') !== broadcastId) {
+      throw new functions.https.HttpsError('permission-denied', 'Recipient preview could not be verified for this broadcast.');
+    }
+    if (Number(previewData.expiresAtMs || 0) <= Date.now()) {
+      throw new functions.https.HttpsError('failed-precondition', 'Recipient preview expired. Verify recipients again.');
+    }
+    if (String(previewData.messageHash || '') !== broadcastMessageHash(title, body)) {
+      throw new functions.https.HttpsError('failed-precondition', 'Broadcast content changed after recipient verification. Verify recipients again.');
+    }
+
+    const snapshotIds = Array.isArray(previewData.recipientEmployeeIds)
+      ? Array.from(new Set(previewData.recipientEmployeeIds.map((value) => normalizeEmployeeIdForSecurity(value)).filter(Boolean)))
+      : [];
+    if (!snapshotIds.length) {
+      throw new functions.https.HttpsError('not-found', 'No eligible recipients were verified for this broadcast.');
+    }
+
+    recipients = snapshotIds.map((employeeId) => ({ employeeId }));
+    audience = previewData.audience && typeof previewData.audience === 'object' ? previewData.audience : null;
+    targetLabel = String(previewData.targetLabel || getBroadcastAudienceLabel(audience || {})).trim() || 'Selected audience';
+    excludedCount = Math.max(0, Number(previewData.excludedCount) || 0);
+    excludedReasons = previewData.excludedReasons && typeof previewData.excludedReasons === 'object' ? previewData.excludedReasons : {};
+  } else {
+    // Backward-compatible v1 send contract for installed clients that do not yet use a verified snapshot.
+    targetScope = normalizeBroadcastTargetScope(payload.targetScope || "all");
+    if (!targetScope) {
+      throw new functions.https.HttpsError("invalid-argument", "Invalid broadcast target.");
+    }
+    const legacyAudience = await loadBroadcastAudience(targetScope);
+    recipients = legacyAudience.recipients;
+    excludedCount = legacyAudience.excludedCount;
+    excludedReasons = legacyAudience.excludedReasons;
+    targetLabel = getBroadcastTargetLabel(targetScope);
+    if (!recipients.length) {
+      throw new functions.https.HttpsError("not-found", `No eligible ${targetLabel.toLowerCase()} found.`);
+    }
+  }
+
+  if (!broadcastRef) broadcastRef = db.collection("broadcasts").doc();
   const sentAt = admin.firestore.FieldValue.serverTimestamp();
   const preview = body.length > 240 ? `${body.slice(0, 237)}...` : body;
-  const targetLabel = getBroadcastTargetLabel(targetScope);
+  const snapshotEmployeeIds = recipients.map((recipient) => normalizeEmployeeIdForSecurity(recipient.employeeId)).filter(Boolean);
 
   await broadcastRef.set({
     title,
     body,
     preview,
-    targetScope,
+    targetScope: targetScope || null,
     targetLabel,
+    audience: audience || null,
+    recipientSnapshotVersion: previewToken ? 2 : 1,
+    recipientEmployeeIds: previewToken ? snapshotEmployeeIds : null,
+    verifiedPreviewUsed: !!previewToken,
     sentByUid: owner.callerUid,
     sentByName: String(owner.data.fullName || owner.data.employeeName || owner.data.name || owner.id || "").trim(),
     recipientCount: recipients.length,
-    excludedCount: audience.excludedCount,
-    excludedReasons: audience.excludedReasons,
+    excludedCount,
+    excludedReasons,
     createdAt: sentAt,
     status: "sending",
   }, { merge: true });
@@ -1402,8 +2534,9 @@ exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData,
     targetRoute: 'Alerts',
     data: {
       status: 'sent',
-      targetScope,
+      targetScope: targetScope || '',
       targetLabel,
+      broadcastAudience: audience || null,
       broadcastId: broadcastRef.id,
       relatedId: broadcastRef.id,
       broadcastByUid: owner.callerUid,
@@ -1412,13 +2545,28 @@ exports.sendBroadcastNotification = functions.https.onCall(async (requestOrData,
       shouldPush: true,
     },
   })));
+
   await broadcastRef.set({
     status: 'sent',
     createdNotificationCount: results.filter((result) => result.created).length,
     completedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
 
-  return { ok: true, recipientCount: recipients.length, excludedCount: audience.excludedCount, excludedReasons: audience.excludedReasons, broadcastId: broadcastRef.id, targetScope, targetLabel };
+  if (previewRef) {
+    await previewRef.delete().catch((error) => console.log('Broadcast preview cleanup warning:', error?.message || error));
+  }
+
+  return {
+    ok: true,
+    recipientCount: recipients.length,
+    excludedCount,
+    excludedReasons,
+    broadcastId: broadcastRef.id,
+    targetScope: targetScope || null,
+    targetLabel,
+    audience: audience || null,
+    recipientSnapshotVersion: previewToken ? 2 : 1,
+  };
 });
 
 async function cleanupScheduleSyncFailureAlertsForUser(userId, limitInput = 200) {
@@ -1513,7 +2661,7 @@ async function sendExpoPushBatch(messages) {
   });
   const text = await response.text();
   let json = null;
-  try { json = JSON.parse(text); } catch (_) {}
+  try { json = JSON.parse(text); } catch { /* Malformed push response retains the null fallback; delivery status is still returned. */ }
   const tickets = Array.isArray(json?.data) ? json.data : json?.data ? [json.data] : [];
   return { ok: response.ok, status: response.status, tickets, error: String(json?.errors?.[0]?.message || '').slice(0, 200) };
 }
@@ -1530,7 +2678,7 @@ async function fetchExpoPushReceipts(ticketIds) {
   });
   const text = await response.text();
   let json = null;
-  try { json = JSON.parse(text); } catch (_) {}
+  try { json = JSON.parse(text); } catch { /* Malformed push response retains the null fallback; delivery status is still returned. */ }
   return { ok: response.ok, status: response.status, receipts: json?.data || {}, error: String(json?.errors?.[0]?.message || '').slice(0, 200) };
 }
 
@@ -1566,12 +2714,13 @@ async function disableInvalidDeliveryTarget(target, employee, reason) {
   });
 }
 
-async function queueExpoReceipt(ticketId, notificationId, target, notification) {
+async function queueExpoReceipt(ticketId, notificationId, target, notification, r3Target = null) {
   if (!ticketId) return;
-  await db.collection('pushDeliveryReceipts').doc(ticketId).set({
+  const receiptRef = db.collection('pushDeliveryReceipts').doc(ticketId);
+  const receiptData = {
     ticketId,
     notificationId,
-    deviceId: target.deviceId,
+    deviceId: r3Target ? r3Target.deviceId : target.deviceId,
     recipientEmployeeId: String(
       notification?.recipientEmployeeId || pickNotificationUserId(notification),
     ),
@@ -1583,17 +2732,28 @@ async function queueExpoReceipt(ticketId, notificationId, target, notification) 
     recipientIdentitySchemaVersion: Number(
       notification?.recipientIdentitySchemaVersion || 1,
     ),
-    tokenHash: pushTokenHash(target.token),
-    legacy: target.legacy === true,
+    tokenHash: r3Target ? r3Target.tokenHash : pushTokenHash(target.token),
+    legacy: r3Target ? r3Target.legacy === true : target.legacy === true,
     status: 'pending',
     createdAt: admin.firestore.FieldValue.serverTimestamp(),
     nextCheckAt: admin.firestore.Timestamp.fromMillis(Date.now() + 15 * 60 * 1000),
     attemptCount: 0,
     lastErrorCode: null,
-  }, { merge: true });
+  };
+  if (!r3Target) return receiptRef.set(receiptData, {merge:true});
+  // R3 receipt replay must not reset an already completed Expo receipt.
+  try { await receiptRef.create(receiptData); }
+  catch (error) {
+    if (!['6','already-exists','ALREADY_EXISTS'].includes(String(error?.code))) throw error;
+    const prior = await receiptRef.get();
+    if (!prior.exists || prior.data()?.notificationId !== notificationId
+      || prior.data()?.recipientAuthUid !== String(notification?.recipientAuthUid || '')) {
+      throw new Error('r3_receipt_id_collision');
+    }
+  }
 }
 
-async function countUnreadNotificationOnCreate(snap, notification, userId, title, body) {
+async function countUnreadNotificationOnCreate(snap, notification, userId, title, body, employee) {
   const cleanUserId = String(userId || "").trim();
   if (!cleanUserId) return false;
   if (isSystemSyncNotification(notification)) return false;
@@ -1602,8 +2762,25 @@ async function countUnreadNotificationOnCreate(snap, notification, userId, title
   const summaryRef = db.collection("notificationSummaries").doc(cleanUserId);
   await db.runTransaction(async (tx) => {
     const latest = await tx.get(snap.ref);
-    if (!latest.exists) return;
+    if (!latest.exists) { const e = new Error('notification-identity-conflict'); e.code = 'notification-identity-conflict'; throw e; }
     const row = latest.data() || {};
+    // Revalidate within this same transaction before normalizing aliases or
+    // copying message content into a summary. A preflight match can race both
+    // a message update and a protected employee UID reassignment.
+    const recipient = employee?.ref ? await tx.get(employee.ref) : null;
+    if (!recipient?.exists || !notificationPushBindingMatches(row, {
+      id: recipient.id, ref: recipient.ref, data: recipient.data(),
+    })) { const e = new Error('notification-identity-conflict'); e.code = 'notification-identity-conflict'; throw e; }
+const uid = typeof row.recipientAuthUid === 'string' ? row.recipientAuthUid.trim() : '';
+    if (!uid || uid.includes('/') || uid !== String(recipient.data().authUid || '').trim()) {
+      const e = new Error('notification-identity-conflict'); e.code = 'notification-identity-conflict'; throw e;
+    }
+    const principalSnap = await tx.get(db.collection('employeeAccessPrincipals').doc(uid));
+    const principal = principalSnap.exists ? principalSnap.data() : null;
+    if (!require('./employeeDirectoryRead').principalHasCurrentAccess(principal,uid,Date.now())
+      || String(principal.employeeDocumentId || '').trim() !== recipient.id) {
+      const e = new Error('notification-identity-conflict'); e.code = 'notification-identity-conflict'; throw e;
+    }
     if (row.summaryCounted === true) return;
     if (row.isRead === true || row.read === true) return;
     if (isSystemSyncNotification(row)) return;
@@ -1652,11 +2829,8 @@ function eventTypeLabel(eventType) {
 
 const EVENT_LEAVE_TYPES = new Set(["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave"]);
 const EVENT_FOLLOW_UP_TYPES = new Set(["sick_leave", "emergency_leave", "annual_leave", "death_leave", "accompany_leave", "absence", "code_change", "time_owing"]);
+const EVENT_LINE_MANAGER_CLOSURE_TYPES = new Set(["early_leave", "late_coming"]);
 const EVENT_SUPPORT_TYPES = new Set(["overtime", "time_owing"]);
-const EVENT_SILENT_TYPES = new Set(["code_change", "early_leave", "late_coming", "booking_leave"]);
-const EVENT_CANCEL_PUSH_TYPES = new Set([]);
-const EVENT_NOISY_CLOSED_STATUSES = new Set(["cancelled", "canceled", "rejected", "rejected_by_operation", "voided", "deleted"]);
-const EVENT_COMPLETED_STATUSES = new Set(["completed", "closed", "operation_closed", "line_manager_closed", "line_manager_followup_completed"]);
 
 function normalizeEventType(value) {
   return String(value || "").trim().toLowerCase();
@@ -1740,6 +2914,8 @@ function shouldPushEventNotification({ event, recipientId, reason }) {
   const actor = actorIdFromEvent(event, reason);
   if (!recipient || actor === recipient) return false;
 
+  if (reason === "follow_up") return EVENT_FOLLOW_UP_TYPES.has(eventType);
+  if (reason === "line_manager_closure") return EVENT_LINE_MANAGER_CLOSURE_TYPES.has(eventType);
   if (reason !== "created") return false;
   if (!isEventTodayOrTomorrow(event)) return false;
 
@@ -1765,9 +2941,18 @@ async function createEventNotification({ eventId, event, recipientId, title, mes
     targetRoute: "Events",
     data: { eventId, relatedId: eventId, shouldPush: push === true },
   });
-  await db.runTransaction(async (tx) => {
+  const created = await db.runTransaction(async (tx) => {
     const existing = await tx.get(notificationRef);
-    if (existing.exists) return;
+    if (existing.exists) return false;
+    let binding;
+    try {
+      binding = await resolveNotificationRecipientAuthority({ db, tx,
+        recipientEmployeeId: cleanRecipientId, data: extra });
+    } catch (error) {
+      if (error?.code !== 'notification-recipient-unverified') throw error;
+      console.warn('R3_EVENT_NOTIFICATION_QUARANTINED', error.reasonCode || 'unknown');
+      return false;
+    }
     tx.set(notificationRef, {
       userId: cleanRecipientId,
       employeeId: cleanRecipientId,
@@ -1777,6 +2962,7 @@ async function createEventNotification({ eventId, event, recipientId, title, mes
       eventId,
       ...extra,
       ...contractFields,
+      ...binding,
       requestId: "",
       bookingId: "",
       swapId: "",
@@ -1795,9 +2981,10 @@ async function createEventNotification({ eventId, event, recipientId, title, mes
       eventShift: String(event.shift || "").trim().toLowerCase(),
       createdAt: admin.firestore.FieldValue.serverTimestamp(),
     });
+    return true;
   });
 
-  return notificationRef.id;
+  return created ? notificationRef.id : "";
 }
 
 async function getEmployeeByEmployeeIdLoose(employeeId) {
@@ -1845,15 +3032,58 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
     if (!after || String(after.status || "active").toLowerCase() === "inactive") return null;
 
     const before = change.before.exists ? (change.before.data() || {}) : {};
-    const beforeTrainerKey = normalizeTrainerAssignmentText(before.trainerEmployeeIdNormalized || before.trainerEmployeeId || before.trainerName).toLowerCase();
+    // A confirmed weekend request commits the Orientee notification with the
+    // assignment itself. Verify that evidence before suppressing a duplicate.
+    const requestId = String(after.preceptorChangeRequestId || '');
+    if (/^pcr_[a-f0-9]{40}$/.test(requestId)) {
+      const key = `preceptor-change:${requestId}:approved`;
+      const [request, notice] = await Promise.all([
+        db.collection('educatorHub').doc('preceptorChanges').collection('requests').doc(requestId).get(),
+        db.collection('notifications').doc(notificationDocumentId(key)).get(),
+      ]);
+      const r = request.data() || {}, n = notice.data() || {};
+      if (r.status === 'approved' && r.assignmentDocumentId === context.params.assignmentId && r.assignmentRevision === after.revision &&
+          r.replacementEmployeeId === after.trainerEmployeeIdNormalized && r.traineeEmployeeId === after.orienteeEmployeeIdNormalized &&
+          notice.exists && n.eventKey === key && n.recipientEmployeeId === r.traineeEmployeeId) {
+        // The earlier Preceptor and new Preceptor receive a separate, deduplicated
+        // notice. Use the established notification authority rather than aliases.
+        const current = await db.collection('orienteeManualAssignments').doc(context.params.assignmentId).get();
+        if (!current.exists || current.data()?.revision !== after.revision) return null;
+        for (const target of [{ id: r.preceptorEmployeeId, assigned: false }, { id: r.replacementEmployeeId, assigned: true }]) {
+          if (!target.id || target.id === r.traineeEmployeeId) continue;
+          const recipient = await getEmployeeForPush(target.id);
+          if (!recipient || !isEligibleNotificationRecipient(recipient.data || {}, new Date())) continue;
+          const title = target.assigned ? 'New Preceptor Assignment' : 'Preceptor Assignment Updated';
+          const body = target.assigned ? `You have a new Orientee assignment for ${r.date}. Check your current assignments.` : `An Orientee assignment for ${r.date} has changed. Check your current assignments.`;
+          await createNotificationOnce({ db, admin, eventKey: `preceptor-change:${requestId}:${target.assigned ? 'assigned' : 'released'}:${target.id}`,
+            recipientEmployeeId: target.id, type: 'trainer_updated', title, body, pushTitle: title, pushBody: body,
+            entityType: 'orientee_manual_assignment', entityId: context.params.assignmentId, targetRoute: 'Alerts',
+            data: { assignmentId: context.params.assignmentId, relatedId: context.params.assignmentId, category: 'orientee', eventDate: r.date,
+              delivery: { inApp: true, push: true }, shouldPush: true, priority: 'normal' } });
+        }
+        return null;
+      }
+    }
+    const priorityIds = after.educatorPriorityVersion === 1
+      ? require('./eventTraineeCoverage').educatorSupersededCoverageEventIds(after) : null;
+    const priority = !!priorityIds?.size;
+    if (priority) {
+      // Retried/out-of-order trigger deliveries must not announce an obsolete choice.
+      const current = await db.collection("orienteeManualAssignments").doc(context.params.assignmentId).get();
+      if (!current.exists || current.data()?.status !== 'active'
+        || current.data()?.revision !== after.revision
+        || current.data()?.lastClientRequestId !== after.lastClientRequestId) return null;
+    }
+    const beforeTrainerKey = normalizeTrainerAssignmentText(priority ? after.educatorPreviousTrainerEmployeeId
+      : before.trainerEmployeeIdNormalized || before.trainerEmployeeId || before.trainerName).toLowerCase();
     const afterTrainerKey = normalizeTrainerAssignmentText(after.trainerEmployeeIdNormalized || after.trainerEmployeeId || after.trainerName).toLowerCase();
     if (!afterTrainerKey || beforeTrainerKey === afterTrainerKey) return null;
     const orienteeCode = normalizeTrainerAssignmentText(after.orienteeCode || after.shiftCode).toUpperCase();
-    if (!orienteeCode.startsWith('O')) return null;
+    if (!orienteeCode.startsWith('O') && !(priority && /^9O[LRSH]/.test(orienteeCode))) return null;
 
     const recipientId = await findOrienteeNotificationRecipient(after);
     if (!recipientId) {
-      console.log("Orientee trainer notification skipped: no recipient", context.params.assignmentId);
+      console.log("Orientee preceptor notification skipped: no recipient", context.params.assignmentId);
       return null;
     }
 
@@ -1861,16 +3091,16 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
     if (!recipient || !isEligibleNotificationRecipient(recipient.data || {}, new Date())) return null;
     const newTrainerDisplayName = normalizeTrainerAssignmentText(after.trainerName || after.trainerEmployeeIdNormalized || after.trainerEmployeeId);
     if (!newTrainerDisplayName) return null;
-    const message = `Your assigned trainer has been changed to ${newTrainerDisplayName}.`;
+    const message = `Your assigned preceptor has been changed to ${newTrainerDisplayName}.`;
     await createNotificationOnce({
       db,
       admin,
-      eventKey: `trainer_updated:${recipientId}:${context.params.assignmentId}:${afterTrainerKey}`,
+      eventKey: `trainer_updated:${recipientId}:${context.params.assignmentId}:${priority ? `${after.revision}:` : ''}${afterTrainerKey}`,
       recipientEmployeeId: recipientId,
       type: 'trainer_updated',
-      title: 'Trainer Updated',
+      title: 'Preceptor Updated',
       body: message,
-      pushTitle: 'Trainer Updated',
+      pushTitle: 'Preceptor Updated',
       pushBody: message,
       entityType: 'orientee_manual_assignment',
       entityId: context.params.assignmentId,
@@ -1889,24 +3119,35 @@ exports.notifyOrienteeTrainerAssignmentChanged = functionsV1.firestore
         trainerName: newTrainerDisplayName,
       },
     });
+    if (priority) {
+      // Match the established Event coverage recipient pattern. Existing ordinary
+      // manual assignments keep their historical trainee-only notification path.
+      const date = normalizeDateString(after.date);
+      const trainerIds = [
+        { id: eventRecipientId(after.educatorPreviousTrainerEmployeeId), action: 'released' },
+        { id: eventRecipientId(after.trainerEmployeeIdNormalized || after.trainerEmployeeId), action: 'assigned' },
+      ];
+      for (const target of trainerIds) {
+        if (!target.id || target.id === recipientId) continue;
+        const targetRecipient = await getEmployeeForPush(target.id);
+        if (!targetRecipient || !isEligibleNotificationRecipient(targetRecipient.data || {}, new Date())) continue;
+        const title = target.action === 'assigned' ? 'New Preceptor Assignment' : 'Preceptor Assignment Updated';
+        const body = target.action === 'assigned'
+          ? `You have a new orientee assignment for ${date}. Check your current assignments.`
+          : `An orientee assignment for ${date} has changed. Check your current assignments.`;
+        await createNotificationOnce({
+          db, admin,
+          eventKey: `trainer_updated:${target.id}:${context.params.assignmentId}:${after.revision}:${target.action}`,
+          recipientEmployeeId: target.id, type: 'trainer_updated', title, body,
+          pushTitle: title, pushBody: body,
+          entityType: 'orientee_manual_assignment', entityId: context.params.assignmentId, targetRoute: 'Alerts',
+          data: { assignmentId: context.params.assignmentId, relatedId: context.params.assignmentId,
+            category: 'orientee', eventDate: date, delivery: { inApp: true, push: true }, shouldPush: true, priority: 'normal' },
+        });
+      }
+    }
     return null;
   });
-
-async function getOperationRecipients() {
-  const [operations, owners] = await Promise.all([
-    db.collection("employees").where("role", "==", "operation").where("isActive", "==", true).limit(25).get(),
-    db.collection("employees").where("role", "==", "owner").where("isActive", "==", true).limit(10).get(),
-  ]);
-  const recipients = new Map();
-  [operations, owners].forEach((snap) => {
-    snap.docs.forEach((docSnap) => {
-      const data = docSnap.data() || {};
-      const id = eventRecipientId(data.employeeId || docSnap.id);
-      if (id) recipients.set(id, { id, data });
-    });
-  });
-  return Array.from(recipients.values());
-}
 
 async function getLineManagerIdForEvent(event) {
   const direct = eventRecipientId(event.lineManagerId || event.lineManagerEmployeeId);
@@ -1922,6 +3163,7 @@ function eventTitleForReason(event, reason) {
   if (reason === "cancelled") return `${label} cancelled`;
   if (reason === "updated") return `${label} updated`;
   if (reason === "follow_up") return `${label} follow-up due`;
+  if (reason === "line_manager_closure") return `${label} ready to close`;
   if (reason === "orientee_unmatched") return "Orientee needs matching";
   return label;
 }
@@ -1938,14 +3180,12 @@ function eventMessageForReason(event, reason) {
   if (reason === "cancelled") return `${label} for ${name}${datePart}${shiftPart} was cancelled.`;
   if (reason === "updated") return `${label} for ${name}${datePart}${shiftPart} was updated.`;
   if (reason === "follow_up") return `${label} for ${name}${datePart}${shiftPart} needs follow-up.`;
-  if (reason === "orientee_unmatched") return `One or more orientees need trainer review${datePart}${shiftPart}.`;
+  if (reason === "line_manager_closure") return `${label} for ${name}${datePart}${shiftPart} is ready for Line Manager closure.`;
+  if (reason === "orientee_unmatched") return `One or more orientees need preceptor review${datePart}${shiftPart}.`;
   return `${label} update for ${name}${datePart}${shiftPart}.`;
 }
 
-function eventNeedsLineManager(event) {
-  const eventType = normalizeEventType(event.eventType);
-  return eventType === "absence" || eventType === "early_leave" || eventType === "late_coming";
-}
+
 
 async function resolveEventRecipients(event, reason) {
   const recipients = new Map();
@@ -1956,6 +3196,10 @@ async function resolveEventRecipients(event, reason) {
     if (clean) recipients.set(clean, clean);
   };
 
+  if (reason === "follow_up" || reason === "line_manager_closure") {
+    addRecipient(await getLineManagerIdForEvent(event));
+    return Array.from(recipients.values());
+  }
   if (reason !== "created") return [];
   const recipientKind = classifyEventNotificationRecipient(event.eventType);
   if (recipientKind === "line_manager") {
@@ -1969,31 +3213,15 @@ async function resolveEventRecipients(event, reason) {
   return Array.from(recipients.values());
 }
 
-function changedEventFields(before, after) {
-  const fields = ["startDate", "endDate", "shift", "area", "hours", "eventType", "newShiftCode", "code", "originalShiftCode", "employeeId", "employeeIdNormalized"];
-  return fields.filter((field) => JSON.stringify(before?.[field] ?? null) !== JSON.stringify(after?.[field] ?? null));
-}
 
-function isCancelledStatus(status) {
-  const clean = normalizeEventStatus(status);
-  return clean === "cancelled" || clean === "canceled";
-}
 
-function isClosedForFollowUp(status) {
-  const clean = normalizeEventStatus(status);
-  return EVENT_NOISY_CLOSED_STATUSES.has(clean) || EVENT_COMPLETED_STATUSES.has(clean);
-}
 
-function eventFollowUpDueDate(event) {
-  const eventType = normalizeEventType(event.eventType);
-  if (!EVENT_FOLLOW_UP_TYPES.has(eventType)) return "";
-  const endDate = normalizeDateString(event.endDate || event.startDate || event.date);
-  return endDate ? addDaysIsoDate(endDate, 14) : "";
-}
 
-async function syncEventFollowUpFields(ref, event) {
-  return;
-}
+
+
+
+
+
 
 async function sendEventNotifications(eventId, event, reason, options = {}) {
   const recipients = await resolveEventRecipients(event, reason);
@@ -2020,29 +3248,128 @@ async function sendEventNotifications(eventId, event, reason, options = {}) {
   return created;
 }
 
-exports.syncEventNotificationsOnWrite = functionsV1.firestore.document("shiftEvents/{eventId}")
+// Reconciliation is awaited before normal Event notifications. Retry a failed
+// delivery rather than silently losing a committed Acting source change.
+// Both recipient transfer and notification creation use deterministic IDs.
+
+async function notifyEventTraineeCoverageChanges(eventId, before, after) {
+  const previous = coverageRowsFingerprint(before, ACTIVE_EVENT_STATUSES);
+  const next = coverageRowsFingerprint(after, ACTIVE_EVENT_STATUSES);
+  if (previous === next) return;
+  // Retried/out-of-order Firestore deliveries must not message obsolete assignees.
+  const currentSnapshot = await db.collection("shiftEvents").doc(eventId).get();
+  if (!currentSnapshot.exists || coverageRowsFingerprint(currentSnapshot.data() || {}, ACTIVE_EVENT_STATUSES) !== next) return;
+  const plans = buildEventTraineeCoverageNotificationPlan({ eventId, before, after, activeStatuses: ACTIVE_EVENT_STATUSES });
+  const coverageByDocument = new Map();
+  for (const plan of plans) {
+    // No new query or listener: reuse the committed coverage point read and
+    // consult the exact override assignment only when the server stored a pointer.
+    if (plan.coverageDocumentId) {
+      if (!coverageByDocument.has(plan.coverageDocumentId)) {
+        const coverageSnap = await db.collection("traineeEventTrainerCoverage").doc(plan.coverageDocumentId).get();
+        const state = coverageSnap.exists ? coverageSnap.data() || {} : {};
+        let suppressed = false;
+        const assignmentId = state.educatorPriorityAssignmentId;
+        if (typeof assignmentId === 'string' && /^[A-Za-z0-9_-]{1,180}$/.test(assignmentId)) {
+          const assignmentSnap = await db.collection("orienteeManualAssignments").doc(assignmentId).get();
+          const assignment = assignmentSnap.exists ? assignmentSnap.data() || {} : {};
+          suppressed = assignment.status === 'active' && assignment.date === state.date
+            && assignment.orienteeKey === state.orienteeKey
+            && canonicalEmployeeId(assignment.orienteeEmployeeIdNormalized || assignment.orienteeEmployeeId) === canonicalEmployeeId(state.traineeEmployeeId)
+            && require('./eventTraineeCoverage').educatorSupersededCoverageEventIds(assignment)?.has(eventId) === true
+            && !(Array.isArray(state.layers) && state.layers.some((layer) => layer?.sourceEventId === eventId
+              && Number.isSafeInteger(layer.educatorAssignmentRevision) && layer.educatorAssignmentRevision === assignment.revision));
+        }
+        coverageByDocument.set(plan.coverageDocumentId, { state, suppressed });
+      }
+      const { state, suppressed } = coverageByDocument.get(plan.coverageDocumentId);
+      if (suppressed) continue;
+      // Ensure active coverage was actually persisted by the authoritative Event transaction.
+      if (plan.action === "assigned" && !(Array.isArray(state.layers) && state.layers.some((layer) =>
+        String(layer.sourceEventId || "") === eventId
+        && String(layer.replacementTrainerEmployeeId || "") === plan.replacementTrainerEmployeeId))) {
+        throw new Error("event_trainee_coverage_commit_not_visible");
+      }
+    }
+    const result = await createNotificationOnce({
+      db, admin,
+      eventKey: plan.eventKey,
+      recipientEmployeeId: plan.recipientEmployeeId,
+      type: "trainer_updated",
+      title: plan.title,
+      body: plan.body,
+      pushTitle: plan.title,
+      pushBody: plan.body,
+      entityType: "event",
+      entityId: eventId,
+      targetRoute: "Alerts",
+      data: {
+        eventId,
+        relatedId: eventId,
+        eventDate: plan.date,
+        category: "orientee",
+        coverageAction: plan.action,
+        delivery: { inApp: true, push: true },
+        shouldPush: true,
+      },
+    });
+    if (result?.reason === "recipient_unverified") {
+      console.warn("EVENT_TRAINEE_COVERAGE_NOTIFICATION_QUARANTINED", plan.action);
+    }
+  }
+}
+
+exports.syncEventNotificationsOnWrite = functionsV1
+  .runWith({failurePolicy: true})
+  .firestore.document("shiftEvents/{eventId}")
   .onWrite(async (change, context) => {
     const eventId = context.params.eventId;
+    if (MANPOWER_OPERATIONAL_RELEASE_ENABLED) {
+      await require('./manpowerRecipientHandoff').reconcileRecipients({db,admin,enabled:true});
+    }
     if (!change.after.exists) return null;
 
     const before = change.before.exists ? (change.before.data() || {}) : null;
     const after = change.after.data() || {};
-    if (before) return null;
-
-    const eventType = normalizeEventType(after.eventType);
-    if (!eventType) return null;
-
-    if (EVENT_LEAVE_TYPES.has(eventType) || eventType === "absence" || EVENT_SUPPORT_TYPES.has(eventType)) {
-      await sendEventNotifications(eventId, after, "created");
+    if (!before) {
+      const eventType = normalizeEventType(after.eventType);
+      if (eventType && (EVENT_LEAVE_TYPES.has(eventType) || eventType === "absence" || EVENT_SUPPORT_TYPES.has(eventType))) {
+        await sendEventNotifications(eventId, after, "created");
+      }
     }
+    await notifyEventTraineeCoverageChanges(eventId, before, after);
     return null;
   });
 
 exports.dailyEventFollowUpReminders = functionsV1.pubsub
-  .schedule("0 10 * * *")
+  .schedule("10 7,10,19 * * *")
   .timeZone("Asia/Riyadh")
   .onRun(async () => {
-    console.log("dailyEventFollowUpReminders disabled for Events workflow.");
+    const transitions = await processDueEventLifecycle({ admin, db, now: new Date(), limit: 200 });
+    const followUps = transitions.filter((item) => item.kind === "follow_up_due");
+    for (const transition of followUps) {
+      await sendEventNotifications(transition.eventId, transition.event, "follow_up", {
+        title: eventTitleForReason(transition.event, "follow_up"),
+        message: eventMessageForReason(transition.event, "follow_up"),
+        priority: "normal",
+        extra: { lifecycleAction: "follow_up_due" },
+      });
+    }
+    const lineManagerClosures = transitions.filter((item) => item.kind === "line_manager_closure_due");
+    for (const transition of lineManagerClosures) {
+      await sendEventNotifications(transition.eventId, transition.event, "line_manager_closure", {
+        title: eventTitleForReason(transition.event, "line_manager_closure"),
+        message: eventMessageForReason(transition.event, "line_manager_closure"),
+        priority: "normal",
+        extra: { lifecycleAction: "line_manager_closure_due" },
+      });
+    }
+    console.log("Event lifecycle automation complete.", {
+      processed: transitions.length,
+      followUps: followUps.length,
+      lineManagerClosures: lineManagerClosures.length,
+      codeChangesClosed: transitions.filter((item) => item.kind === "code_change_closed").length,
+    });
     return null;
   });
 
@@ -2127,12 +3454,22 @@ async function createOrienteeEducationNotification({ recipientId, date, unmatche
     if (existing.exists) return false;
     const legacyExisting = await tx.get(legacyNotificationRef);
     if (legacyExisting.exists) return false;
+    let binding;
+    try {
+      binding = await resolveNotificationRecipientAuthority({ db, tx,
+        recipientEmployeeId: cleanRecipientId });
+    } catch (error) {
+      if (error?.code !== 'notification-recipient-unverified') throw error;
+      console.warn('R3_EDUCATION_NOTIFICATION_QUARANTINED', error.reasonCode || 'unknown');
+      return false;
+    }
     tx.set(notificationRef, {
       userId: cleanRecipientId,
       employeeId: cleanRecipientId,
       recipientEmployeeId: cleanRecipientId,
       category: "orientee",
       ...contractFields,
+      ...binding,
       title: "Orientee matching review",
       message,
       body: message,
@@ -2150,11 +3487,211 @@ async function createOrienteeEducationNotification({ recipientId, date, unmatche
   return { id: notificationRef.id, created };
 }
 
+function riyadhHour(date = new Date()) {
+  const hour = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Riyadh', hour: '2-digit', hourCycle: 'h23' }).format(date);
+  return Number(hour);
+}
+
+async function loadDailyClinicalReminderLocks(dateKey) {
+  const snapshot = await db.collection('shiftEventOperationalLocks').where('date', '==', dateKey).limit(321).get();
+  if (snapshot.size > 320) throw new Error(`Daily Clinical Progress reminder lock scope exceeded reviewed bound for ${dateKey}.`);
+  return snapshot.docs.map((document) => ({ id: document.id, ...(document.data() || {}) }));
+}
+
+async function loadDailyClinicalTraineeEventsForDate(dateKey) {
+  const snapshot = await db.collection('educatorHub').doc('traineeEvents').collection('events')
+    .where('affectedDates', 'array-contains', dateKey).limit(321).get();
+  if (snapshot.size > 320) throw new Error(`Daily Statistics and Evaluation event scope exceeded reviewed bound for ${dateKey}.`);
+  return snapshot.docs
+    .map((document) => ({ id: document.id, ...(document.data() || {}) }))
+    .filter((event) => String(event?.status || 'active').trim().toLowerCase() === 'active');
+}
+
+function dailyClinicalReminderHasEvent(activeEvents, employeeId, directory) {
+  const employeeKey = eventRecipientId(employeeId);
+  const directoryId = String(directory?.id || '').trim().toLowerCase();
+  const directoryData = directory?.data?.() || {};
+  const directoryEmployeeKey = eventRecipientId(directoryData.orienteeId || employeeId);
+  return (activeEvents || []).some((event) => {
+    const eventEmployeeKey = eventRecipientId(event?.orienteeId);
+    const eventDirectoryId = String(event?.directoryId || '').trim().toLowerCase();
+    return (!!employeeKey && eventEmployeeKey === employeeKey)
+      || (!!directoryEmployeeKey && eventEmployeeKey === directoryEmployeeKey)
+      || (!!directoryId && eventDirectoryId === directoryId);
+  });
+}
+
+function dailyClinicalReminderRequirement(row, clinicalDate) {
+  const source = row?.sourceMember || row || {};
+  const code = String(source?.orienteeCode || row?.shiftCode || source?.shiftCode || '').trim().toUpperCase();
+  const selectedShift = String(row?.shift || source?.sourceShift || '').trim().toLowerCase();
+  const resolved = resolveTargetContext(source, clinicalDate, selectedShift, row?.coverageArea || row?.category || '');
+  const area = normalizeDailyClinicalArea(resolved?.targetArea || row?.coverageArea || row?.category || source?.targetArea || source?.sourceRosterType || source?.rosterType);
+  const track = area === 'ambulatory' ? resolveDailyClinicalAmbulatoryTrack(code) : null;
+  const template = getDailyClinicalTemplate(area, track?.id || '');
+  if (!template || (area === 'ambulatory' && !track)) return null;
+  return { dateKey: clinicalDate, area, trackId: track?.id || '', trackLabel: track?.label || '', code };
+}
+
+async function resolveDailyClinicalReminderDirectory(employeeId) {
+  const cleanId = eventRecipientId(employeeId);
+  if (!cleanId) return null;
+  const direct = await db.collection('orienteeDirectory').doc(cleanId).get();
+  if (direct.exists) return direct;
+  const query = await db.collection('orienteeDirectory').where('orienteeId', '==', cleanId).limit(1).get();
+  return query.empty ? null : query.docs[0];
+}
+
+async function runDailyClinicalProgressReminderSweep(scheduledAt = new Date()) {
+  const hour = riyadhHour(scheduledAt);
+  if (hour !== 6 && hour !== 18) throw new Error(`Unsupported Daily Clinical Progress reminder hour: ${hour}`);
+  const runDate = toRiyadhIsoDate(scheduledAt);
+  const clinicalDate = hour === 6 ? addDaysIsoDate(runDate, -1) : runDate;
+  const slot = hour === 6 ? '06:00' : '18:00';
+  const expectedShift = hour === 18 ? 'Day' : ''; // 06:00 rechecks every unresolved trainee from the completed clinical day.
+  const [coverageDocs, locks, activeEvents] = await Promise.all([
+    loadTodayCoverageDocs(clinicalDate),
+    loadDailyClinicalReminderLocks(clinicalDate),
+    loadDailyClinicalTraineeEventsForDate(clinicalDate),
+  ]);
+  if (!coverageDocs.length) return { slot, clinicalDate, candidates: 0, reminded: 0, skippedSubmitted: 0, skippedEvent: 0, skippedIneligible: 0 };
+
+  const duty = applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), locks, canonicalEmployeeId);
+  const candidateMap = new Map();
+  for (const row of duty.trainees || []) {
+    if (expectedShift && String(row?.shift || '').trim() !== expectedShift) continue;
+    const id = eventRecipientId(row?.employeeId);
+    if (id && !candidateMap.has(id)) candidateMap.set(id, row);
+  }
+  // Ambulatory OR can be represented on the staff surface in the current roster projection.
+  for (const row of duty.staff || []) {
+    const code = String(row?.shiftCode || '').trim().toUpperCase();
+    const area = String(row?.coverageArea || row?.category || '').trim().toLowerCase();
+    const id = eventRecipientId(row?.employeeId);
+    if (id && code === 'OR' && area === 'ambulatory' && (!expectedShift || String(row?.shift || '').trim() === expectedShift) && !candidateMap.has(id)) candidateMap.set(id, row);
+  }
+
+  let reminded = 0;
+  let skippedSubmitted = 0;
+  let skippedEvent = 0;
+  let skippedIneligible = 0;
+  for (const [employeeId, row] of candidateMap.entries()) {
+    const requirement = dailyClinicalReminderRequirement(row, clinicalDate);
+    if (!requirement) { skippedIneligible += 1; continue; }
+    const directory = await resolveDailyClinicalReminderDirectory(employeeId);
+    if (!directory) { skippedIneligible += 1; continue; }
+    const directoryData = directory.data() || {};
+    if (directoryData.orienteeActive === false) { skippedIneligible += 1; continue; }
+    if (dailyClinicalReminderHasEvent(activeEvents, employeeId, directory)) { skippedEvent += 1; continue; }
+    const recordId = dailyClinicalProgressRecordId(directory.id, clinicalDate);
+    const recordRef = db.collection('educatorHub').doc('dailyClinicalProgress')
+      .collection('trainees').doc(dailyClinicalTraineeKey(directory.id))
+      .collection('items').doc(recordId);
+    const recordSnap = await recordRef.get();
+    const status = recordSnap.exists ? String(recordSnap.data()?.status || '').trim().toLowerCase() : '';
+    if (isDailyClinicalSubmittedStatus(status)) { skippedSubmitted += 1; continue; }
+    const returned = status === 'returned_to_trainee';
+    const title = 'Daily Statistics and Evaluation reminder';
+    const body = returned
+      ? 'Your Daily Statistics and Evaluation was returned for an update. Complete and resubmit it before check-out.'
+      : 'Your Daily Statistics and Evaluation is still pending. Complete and submit it before check-out.';
+    const result = await createNotificationOnce({
+      db,
+      admin,
+      eventKey: `daily-progress:reminder:${clinicalDate}:${slot}:${employeeId}`,
+      recipientEmployeeId: employeeId,
+      type: 'daily_clinical_progress',
+      title,
+      body,
+      pushTitle: title,
+      pushBody: body,
+      entityType: 'daily_clinical_progress',
+      entityId: recordId,
+      targetRoute: 'DailyClinicalProgress',
+      data: {
+        recordId,
+        directoryId: directory.id,
+        dateKey: clinicalDate,
+        dailyClinicalAudience: 'trainee',
+        reminderSlot: slot,
+        progressStatus: status || 'not_started',
+        area: requirement.area,
+        trackId: requirement.trackId,
+      },
+    });
+    if (result?.created) reminded += 1;
+  }
+  return { slot, clinicalDate, shiftScope: expectedShift || 'All', candidates: candidateMap.size, reminded, skippedSubmitted, skippedEvent, skippedIneligible };
+}
+
+function dailyClinicalEducatorSummaryRecipients(coverageDocs, locks) {
+  const duty = applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), locks, canonicalEmployeeId);
+  const recipients = new Map();
+  for (const row of duty.staff || []) {
+    const employeeId = eventRecipientId(row?.employeeId);
+    const code = String(row?.shiftCode || '').trim().toUpperCase();
+    if (!employeeId || !code) continue;
+    if (isEducation9DCode(code) || (employeeId === '8994' && code.startsWith('9'))) {
+      recipients.set(employeeId, { employeeId, code });
+    }
+  }
+  return Array.from(recipients.values());
+}
+
+async function runDailyClinicalEducatorQueueSummary(scheduledAt = new Date()) {
+  const dateKey = toRiyadhIsoDate(scheduledAt);
+  const [coverageDocs, locks, rootSnap] = await Promise.all([
+    loadTodayCoverageDocs(dateKey),
+    loadDailyClinicalReminderLocks(dateKey),
+    db.collection('educatorHub').doc('dailyClinicalProgress').get(),
+  ]);
+  const pendingEducator = Math.max(0, Number(rootSnap.data()?.pendingEducatorCount || 0));
+  if (!pendingEducator) return { dateKey, pendingEducator: 0, recipients: 0, sent: 0 };
+  if (!coverageDocs.length) return { dateKey, pendingEducator, recipients: 0, sent: 0 };
+
+  const recipients = dailyClinicalEducatorSummaryRecipients(coverageDocs, locks);
+  if (!recipients.length) return { dateKey, pendingEducator, recipients: 0, sent: 0 };
+
+  const title = 'Daily Statistics and Evaluation';
+  const body = pendingEducator === 1
+    ? '1 evaluation is waiting for Educator review.'
+    : `${pendingEducator} evaluations are waiting for Educator review.`;
+  let sent = 0;
+  for (const recipient of recipients) {
+    const result = await createNotificationOnce({
+      db,
+      admin,
+      eventKey: `daily-progress:educator-summary:${dateKey}:07:30:${recipient.employeeId}`,
+      recipientEmployeeId: recipient.employeeId,
+      type: 'daily_clinical_progress',
+      title,
+      body,
+      pushTitle: title,
+      pushBody: body,
+      entityType: 'daily_clinical_progress',
+      entityId: 'educator_queue',
+      targetRoute: 'EducatorHub',
+      data: {
+        dateKey,
+        dailyClinicalAudience: 'educator',
+        pendingEducatorCount: pendingEducator,
+        summarySlot: '07:30',
+      },
+    });
+    if (result?.created) sent += 1;
+  }
+  return { dateKey, pendingEducator, recipients: recipients.length, sent };
+}
+
 exports.dailyOrienteeEducationMatchingReminder = functionsV1.pubsub
-  .schedule("0 6 * * *")
+  .schedule("0 6,18 * * *")
   .timeZone("Asia/Riyadh")
-  .onRun(async () => {
-    const today = toRiyadhIsoDate();
+  .onRun(async (context) => {
+    const scheduledAt = context?.timestamp ? new Date(context.timestamp) : new Date();
+    const progressResult = await runDailyClinicalProgressReminderSweep(scheduledAt);
+    console.log('Daily Clinical Progress reminder sweep complete:', progressResult);
+    if (riyadhHour(scheduledAt) !== 6) return null; // Legacy orientee-matching reminder remains 06:00 only.
+    const today = toRiyadhIsoDate(scheduledAt);
     const coverageDocs = await loadTodayCoverageDocs(today);
     if (!coverageDocs.length) {
       console.log("dailyOrienteeEducationMatchingReminder skipped: no coverage docs", today);
@@ -2200,6 +3737,22 @@ exports.dailyOrienteeEducationMatchingReminder = functionsV1.pubsub
     return null;
   });
 
+
+exports.dailyPersonnelWorkflowNotifications = functionsV1.pubsub
+  .schedule("30 7,8,11,13,14 * * *")
+  .timeZone("Asia/Riyadh")
+  .onRun(async (context) => {
+    const scheduledAt = context?.timestamp ? new Date(context.timestamp) : new Date();
+    if (riyadhHour(scheduledAt) === 7) {
+      const result = await runDailyClinicalEducatorQueueSummary(scheduledAt);
+      console.log("Daily Statistics and Evaluation Educator queue summary complete:", result);
+      return null;
+    }
+    const result = await runDailyPersonnelNotifications({ db, admin, now: scheduledAt });
+    console.log("dailyPersonnelWorkflowNotifications complete:", result);
+    return null;
+  });
+
 exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifications/{id}")
   .onCreate(async (snap, context) => {
     const notification = snap.data() || {};
@@ -2224,7 +3777,31 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       return null;
     }
 
-    await countUnreadNotificationOnCreate(snap, notification, userId, title, body);
+    // Build 136/137 still creates a small set of source-linked UID-less
+    // Bookings/Requests notifications. This lane checks the business source,
+    // unique account principal and current UID-owned devices. It does NOT
+    // adopt those documents into UID-bound History or accept email aliases.
+    const legacyAuthority = notification.recipientAuthUid == null && notification.r3TrustedOutbox !== true
+      ? await require('./r3LegacyPushTransition').resolveLegacyLinkedRecipient({
+        db, notification, canonicalEmployeeId, isValidExpoPushToken,
+      }) : null;
+    const employee = legacyAuthority?.employee || await getEmployeeForNotificationPush(notification);
+    if (!employee) {
+      console.log('Push skipped: unresolved or conflicting recipient identity');
+      await snap.ref.set({pushStatus: 'skipped_identity_unverified',
+        pushCheckedAt: admin.firestore.FieldValue.serverTimestamp()}, {merge: true});
+      return null;
+    }
+    if (!legacyAuthority) {
+      try { await countUnreadNotificationOnCreate(snap, notification, userId, title, body, employee); }
+      catch (error) {
+        if (error.code !== 'notification-identity-conflict') throw error;
+        console.warn('Push skipped: recipient identity changed before summary commit.');
+        return null;
+      }
+    }
+    // UID-less documents are deliberately not added to trusted UID History or
+    // unread summaries. Only a generic transport alert may be sent.
 
     const notificationType = String(notification.type || "").trim().toLowerCase();
     const delivery = notification.delivery && typeof notification.delivery === "object" ? notification.delivery : {};
@@ -2246,16 +3823,6 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       }
     }
 
-    const employee = await getEmployeeForNotificationPush(notification);
-    if (!employee) {
-      console.log("Push skipped: employee identity did not resolve safely");
-      await snap.ref.set({
-        pushStatus: "skipped_employee_not_found",
-        pushCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
-      }, { merge: true });
-      return null;
-    }
-
     const employeeData = employee.data || {};
     const eligibility = notificationEligibility(employeeData, new Date());
     if (!eligibility.eligible) {
@@ -2267,7 +3834,8 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       return null;
     }
 
-    const targets = await collectDeliveryTargets({ db, employee: employeeData, employeeDocId: employee.id });
+    const targets = legacyAuthority ? legacyAuthority.targets
+      : await collectDeliveryTargets({ db, employee: employeeData, employeeDocId: employee.id });
     if (!targets.length) {
       console.log("Push skipped: no active notification device", userId);
       await snap.ref.set({
@@ -2298,29 +3866,96 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       swapId: String(notification.swapId || ""),
       activityId: String(notification.activityId || ""),
       sessionId: String(notification.sessionId || ""),
+      // These are non-secret routing context fields. The legacy UID-less path
+      // below deliberately continues to send only {type:'notification'}.
+      recordId: String(notification.recordId || notification.data?.recordId || ""),
+      dateKey: String(notification.dateKey || notification.data?.dateKey || ""),
+      dailyClinicalAudience: String(notification.dailyClinicalAudience || notification.data?.dailyClinicalAudience || ""),
+      directoryId: String(notification.directoryId || notification.data?.directoryId || ""),
+      timeBalanceSubtype: String(notification.timeBalanceSubtype || notification.data?.timeBalanceSubtype || ""),
+      timeBackRequestId: String(notification.timeBackRequestId || notification.data?.timeBackRequestId || ""),
+      claimId: String(notification.claimId || notification.data?.claimId || ""),
       status: String(notification.status || ""),
+      loadStatsDate: String(notification.loadStatsDate || ""),
+      loadStatsShift: String(notification.loadStatsShift || ""),
+      loadStatsGroup: String(notification.loadStatsGroup || ""),
+      loadStatsReminderStage: String(notification.loadStatsReminderStage || ""),
+      loadStatsReminderRun: String(notification.loadStatsReminderRun || ""),
+      personnelNotificationKind: String(notification.personnelNotificationKind || ""),
+      personnelLane: String(notification.personnelLane || ""),
+      personnelRequirementKey: String(notification.personnelRequirementKey || ""),
+      personnelSubmissionId: String(notification.personnelSubmissionId || ""),
+      personnelSubmissionKind: String(notification.personnelSubmissionKind || ""),
+      personnelFilter: String(notification.personnelFilter || ""),
+      expiryDate: String(notification.expiryDate || ""),
+      queueCount: String(notification.queueCount || ""),
+      popupOnFirstAppEntry: notification.popupOnFirstAppEntry === true ? "true" : "false",
+      manpowerService: String(notification.manpowerService || ""),
     };
-    const pushContent = pushContentForNotification(notification, title, body);
+    // Never put a UID-less legacy title/body, employee identifier, booking
+    // details, or deep link on a lock screen. Device registration may predate
+    // the current application session; the notification is generic by design.
+    const pushContent = legacyAuthority
+      ? {title:'DutySync',body:'You have a new notification.'}
+      : pushContentForNotification(notification, title, body);
+    const safePayloadData = legacyAuthority ? {type:'notification'} : payloadData;
     const messages = targets.map((target) => ({
       to: target.token,
       sound: 'default',
       title: pushContent.title,
       body: pushContent.body,
-      data: payloadData,
+      data: safePayloadData,
+      ...(notificationType === 'manpower_needed'
+        ? {categoryId: notification.manpowerService === 'ambulatory_clinics'
+          ? 'dutysync_manpower_clinics' : 'dutysync_manpower_numeric'} : {}),
     }));
-    const result = await sendExpoPushBatch(messages);
+    let result;
+    let r3Targets = null;
+    if (notification.r3TrustedOutbox === true || legacyAuthority) {
+      const attempt = legacyAuthority
+        ? await require('./r3LegacyPushTransition').sendLegacyPushOnce({db,admin,
+          notificationId:context.params.id,notification,authority:{
+            ...legacyAuthority,canonicalEmployeeId,
+          },targets,send:() => sendExpoPushBatch(messages)})
+        : await require('./r3PushAttempt').sendR3PushOnce({db,admin,
+          notificationId:context.params.id,notification,targets,send:() => sendExpoPushBatch(messages)});
+      if (attempt.unknown) {
+        // Another invocation may still be sending. Only the sender itself
+        // marks an ambiguous transport outcome; racing retries stay silent.
+        if (!attempt.attempted) return null;
+        await snap.ref.set({pushStatus:'unknown_no_auto_retry',
+          pushCheckedAt:admin.firestore.FieldValue.serverTimestamp(),
+          pushDeliveryMode:'at_most_once'}, {merge:true});
+        return null;
+      }
+      if (!attempt.attempted && !attempt.resumed) return null;
+      result = attempt.result;
+      r3Targets = attempt.targets;
+    } else result = await sendExpoPushBatch(messages);
     let queued = 0;
     let immediateFailures = 0;
-    for (let index = 0; index < targets.length; index += 1) {
-      const target = targets[index];
+    for (let index = 0; index < (r3Targets ? r3Targets.length : targets.length); index += 1) {
+      const currentTarget = targets[index];
+      const r3Target = r3Targets ? r3Targets[index] : null;
+      const matchingCurrent = !r3Target || (currentTarget && pushTokenHash(currentTarget.token) === r3Target.tokenHash);
+      // A replay uses the original non-secret receipt metadata. A newly
+      // registered device must never inherit the old ticket or be disabled.
+      const target = matchingCurrent ? currentTarget : {
+        deviceId:r3Target.deviceId,legacy:r3Target.legacy,token:''};
       const ticket = result.tickets[index] || {};
       const errorCode = String(ticket?.details?.error || ticket?.message || '');
       if (ticket.status === 'ok' && ticket.id) {
-        await queueExpoReceipt(ticket.id, context.params.id, target, notification);
+        const receiptNotification = legacyAuthority
+          ? {...notification,recipientAuthUid:legacyAuthority.uid,
+             recipientEmployeeId:legacyAuthority.employeeId,
+             recipientEmployeeDocumentId:legacyAuthority.employeeDocumentId}
+          : notification;
+        await queueExpoReceipt(ticket.id, context.params.id, target, receiptNotification,
+          r3Targets ? r3Targets[index] : null);
         queued += 1;
       } else {
         immediateFailures += 1;
-        if (errorCode === 'DeviceNotRegistered') await disableInvalidDeliveryTarget(target, employee, 'DeviceNotRegistered');
+        if (errorCode === 'DeviceNotRegistered' && matchingCurrent) await disableInvalidDeliveryTarget(target, employee, 'DeviceNotRegistered');
         console.log('Expo push ticket failed:', maskPushToken(target.token), errorCode || `HTTP_${result.status}`);
       }
     }
@@ -2332,21 +3967,43 @@ exports.sendPushOnNotificationCreated = functionsV1.firestore.document("notifica
       pushImmediateFailureCount: immediateFailures,
       pushLastError: result.error || null,
       pushSentAt: admin.firestore.FieldValue.serverTimestamp(),
+      ...(r3Targets ? {pushDeliveryMode:'at_most_once'} : {}),
     }, { merge: true });
 
     return null;
   });
 
+// R3 has no AuthContext-to-user bridge or me-central2 Eventarc trigger.
+// Callable ID-token validation atomically commits business data, protected
+// outbox proof, and the UID-bound notification. Existing notification-created
+// processor remains the only automatic Push event source.
+exports.r3MutateClientWorkflow = require('firebase-functions/v2/https').onCall({
+  region:'us-central1',memory:'256MiB',
+}, createTrustedWorkflow({db,admin}));
+
 async function disableReceiptDeliveryTarget(receipt, reason) {
   const deviceId = String(receipt.deviceId || '');
   if (deviceId && deviceId !== 'legacy') {
-    await db.collection('notificationDevices').doc(deviceId).set({
-      enabled: false,
-      registrationStatus: 'disabled',
-      disabledAt: admin.firestore.FieldValue.serverTimestamp(),
-      disabledReason: reason,
-      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-    }, { merge: true });
+    // A receipt belongs to the device/token snapshot at ticket creation,
+    // not to whoever now owns this device ID. Prevent cross-account disable.
+    const ref = db.collection('notificationDevices').doc(deviceId);
+    await db.runTransaction(async tx => {
+      const current = await tx.get(ref);
+      if (!current.exists) return;
+      const device = current.data() || {};
+      const expectedUid = String(receipt.recipientAuthUid || '').trim();
+      if (!expectedUid || String(device.authUid || '').trim() !== expectedUid
+        || !receipt.tokenHash || pushTokenHash(device.expoPushToken || '') !== receipt.tokenHash
+        || (receipt.recipientEmployeeDocumentId
+          && String(device.employeeDocId || '') !== receipt.recipientEmployeeDocumentId)) return;
+      tx.set(ref, {
+        enabled: false,
+        registrationStatus: 'disabled',
+        disabledAt: admin.firestore.FieldValue.serverTimestamp(),
+        disabledReason: reason,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+    });
     return;
   }
   const employee = await getEmployeeForNotificationPush(receipt);
@@ -2456,7 +4113,7 @@ function decodeOneDriveFileName(value) {
   if (!raw) return "";
   try {
     return decodeURIComponent(raw);
-  } catch (_) {
+  } catch  {
     return raw;
   }
 }
@@ -2571,6 +4228,10 @@ function isDeadlineExceededError(error) {
   return msg.includes("deadline_exceeded") || msg.includes("deadline exceeded");
 }
 
+function isPersonnelFileImportPausedError(error) {
+  return String(error?.code || "").toLowerCase() === "personnel_file_import_paused";
+}
+
 async function runImportWithRetry(params, attempts = 2) {
   let lastError = null;
   for (let i = 0; i < attempts; i++) {
@@ -2605,6 +4266,10 @@ async function importOneDriveSupportedFile({
   }
 
   const cleanFileName = classification.fileName || fileName;
+  // Invalidating before any source write prevents an old READY index being used
+  // while a new Roster/Directory import is only partially committed.
+  const sourceGeneration=NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED
+    ? await invalidateOnImport(db,{source,type:classification.rosterType}) : null;
   const payload = {
     fileName: cleanFileName,
     fileContentBase64,
@@ -2616,19 +4281,17 @@ async function importOneDriveSupportedFile({
     onProgress,
   };
 
+  let result;
   if (classification.rosterType === PERSONNEL_FILE_ROSTER_TYPE) {
-    return await importPersonnelFileFromBase64({ admin, db }, payload);
+    result=await importPersonnelFileFromBase64({ admin, db }, payload);
+  } else if (classification.rosterType === STAFF_DATA_ROSTER_TYPE) {
+    result=await importStaffDataFromBase64({ admin, db }, payload);
+  } else if (classification.rosterType === ORIENTEE_DATA_ROSTER_TYPE) {
+    result=await importOrienteeDataFromBase64({ admin, db }, payload);
+  } else {
+    result=await runImportWithRetry({ctx:{admin,db},payload},source==="onedrive"?3:2);
   }
-  if (classification.rosterType === STAFF_DATA_ROSTER_TYPE) {
-    return await importStaffDataFromBase64({ admin, db }, payload);
-  }
-  if (classification.rosterType === ORIENTEE_DATA_ROSTER_TYPE) {
-    return await importOrienteeDataFromBase64({ admin, db }, payload);
-  }
-  return await runImportWithRetry({
-    ctx: { admin, db },
-    payload,
-  }, source === "onedrive" ? 3 : 2);
+  return {...result,newEventSourceGeneration:sourceGeneration};
 }
 
 async function getOneDriveSyncSettings() {
@@ -2987,9 +4650,12 @@ async function processOneDriveQueueJob(jobRef, jobData) {
     const contentHash = hashOneDriveWorkbookContent(fileContentBase64);
     const effectiveSettings = lockedSettings || settings;
 
+    const matchesProcessed = matchesProcessedOneDriveFile(effectiveSettings, rosterType, fileHash, contentHash);
+    const certificationRequired = !forceSync && matchesProcessed
+      && await needsOneDriveCertificationImport({db, rosterType});
     const importDecision = decideOneDriveQueueImport({
-      forceSync,
-      matchesProcessed: matchesProcessedOneDriveFile(effectiveSettings, rosterType, fileHash, contentHash),
+      forceSync: forceSync || certificationRequired,
+      matchesProcessed,
     });
     if (!importDecision.shouldImport) {
       const message = "Workbook content matches the last processed version. Skipped before roster reads.";
@@ -3065,6 +4731,26 @@ async function processOneDriveQueueJob(jobRef, jobData) {
       result,
     });
 
+    // Import success is not a certificate. It is one trusted receipt; the
+    // publisher independently reads back all six imports and all roster areas.
+    if (NEW_EVENT_SOURCE_PROVENANCE_CAPTURE_ENABLED && result.newEventSourceGeneration) {
+      // OneDrive import success is independent of new-Event source certification.
+      // A concurrent import or changed directory keeps the new search closed,
+      // but must not reclassify a valid, already-completed original import as failed.
+      try {
+        await recordTrustedImport({db,source:'onedrive',type:rosterType,
+          contentHash,result,importId:makeRosterImportId(rosterType,contentHash),
+          sourceWorkbookSha256:require('node:crypto').createHash('sha256')
+            .update(Buffer.from(fileContentBase64,'base64')).digest('hex'),
+          sourceGeneration:result.newEventSourceGeneration});
+        const sealKey=keyFromEnv('DUTYSYNC_NEW_EVENT_IMPORT_SEAL_KEY');
+        if (sealKey) await createTrustedIndexOrchestrator({db,sealKey}).certifyAndPublish();
+      } catch(error) {
+        console.warn('New Event index unavailable until trusted source review.',
+          String(error?.code||'source_not_certified').slice(0,80));
+      }
+    }
+
     await jobRef.set({
       status: "done",
       contentHash,
@@ -3084,6 +4770,25 @@ async function processOneDriveQueueJob(jobRef, jobData) {
     return { processed: true, status: "done" };
   } catch (caught) {
     const error = caught instanceof Error ? caught : new Error(String(caught || "Schedule import failed."));
+    if (isPersonnelFileImportPausedError(error)) {
+      const message = String(error.publicMessage || error.message || "Personnel File import is paused.");
+      await Promise.all([
+        jobRef.set({
+          status: "skipped",
+          skipReason: "personnel_file_import_paused",
+          finishedAt: admin.firestore.FieldValue.serverTimestamp(),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          storagePath: "",
+        }, { merge: true }),
+        updateOneDriveEvent(eventId, {
+          status: "skipped",
+          message,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }),
+      ]);
+      await deleteOneDrivePayload(storagePath);
+      return { processed: true, status: "skipped", reason: "personnel_file_import_paused" };
+    }
     error.importPhase = lastImportProgress.currentPhase;
     error.processedWrites = Number(lastImportProgress.processedWrites || 0);
     error.failedWrites = Math.max(1, Number(lastImportProgress.failedWrites || 0));
@@ -3313,15 +5018,21 @@ exports.importScheduleManually = functionsV1
         result,
       };
     } catch (error) {
+      const personnelImportPaused = isPersonnelFileImportPausedError(error);
       await eventRef.set({
         rosterType: manualRosterType,
-        status: 'failed',
+        status: personnelImportPaused ? 'skipped' : 'failed',
         message: normalizeSyncFailureMessage(error),
-        failedAt: admin.firestore.FieldValue.serverTimestamp(),
+        ...(personnelImportPaused
+          ? { skipReason: 'personnel_file_import_paused', skippedAt: admin.firestore.FieldValue.serverTimestamp() }
+          : { failedAt: admin.firestore.FieldValue.serverTimestamp() }),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
       console.log('importScheduleManually error:', error?.message || error);
       if (error instanceof functions.https.HttpsError) throw error;
+      if (personnelImportPaused) {
+        throw new functions.https.HttpsError('failed-precondition', normalizeSyncFailureMessage(error));
+      }
       throw new functions.https.HttpsError(
         'internal',
         normalizeSyncFailureMessage(error)
@@ -3406,12 +5117,7 @@ function pickOneDrivePayloadFile(body) {
   return personnel || candidates[0];
 }
 
-function resolveOneDrivePayloadRosterType(payloadFile, fallbackRosterType) {
-  return classifyOneDriveFile({
-    fileName: payloadFile?.fileName || payloadFile?.name || "",
-    rosterTypeHint: payloadFile?.rosterType || payloadFile?.scheduleType || payloadFile?.type || fallbackRosterType || "",
-  }).rosterType;
-}
+
 
 function isOneDriveHealthCheckPayload(body, fileName, fileContentBase64) {
   const content = String(fileContentBase64 || "").trim();
@@ -3459,28 +5165,6 @@ function fallbackWebhookFileName(fileName, rosterType) {
   const type = String(rosterType || "unknown").toUpperCase();
   return `${type}-schedule.xlsx`;
 }
-
-exports.syncDashboardRequestsSummaryOnRequestWrite = functionsV1.firestore
-  .document('requests/{requestId}')
-  .onWrite(async (change) => {
-    await ensureDashboardRequestsSnapshotInitialized();
-    const beforeSummary = change.before.exists ? summarizeRequestDoc(change.before.data() || {}) : emptyDashboardRequestsSnapshot();
-    const afterSummary = change.after.exists ? summarizeRequestDoc(change.after.data() || {}) : emptyDashboardRequestsSnapshot();
-    const delta = subtractDashboardSnapshots(afterSummary, beforeSummary);
-    await applyDashboardRequestsSnapshotDelta(delta);
-    return null;
-  });
-
-exports.syncDashboardRequestsSummaryOnSwapWrite = functionsV1.firestore
-  .document('swaps/{swapId}')
-  .onWrite(async (change) => {
-    await ensureDashboardRequestsSnapshotInitialized();
-    const beforeSummary = change.before.exists ? summarizeSwapDoc(change.before.data() || {}) : emptyDashboardRequestsSnapshot();
-    const afterSummary = change.after.exists ? summarizeSwapDoc(change.after.data() || {}) : emptyDashboardRequestsSnapshot();
-    const delta = subtractDashboardSnapshots(afterSummary, beforeSummary);
-    await applyDashboardRequestsSnapshotDelta(delta);
-    return null;
-  });
 
 exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512MiB" }, async (req, res) => {
   if (req.method !== "POST") {
@@ -3583,7 +5267,9 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
           continue;
         }
 
-        if (isDuplicateFile && !isForceForThisRoster) {
+        const certificationRequired = isDuplicateFile && !isForceForThisRoster
+          && await needsOneDriveCertificationImport({db, rosterType});
+        if (isDuplicateFile && !isForceForThisRoster && !certificationRequired) {
           if (contentHash) {
             learnedContentHashByType[rosterType] = contentHash;
           }
@@ -3789,7 +5475,9 @@ exports.oneDriveScheduleWebhook = onRequest({ timeoutSeconds: 300, memory: "512M
       return;
     }
 
-    if (fileContentBase64 && fileHash && isDuplicateFile && !isForceForThisRoster) {
+    const certificationRequired = fileContentBase64 && fileHash && isDuplicateFile && !isForceForThisRoster
+      && await needsOneDriveCertificationImport({db, rosterType});
+    if (fileContentBase64 && fileHash && isDuplicateFile && !isForceForThisRoster && !certificationRequired) {
       await ref.set({
         lastStatus: "No changes",
         lastMessage: isForceForThisRoster

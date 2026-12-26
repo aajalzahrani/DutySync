@@ -1,0 +1,92 @@
+[
+  {
+    "name": "projects/staff-request-app/locations/us-central1/queues/educationalAutoEnrollmentTask",
+    "rateLimits": {
+      "maxBurstSize": 100,
+      "maxConcurrentDispatches": 1,
+      "maxDispatchesPerSecond": 500.0
+    },
+    "retryConfig": {
+      "maxAttempts": 5,
+      "maxBackoff": "3600s",
+      "maxDoublings": 16,
+      "minBackoff": "60s"
+    },
+    "state": "RUNNING"
+  },
+  {
+    "name": "projects/staff-request-app/locations/us-central1/queues/educationalMandatoryAnnouncementTask",
+    "rateLimits": {
+      "maxBurstSize": 100,
+      "maxConcurrentDispatches": 1,
+      "maxDispatchesPerSecond": 500.0
+    },
+    "retryConfig": {
+      "maxAttempts": 5,
+      "maxBackoff": "3600s",
+      "maxDoublings": 16,
+      "minBackoff": "60s"
+    },
+    "state": "RUNNING"
+  },
+  {
+    "name": "projects/staff-request-app/locations/us-central1/queues/educationalSessionReminderTask",
+    "rateLimits": {
+      "maxBurstSize": 100,
+      "maxConcurrentDispatches": 10,
+      "maxDispatchesPerSecond": 500.0
+    },
+    "retryConfig": {
+      "maxAttempts": 5,
+      "maxBackoff": "3600s",
+      "maxDoublings": 16,
+      "minBackoff": "60s"
+    },
+    "state": "RUNNING"
+  },
+  {
+    "name": "projects/staff-request-app/locations/us-central1/queues/processDailyClinicalProgressTimeoutTask",
+    "rateLimits": {
+      "maxBurstSize": 100,
+      "maxConcurrentDispatches": 10,
+      "maxDispatchesPerSecond": 500.0
+    },
+    "retryConfig": {
+      "maxAttempts": 5,
+      "maxBackoff": "3600s",
+      "maxDoublings": 16,
+      "minBackoff": "30s"
+    },
+    "state": "RUNNING"
+  },
+  {
+    "name": "projects/staff-request-app/locations/us-central1/queues/processScheduledBroadcastTask",
+    "rateLimits": {
+      "maxBurstSize": 100,
+      "maxConcurrentDispatches": 5,
+      "maxDispatchesPerSecond": 500.0
+    },
+    "retryConfig": {
+      "maxAttempts": 5,
+      "maxBackoff": "3600s",
+      "maxDoublings": 16,
+      "minBackoff": "30s"
+    },
+    "state": "RUNNING"
+  },
+  {
+    "name": "projects/staff-request-app/locations/us-central1/queues/processTraineeAttendanceAutoCheckoutTask",
+    "rateLimits": {
+      "maxBurstSize": 100,
+      "maxConcurrentDispatches": 10,
+      "maxDispatchesPerSecond": 500.0
+    },
+    "retryConfig": {
+      "maxAttempts": 5,
+      "maxBackoff": "3600s",
+      "maxDoublings": 16,
+      "minBackoff": "30s"
+    },
+    "state": "RUNNING"
+  }
+]

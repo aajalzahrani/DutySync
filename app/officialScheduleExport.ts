@@ -1,8 +1,9 @@
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MailComposer from 'expo-mail-composer';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, where } from 'firebase/firestore';
 import * as XLSX from 'xlsx';
 
 import { db } from './firebaseConfig';
@@ -10,23 +11,9 @@ import { getOperationalShiftSlots, type OperationalShiftCode } from './shiftTimi
 import { isOrienteeShiftCode } from './orienteeUtils';
 import { loadConfirmedBookingLeaveImpactMap } from './bookingScheduleImpact';
 import { classifyScheduleCode } from './scheduleCodeContract';
+import { setDoc } from './viewAs/guardedFirestore';
 
-const COVERAGE_TYPES = [
-  'cc',
-  'gc',
-  'admin',
-  'adminDay',
-  'adminNight',
-  'adminday',
-  'adminnight',
-  'supervisorDay',
-  'supervisorNight',
-  'supervisorday',
-  'supervisornight',
-  'ambulatory',
-  'er',
-  'education',
-];
+const ROSTER_CONTEXT_TYPES = ['cc', 'gc', 'admin', 'ambulatory'] as const;
 const ACTIVE_EVENT_IMPACT_STATUSES = [
   'pending_operation_review',
   'approved_schedule_pending_update',
@@ -183,6 +170,8 @@ type ExportScheduleRow = {
   areas: string[];
   shift: 'day' | 'night';
   cells: Record<string, string[]>;
+  cellAreas: Record<string, string[]>;
+  cellShifts: Record<string, Array<'day' | 'night'>>;
 };
 
 type OfficialExportSummary = {
@@ -200,7 +189,6 @@ type ExportShiftSection = {
   key: string;
   title: string;
   rows: ExportScheduleRow[];
-  skipAreaGrouping?: boolean;
 };
 
 type OfficialScheduleExportData = {
@@ -263,13 +251,13 @@ async function buildOfficialScheduleExportData(options: OfficialScheduleExportOp
   if (validation) throw new Error(validation);
 
   const dates = enumerateDates(options.startDate, options.endDate);
-  const [coverageDocsByDate, eventImpactsByDate] = await Promise.all([
-    loadCoverageDocsByDates(dates),
+  const [scheduleContextsByDate, eventImpactsByDate] = await Promise.all([
+    loadImportedScheduleContextsByDates(dates),
     loadActiveEventImpactMap(dates),
   ]);
 
   const coverageDays = dates.map((date) => {
-    const docs = coverageDocsByDate[date] || COVERAGE_TYPES.map((type) => ({ rosterType: type }));
+    const docs = scheduleContextsByDate[date] || ROSTER_CONTEXT_TYPES.map((type) => ({ rosterType: type, employees: [] }));
     return applyEventImpactsToCoverageDay(buildCoverageDay(date, docs), eventImpactsByDate[date] || []);
   });
 
@@ -330,16 +318,17 @@ export async function emailOfficialExport(result: OfficialScheduleExportResult, 
   await MailComposer.composeAsync({ recipients: [], subject, body, attachments });
 }
 
-async function loadCoverageDocsByDates(dates: string[]) {
+async function loadImportedScheduleContextsByDates(dates: string[]) {
+  const reads = await openScheduleReadForCurrentMode(db);
   const uniqueDates = Array.from(new Set(dates.filter(Boolean)));
   const snaps = await Promise.all(
-    uniqueDates.flatMap((date) => COVERAGE_TYPES.map((type) => getDoc(doc(db, 'rosterDailyCoverage', `${date}_${type}`)))),
+    uniqueDates.flatMap((date) => ROSTER_CONTEXT_TYPES.map((type) => reads.readDocument('swapAvailabilityIndex', `${date}_${type}_context`))),
   );
   const docsByDate: Record<string, any[]> = {};
   uniqueDates.forEach((date, dateIndex) => {
-    docsByDate[date] = COVERAGE_TYPES.map((type, typeIndex) => {
-      const snap = snaps[(dateIndex * COVERAGE_TYPES.length) + typeIndex];
-      return { rosterType: type, ...(snap.exists() ? snap.data() : {}) };
+    docsByDate[date] = ROSTER_CONTEXT_TYPES.map((type, typeIndex) => {
+      const snap = snaps[(dateIndex * ROSTER_CONTEXT_TYPES.length) + typeIndex];
+      return { rosterType: type, ...(snap.exists() ? snap.data() : {}), employees: snap.exists() && Array.isArray(snap.data()?.employees) ? snap.data()!.employees : [] };
     });
   });
   return docsByDate;
@@ -370,13 +359,104 @@ async function loadActiveEventImpactMap(dates: string[]) {
 function buildCoverageDay(date: string, docs: any[]): CoverageDay {
   const slots = getOperationalShiftSlots(new Date());
   const activeShift = date === slots.current.date ? (slots.current.shift === 'NIGHT' ? 'night' : 'day') : 'day';
+  const dayStaff: OnDutyStaffMember[] = [];
+  const nightStaff: OnDutyStaffMember[] = [];
+  const coverageStaff: OnDutyStaffMember[] = [];
+  const orienteeStaff: any[] = [];
+
+  docs.forEach((docItem) => {
+    const sourceRosterType = normalizeExportArea(docItem?.rosterType) || String(docItem?.rosterType || '').trim().toLowerCase();
+    const employees = Array.isArray(docItem?.employees) ? docItem.employees : [];
+    employees.forEach((item: any) => {
+      const employeeName = String(item?.employeeName || '').trim();
+      const shiftCode = compactShiftCode(item?.shiftCode || '');
+      if (!employeeName || !shiftCode) return;
+
+      // The daily import context keeps the employee's effective roster type
+      // (for example Education inside an Admin source workbook) in addition to
+      // the source workbook roster type. Preserve that context for imported
+      // leave so a leave cell does not accidentally re-home the employee.
+      const employeeRosterType = normalizeExportArea(item?.rosterType) || sourceRosterType;
+      const analysis = classifyScheduleCode(shiftCode, {
+        rosterType: employeeRosterType,
+        sourceRosterType,
+        sourceShift: normalizeShift(item?.shift),
+      });
+      if (!analysis.normalizedCode || analysis.classification === 'off' || analysis.isOutOfService) return;
+
+      const employeeId = String(item?.employeeId || '').trim();
+      const employeeIdNormalized = normalizeEmployeeId(item?.employeeIdNormalized || employeeId);
+      if (analysis.isOrientee || isOrienteeShiftCode(shiftCode)) {
+        orienteeStaff.push({
+          ...item,
+          employeeId,
+          employeeIdNormalized,
+          employeeName,
+          orienteeCode: shiftCode,
+          code: shiftCode,
+          shiftCode,
+          sourceRosterType,
+          rosterType: employeeRosterType,
+          targetArea: String(analysis.area || employeeRosterType || sourceRosterType || ''),
+          targetShift: normalizeShift(analysis.shift || item?.shift),
+          shift: normalizeShift(analysis.shift || item?.shift),
+        });
+        return;
+      }
+
+      const canonicalArea = String(analysis.area || '').trim().toLowerCase();
+      const canonicalCategory = String(analysis.category || '').trim().toLowerCase();
+      const isImportedLeave = !!analysis.isLeave;
+      const memberArea = isImportedLeave
+        ? (employeeRosterType || sourceRosterType)
+        : (canonicalArea || inferExportAreaFromCode(shiftCode, employeeRosterType || sourceRosterType) || employeeRosterType || sourceRosterType || canonicalCategory || 'other');
+      const memberCategory = isImportedLeave
+        ? (employeeRosterType || sourceRosterType)
+        : (canonicalCategory === 'coverage' || canonicalCategory === 'standard_shift' ? memberArea : (canonicalCategory || memberArea));
+      const shift = normalizeShift(analysis.shift || item?.shift);
+      const member: OnDutyStaffMember = {
+        employeeId,
+        employeeIdNormalized,
+        employeeName,
+        rosterType: employeeRosterType || sourceRosterType,
+        area: memberArea,
+        areaLabel: coverageStaffAreaLabel(memberArea),
+        category: memberCategory,
+        categoryLabel: coverageStaffAreaLabel(memberCategory),
+        shift,
+        shiftCode,
+        shiftLabel: String(item?.shiftLabel || '').trim(),
+        adjustmentStatus: isImportedLeave ? 'imported_leave' : undefined,
+      };
+
+      if (isImportedLeave || !analysis.isWorking) {
+        coverageStaff.push(member);
+        return;
+      }
+
+      const normalizedArea = normalizeExportArea(canonicalArea || memberArea);
+      const isSupervisor = canonicalCategory.includes('supervisor');
+      const belongsInCoverage = isSupervisor
+        || usesCoverageStaff(canonicalArea || canonicalCategory || memberArea)
+        || !['cc', 'gc', 'er'].includes(normalizedArea)
+        || !shift;
+      if (belongsInCoverage) {
+        coverageStaff.push(member);
+      } else if (shift === 'night') {
+        nightStaff.push(member);
+      } else {
+        dayStaff.push(member);
+      }
+    });
+  });
+
   return {
     date,
     activeShift,
-    onDutyStaffDay: collectOnDutyStaff(docs, 'day'),
-    onDutyStaffNight: collectOnDutyStaff(docs, 'night'),
-    coverageStaff: collectCoverageStaff(docs),
-    orienteeStaff: collectOrienteeStaff(docs),
+    onDutyStaffDay: sortStaffMembers(deduplicateStaff(dayStaff)),
+    onDutyStaffNight: sortStaffMembers(deduplicateStaff(nightStaff)),
+    coverageStaff: sortStaffMembers(deduplicateStaff(coverageStaff)),
+    orienteeStaff,
   };
 }
 
@@ -412,17 +492,23 @@ function applyEventImpactsToCoverageDay(day: CoverageDay, events: DashboardEvent
       if (!member) return;
       const nextCode = event.newShiftCode || event.code || member.shiftCode;
       const nextArea = event.area || inferAreaFromShiftCode(nextCode, member.area);
+      const classifiedTarget = classifyScheduleCode(nextCode, { rosterType: nextArea || member.rosterType || member.area });
+      const nextCategory = classifiedTarget.classification === 'clinic' && classifiedTarget.category
+        ? classifiedTarget.category
+        : usesCoverageStaff(nextArea)
+          ? nextArea
+          : (member.category === 'cctt_bronch' ? undefined : member.category);
       const updated: OnDutyStaffMember = {
         ...member,
         area: nextArea,
-        areaLabel: nextArea.toUpperCase(),
-        category: isClinicArea(nextArea) ? nextArea : member.category,
-        categoryLabel: isClinicArea(nextArea) ? nextArea.toUpperCase() : member.categoryLabel,
+        areaLabel: coverageStaffAreaLabel(nextArea),
+        category: nextCategory,
+        categoryLabel: nextCategory ? coverageStaffAreaLabel(nextCategory) : (member.category === 'cctt_bronch' ? undefined : member.categoryLabel),
         shift,
         shiftCode: nextCode,
         shiftLabel: `${member.shiftCode} -> ${nextCode}`,
       };
-      (isClinicArea(nextArea) ? coverageStaff : sourceList).push(updated);
+      (usesCoverageStaff(nextCategory || nextArea) ? coverageStaff : sourceList).push(updated);
       return;
     }
 
@@ -446,15 +532,15 @@ function applyEventImpactsToCoverageDay(day: CoverageDay, events: DashboardEvent
         employeeName: event.employeeName || 'Employee',
         rosterType: 'event',
         area: nextArea,
-        areaLabel: nextArea.toUpperCase(),
-        category: isClinicArea(nextArea) ? nextArea : undefined,
-        categoryLabel: isClinicArea(nextArea) ? nextArea.toUpperCase() : undefined,
+        areaLabel: coverageStaffAreaLabel(nextArea),
+        category: usesCoverageStaff(nextArea) ? nextArea : undefined,
+        categoryLabel: usesCoverageStaff(nextArea) ? coverageStaffAreaLabel(nextArea) : undefined,
         shift,
         shiftCode: prefix,
         shiftLabel: event.eventTypeLabel,
         adjustmentStatus: 'manual',
       };
-      (isClinicArea(nextArea) ? coverageStaff : (shift === 'night' ? nightStaff : dayStaff)).push(member);
+      (usesCoverageStaff(nextArea) ? coverageStaff : (shift === 'night' ? nightStaff : dayStaff)).push(member);
     }
   });
 
@@ -488,24 +574,18 @@ function buildAllAreaScheduleSections(days: CoverageDay[], options: OfficialSche
   const includeNight = options.shift === 'both' || options.shift === 'night';
   const dayRows = includeDay ? buildScheduleRows(days, options, 'day') : [];
   const nightRows = includeNight ? buildScheduleRows(days, options, 'night') : [];
-  const sharedRows = mergeExportRows([...dayRows, ...nightRows]);
-  const sections: ExportShiftSection[] = [];
+  const orienteeRows = buildOrienteeScheduleRows(days, options, { includeDay, includeNight });
 
-  const addSection = (key: string, title: string, rows: ExportScheduleRow[]) => {
-    if (!rows.length) return;
-    sections.push({ key, title, rows: mergeExportRows(rows), skipAreaGrouping: true });
-  };
+  // Keep a single employee row across the full period. Daily cell metadata
+  // carries area/shift movement instead of duplicating staff into sections.
+  const rows = mergeExportRows([...dayRows, ...nightRows, ...orienteeRows]);
+  if (!rows.length) return [];
 
-  addSection('admin', 'Admin', sharedRows.filter((row) => row.primaryArea === 'admin'));
-  addSection('ambulatory', 'Ambulatory', sharedRows.filter((row) => row.primaryArea === 'ambulatory'));
-  addSection('education', 'Education', sharedRows.filter((row) => row.primaryArea === 'education'));
-  addSection('orientee', 'Orientee', buildOrienteeScheduleRows(days, options, { includeDay, includeNight }));
-  if (includeDay) addSection('cc_er_day', 'CC + ER Day', sharedRows.filter((row) => row.primaryArea === 'cc_er' && row.shift === 'day'));
-  if (includeNight) addSection('cc_er_night', 'CC + ER Night', sharedRows.filter((row) => row.primaryArea === 'cc_er' && row.shift === 'night'));
-  if (includeDay) addSection('gc_day', 'GC Day', sharedRows.filter((row) => row.primaryArea === 'gc' && row.shift === 'day'));
-  if (includeNight) addSection('gc_night', 'GC Night', sharedRows.filter((row) => row.primaryArea === 'gc' && row.shift === 'night'));
-
-  return sections;
+  return [{
+    key: 'all',
+    title: options.shift === 'both' ? 'All Areas' : `All Areas - ${formatShiftLabel(options.shift)}`,
+    rows,
+  }];
 }
 
 function buildScheduleRows(days: CoverageDay[], options: OfficialScheduleExportOptions, shift: 'day' | 'night') {
@@ -528,12 +608,18 @@ function buildScheduleRows(days: CoverageDay[], options: OfficialScheduleExportO
           areas: [area],
           shift,
           cells: {},
+          cellAreas: {},
+          cellShifts: {},
         });
       }
       const row = map.get(key)!;
       if (area && !row.areas.includes(area)) row.areas.push(area);
       if (!row.employeeId && (member.employeeId || member.employeeIdNormalized)) row.employeeId = String(member.employeeId || member.employeeIdNormalized || '').trim();
       row.cells[day.date] = row.cells[day.date] || [];
+      row.cellAreas[day.date] = row.cellAreas[day.date] || [];
+      row.cellShifts[day.date] = row.cellShifts[day.date] || [];
+      if (area && !row.cellAreas[day.date].includes(area)) row.cellAreas[day.date].push(area);
+      if (!row.cellShifts[day.date].includes(shift)) row.cellShifts[day.date].push(shift);
       const code = formatExportShiftCode(member);
       if (code && !row.cells[day.date].includes(code)) row.cells[day.date].push(code);
     });
@@ -560,10 +646,16 @@ function buildOrienteeScheduleRows(days: CoverageDay[], _options: OfficialSchedu
           areas: ['orientee'],
           shift: memberShift,
           cells: {},
+          cellAreas: {},
+          cellShifts: {},
         });
       }
       const row = map.get(key)!;
       row.cells[day.date] = row.cells[day.date] || [];
+      row.cellAreas[day.date] = row.cellAreas[day.date] || [];
+      row.cellShifts[day.date] = row.cellShifts[day.date] || [];
+      if (!row.cellAreas[day.date].includes('orientee')) row.cellAreas[day.date].push('orientee');
+      if (!row.cellShifts[day.date].includes(memberShift)) row.cellShifts[day.date].push(memberShift);
       const code = compactShiftCode(item?.shiftCode || item?.code || item?.orienteeCode || 'O');
       if (code && !row.cells[day.date].includes(code)) row.cells[day.date].push(code);
     });
@@ -576,7 +668,13 @@ function mergeExportRows(rows: ExportScheduleRow[]) {
   rows.forEach((row) => {
     const key = exportEmployeeKey(row.employeeId, row.employeeName, row.key);
     if (!map.has(key)) {
-      map.set(key, { ...row, areas: [...row.areas], cells: { ...row.cells } });
+      map.set(key, {
+        ...row,
+        areas: [...row.areas],
+        cells: Object.fromEntries(Object.entries(row.cells).map(([date, codes]) => [date, [...codes]])),
+        cellAreas: Object.fromEntries(Object.entries(row.cellAreas).map(([date, areas]) => [date, [...areas]])),
+        cellShifts: Object.fromEntries(Object.entries(row.cellShifts).map(([date, shifts]) => [date, [...shifts]])),
+      });
       return;
     }
     const target = map.get(key)!;
@@ -588,6 +686,18 @@ function mergeExportRows(rows: ExportScheduleRow[]) {
       target.cells[date] = target.cells[date] || [];
       codes.forEach((code) => {
         if (!target.cells[date].includes(code)) target.cells[date].push(code);
+      });
+    });
+    Object.entries(row.cellAreas).forEach(([date, areas]) => {
+      target.cellAreas[date] = target.cellAreas[date] || [];
+      areas.forEach((area) => {
+        if (!target.cellAreas[date].includes(area)) target.cellAreas[date].push(area);
+      });
+    });
+    Object.entries(row.cellShifts).forEach(([date, shifts]) => {
+      target.cellShifts[date] = target.cellShifts[date] || [];
+      shifts.forEach((shift) => {
+        if (!target.cellShifts[date].includes(shift)) target.cellShifts[date].push(shift);
       });
     });
   });
@@ -623,7 +733,18 @@ function chooseExportPrimaryArea(row: ExportScheduleRow) {
     bucket[group] = (bucket[group] || 0) + amount;
   };
 
+  Object.values(row.cellAreas || {}).flat().forEach((area) => addScore(areaScores, area, 2));
   row.areas.forEach((area) => addScore(areaScores, area, 1));
+
+  const rankedAreas = Object.keys(areaScores).filter((group) => areaScores[group] > 0);
+  if (rankedAreas.length) {
+    return rankedAreas.sort((a, b) =>
+      (areaScores[b] || 0) - (areaScores[a] || 0)
+      || exportGroupSortWeight(a) - exportGroupSortWeight(b)
+      || a.localeCompare(b)
+    )[0];
+  }
+
   const codes = Object.values(row.cells || {}).flat().map((code) => compactShiftCode(code)).filter(Boolean);
   codes.forEach((code) => {
     const group = exportCodeGroup(code, row);
@@ -635,25 +756,13 @@ function chooseExportPrimaryArea(row: ExportScheduleRow) {
   if (operationalByCode.length) {
     return operationalByCode.sort((a, b) =>
       (codeGroups[b] || 0) - (codeGroups[a] || 0)
-      || (areaScores[b] || 0) - (areaScores[a] || 0)
       || exportGroupSortWeight(a) - exportGroupSortWeight(b)
     )[0];
   }
 
   const nonEmptyCodes = codes.filter((code) => !isScheduleSourceLabel(code));
-  const adminOnlyByCode = nonEmptyCodes.length > 0 && nonEmptyCodes.every((code) => isStrictAdminExportCode(code));
-  if (adminOnlyByCode) return 'admin';
-
-  const operationalByArea = operationalGroups.filter((group) => areaScores[group]);
-  if (operationalByArea.length) {
-    return operationalByArea.sort((a, b) =>
-      (areaScores[b] || 0) - (areaScores[a] || 0)
-      || exportGroupSortWeight(a) - exportGroupSortWeight(b)
-    )[0];
-  }
-
-  if (areaScores.admin && !nonEmptyCodes.length) return 'admin';
-  return normalizeExportAreaGroup(row.primaryArea || row.areas[0]) === 'admin' ? 'education' : normalizeExportAreaGroup(row.primaryArea || row.areas[0]) || 'other';
+  if (nonEmptyCodes.length > 0 && nonEmptyCodes.every((code) => isStrictAdminExportCode(code))) return 'admin';
+  return normalizeExportAreaGroup(row.primaryArea || row.areas[0]) || 'other';
 }
 
 function exportGroupSortWeight(area: string) {
@@ -672,6 +781,8 @@ function getStaffForExportDay(day: CoverageDay, options: OfficialScheduleExportO
   lists.push(...(shift === 'night' ? day.onDutyStaffNight : day.onDutyStaffDay));
   if (options.area === 'all' || options.area === 'admin' || options.area === 'ambulatory' || options.area === 'education') {
     lists.push(...day.coverageStaff.filter((member) => memberMatchesExportShift(member, shift)));
+  } else {
+    lists.push(...day.coverageStaff.filter((member) => member.adjustmentStatus === 'imported_leave' && memberMatchesExportShift(member, shift)));
   }
   return lists
     .filter((member) => memberMatchesExportShift(member, shift))
@@ -710,7 +821,8 @@ function normalizeExportArea(value: any) {
   if (area === 'bronchoscopy' || area === 'bronch') return 'bronch';
   if (area === 'pft') return 'pft';
   if (area === 'pr') return 'pr';
-  if (area === 'rh' || area === 'racd') return 'rh';
+  if (area === 'rh') return 'rh';
+  if (area === 'racd') return 'racd';
   if (area === 'educator9d' || area === 'education') return 'education';
   if (area === 'orientee') return 'orientee';
   return area;
@@ -742,6 +854,8 @@ function inferExportAreaFromCode(value: any, areaHint: any) {
 }
 
 function memberMatchesExportShift(member: OnDutyStaffMember, shift: 'day' | 'night') {
+  if (member.adjustmentStatus === 'imported_leave' || classifyScheduleCode(member.shiftCode).isLeave) return true;
+
   const adminShift = normalizeAdminSourceShift(member);
   if (adminShift) return adminShift === shift;
 
@@ -819,11 +933,65 @@ function compactShiftCode(value: any) {
   return (codeMatch?.[1] || text).toUpperCase();
 }
 
-function formatCellCodes(codes: string[]) {
-  const unique = Array.from(new Set((codes || []).map((code) => compactShiftCode(code)).filter(Boolean)));
-  const visible = unique.slice(0, 3);
-  const extra = unique.length - visible.length;
-  return `${visible.join(' / ')}${extra > 0 ? ` / +${extra}` : ''}`;
+function gridDisplayCode(value: any) {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  if (raw.includes('->')) {
+    const parts = raw.split('->').map((part) => compactShiftCode(part)).filter(Boolean);
+    return parts[parts.length - 1] || '';
+  }
+  return compactShiftCode(raw);
+}
+
+function gridCellTokens(codes: string[]) {
+  return Array.from(new Set((codes || []).map(gridDisplayCode).filter(Boolean)));
+}
+
+function formatGridCellText(codes: string[]) {
+  return gridCellTokens(codes).join('\n');
+}
+
+function buildGridCellCodeHtml(codes: string[]) {
+  return gridCellTokens(codes).map((code) => {
+    const lengthClass = code.length > 6 ? ' code-xlong' : code.length > 4 ? ' code-long' : '';
+    return `<span class="code-token${lengthClass}">${escapeHtml(code)}</span>`;
+  }).join('');
+}
+
+function rawCellText(codes: string[]) {
+  return (codes || []).map((code) => String(code || '').trim()).filter(Boolean).join(' / ');
+}
+
+function exportCellVisualKind(codes: string[]) {
+  const text = rawCellText(codes).toUpperCase();
+  if (!text) return '';
+  if (text.includes('->')) return 'change';
+  if (/\b(OT|TO)(?:-|\b)/.test(text)) return 'support';
+  if (/\b(ELV|LC)\b/.test(text)) return 'attendance';
+  if (/\b(SL|EL|DL|A|ABS)\b/.test(text)) return 'leave-alert';
+  const tokens = (codes || []).map((code) => compactShiftCode(code)).filter(Boolean);
+  if (tokens.some((code) => classifyScheduleCode(code).isLeave)) return 'leave-planned';
+  return '';
+}
+
+function exportCellAreaClass(areas: string[]) {
+  const groups = Array.from(new Set((areas || []).map((area) => normalizeExportAreaGroup(area)).filter(Boolean)));
+  if (groups.length !== 1) return groups.length > 1 ? 'area-mixed' : '';
+  if (groups[0] === 'cc_er') return 'area-ccer';
+  if (groups[0] === 'gc') return 'area-gc';
+  if (groups[0] === 'ambulatory') return 'area-ambulatory';
+  if (groups[0] === 'education') return 'area-education';
+  if (groups[0] === 'orientee') return 'area-orientee';
+  if (groups[0] === 'admin') return 'area-admin';
+  return '';
+}
+
+function exportCellShiftClass(shifts: Array<'day' | 'night'>) {
+  const unique = Array.from(new Set(shifts || []));
+  if (unique.length > 1) return 'shift-mixed';
+  if (unique[0] === 'night') return 'shift-night';
+  if (unique[0] === 'day') return 'shift-day';
+  return '';
 }
 
 function normalizeOrienteeShift(item: any): 'day' | 'night' {
@@ -868,13 +1036,16 @@ async function buildOfficialScheduleHtml({
   generatedAt: Date;
 }) {
   const logo = options.includeLogo && options.organizationLogoUri ? await loadImageDataUri(options.organizationLogoUri) : '';
-  const title = 'Official Schedule Export';
+  const title = 'Official Schedule';
   const areaLabel = formatAreaLabel(options.area);
   const shiftLabel = formatShiftLabel(options.shift);
   const generatedText = generatedAt.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' });
+  const periodLabel = `${formatDisplayDate(options.startDate)} - ${formatDisplayDate(options.endDate)}`;
   const appendix = options.includeEventAppendix ? buildEventAppendixHtml(events) : '';
   const summaryHtml = options.includeSummary ? buildSummaryHtml(summary, options) : '';
-  const sectionHtml = sections.map((section, sectionIndex) => buildScheduleSectionHtml(section, dates, options, sectionIndex === 0)).join('');
+  const sectionHtml = sections.map((section) => buildScheduleSectionHtml(section, dates, options)).join('');
+  const scheduleFontSize = dates.length >= 38 ? '6.25pt' : dates.length >= 32 ? '6.55pt' : dates.length >= 24 ? '7pt' : dates.length >= 16 ? '7.6pt' : '8.4pt';
+  const employeeWidth = dates.length >= 36 ? '34mm' : dates.length >= 28 ? '37mm' : '41mm';
 
   return `<!doctype html>
 <html>
@@ -883,123 +1054,356 @@ async function buildOfficialScheduleHtml({
 <style>
   @page {
     size: A4 landscape;
-    margin: 8mm;
+    margin: 5.5mm 5.5mm 8mm;
     @bottom-center {
-      content: "Generated by DutySync | Page " counter(page) " of " counter(pages);
-      font-size: 7px;
+      content: "DutySync | ${escapeHtml(periodLabel)} | Page " counter(page) " of " counter(pages);
+      font-size: 6.5pt;
       color: #7D8798;
     }
   }
-  * { box-sizing: border-box; }
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; color: #10213D; margin: 0; }
-  .topbar { display: grid; grid-template-columns: 120px 1fr 150px; align-items: center; gap: 12px; margin-bottom: 8px; }
-  .logoBox { min-height: 48px; display: flex; align-items: center; justify-content: flex-start; }
-  .logo { max-width: 104px; max-height: 48px; object-fit: contain; display: block; }
-  .generated { text-align: right; color: #6E7788; font-size: 8px; line-height: 13px; font-weight: 800; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; color: #10213D; margin: 0; background: #FFFFFF; }
+  .masthead { display: grid; grid-template-columns: 92px 1fr 150px; align-items: center; gap: 10px; padding: 0 0 5px; border-bottom: 2px solid #061B35; }
+  .brandBox { min-height: 37px; display: flex; align-items: center; }
+  .brandText { font-size: 11pt; font-weight: 950; letter-spacing: 0.7px; color: #061B35; }
+  .brandText span { color: #FF6F61; }
+  .logo { max-width: 86px; max-height: 37px; object-fit: contain; display: block; }
   .header { text-align: center; }
-  h1 { margin: 0; font-size: 18px; letter-spacing: 0; }
-  h2 { margin: 0 0 7px; font-size: 14px; }
-  .meta { margin-top: 5px; color: #6E7788; font-size: 9px; font-weight: 700; }
-  .panel { border: 1px solid #DDE3EA; border-radius: 10px; padding: 8px; margin: 7px 0; }
-  .meta-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; text-align: left; }
-  .label { color: #7D8798; font-size: 8px; font-weight: 800; text-transform: uppercase; }
-  .value { color: #10213D; font-size: 10px; font-weight: 800; margin-top: 2px; }
-  table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: ${dates.length > 32 ? '6.2px' : '7px'}; }
-  thead { display: table-header-group; }
-  tr { page-break-inside: avoid; }
-  th, td { border: 1px solid #DDE3EA; padding: 3px 2px; text-align: center; vertical-align: middle; }
-  th { background: #061B35; color: #fff; font-weight: 800; }
-  .name { width: 132px; text-align: left; font-weight: 800; }
-  .id { width: 48px; }
-  .date-col { width: ${dates.length > 32 ? '18px' : '22px'}; }
-  .weekend { background: #EEF9F2; }
-  .cell-unavailable { background: #FBE7E4; color: #B14B44; font-weight: 900; }
-  .cell-support { background: #FFF2D8; color: #9B6B10; font-weight: 900; }
-  .cell-change { background: #EAF4FF; color: #245B96; font-weight: 900; }
-  .cell-attendance { background: #FFF9E9; color: #87631A; font-weight: 900; }
-  .area-title { margin: 9px 0 5px; font-size: 10px; color: #6E7788; font-weight: 900; text-transform: uppercase; }
-  .legend { display: flex; gap: 10px; font-size: 8px; color: #6E7788; margin-top: 6px; }
-  .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px; break-inside: avoid; }
-  .signature { border: 1px solid #DDE3EA; border-radius: 10px; padding: 10px; min-height: 62px; }
-  .line { border-bottom: 1px solid #10213D; margin-top: 18px; height: 1px; }
-  .page-break { page-break-before: always; }
-  .summary-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
-  .summary-box { background: #FFF9F2; border: 1px solid #F0E4D8; border-radius: 10px; padding: 8px; }
-  .appendix-table { font-size: 8px; }
+  .header h1 { margin: 0; font-size: 14pt; line-height: 16pt; font-weight: 900; letter-spacing: -0.15px; color: #061B35; }
+  .header .meta { margin-top: 2px; color: #5F6C80; font-size: 7.2pt; line-height: 9pt; font-weight: 750; }
+  .generated { text-align: right; color: #6E7788; font-size: 6.5pt; line-height: 9pt; font-weight: 750; }
+  .generated strong { color: #10213D; font-weight: 900; }
+
+  .summary { margin: 4px 0 5px; padding: 4px 5px; border-radius: 6px; background: #FFF9F2; border: 1px solid #F0E4D8; break-inside: avoid; }
+  .summary-core { display: flex; align-items: center; gap: 11px; }
+  .summary-item { min-width: 55px; }
+  .summary-label { color: #7D8798; font-size: 5.8pt; font-weight: 900; text-transform: uppercase; letter-spacing: 0.2px; }
+  .summary-value { margin-top: 1px; color: #10213D; font-size: 8pt; font-weight: 950; }
+  .summary-tags { display: flex; flex-wrap: wrap; gap: 2px 4px; margin-top: 3px; padding-top: 3px; border-top: 1px solid #F0E4D8; color: #687488; font-size: 5.8pt; line-height: 7.2pt; font-weight: 750; }
+  .summary-tags span { display: inline-flex; align-items: center; gap: 2px; padding: 1px 4px; border: 0.5px solid #E8E0D7; border-radius: 8px; background: rgba(255,255,255,0.72); }
+  .summary-tags b { color: #10213D; font-weight: 900; }
+
+  .schedule-section { margin-top: 5px; }
+  .schedule-band { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 22px; padding: 4px 7px; background: #061B35; color: #FFFFFF; border-radius: 5px 5px 0 0; break-after: avoid; }
+  .schedule-band-title { font-size: 8.2pt; font-weight: 950; letter-spacing: 0.1px; }
+  .schedule-band-meta { font-size: 5.9pt; font-weight: 750; color: #DCE6F2; }
+  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; padding: 3px 6px; border: 1px solid #E3E7EC; border-top: 0; background: #FBFCFD; color: #667286; font-size: 5.6pt; line-height: 7pt; }
+  .legend-item { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+  .legend-swatch { width: 8px; height: 6px; border-radius: 2px; border: 1px solid rgba(16,33,61,0.12); }
+  .swatch-planned { background: #EAF5EE; }
+  .swatch-alert { background: #FDECEA; }
+  .swatch-change { background: #EAF3FB; }
+  .swatch-support { background: #F2EEFB; }
+  .swatch-attendance { background: #FFF4D9; }
+  .area-line { width: 10px; height: 0; border-top: 2px solid #9AA6B5; }
+  .line-ccer { border-color: #6CA6D9; }
+  .line-gc { border-color: #9A87C8; }
+  .line-amb { border-color: #76A98A; }
+  .line-edu { border-color: #D6A95C; }
+  .line-ori { border-color: #DB8A7F; }
+
+  .schedule-table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: ${scheduleFontSize}; border: 1px solid #D8DEE6; border-top: 0; }
+  .schedule-table col.employee-col { width: ${employeeWidth}; }
+  .schedule-table thead { display: table-header-group; }
+  .schedule-table tr { page-break-inside: avoid; }
+  .schedule-table th { height: 22px; padding: 2px 1px; text-align: center; vertical-align: middle; background: #102F56; color: #FFFFFF; border-right: 1px solid rgba(255,255,255,0.14); border-bottom: 1px solid #061B35; font-weight: 900; }
+  .schedule-table th.employee-head { text-align: left; padding-left: 5px; vertical-align: bottom; }
+  .schedule-table .month-row th { height: 12px; padding: 1px 2px; background: #E9EEF5; color: #536174; border-right: 1px solid #D5DDE7; border-bottom: 1px solid #C7D1DE; font-size: 5.4pt; line-height: 6.4pt; letter-spacing: 0.35px; text-transform: uppercase; }
+  .schedule-table .month-row th.employee-head { background: #102F56; color: #FFFFFF; border-bottom: 1px solid #061B35; font-size: 6pt; letter-spacing: 0; text-transform: none; }
+  .schedule-table th.weekend { background: #315B55; }
+  .schedule-table th.week-alt { background: #173A63; }
+  .schedule-table th.weekend.week-alt { background: #355F59; }
+  .schedule-table th.month-start { border-left: 1.5px solid #FFB4A9; }
+  .schedule-table th.week-start { border-left: 1.4px solid #7F91A7; }
+  .date-dow { display: block; font-size: 5.1pt; line-height: 5.8pt; letter-spacing: 0.2px; opacity: 0.84; }
+  .date-day { display: block; margin-top: 1px; font-size: 7.2pt; line-height: 7.5pt; font-weight: 950; }
+
+  .schedule-table td { position: relative; height: 19px; padding: 1px 0.6px; text-align: center; vertical-align: middle; background: #FFFFFF; border-right: 0.6px solid #E1E5EA; border-bottom: 0.6px solid #E1E5EA; color: #10213D; overflow: hidden; }
+  .schedule-table td.week-alt { background: #FBFCFE; }
+  .schedule-table td.weekend { background: #F4F8F5; }
+  .schedule-table td.weekend.week-alt { background: #F1F6F3; }
+  .schedule-table td.month-start { border-left: 1.4px solid #E9B6AF; }
+  .schedule-table td.week-start { border-left: 1.3px solid #C4CEDA; }
+  .employee-cell { text-align: left !important; padding: 2px 4px !important; background: #F8FAFC !important; overflow: visible !important; }
+  .employee-name { font-size: 7.1pt; line-height: 7.8pt; font-weight: 900; color: #10213D; white-space: normal; overflow-wrap: anywhere; }
+  .employee-meta { display: flex; align-items: center; gap: 4px; margin-top: 1px; color: #7A8494; font-size: 5.3pt; line-height: 6pt; font-weight: 750; }
+  .employee-area { display: inline-block; padding: 0.5px 3px; border-radius: 5px; background: #EEF2F6; color: #536174; font-weight: 900; }
+
+  .group-row td { height: 16px; padding: 2px 6px; text-align: left; background: #F1F4F7 !important; border-top: 1px solid #C9D1DB; border-bottom: 1px solid #D8DEE6; color: #4E5D71; font-size: 5.9pt; line-height: 6.6pt; font-weight: 950; letter-spacing: 0.28px; text-transform: uppercase; }
+  .group-row .group-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; margin-right: 4px; background: #7D8798; vertical-align: 0.4px; }
+  .group-row.group-ccer td { background: #EEF6FC !important; color: #315E82; border-left: 3px solid #6CA6D9; }
+  .group-row.group-gc td { background: #F2EFF8 !important; color: #5F5385; border-left: 3px solid #9A87C8; }
+  .group-row.group-ambulatory td { background: #EEF7F1 !important; color: #426F56; border-left: 3px solid #76A98A; }
+  .group-row.group-education td { background: #FFF7E8 !important; color: #806125; border-left: 3px solid #D6A95C; }
+  .group-row.group-orientee td { background: #FFF1EF !important; color: #8B514A; border-left: 3px solid #DB8A7F; }
+  .group-row.group-respiratory td { background: #ECF7F7 !important; color: #376D70; border-left: 3px solid #6AA3A6; }
+  .group-row.group-ccer .group-dot { background: #6CA6D9; }
+  .group-row.group-gc .group-dot { background: #9A87C8; }
+  .group-row.group-ambulatory .group-dot { background: #76A98A; }
+  .group-row.group-education .group-dot { background: #D6A95C; }
+  .group-row.group-orientee .group-dot { background: #DB8A7F; }
+  .group-row.group-respiratory .group-dot { background: #6AA3A6; }
+
+  .schedule-cell { font-weight: 900; }
+  .code-token { display: block; width: 100%; font-size: 1em; line-height: 1.05; white-space: nowrap; letter-spacing: -0.08px; }
+  .code-token + .code-token { margin-top: 0.6px; padding-top: 0.5px; border-top: 0.5px dotted rgba(16,33,61,0.18); }
+  .code-token.code-long { font-size: 0.88em; letter-spacing: -0.18px; }
+  .code-token.code-xlong { font-size: 0.75em; letter-spacing: -0.24px; }
+
+  .area-admin { box-shadow: inset 0 1.1px 0 #AAB3BF; }
+  .area-ccer { box-shadow: inset 0 1.1px 0 #6CA6D9; }
+  .area-gc { box-shadow: inset 0 1.1px 0 #9A87C8; }
+  .area-ambulatory { box-shadow: inset 0 1.1px 0 #76A98A; }
+  .area-education { box-shadow: inset 0 1.1px 0 #D6A95C; }
+  .area-orientee { box-shadow: inset 0 1.1px 0 #DB8A7F; }
+  .area-mixed { box-shadow: inset 0 1.1px 0 #536174; }
+  .shift-night .code-token { color: #3F4772; }
+  .shift-mixed .code-token { color: #263D63; }
+
+  .cell-leave-planned { background: #DDEEE4 !important; color: #205E45 !important; box-shadow: inset 0 -1.6px 0 #72A98A; }
+  .cell-leave-alert { background: #F9DFDC !important; color: #963D37 !important; box-shadow: inset 0 -1.6px 0 #D57970; }
+  .cell-support { background: #F2EEFB !important; color: #6651C7 !important; }
+  .cell-attendance { background: #FFF4D9 !important; color: #8A6515 !important; }
+  .cell-change { background: #EAF3FB !important; color: #245B96 !important; }
+  .cell-change::after { content: ""; position: absolute; top: 0; right: 0; width: 0; height: 0; border-top: 4px solid #4B84BD; border-left: 4px solid transparent; }
+
+  .signatures { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 7px; break-inside: avoid; }
+  .signature { min-height: 41px; padding: 5px 7px 4px; border: 1px solid #DCE2E8; border-radius: 6px; background: #FCFDFE; }
+  .signature-label { color: #7D8798; font-size: 5.8pt; font-weight: 900; text-transform: uppercase; }
+  .signature-line { border-bottom: 1px solid #617086; margin-top: 13px; height: 1px; }
+  .signature-name { margin-top: 3px; color: #10213D; font-size: 7pt; font-weight: 850; }
+  .export-id { margin-top: 4px; text-align: center; color: #8B94A2; font-size: 5.4pt; font-weight: 700; }
+
+  .appendix { page-break-before: always; }
+  .appendix-head { display: flex; justify-content: space-between; align-items: end; gap: 12px; margin-bottom: 5px; padding-bottom: 4px; border-bottom: 2px solid #061B35; }
+  .appendix-title { margin: 0; color: #061B35; font-size: 12pt; line-height: 14pt; font-weight: 950; }
+  .appendix-sub { color: #6E7788; font-size: 6.2pt; font-weight: 750; }
+  .appendix-table { border-collapse: collapse; width: 100%; table-layout: fixed; font-size: 6.3pt; }
+  .appendix-table thead { display: table-header-group; }
+  .appendix-table tr { page-break-inside: avoid; }
+  .appendix-table th { padding: 3px 3px; background: #102F56; color: #FFFFFF; border: 0.5px solid #D8DEE6; font-size: 5.8pt; font-weight: 900; }
+  .appendix-table td { padding: 3px 3px; vertical-align: top; border: 0.5px solid #E1E5EA; color: #26364E; line-height: 8pt; overflow-wrap: anywhere; }
+  .appendix-table tbody tr:nth-child(even) td { background: #FAFBFC; }
+  .appendix-table tr.event-planned td:first-child { border-left: 2px solid #72A98A; }
+  .appendix-table tr.event-alert td:first-child { border-left: 2px solid #D57970; }
+  .appendix-table tr.event-change td:first-child { border-left: 2px solid #6CA6D9; }
+  .appendix-table tr.event-attendance td:first-child { border-left: 2px solid #D6A95C; }
+  .appendix-table tr.event-support td:first-child { border-left: 2px solid #9A87C8; }
+  .appendix-table .code-change { font-weight: 900; color: #245B96; }
 </style>
 </head>
 <body>
-  <div class="topbar">
-    <div class="logoBox">${logo ? `<img class="logo" src="${logo}" />` : ''}</div>
+  <div class="masthead">
+    <div class="brandBox">${logo ? `<img class="logo" src="${logo}" />` : '<div class="brandText">DUTY<span>SYNC</span></div>'}</div>
     <div class="header">
       <h1>${escapeHtml(title)}</h1>
-      <div class="meta">${escapeHtml(formatDisplayDate(options.startDate))} - ${escapeHtml(formatDisplayDate(options.endDate))} | ${escapeHtml(areaLabel)} | ${escapeHtml(shiftLabel)}</div>
+      <div class="meta">${escapeHtml(periodLabel)} | ${escapeHtml(areaLabel)} | ${escapeHtml(shiftLabel)}</div>
     </div>
-    <div class="generated">${escapeHtml(generatedText)}</div>
+    <div class="generated"><strong>Generated</strong><br/>${escapeHtml(generatedText)}</div>
   </div>
   ${summaryHtml}
   ${sectionHtml}
-  ${appendix}
   <div class="signatures">
-    <div class="signature"><div class="label">Prepared By Signature</div><div class="line"></div><div class="value">${escapeHtml(options.preparedBy.employeeName)}</div></div>
-    <div class="signature"><div class="label">Approved By Signature</div><div class="line"></div><div class="value">${escapeHtml(options.approvedBy.employeeName)}</div></div>
+    <div class="signature"><div class="signature-label">Prepared By</div><div class="signature-line"></div><div class="signature-name">${escapeHtml(options.preparedBy.employeeName)}</div></div>
+    <div class="signature"><div class="signature-label">Approved By</div><div class="signature-line"></div><div class="signature-name">${escapeHtml(options.approvedBy.employeeName)}</div></div>
   </div>
-  <div class="label" style="margin-top:8px; text-align:center;">Generated by DutySync | Export ID: ${escapeHtml(exportId)}</div>
+  <div class="export-id">DutySync Official Schedule | Export ID: ${escapeHtml(exportId)}</div>
+  ${appendix}
 </body>
 </html>`;
 }
 
-function buildScheduleSectionHtml(section: ExportShiftSection, dates: string[], options: OfficialScheduleExportOptions, pageBreak: boolean) {
-  const dateHeaders = dates.map((date) => `<th class="date-col ${isWeekendDate(date) ? 'weekend' : ''}"><span>${escapeHtml(formatPdfDate(date))}</span></th>`).join('');
-  const groups = section.skipAreaGrouping ? [{ area: section.key, rows: section.rows }] : groupRowsByPrimaryArea(section.rows);
-  const groupedHtml = groups.map((group) => {
-    const bodyRows = group.rows.map((row) => {
-      const cells = dates.map((date) => {
-        const value = formatCellCodes(row.cells[date] || []);
-        return `<td class="${isWeekendDate(date) ? 'weekend ' : ''}${eventCellClass(value)}">${escapeHtml(value)}</td>`;
+function buildScheduleSectionHtml(section: ExportShiftSection, dates: string[], options: OfficialScheduleExportOptions) {
+  const monthHeaders = buildMonthBandHtml(dates);
+  const dateHeaders = dates.map((date, index) => buildPdfDateHeaderHtml(date, index, dates)).join('');
+  const groups = options.area === 'all'
+    ? groupRowsByPrimaryArea(section.rows)
+    : [{ area: normalizeExportAreaGroup(options.area) || options.area, rows: section.rows }];
+
+  const bodyRows = groups.map((group) => {
+    const groupClass = exportGroupCssClass(group.area);
+    const groupHeader = options.area === 'all'
+      ? `<tr class="group-row ${groupClass}"><td colspan="${dates.length + 1}"><span class="group-dot"></span>${escapeHtml(formatAreaLabel(group.area))}</td></tr>`
+      : '';
+    const employeeRows = group.rows.map((row) => {
+      const cells = dates.map((date, index) => {
+        const codes = row.cells[date] || [];
+        const visualKind = exportCellVisualKind(codes);
+        const classes = [
+          'schedule-cell',
+          isWeekendDate(date) ? 'weekend' : '',
+          isAlternateWeekColumn(index) ? 'week-alt' : '',
+          isWeekStartColumn(date, index) ? 'week-start' : '',
+          isMonthStartColumn(date, index, dates) ? 'month-start' : '',
+          visualKind ? `cell-${visualKind}` : '',
+          exportCellAreaClass(row.cellAreas[date] || []),
+          exportCellShiftClass(row.cellShifts[date] || []),
+        ].filter(Boolean).join(' ');
+        const content = buildGridCellCodeHtml(codes) || '&nbsp;';
+        return `<td class="${classes}">${content}</td>`;
       }).join('');
-      return `<tr><td class="name">${escapeHtml(row.employeeName)}</td><td class="id">${escapeHtml(row.employeeId || '-')}</td>${cells}</tr>`;
+      return `<tr><td class="employee-cell"><div class="employee-name">${escapeHtml(row.employeeName)}</div><div class="employee-meta"><span>${escapeHtml(row.employeeId || '-')}</span><span class="employee-area">${escapeHtml(formatAreaShortLabel(row.primaryArea))}</span></div></td>${cells}</tr>`;
     }).join('');
-    const title = options.area === 'all' && !section.skipAreaGrouping ? `<div class="area-title">${escapeHtml(formatAreaLabel(group.area))}</div>` : '';
-    return `${title}<table><thead><tr><th class="name">Employee</th><th class="id">ID</th>${dateHeaders}</tr></thead><tbody>${bodyRows}</tbody></table>`;
+    return `${groupHeader}${employeeRows}`;
   }).join('');
-  return `<div class="${pageBreak ? 'page-break ' : ''}panel"><h2>${escapeHtml(section.title)}</h2>${groupedHtml}</div>`;
+
+  const dateCols = dates.map(() => '<col />').join('');
+  return `<section class="schedule-section">
+    <div class="schedule-band"><div class="schedule-band-title">${escapeHtml(section.title)}</div><div class="schedule-band-meta">${dates.length} days | ${escapeHtml(formatShiftLabel(options.shift))}</div></div>
+    ${buildScheduleLegendHtml(options)}
+    <table class="schedule-table">
+      <colgroup><col class="employee-col" />${dateCols}</colgroup>
+      <thead><tr class="month-row"><th class="employee-head" rowspan="2">Employee / ID</th>${monthHeaders}</tr><tr>${dateHeaders}</tr></thead>
+      <tbody>${bodyRows}</tbody>
+    </table>
+  </section>`;
 }
 
 function buildSummaryHtml(summary: OfficialExportSummary, options: OfficialScheduleExportOptions) {
-  const areaItems = Object.keys(summary.areaTotals).sort((a, b) => areaSortRank(a) - areaSortRank(b) || a.localeCompare(b)).map((key) => (
-    `<div class="summary-box"><div class="label">${escapeHtml(formatAreaLabel(key as OfficialExportArea))}</div><div class="value">${summary.areaTotals[key]}</div></div>`
-  )).join('');
-  const eventItems = Object.keys(summary.eventTypeTotals).sort().slice(0, 8).map((key) => (
-    `<div class="summary-box"><div class="label">${escapeHtml(formatEventTypeLabel(key))}</div><div class="value">${summary.eventTypeTotals[key]}</div></div>`
-  )).join('');
-  const executiveTitle = options.area === 'all' ? 'Schedule Summary' : 'Summary';
-  return `<div class="panel" style="margin-top: 10px;"><div class="label">${escapeHtml(executiveTitle)}</div><div class="summary-grid" style="margin-top: 6px;">
-    <div class="summary-box"><div class="label">Period</div><div class="value">${summary.dateCount} days</div></div>
-    <div class="summary-box"><div class="label">Schedule Changes</div><div class="value">${summary.eventCount}</div></div>
-    ${areaItems}
-    ${eventItems}
-  </div></div>`;
+  const areaTags = Object.keys(summary.areaTotals)
+    .sort((a, b) => areaSortRank(a) - areaSortRank(b) || a.localeCompare(b))
+    .map((key) => `<span>${escapeHtml(formatAreaLabel(key as OfficialExportArea))} <b>${summary.areaTotals[key]}</b></span>`)
+    .join('');
+  const eventTags = Object.keys(summary.eventTypeTotals)
+    .sort()
+    .map((key) => `<span>${escapeHtml(formatEventTypeLabel(key))} <b>${summary.eventTypeTotals[key]}</b></span>`)
+    .join('');
+  const scopeLabel = options.area === 'all' ? 'One row / employee' : `${formatAreaLabel(options.area)} rows`;
+  return `<div class="summary">
+    <div class="summary-core">
+      <div class="summary-item"><div class="summary-label">Period</div><div class="summary-value">${summary.dateCount} days</div></div>
+      <div class="summary-item"><div class="summary-label">Staff</div><div class="summary-value">${summary.uniqueEmployeeCount}</div></div>
+      <div class="summary-item"><div class="summary-label">Events</div><div class="summary-value">${summary.eventCount}</div></div>
+      <div class="summary-item"><div class="summary-label">Layout</div><div class="summary-value">${escapeHtml(scopeLabel)}</div></div>
+    </div>
+    ${(areaTags || eventTags) ? `<div class="summary-tags">${areaTags}${eventTags}</div>` : ''}
+  </div>`;
+}
+
+function buildScheduleLegendHtml(options: OfficialScheduleExportOptions) {
+  const areaLegend = options.area === 'all'
+    ? `<span class="legend-item"><span class="area-line line-ccer"></span>CC/ER</span>
+       <span class="legend-item"><span class="area-line line-gc"></span>GC</span>
+       <span class="legend-item"><span class="area-line line-amb"></span>AMB</span>
+       <span class="legend-item"><span class="area-line line-edu"></span>EDU</span>
+       <span class="legend-item"><span class="area-line line-ori"></span>Orientee</span>`
+    : '';
+  return `<div class="legend">
+    <span class="legend-item"><span class="legend-swatch swatch-planned"></span>Planned leave</span>
+    <span class="legend-item"><span class="legend-swatch swatch-alert"></span>Sick / exception</span>
+    <span class="legend-item"><span class="legend-swatch swatch-change"></span>Changed code</span>
+    <span class="legend-item"><span class="legend-swatch swatch-attendance"></span>Attendance</span>
+    <span class="legend-item"><span class="legend-swatch swatch-support"></span>Support</span>
+    ${areaLegend}
+  </div>`;
+}
+
+function buildMonthBandHtml(dates: string[]) {
+  const segments: Array<{ key: string; label: string; count: number }> = [];
+  dates.forEach((date) => {
+    const parsed = parseIsoDate(date);
+    if (!parsed) return;
+    const key = `${parsed.getFullYear()}-${parsed.getMonth()}`;
+    const current = segments[segments.length - 1];
+    if (current?.key === key) {
+      current.count += 1;
+      return;
+    }
+    const month = parsed.toLocaleDateString('en-US', { month: 'short' }).toUpperCase();
+    segments.push({ key, label: `${month} ${parsed.getFullYear()}`, count: 1 });
+  });
+  return segments.map((segment) => `<th colspan="${segment.count}">${escapeHtml(segment.count <= 2 ? segment.label.split(' ')[0] : segment.label)}</th>`).join('');
+}
+
+function buildPdfDateHeaderHtml(date: string, index: number, dates: string[]) {
+  const parsed = parseIsoDate(date);
+  if (!parsed) return `<th>${escapeHtml(date)}</th>`;
+  const weekday = parsed.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase();
+  const classes = [
+    isWeekendDate(date) ? 'weekend' : '',
+    isAlternateWeekColumn(index) ? 'week-alt' : '',
+    isWeekStartColumn(date, index) ? 'week-start' : '',
+    isMonthStartColumn(date, index, dates) ? 'month-start' : '',
+  ].filter(Boolean).join(' ');
+  return `<th class="${classes}"><span class="date-dow">${escapeHtml(weekday)}</span><span class="date-day">${parsed.getDate()}</span></th>`;
+}
+
+function isAlternateWeekColumn(index: number) {
+  return Math.floor(index / 7) % 2 === 1;
+}
+
+function isWeekStartColumn(date: string, index: number) {
+  if (index <= 0) return false;
+  const parsed = parseIsoDate(date);
+  return !!parsed && parsed.getDay() === 0;
+}
+
+function isMonthStartColumn(date: string, index: number, dates: string[]) {
+  if (index <= 0) return false;
+  const current = parseIsoDate(date);
+  const previous = parseIsoDate(dates[index - 1]);
+  if (!current || !previous) return false;
+  return current.getMonth() !== previous.getMonth() || current.getFullYear() !== previous.getFullYear();
+}
+
+function formatAreaShortLabel(area: string) {
+  const group = normalizeExportAreaGroup(area);
+  if (group === 'cc_er') return 'CC+ER';
+  if (group === 'ambulatory') return 'AMB';
+  if (group === 'education') return 'EDU';
+  if (group === 'orientee') return 'ORI';
+  if (group === 'admin') return 'ADM';
+  if (group === 'gc') return 'GC';
+  return formatAreaLabel(group || area).slice(0, 6).toUpperCase();
+}
+
+function exportGroupCssClass(area: string) {
+  const group = normalizeExportAreaGroup(area);
+  if (group === 'cc_er') return 'group-ccer';
+  if (group === 'gc') return 'group-gc';
+  if (group === 'ambulatory') return 'group-ambulatory';
+  if (group === 'education') return 'group-education';
+  if (group === 'orientee') return 'group-orientee';
+  if (group === 'respiratoryassistance') return 'group-respiratory';
+  return 'group-admin';
+}
+
+function eventAppendixClass(event: DashboardEventImpact) {
+  const key = normalizeEventExportKey(event.eventType || event.eventTypeLabel || '');
+  if (key === 'code_change') return 'event-change';
+  if (key === 'early_leave' || key === 'late_coming') return 'event-attendance';
+  if (key === 'overtime' || key === 'time_owing') return 'event-support';
+  if (key === 'sick_leave' || key === 'emergency_leave' || key === 'absence') return 'event-alert';
+  if (UNAVAILABLE_EVENT_TYPES.has(key) || key.includes('leave')) return 'event-planned';
+  return '';
 }
 
 function buildEventAppendixHtml(events: DashboardEventImpact[]) {
   if (!events.length) return '';
-  const rows = events.map((event) => `<tr>
-    <td>${escapeHtml(formatDisplayDate(event.startDate))}</td>
-    <td>${escapeHtml(formatShiftLabel((normalizeShift(event.shift) || 'both') as OfficialExportShift))}</td>
-    <td>${escapeHtml(event.employeeName)}</td>
-    <td>${escapeHtml(formatEventTypeLabel(event.eventType || event.eventTypeLabel))}</td>
-    <td>${escapeHtml(event.originalShiftCode || '-')}</td>
-    <td>${escapeHtml(event.newShiftCode || event.code || '-')}</td>
-    <td>${escapeHtml(formatStatusLabel(event.status))}</td>
-    <td>${escapeHtml(event.notes || '-')}</td>
-    <td>${escapeHtml(event.createdByName || '-')}</td>
-    <td>${escapeHtml(formatEventUpdatedAt(event.updatedAt))}</td>
-  </tr>`).join('');
-  return `<div class="panel"><div class="header"><h1>Event Appendix</h1></div><table class="appendix-table">
-    <thead><tr><th>Date</th><th>Shift</th><th>Employee</th><th>Event Type</th><th>Original Code</th><th>New Code</th><th>Status</th><th>Notes</th><th>Created By</th><th>Updated At</th></tr></thead>
-    <tbody>${rows}</tbody>
-  </table></div>`;
+  const rows = events.map((event) => {
+    const original = compactShiftCode(event.originalShiftCode || '');
+    const next = compactShiftCode(event.newShiftCode || event.code || '');
+    const codeChange = original && next ? `${original} -> ${next}` : (next || original || '-');
+    return `<tr class="${eventAppendixClass(event)}">
+      <td>${escapeHtml(formatDisplayDate(event.startDate))}</td>
+      <td>${escapeHtml(formatShiftLabel((normalizeShift(event.shift) || 'both') as OfficialExportShift))}</td>
+      <td>${escapeHtml(event.employeeName)}</td>
+      <td>${escapeHtml(formatEventTypeLabel(event.eventType || event.eventTypeLabel))}</td>
+      <td class="code-change">${escapeHtml(codeChange)}</td>
+      <td>${escapeHtml(formatStatusLabel(event.status))}</td>
+      <td>${escapeHtml(event.notes || '-')}</td>
+      <td>${escapeHtml(event.createdByName || '-')}</td>
+      <td>${escapeHtml(formatEventUpdatedAt(event.updatedAt))}</td>
+    </tr>`;
+  }).join('');
+  return `<section class="appendix">
+    <div class="appendix-head"><h1 class="appendix-title">Event Appendix</h1><div class="appendix-sub">Operational audit trail | ${events.length} events</div></div>
+    <table class="appendix-table">
+      <colgroup><col style="width:10%"><col style="width:7%"><col style="width:15%"><col style="width:11%"><col style="width:9%"><col style="width:13%"><col style="width:18%"><col style="width:10%"><col style="width:7%"></colgroup>
+      <thead><tr><th>Date</th><th>Shift</th><th>Employee</th><th>Event</th><th>Code</th><th>Status</th><th>Notes</th><th>Created By</th><th>Updated</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+  </section>`;
 }
 
 function groupRowsByPrimaryArea(rows: ExportScheduleRow[]) {
@@ -1031,16 +1435,6 @@ function areaSortRank(area: string) {
     educator9d: 3,
   };
   return rank[String(area || '').toLowerCase()] || 99;
-}
-
-function eventCellClass(value: string) {
-  const text = String(value || '').toUpperCase();
-  if (!text) return '';
-  if (text.includes('->')) return 'cell-change';
-  if (/\b(OT|TO)-/.test(text) || text === 'OT' || text === 'TO') return 'cell-support';
-  if (/\b(ELV|LC)\b/.test(text)) return 'cell-attendance';
-  if (/\b(SL|AL|EL|DL|ACL|ABS|EF|EA|V|HL|ND|FD|PL|BL|STL|EXL|UL|ML|PTL|MTL|MTEL)\b/.test(text)) return 'cell-unavailable';
-  return '';
 }
 
 function countUnmatchedOrientees(days: CoverageDay[]) {
@@ -1088,15 +1482,21 @@ async function writeOfficialScheduleWorkbook({
       ['Generated by DutySync', generatedAt.toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' }), 'Export ID', exportId],
       [],
     ];
+    const styleKinds = new Map<string, string>();
     groupRowsByPrimaryArea(section.rows).forEach((group) => {
-      if (options.area === 'all' && !section.skipAreaGrouping) sheetRows.push([formatAreaLabel(group.area)]);
+      if (options.area === 'all') sheetRows.push([formatAreaLabel(group.area)]);
       sheetRows.push(['Employee', 'ID', ...dates.map(formatPdfDate)]);
       group.rows.forEach((row) => {
+        const rowIndex = sheetRows.length;
         sheetRows.push([
           row.employeeName,
           row.employeeId || '',
-          ...dates.map((date) => formatCellCodes(row.cells[date] || [])),
+          ...dates.map((date) => formatGridCellText(row.cells[date] || [])),
         ]);
+        dates.forEach((date, dateIndex) => {
+          const kind = exportCellVisualKind(row.cells[date] || []);
+          if (kind) styleKinds.set(`${rowIndex}:${dateIndex + 2}`, kind);
+        });
       });
       sheetRows.push([]);
     });
@@ -1104,11 +1504,12 @@ async function writeOfficialScheduleWorkbook({
     sheetRows.push(['Prepared By Signature', '', 'Approved By Signature']);
 
     const ws = XLSX.utils.aoa_to_sheet(sheetRows);
-    ws['!cols'] = [{ wch: 28 }, { wch: 12 }, ...dates.map(() => ({ wch: 9 }))];
-    (ws as any)['!margins'] = { left: 0.25, right: 0.25, top: 0.35, bottom: 0.35 };
+    const dateWidth = dates.length >= 38 ? 5.2 : dates.length >= 32 ? 5.8 : dates.length >= 24 ? 6.6 : 8;
+    ws['!cols'] = [{ wch: 26 }, { wch: 10 }, ...dates.map(() => ({ wch: dateWidth }))];
+    (ws as any)['!margins'] = { left: 0.2, right: 0.2, top: 0.3, bottom: 0.3 };
     (ws as any)['!pageSetup'] = { orientation: 'landscape', paperSize: 9, fitToWidth: 1, fitToHeight: 0 };
-    (ws as any)['!freeze'] = { xSplit: 1, ySplit: 5 };
-    applyOfficialScheduleWorksheetStyles(ws, sheetRows, dates.length);
+    (ws as any)['!freeze'] = { xSplit: 2, ySplit: 5 };
+    applyOfficialScheduleWorksheetStyles(ws, sheetRows, dates.length, styleKinds);
     XLSX.utils.book_append_sheet(wb, ws, safeSheetName(section.title));
   });
 
@@ -1154,7 +1555,7 @@ async function writeOfficialScheduleWorkbook({
   await FileSystem.writeAsStringAsync(uri, base64, { encoding: FileSystem.EncodingType.Base64 });
 }
 
-function applyOfficialScheduleWorksheetStyles(ws: XLSX.WorkSheet, _sheetRows: any[][], dateCount: number) {
+function applyOfficialScheduleWorksheetStyles(ws: XLSX.WorkSheet, sheetRows: any[][], dateCount: number, styleKinds: Map<string, string>) {
   const range = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1');
   for (let rowIndex = range.s.r; rowIndex <= range.e.r; rowIndex += 1) {
     for (let colIndex = range.s.c; colIndex <= range.e.c; colIndex += 1) {
@@ -1164,8 +1565,10 @@ function applyOfficialScheduleWorksheetStyles(ws: XLSX.WorkSheet, _sheetRows: an
       const value = String(cell.v || '').trim();
       const isTitleRow = rowIndex <= 3;
       const isTableHeader = value === 'Employee' || value === 'ID' || (rowIndex >= 5 && colIndex >= 2 && colIndex < 2 + dateCount && /^\d{1,2}\s[A-Z][a-z]{2}$/.test(value));
-      const styleKind = colIndex >= 2 ? exportCellStyleKind(value) : '';
-      cell.s = buildOfficialExportCellStyle({ isTitleRow, isTableHeader, styleKind, isNameColumn: colIndex === 0, isIdColumn: colIndex === 1 });
+      const rowValues = sheetRows[rowIndex] || [];
+      const isGroupRow = rowIndex >= 5 && rowValues.filter((item: any) => String(item || '').trim()).length === 1 && colIndex === 0;
+      const styleKind = styleKinds.get(`${rowIndex}:${colIndex}`) || (colIndex >= 2 ? exportCellStyleKind(value) : '');
+      cell.s = buildOfficialExportCellStyle({ isTitleRow, isTableHeader, isGroupRow, styleKind, isNameColumn: colIndex === 0, isIdColumn: colIndex === 1 });
     }
   }
 }
@@ -1173,6 +1576,7 @@ function applyOfficialScheduleWorksheetStyles(ws: XLSX.WorkSheet, _sheetRows: an
 type OfficialExportCellStyleOptions = {
   isTitleRow?: boolean;
   isTableHeader?: boolean;
+  isGroupRow?: boolean;
   styleKind?: string;
   isNameColumn?: boolean;
   isIdColumn?: boolean;
@@ -1200,6 +1604,19 @@ function buildOfficialExportCellStyle(options: OfficialExportCellStyleOptions) {
       fill: { patternType: 'solid', fgColor: { rgb: 'EEF3F9' } },
     };
   }
+  if (options.isGroupRow) {
+    return {
+      ...base,
+      font: { name: 'Arial', sz: 8, bold: true, color: { rgb: '536174' } },
+      fill: { patternType: 'solid', fgColor: { rgb: 'F1F4F7' } },
+      border: {
+        top: { style: 'medium', color: { rgb: 'C9D1DB' } },
+        bottom: { style: 'thin', color: { rgb: 'DDE3EA' } },
+        left: { style: 'thin', color: { rgb: 'DDE3EA' } },
+        right: { style: 'thin', color: { rgb: 'DDE3EA' } },
+      },
+    };
+  }
   if (options.isTableHeader) {
     return {
       ...base,
@@ -1207,18 +1624,25 @@ function buildOfficialExportCellStyle(options: OfficialExportCellStyleOptions) {
       fill: { patternType: 'solid', fgColor: { rgb: '061B35' } },
     };
   }
-  if (options.styleKind === 'unavailable') {
+  if (options.styleKind === 'leave-alert') {
     return {
       ...base,
-      font: { name: 'Arial', sz: 9, bold: true, color: { rgb: 'B14B44' } },
-      fill: { patternType: 'solid', fgColor: { rgb: 'FBE7E4' } },
+      font: { name: 'Arial', sz: 9, bold: true, color: { rgb: 'A6423B' } },
+      fill: { patternType: 'solid', fgColor: { rgb: 'FDECEA' } },
+    };
+  }
+  if (options.styleKind === 'leave-planned') {
+    return {
+      ...base,
+      font: { name: 'Arial', sz: 9, bold: true, color: { rgb: '25694D' } },
+      fill: { patternType: 'solid', fgColor: { rgb: 'EAF5EE' } },
     };
   }
   if (options.styleKind === 'support') {
     return {
       ...base,
-      font: { name: 'Arial', sz: 9, bold: true, color: { rgb: '9B6B10' } },
-      fill: { patternType: 'solid', fgColor: { rgb: 'FFF2D8' } },
+      font: { name: 'Arial', sz: 9, bold: true, color: { rgb: '6651C7' } },
+      fill: { patternType: 'solid', fgColor: { rgb: 'F2EEFB' } },
     };
   }
   if (options.styleKind === 'change') {
@@ -1249,9 +1673,10 @@ function exportCellStyleKind(value: string) {
   const text = String(value || '').toUpperCase();
   if (!text) return '';
   if (text.includes('->')) return 'change';
-  if (/\b(OT|TO)-/.test(text) || text === 'OT' || text === 'TO') return 'support';
+  if (/\b(OT|TO)(?:-|\b)/.test(text)) return 'support';
   if (/\b(ELV|LC)\b/.test(text)) return 'attendance';
-  if (/\b(SL|EL|DL|ACL|ABS|V|BL|AL|EF|EA|HL|ND|FD|PL|STL|EXL|UL|ML|PTL|MTL|MTEL)\b/.test(text)) return 'unavailable';
+  if (/\b(SL|EL|DL|A|ABS)\b/.test(text)) return 'leave-alert';
+  if (/\b(V|AL|ACL|EF|EA|HL|ND|FD|PL|BL|STL|EXL|UL|ML|PTL|MTL|MTEL)\b/.test(text)) return 'leave-planned';
   return '';
 }
 
@@ -1556,7 +1981,7 @@ function eventPersonKey(event: DashboardEventImpact, date: string, shift: string
 function inferAreaFromShiftCode(code: any, fallback: string) {
   const base = normalizeEventArea(fallback) || '';
   const result = classifyScheduleCode(code, { rosterType: base });
-  if (['cc', 'gc', 'er', 'ambulatory', 'education'].includes(String(result.area || ''))) return result.area || base;
+  if (['cc', 'gc', 'er', 'cctt_bronch', 'ambulatory', 'education'].includes(String(result.area || ''))) return result.area || base;
   return base;
 }
 
@@ -1570,7 +1995,15 @@ function normalizeEventArea(value: any) {
 }
 
 function isClinicArea(area: string) {
-  return ['pft', 'pr', 'bronchoscopy', 'bronch', 'ambulatory', 'educator9d', 'education'].includes(String(area || '').toLowerCase());
+  return ['pft', 'pr', 'bronchoscopy', 'bronch', 'racd', 'ambulatory', 'educator9d', 'education'].includes(String(area || '').toLowerCase());
+}
+
+function usesCoverageStaff(area: string) {
+  return isClinicArea(area) || String(area || '').toLowerCase() === 'cctt_bronch';
+}
+
+function coverageStaffAreaLabel(area: string) {
+  return String(area || '').toLowerCase() === 'cctt_bronch' ? 'CCTT + Bronch' : String(area || '').toUpperCase();
 }
 
 function normalizeShift(value: any): 'day' | 'night' | '' {
@@ -1687,6 +2120,7 @@ function formatAreaLabel(area: OfficialExportArea | string) {
   if (value === 'bronch' || value === 'bronchoscopy') return 'Bronchoscopy';
   if (value === 'ambulatory') return 'Ambulatory';
   if (value === 'education' || value === 'educator9d') return 'Education';
+  if (value === 'respiratoryassistance' || value === 'respiratory_assistance') return 'Respiratory Assistance';
   return value ? value.toUpperCase() : 'Area';
 }
 

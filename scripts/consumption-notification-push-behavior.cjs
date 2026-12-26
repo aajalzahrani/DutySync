@@ -1,0 +1,9 @@
+'use strict';
+const a=require('node:assert/strict');const {productionHookCallback}=require('./helpers/production-source-harness.cjs');
+(async()=>{let receive,foreground,token,calls=0,removed=0,device=0;const auth={currentUser:{uid:'A'}};
+const globals={isViewAsActive:false,currentUser:{uid:'A'},isDemo:false,verificationStatus:'verified',Platform:{OS:'android'},auth,
+ hasSeenNotificationPermissionExplanation:async()=>true,registerCurrentNotificationDevice:async()=>({permissionStatus:'granted'}),setCurrentDeviceState:()=>{},promptInFlightRef:{current:false},
+ AppState:{addEventListener:(_event,fn)=>{foreground=fn;return{remove:()=>removed++};}},Notifications:{addPushTokenListener:fn=>{token=fn;return{remove:()=>removed++};},addNotificationReceivedListener:fn=>{receive=fn;return{remove:()=>removed++};}},refresh:()=>calls++,refreshCurrentDevice:()=>device++,setAppActiveEpoch:()=>{},notificationTokenChangeKey:x=>x};
+const start=()=>productionHookCallback('app/notifications/NotificationProvider.tsx','useEffect','addNotificationReceivedListener',globals)();const push=uid=>({request:{content:{data:uid?{recipientAuthUid:uid}:{}}}});
+const stop=start();receive(push('B'));a.equal(calls,0);receive(push('A'));a.equal(calls,1);receive(push());a.equal(calls,2);auth.currentUser={uid:'B'};receive(push('A'));a.equal(calls,2);receive(push('B'));a.equal(calls,3);foreground('active');a.equal(calls,4);a.equal(device,1);token({data:'token-fixture'});a.equal(device,2);stop();a.equal(removed,3);receive(push('B'));a.equal(calls,4);await Promise.resolve();await Promise.resolve();globals.isViewAsActive=true;a.equal(start(),undefined);
+console.log('PASS actual Push/foreground effect: foreign UID ignored, current UID refresh, UID-less server reconciliation, account switch filtering, token refresh, three cleanup subscriptions, late Push blocked, View As blocked');})().catch(e=>{console.error(e);process.exitCode=1;});

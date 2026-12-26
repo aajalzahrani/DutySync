@@ -1,0 +1,23 @@
+--- active-b138/scripts/technical-support-contact-us-smoke.js
++++ candidate/scripts/technical-support-contact-us-smoke.js
+@@ -4,6 +4,7 @@
+ const assert = require('node:assert/strict');
+ const fs = require('node:fs');
+ const path = require('node:path');
++const {execFileSync} = require('node:child_process');
+ const {
+   TECHNICAL_SUPPORT_MAX_IMAGE_BYTES,
+   TECHNICAL_SUPPORT_STATUSES,
+@@ -88,8 +89,10 @@
+ check('support requests are callable-only in Firestore Rules', () => {
+   const rules = read('firestore.rules');
+   assert.match(rules, /match \/technicalSupportRequests\/\{document=\*\*\} \{\s*allow read, write: if false;/s);
+-  assert.ok(rules.includes("collectionId != 'technicalSupportRequests'")
+-    || require('./helpers/r3-rules-consistency-review.cjs').excludesCollection(rules, 'technicalSupportRequests'));
++  assert.doesNotMatch(rules, /match \/\{collectionId\}\//);
++  assert.match(rules, /match \/\{document=\*\*\} \{\r?\n\s*allow read, write: if false;/);
++  assert.equal(rules.replace(/\r\n/g, '\n'), execFileSync('git', ['show',
++    '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:firestore.rules']).toString('utf8'));
+ });
+ 
+ check('support attachments remain server-only in existing Storage Rules', () => {

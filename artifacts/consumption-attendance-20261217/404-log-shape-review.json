@@ -1,0 +1,120 @@
+{
+  "entries": [
+    {
+      "timestamp": "2026-12-17T10:50:49.008486Z",
+      "logName": "run.googleapis.com%2Fstdout",
+      "severity": "DEBUG",
+      "revision": "traineeattendanceapi-con-report-18fac15b",
+      "status": null,
+      "trace": "projects/staff-request-app/traces/d22a320243615f70db2dd6fce2fecea3",
+      "payloadKeys": [
+        "message",
+        "verifications"
+      ],
+      "message": "Callable request verification passed",
+      "verification": {
+        "auth": "VALID",
+        "app": "MISSING"
+      },
+      "textLength": 0,
+      "textSHA256": null
+    },
+    {
+      "timestamp": "2026-12-17T10:50:49.475978Z",
+      "logName": "run.googleapis.com%2Frequests",
+      "severity": "INFO",
+      "revision": "traineeattendanceapi-con-report-18fac15b",
+      "status": 200,
+      "trace": "projects/staff-request-app/traces/12390144a5da9aa3db2dd6fce2fec019",
+      "payloadKeys": [],
+      "message": null,
+      "verification": null,
+      "textLength": 0,
+      "textSHA256": null
+    },
+    {
+      "timestamp": "2026-12-17T10:50:49.501658Z",
+      "logName": "run.googleapis.com%2Fstdout",
+      "severity": "DEBUG",
+      "revision": "traineeattendanceapi-con-report-18fac15b",
+      "status": null,
+      "trace": "projects/staff-request-app/traces/12390144a5da9aa3db2dd6fce2fec019",
+      "payloadKeys": [
+        "verifications",
+        "message"
+      ],
+      "message": "Callable request verification passed",
+      "verification": {
+        "app": "MISSING",
+        "auth": "VALID"
+      },
+      "textLength": 0,
+      "textSHA256": null
+    },
+    {
+      "timestamp": "2026-12-17T10:50:50.766822Z",
+      "logName": "run.googleapis.com%2Frequests",
+      "severity": "WARNING",
+      "revision": "traineeattendanceapi-con-report-18fac15b",
+      "status": 404,
+      "trace": "projects/staff-request-app/traces/51d9135e9aaa0d9e2a6ed7c22eed188c",
+      "payloadKeys": [],
+      "message": null,
+      "verification": null,
+      "textLength": 0,
+      "textSHA256": null
+    },
+    {
+      "timestamp": "2026-12-17T10:50:50.777723Z",
+      "logName": "run.googleapis.com%2Fstdout",
+      "severity": "DEBUG",
+      "revision": "traineeattendanceapi-con-report-18fac15b",
+      "status": null,
+      "trace": "projects/staff-request-app/traces/51d9135e9aaa0d9e2a6ed7c22eed188c",
+      "payloadKeys": [
+        "message",
+        "verifications"
+      ],
+      "message": "Callable request verification passed",
+      "verification": {
+        "app": "MISSING",
+        "auth": "VALID"
+      },
+      "textLength": 0,
+      "textSHA256": null
+    },
+    {
+      "timestamp": "2026-12-17T10:50:59.111089Z",
+      "logName": "run.googleapis.com%2Frequests",
+      "severity": "WARNING",
+      "revision": "traineeattendanceapi-con-report-18fac15b",
+      "status": 404,
+      "trace": "projects/staff-request-app/traces/15f870c7db712adac0dce7683dbc1929",
+      "payloadKeys": [],
+      "message": null,
+      "verification": null,
+      "textLength": 0,
+      "textSHA256": null
+    },
+    {
+      "timestamp": "2026-12-17T10:50:59.117708Z",
+      "logName": "run.googleapis.com%2Fstdout",
+      "severity": "DEBUG",
+      "revision": "traineeattendanceapi-con-report-18fac15b",
+      "status": null,
+      "trace": "projects/staff-request-app/traces/15f870c7db712adac0dce7683dbc1929",
+      "payloadKeys": [
+        "message",
+        "verifications"
+      ],
+      "message": "Callable request verification passed",
+      "verification": {
+        "auth": "VALID",
+        "app": "MISSING"
+      },
+      "textLength": 0,
+      "textSHA256": null
+    }
+  ],
+  "nextPage": false
+}

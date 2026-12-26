@@ -1,0 +1,22 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm');
+const root=path.resolve(process.argv[2]||path.join(__dirname,'..'));
+const ts=require(path.join(root,'node_modules/typescript'));
+const rel='app/loadStats/loadStatsSaveFeedback.ts';
+const code=fs.readFileSync(path.join(root,rel),'utf8');
+const js=ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2020,module:ts.ModuleKind.CommonJS},fileName:rel,reportDiagnostics:true});
+assert.equal((js.diagnostics||[]).filter(x=>x.category===ts.DiagnosticCategory.Error).length,0);
+const m={exports:{}};vm.runInNewContext(js.outputText,{module:m,exports:m.exports,Object,String});
+const get=m.exports.loadStatsSaveFeedback;
+let passed=0;
+function verify(name,error,category,fragment){const result=get(error);assert.equal(result.category,category);assert.ok(result.title&&result.message.includes(fragment));assert.ok(!JSON.stringify(result).includes('functions/'));passed++;console.log('PASS '+name);}
+verify('Authorization failure', {code:'functions/permission-denied'},'access','access');
+verify('Unauthenticated', {code:'unauthenticated'},'access','access');
+verify('Conflict', {code:'functions/aborted'},'outdated','changed');
+verify('Validation', {code:'functions/invalid-argument'},'input','selected');
+verify('Network', {code:'functions/unavailable'},'connection','connection');
+verify('Timeout', {code:'deadline-exceeded'},'connection','connection');
+verify('Internal error', {code:'functions/internal', message:'PRIVATE DO NOT SHOW'},'other','not saved');
+verify('Unexpected error', new Error('PRIVATE DO NOT SHOW'),'other','not saved');
+assert.ok(!get({code:'internal',message:'secret@example.com'}).message.includes('secret@example.com'));
+console.log('LOAD STATS END-USER SAVE FEEDBACK '+passed+'/'+passed+' PASS');

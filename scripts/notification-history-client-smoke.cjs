@@ -1,0 +1,32 @@
+'use strict';
+const assert=require('node:assert/strict');
+const {productionModule}=require('./helpers/production-source-harness.cjs');
+const mod=productionModule('app/notifications/notificationHistoryService.ts',{'../firebaseConfig':{cloudFunctions:{}},'../viewAs/guardedFunctions':{httpsCallable:()=>{throw Error('No network in client smoke');}}});
+const defer=()=>{let resolve;const promise=new Promise(r=>{resolve=r;});return {promise,resolve};};
+async function main(){
+  const query=productionModule('app/notifications/notificationQuery.ts',{'firebase/firestore':{}});
+  const identity={authUid:'SYNTHETIC',employeeDocumentId:'RAW-DOC',employeeIdExact:'000701',employeeIdLegacyNormalized:'701',legacyUnique:false};
+  const row=(id,active=true)=>({id,data:()=>({employeeIdExact:'000701',active})});
+  const active=value=>value.active===true;
+  assert.equal(query.hasUniqueNotificationIdentityProof([row('RAW-DOC')],identity,active),true);
+  assert.equal(query.hasUniqueNotificationIdentityProof([row('RAW-DOC'),row('OTHER-DOC')],identity,active),false,'Two matching exact IDs are still two people/documents, not a unique proof');
+  assert.equal(query.hasUniqueNotificationIdentityProof([row('OTHER-DOC')],identity,active),false,'A different document cannot prove this identity');
+  assert.equal(query.hasUniqueNotificationIdentityProof([row('RAW-DOC'),row('OLD',false)],identity,active),true);
+  assert.equal(query.hasUniqueNotificationIdentityProof([row('RAW-DOC'),row('OLD1',false),row('OLD2',false)],identity,active),false,'A capped query is never uniqueness proof');
+  assert.equal(query.hasUniqueNotificationIdentityProof([],identity,active),false);
+  let calls=0,gate=defer();
+  const pager=mod.createNotificationHistoryPager(async()=>{calls++;return gate.promise;});
+  const tasks=Array.from({length:100},()=>pager.load('synthetic-one'));
+  gate.resolve({version:1,items:[{id:'one'}],nextCursor:'synthetic-opaque-cursor',legacyStatus:'verified'});
+  const r=await Promise.all(tasks);assert.equal(calls,1);assert.equal(r.length,100);
+  gate=defer();const stale=pager.load('synthetic-one');pager.reset('synthetic-two');
+  gate.resolve({version:1,items:[{id:'stale'}],nextCursor:null,legacyStatus:'verified'});
+  await assert.rejects(()=>stale,/session changed/);
+  gate=defer();const fresh=pager.load('synthetic-two');gate.resolve({version:1,items:[{id:'fresh'}],nextCursor:null,legacyStatus:'verified'});
+  assert.equal((await fresh).rows.map(x=>x.id).join(','),'fresh');const count=calls;
+  assert.equal((await pager.load('synthetic-two')).hasMore,false);assert.equal(calls,count+1,'Terminal page is revalidated at server instead of assuming a permanent stale cache');
+  pager.markRead('fresh');assert.equal((await pager.load('synthetic-two',true)).rows[0].isRead,true,'Acknowledged read cannot be resurrected by a stale page');
+  await assert.rejects(()=>pager.load(''),/Sign in/);
+  console.log('History production pager: concurrency, pagination, terminal cache, account isolation and stale-result tests PASS. No Firebase operations.');
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

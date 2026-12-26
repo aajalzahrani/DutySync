@@ -1,6 +1,9 @@
-﻿const XLSX = require("xlsx");
+const XLSX = require("xlsx");
 
 const { createBoundedBatchWriter } = require("./rosterImportBatchWriter");
+const rosterAuthority = require("./shared/domain/manpowerRosterAuthority");
+const { rosterRepairRequired } = require("./shared/domain/manpowerRosterImportRepair");
+const { getPeriodForDate, assertOfficialPeriodDates } = require("./newEventOfficialPeriod");
 
 const {
   classifyScheduleCode,
@@ -115,9 +118,7 @@ function normalizeShiftCode(value) {
   return normalizeScheduleCode(value);
 }
 
-function startsWithLetterCode(value) {
-  return /^[A-Z]/.test(normalizeShiftCode(value));
-}
+
 
 function isValidationEligibleCode(value) {
   const code = normalizeShiftCode(value);
@@ -142,7 +143,7 @@ function logOrienteeDebug(event, payload) {
   if (!ORIENTEE_DEBUG) return;
   try {
     console.log(`[orientee:${event}]`, JSON.stringify(payload));
-  } catch (error) {
+  } catch  {
     console.log(`[orientee:${event}]`, payload);
   }
 }
@@ -157,21 +158,6 @@ function stableStringify(value) {
   return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(",")}}`;
 }
 
-function getPeriodForDate(dateInput) {
-  const date = typeof dateInput === "string" ? new Date(`${dateInput}T00:00:00`) : dateInput;
-  const periodLengthDays = 42;
-  const msPerPeriod = periodLengthDays * 86400000;
-  const anchorP1Start = new Date(2026, 0, 11);
-  const cleanDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
-  const index = Math.floor((cleanDate.getTime() - anchorP1Start.getTime()) / msPerPeriod);
-  const periodStart = new Date(anchorP1Start.getTime() + index * msPerPeriod);
-  const year = periodStart.getFullYear();
-  const jan1 = new Date(year, 0, 1);
-  const jan1Index = Math.floor((jan1.getTime() - anchorP1Start.getTime()) / msPerPeriod);
-  const jan1PeriodStart = new Date(anchorP1Start.getTime() + jan1Index * msPerPeriod);
-  const firstIndexOfYear = jan1PeriodStart.getFullYear() === year ? jan1Index : jan1Index + 1;
-  return { period: index - firstIndexOfYear + 1, year, label: `Period ${index - firstIndexOfYear + 1} ${year}` };
-}
 
 function normalizeRosterTypeHint(value) {
   const text = String(value || "").trim().toLowerCase();
@@ -374,6 +360,59 @@ function getRowOrienteeSourceContext(row) {
   };
 }
 
+const ROSTER_CONTINUATION_MARKER_CODES = new Set(["DAY", "NIGHT", "AMB", "AMBULATORY", "GC", "CC"]);
+
+function isRosterContinuationMarker(row) {
+  return ROSTER_CONTINUATION_MARKER_CODES.has(normalizeShiftCode(row && row.shiftCode || ""));
+}
+
+function mergeDuplicateEmployeeDateRows(rows, sourceFile = "") {
+  const merged = new Map();
+  const delegatedKeys = new Set();
+  const conflicts = [];
+
+  (Array.isArray(rows) ? rows : []).forEach((row) => {
+    const employeeIdNormalized = normalizeEmployeeId(row && row.employeeIdNormalized);
+    const date = String(row && row.date || "").trim();
+    const rosterType = String(row && row.rosterType || "").trim();
+    if (!employeeIdNormalized || !date) return;
+
+    const key = `${rosterType}|${employeeIdNormalized}|${date}`;
+    const existing = merged.get(key);
+    if (isRosterContinuationMarker(row)) {
+      delegatedKeys.add(key);
+      if (!normalizeShiftCode(existing && existing.shiftCode || "")) merged.delete(key);
+      return;
+    }
+
+    if (!existing) {
+      if (!normalizeShiftCode(row.shiftCode || "") && delegatedKeys.has(key)) return;
+      merged.set(key, row);
+      return;
+    }
+
+    const existingCode = normalizeShiftCode(existing.shiftCode || "");
+    const incomingCode = normalizeShiftCode(row.shiftCode || "");
+    if (!incomingCode || incomingCode === existingCode) return;
+    if (!existingCode) {
+      merged.set(key, row);
+      return;
+    }
+
+    conflicts.push({
+      severity: "error",
+      date,
+      employeeId: String(existing.employeeId || row.employeeId || employeeIdNormalized),
+      employeeName: String(existing.employeeName || row.employeeName || ""),
+      shiftCode: `${existingCode} / ${incomingCode}`,
+      message: `Conflicting duplicate assignments (${existingCode} and ${incomingCode}) were found for the same employee and date.`,
+    });
+  });
+
+  if (conflicts.length) throw new ScheduleIssueError(sourceFile || "Roster workbook", conflicts.slice(0, 100));
+  return Array.from(merged.values());
+}
+
 function parseWorkbook(workbook, rosterType, sourceFile) {
   const rows = [];
   const stats = {
@@ -383,6 +422,9 @@ function parseWorkbook(workbook, rosterType, sourceFile) {
     skippedRows: 0,
     stoppedSheets: 0,
     generatedRows: 0,
+    physicallyDatedSheets: 0,
+    inferredDateSheets: 0,
+    observedSourceDateColumns: 0,
   };
 
   const maxConsecutiveNonEmployeeRowsAfterStart = rosterType === "ambulatory" ? 9999 : 12;
@@ -398,6 +440,17 @@ function parseWorkbook(workbook, rosterType, sourceFile) {
     const dateColumns = getDateColumns(matrix, gregorianRowIndex, weekdayRowIndex);
     if (!dateColumns.length) return;
 
+    // Count the *physical* Gregorian header values, not parser-produced
+    // fallback dates, before any employee rows are expanded.
+    const physicalHeader = matrix[gregorianRowIndex] || [];
+    let observed = 0;
+    for (let col = 1; col <= 43; col++) {
+      const date = parseGregorianCell(physicalHeader[col]);
+      if (date && date.getFullYear() >= 2000) observed++;
+    }
+    if (observed === 42 && dateColumns.length === 42) stats.physicallyDatedSheets++;
+    else stats.inferredDateSheets++;
+    stats.observedSourceDateColumns += observed;
     stats.sheetsScanned += 1;
 
     let employeeTableStarted = false;
@@ -492,16 +545,29 @@ function parseWorkbook(workbook, rosterType, sourceFile) {
     }
   });
 
-  stats.generatedRows = rows.length;
-  rows.parseStats = stats;
-  return rows;
+  const mergedRows = mergeDuplicateEmployeeDateRows(rows, sourceFile);
+  stats.generatedRows = mergedRows.length;
+  mergedRows.parseStats = stats;
+  return mergedRows;
 }
 
 function findRowIndex(matrix, keyword) {
   return matrix.findIndex((row) => row.some((cell) => String(cell || "").trim().toUpperCase() === keyword));
 }
 
-function getDateColumns(matrix, gregorianRowIndex, weekdayRowIndex) {
+// Do not certify an entire date column as OFF when its employee code cells
+// contain no source evidence. Blank codes may be legitimate but are UNKNOWN
+// for New Event until the real source is independently confirmed.
+function verifyPhysicalWorkbookEvidence(stats,rows,dates) {
+  if(!stats||stats.sheetsScanned<1
+    ||stats.physicallyDatedSheets!==stats.sheetsScanned
+    ||stats.inferredDateSheets!==0||!Array.isArray(dates)||dates.length!==42) return false;
+  const observedCodes=new Set((rows||[]).filter(row=>normalizeShiftCode(row.shiftCode||''))
+    .map(row=>String(row.date||'')));
+  return dates.every(date=>observedCodes.has(date));
+}
+
+function getDateColumns(matrix, gregorianRowIndex) {
   const fallbackCols = Array.from({ length: 42 }, (_, i) => i + 1);
   const fallbackStart = extractPeriodStartDate(matrix);
   const fallbackDates = fallbackStart
@@ -522,19 +588,12 @@ function getDateColumns(matrix, gregorianRowIndex, weekdayRowIndex) {
     if (!date || date.getFullYear() < 2000) continue;
     parsed.push({ col, dateIso: toIsoDate(date) });
   }
-  if (parsed.length >= 42) return parsed.slice(0, 42);
-  if (parsed.length >= 35) {
-    const seen = new Set(parsed.map((item) => item.col));
-    const filled = [...parsed];
-    let seedDate = parsed.length ? new Date(`${parsed[parsed.length - 1].dateIso}T00:00:00`) : fallbackStart;
-    for (let col = 1; col <= 43 && filled.length < 42; col++) {
-      if (seen.has(col)) continue;
-      if (!seedDate || Number.isNaN(seedDate.getTime())) break;
-      seedDate = new Date(seedDate.getFullYear(), seedDate.getMonth(), seedDate.getDate() + 1);
-      filled.push({ col, dateIso: toIsoDate(seedDate) });
-    }
-    return filled.slice(0, 42);
-  }
+  // Never synthesize a missing dated worksheet column. A 41-date workbook
+  // must produce 41 dates so the pre-write 42-day check refuses it.
+  if (parsed.length >= 35) return parsed.slice(0, 42);
+  // Legacy header formats may only carry a period-start date. Keep their
+  // existing importer behavior, but mark them unverified for New Event.
+  // Inferred dates are NOT source-completeness evidence.
   return fallbackDates;
 }
 
@@ -550,7 +609,7 @@ function parseGregorianCell(value) {
   }
   const text = String(value || "").trim();
   if (!text) return null;
-  const iso = text.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  const iso = text.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})$/);
   if (iso) {
     const year = Number(iso[1]);
     const month = Number(iso[2]);
@@ -559,7 +618,7 @@ function parseGregorianCell(value) {
       return new Date(year, month - 1, day);
     }
   }
-  const dmy = text.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})$/);
+  const dmy = text.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/);
   if (dmy) {
     const day = Number(dmy[1]);
     const month = Number(dmy[2]);
@@ -572,11 +631,7 @@ function parseGregorianCell(value) {
   return null;
 }
 
-function ensureSixWeekDateColumns(columns) {
-  const clean = [...new Set(columns)].filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
-  if (clean.length >= 42) return clean.slice(0, 42);
-  return Array.from({ length: 42 }, (_, i) => i + 1);
-}
+
 
 function parseEmployeeCell(cell) {
   const text = String(cell || "").trim();
@@ -725,7 +780,7 @@ function extractPeriodStartDate(matrix) {
 function isPureOperationalDnCode(code) {
   const compact = String(code || "").trim().toUpperCase().replace(/\s+/g, "");
   if (!compact) return false;
-  return /^(?:DS|NS|AD|PD|AN|PN|D|N)\d*$/.test(compact);
+  return /^(?:GDS|GNS|DS|NS|AD|PD|AN|PN|D|N)\d*$/.test(compact);
 }
 
 function isPureOperationalDnEmployeeSchedule(employeeRoster) {
@@ -1298,12 +1353,12 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile, uploadKe
       addOrienteeStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date]);
       return;
     }
-    if (["DS", "AD", "PD"].includes(code)) {
+    if (["DS", "AD", "PD", "GDS"].includes(code)) {
       grouped[row.date].supervisorDay++;
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "supervisorDay", "Supervisor Day", "supervisor");
       return;
     }
-    if (["NS", "AN", "PN"].includes(code)) {
+    if (["NS", "AN", "PN", "GNS"].includes(code)) {
       grouped[row.date].supervisorNight++;
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "supervisorNight", "Supervisor Night", "supervisor");
       return;
@@ -1333,16 +1388,14 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile, uploadKe
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "operation_room_rotation", "Operation Room Rotation", "day");
       return;
     }
-    if (analysis.category === "cctt_bronch") {
-      if (analysis.shift === "night") grouped[row.date].ccttBronchNight++;
-      else grouped[row.date].ccttBronchDay++;
-      addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "cctt_bronch", "CCTT + Bronch", analysis.shift);
-      return;
-    }
     if (analysis.category === "respiratory_assistance") {
       grouped[row.date].respiratoryAssistanceDay++;
       addCoverageStaff(grouped[row.date], row, analysis, onDutySeenByDate[row.date], "respiratory_assistance", "Respiratory Assistance", "day");
       return;
+    }
+    if (analysis.area === "er" && (code === "D50" || code === "N50")) {
+      if (analysis.shift === "night") grouped[row.date].ccttBronchNight++;
+      else if (analysis.shift === "day") grouped[row.date].ccttBronchDay++;
     }
     if (analysis.clinic === "pft") {
       grouped[row.date].activePftClinic++;
@@ -1397,6 +1450,17 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile, uploadKe
 
   const entries = Object.values(grouped).map((summary) => ({ ...summary, summaryHash: makeSummaryHash(summary) }));
   const existingDocs = await loadExistingDocsByIds(ctx, "rosterDailyCoverage", entries.map((summary) => `${summary.date}_${rosterType}`));
+  // Only the exact unchanged candidates need a second source read. This
+  // bounded bulk lookup is performed once per import (no live listeners).
+  const certifiedIds = rosterAuthority.KEYS.includes(rosterType) && importId
+    ? entries.filter((summary) => {
+        const id = `${summary.date}_${rosterType}`;
+        return existingDocs.get(id)?.summaryHash === summary.summaryHash;
+      }).map((summary) => `${summary.date}_${rosterType}`)
+    : [];
+  const existingProofs = certifiedIds.length
+    ? await loadExistingDocsByIds(ctx, rosterAuthority.COLLECTION, certifiedIds)
+    : new Map();
   const writer = createRosterImportWriter(ctx, "buildingCoverage");
   let written = 0;
   let created = 0;
@@ -1404,21 +1468,34 @@ async function saveCoverageSummaries(ctx, rows, rosterType, sourceFile, uploadKe
   let skipped = 0;
   for (const summary of entries) {
     const id = `${summary.date}_${rosterType}`;
-    const oldHash = existingDocs.get(id) ? String(existingDocs.get(id).summaryHash || "") : "";
-    if (oldHash === summary.summaryHash) {
+    const oldRoster = existingDocs.get(id);
+    const certified = rosterAuthority.KEYS.includes(rosterType) && !!importId;
+    // A matching summaryHash is NOT sufficient: the old staffing fields can
+    // have been changed through the legacy client roster import. Compare the
+    // exact routing digest to the incoming canonical server summary too.
+    if (!rosterRepairRequired({oldRoster,newRoster:summary,
+      attestation:existingProofs.get(id),rosterId:id,certified,expectedImportId:importId})) {
       skipped++;
       continue;
     }
-    await writer.set(
-      db.collection("rosterDailyCoverage").doc(id),
-      {
-        ...summary,
-        ...(uploadKey ? { uploadKey } : {}),
-        ...(importId ? { importId } : {}),
-        uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
-      },
-      { merge: false }
-    );
+    const rosterRef = db.collection("rosterDailyCoverage").doc(id);
+    const record = {
+      ...summary,
+      ...(uploadKey ? { uploadKey } : {}),
+      ...(importId ? { importId } : {}),
+      uploadedAt: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    if (certified) {
+      // The pair is reserved and queued atomically in the bounded writer;
+      // never split across two batches at a size/operation threshold.
+      await writer.setPair(rosterRef, record, {merge:false},
+        db.collection(rosterAuthority.COLLECTION).doc(id),
+        {...rosterAuthority.attestationForRoster(summary,id,importId),
+          createdAt:admin.firestore.FieldValue.serverTimestamp()},
+        {merge:false});
+    } else {
+      await writer.set(rosterRef, record, {merge:false});
+    }
     written++;
     if (existingDocs.has(id)) updated++;
     else created++;
@@ -1719,6 +1796,34 @@ async function importScheduleFromBase64(ctx, {
   if (!parsedRows.length) throw new Error(`${cleanFileName}: no valid employee rows were found.`);
   const period = parsedRows[0].period;
   const year = parsedRows[0].year;
+  const sourceRosterDates = Array.from(new Set(parsedRows.map(row => String(row.date || '').trim()))).sort();
+  const sourcePhysicalCalendarVerified = verifyPhysicalWorkbookEvidence(parseStats,parsedRows,sourceRosterDates);
+  // This is the exact original workbook content, not an inferred date series.
+  // The server-side trusted-import receipt can bind it to the same source.
+  const sourceWorkbookSha256 = require('node:crypto').createHash('sha256')
+    .update(Buffer.from(base64,'base64')).digest('hex');
+  // Only source-derived dates, including rows with OFF codes, can be certified.
+  // DutySync's official schedule parser is a 42-day period. A common
+  // missing boundary date in every area must NOT certify a shorter period.
+  // We do not infer OFF from an omitted worksheet column.
+  const officialPeriodDays = 42;
+  if (sourceRosterDates.length !== officialPeriodDays
+    || sourceRosterDates.some(date => !/^\d{4}-\d{2}-\d{2}$/.test(date))) {
+    throw new Error('Schedule period requires review before use.');
+  }
+  for (let i = 1; i < sourceRosterDates.length; i++) {
+    const previous = Date.parse(sourceRosterDates[i-1] + 'T12:00:00Z');
+    const current = Date.parse(sourceRosterDates[i] + 'T12:00:00Z');
+    if (!Number.isFinite(previous) || !Number.isFinite(current)
+      || current-previous !== 86400000) throw new Error('Schedule period dates are incomplete.');
+  }
+  // A consecutive 42-day extract may be shifted across two official periods.
+  // Do not persist such a workbook or treat the missing official dates as OFF.
+  try {
+    assertOfficialPeriodDates(sourceRosterDates,{period,year,requireMetadata:true});
+  } catch {
+    throw new Error('Schedule dates do not match the official period. Please review the file.');
+  }
   const uploadKey = `${rosterType}_${year}_p${period}`;
   const effectiveImportId = String(importId || uploadKey).trim();
   await emitProgress({
@@ -1863,6 +1968,10 @@ async function importScheduleFromBase64(ctx, {
     rosterType,
     period,
     year,
+    // These fields do not certify a source by themselves. The server-only
+    // trusted import pipeline must independently validate its receipt.
+    sourcePhysicalCalendarVerified,
+    sourceWorkbookSha256,
     sourceFile: cleanFileName,
     uploadedBy: String(uploadedByName || (source === "manual_upload" ? "Manual Upload" : "OneDrive Sync")).trim(),
     uploadedByEmployeeId: String(uploadedByEmployeeId || source).trim(),
@@ -1910,6 +2019,21 @@ async function importScheduleFromBase64(ctx, {
   await db.runTransaction(async (transaction) => {
     transaction.set(uploadRef, uploadData, { merge: true });
     transaction.set(activeRef, { ...uploadData, latestUploadKey: uploadKey }, { merge: true });
+    // Published only AFTER the full imported roster has been committed.
+    // A single date-scoped signal refreshes already-open Home screens for
+    // trainees and both previous/new trainers, without unbounded ID lists.
+    if (employeeResult.written > 0 || employeeResult.deleted > 0 || coverageResult.written > 0) {
+      const changedAtMs = Date.now();
+      transaction.set(db.collection("systemSignals").doc("scheduleChanges"), {
+        type: "roster_import",
+        swapId: `roster_import_${uploadKey}_${effectiveImportId}_${changedAtMs}`,
+        affectedDates: sourceRosterDates,
+        affectedEmployeeIds: [],
+        orienteeReviewCount: 1,
+        updatedAtIso: new Date(changedAtMs).toISOString(),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+    }
   });
   await emitProgress({
     currentPhase: "completed",
@@ -1943,6 +2067,9 @@ async function importScheduleFromBase64(ctx, {
     rosterType,
     period,
     year,
+    sourcePhysicalCalendarVerified,
+    sourceWorkbookSha256,
+    sourceRosterDates,
     rowsCount: parsedRows.length,
     parseStats,
     scannedRows: parseStats.scannedRows,
@@ -1980,14 +2107,17 @@ module.exports = {
   importScheduleFromBase64,
   __debug: {
     analyzeCoverageCode,
+    cleanCodeToken,
     classifyShift,
     extractPeriodStartDate,
     findRowIndex,
     getDateColumns,
+    verifyPhysicalWorkbookEvidence,
     inferRosterTypeFromWorkbook,
     makeSummaryHash,
     normalizeEmployeeId,
     normalizeShiftCode,
+    mergeDuplicateEmployeeDateRows,
     parseWorkbook,
     parseEmployeeCell,
     saveCoverageSummaries,

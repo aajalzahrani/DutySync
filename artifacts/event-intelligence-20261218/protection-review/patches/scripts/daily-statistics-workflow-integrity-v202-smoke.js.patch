@@ -1,0 +1,23 @@
+--- active-b138/scripts/daily-statistics-workflow-integrity-v202-smoke.js
++++ candidate/scripts/daily-statistics-workflow-integrity-v202-smoke.js
+@@ -28,7 +28,10 @@
+ assert('Home card counts unique 9D dates and exposes premium weekend coverage', hubHome.includes('const unique9DDates = new Set(') && hubHome.includes('education9DDays >= EDUCATION_WEEKEND_MIN_9D_DAYS') && hubHome.includes('weekendCoverage: true') && home.includes('weekendCoverage={educatorHubHomeAccess.weekendCoverage === true}'));
+ assert('Attendance uses the shared weekly 3-day Education eligibility', attendance.includes('educationWeekendWorkweekDateKeys(weekendDateKey)') && attendance.includes('education9DDays >= EDUCATION_WEEKEND_MIN_9D_DAYS') && attendance.includes('weekendWeeklyEligibility: true'));
+ assert('Shared schedule contract retains the legacy bridge only as a compatibility helper', scheduleSource.includes('Legacy Thursday/Sunday bridge helper retained for compatibility') && scheduleSource.includes('educationWeekendWorkweekDateKeys'));
+-assert('Manual Orientee assignment is resolved for Daily Progress', hub.includes("db.collection('orienteeManualAssignments').where('date', '==', dateKey)"));
++assert('Effective Orientee assignment is revalidated for Daily Progress',
++  hub.includes('submissionResolution = await resolveOwnDailyProgressContext(actor, preflightRecord.dateKey')
++  && hub.includes('await assertEffectivePreceptorAuthority(transaction, submissionResolution.effectiveRelationship)')
++  && attendance.includes('db.collection("orienteeManualAssignments").where("date", "==", dateKey).limit(MANUAL_ASSIGNMENT_LIMIT + 1)'));
+ assert('Submit re-resolves current Daily Progress context', hub.includes('preflightRecord') && hub.includes('resolveOwnDailyProgressContext(actor, preflightRecord.dateKey'));
+ assert('Returned Orientee records can bypass new-entry date gate', hub.includes('allowExistingReturned'));
+ assert('Effective statistics merge reported plus verification overrides', hub.includes('return { ...reported, ...verified };'));
+@@ -51,7 +54,7 @@
+ assert('9OL resolves to the PFT entry with Patient Education and PFT sections', pftTrack?.id === 'pft' && pftTrack?.requiresTrainer === true && pftTrack?.trainerScheduleCode === '9P' && JSON.stringify(pftTrack?.sectionIds) === JSON.stringify(['patient_education', 'pft']));
+ assert('Daily Statistics entry eligibility is independent of current Preceptor resolution', hub.includes("const eligible = matched && !!template && (area !== 'ambulatory' || !!track);") && !hub.includes('const eligible = matched && !!template && (area !== \'ambulatory\' || !!track) && (!requiresTrainer'));
+ assert('Normal Preceptor-required routes retain Preceptor metadata without blocking entry', hub.includes('requiresTrainer, trainerScheduleCode') && hub.includes("trainerMatchStatus: requiresTrainer ? (trainerMatched ? 'matched'"));
+-assert('Submit re-resolves and blocks when a required Preceptor is absent', hub.includes('const submissionResolution = await resolveOwnDailyProgressContext(actor, preflightRecord.dateKey') && hub.includes('if (requiresTrainer && !resolvedTrainerEmployeeId)') && hub.includes("submitContext.trainerMatchStatus !== 'matched'"));
++assert('Submit re-resolves and blocks when a required Preceptor is absent', hub.includes('const submissionResolution = await resolveOwnDailyProgressContext(actor, preflightRecord.dateKey') && hub.includes("if (requiresTrainer && (!resolvedTrainerEmployeeId || submitContext.trainerMatchStatus !== 'matched'))") && hub.includes('await assertEffectivePreceptorAuthority(transaction, submissionResolution.effectiveRelationship)'));
+ assert('PFT Submit still requires the 9P Preceptor code', pftTrack?.trainerScheduleCode === '9P' && hub.includes('getDailyProgressAmbulatoryTrack(current.trackId)?.trainerScheduleCode') && hub.includes('resolvedTrainerScheduleCode !== expectedTrainerCode'));
+ assert('Current Home card renders directly from backend entry eligibility', homeCard.includes("if (!record) return data.context?.eligible ?") && home.includes('<DailyClinicalProgressHomeCard'));
+ if (!process.exitCode) console.log(`\nDAILY STATS PFT ENTRY ELIGIBILITY v2.0.2: ${pass}/${pass} PASS`);

@@ -1,0 +1,120 @@
+{
+  "kind": "reviewed-local-candidate-not-production-baseline",
+  "createdUtc": "2026-12-18T20:18:33.137333+00:00",
+  "baseHead": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "branch": "codex/event-intelligence-b138-candidate",
+  "releaseQualified": false,
+  "originalProtectionManifestsModified": false,
+  "files": {
+    "app/EventsScreen.tsx": {
+      "sha256": "edde6ab5c21271291ae5de21a4ccae494f8835bee09aa2c026fc13b42fa638c7",
+      "bytes": 259186
+    },
+    "app/appearance/premiumScreenSlots.ts": {
+      "sha256": "dbe6aa2018359cf782dca30f842f8b313afe627fc41ed0a68e00202fd9ac43c9",
+      "bytes": 20974
+    },
+    "app/appearance/reviewedSurfaceSpecs.ts": {
+      "sha256": "ab0f4b1060506bf5765362b1bfdcb0b2fbffd7fd11098679c8da113024858f76",
+      "bytes": 104272
+    },
+    "app/educatorHub/TraineeEventsWorkspace.tsx": {
+      "sha256": "217cbb9ca626842fa90b61e507118bb96acaf96a5ecfa8ac23fcf8e8a21b34ee",
+      "bytes": 68116
+    },
+    "app/events/components/EventCard.tsx": {
+      "sha256": "4c90757d11a1c64f1ee04e6fb9c381a29e5f1625b6526a9d4a6be7287b6ac6c4",
+      "bytes": 12707
+    },
+    "app/events/components/EventDetailsModal.tsx": {
+      "sha256": "550cc266b94dbaf5d51ef22e2862bf58dd71fad13016f8b9f77ee6e129b932fd",
+      "bytes": 23854
+    },
+    "app/events/components/ExistingEventEmployeeDirectorySearch.tsx": {
+      "sha256": "338ebf07a0dec1bf882bf8a2175925476cd801bdd7afb60341a82759b0098eda",
+      "bytes": 7128
+    },
+    "app/events/components/IosEventDetailsScreen.tsx": {
+      "sha256": "d0c79c653531e1b68c10ab0fc00f4f2e2d958fbc4347e584e070b3c061e817ec",
+      "bytes": 19577
+    },
+    "scripts/dashboard-live-event-refresh-phase4-smoke.ts": {
+      "sha256": "957f15b9481053c374dd4d2c27f20a617c5b72ee3664b23ff57d6d9a63e4fba0",
+      "bytes": 15934
+    },
+    "scripts/educator-hub-trainee-events-v170-smoke.js": {
+      "sha256": "e7808b50ac2498b2dff2f409b7c1b27c1bdee54b1fceb590309c5ca880e93c6b",
+      "bytes": 32071
+    },
+    "scripts/events-data-source-pagination-smoke.ts": {
+      "sha256": "d88b3f1b0b2b2760c1bb44f0f88edccac412424799511fa055d9401c294f3e7f",
+      "bytes": 17020
+    },
+    "scripts/events-directory-search-dedupe-smoke.cjs": {
+      "sha256": "c4a8e60b878cdfe288a058f1c3295d5923186e8092f0f3b93213e39349d936c4",
+      "bytes": 1475
+    },
+    "scripts/events-firestore-operation-budget-smoke.ts": {
+      "sha256": "41cfe1b2050a616682d833caa187a8590b988f897c10ec737a63a5d831b0b108",
+      "bytes": 34375
+    },
+    "scripts/events-operational-mutation-smoke.ts": {
+      "sha256": "03dab2ab930038695fe4c7ae2908e6009525fa21e6507c6fdc194bb0e1c09d9b",
+      "bytes": 14531
+    },
+    "scripts/events-premium-r4-cross-page-smoke.cjs": {
+      "sha256": "bda5999942249921ad523f6bb2ef482bfbf6bcddd36a6b87d0f5d48963b0e142",
+      "bytes": 3055
+    },
+    "scripts/events-trainee-stale-response-smoke.cjs": {
+      "sha256": "e45f7aaa59674f2e61a3dbf25acd8cb458beb915b54eda49bd2d45cb9ddd3672",
+      "bytes": 1844
+    },
+    "scripts/events-workflow-smoke.ts": {
+      "sha256": "eb3cf5f6bc61e113aec7d825f3a720eec337bc0d1882d6d6cb9b9d18dcdb21a4",
+      "bytes": 28397
+    },
+    "scripts/home-preceptor-transition-closure-smoke.js": {
+      "sha256": "4bd31c7aa53b543195f26c5448631f414a5aa4e02988326effe0abe8a253a971",
+      "bytes": 10428
+    },
+    "scripts/events-role-scope-ux-smoke.ts": {
+      "sha256": "45212f04695d44797619c94679a9e9db3857e8c3d050050da76c5b3e091fb6bc",
+      "bytes": 9503
+    },
+    "scripts/events-ambulatory-code-change-e2e-smoke.js": {
+      "sha256": "1d8bcf0de48b419d78f3b0cf6231adb20e9c6ff26502f270d1cd4aa9b3c25fd0",
+      "bytes": 9823
+    },
+    "scripts/events-automation-wave1-smoke.js": {
+      "sha256": "5b5e0b424be864df08c355d0db906d3915dc3bce6410ef9b496ec272c780d9c1",
+      "bytes": 7438
+    },
+    "scripts/events-automation-wave2-smoke.js": {
+      "sha256": "c965ec3664665f679b0868dd735ebd3e493d6a55c5b9479a3ca7b09a901630dd",
+      "bytes": 7467
+    },
+    "scripts/events-automation-wave3-smoke.js": {
+      "sha256": "4aae7c3b6f9454327f5fa0c22dbe6b197d017d31d27e4ec24c821da5eb93c3b7",
+      "bytes": 8427
+    },
+    "scripts/events-code-change-direct-impact-smoke.ts": {
+      "sha256": "a63c2981f7d5a164cb2db93f0834f869182ee02d247f913885a98c3064b69a29",
+      "bytes": 5894
+    },
+    "scripts/events-education-hub-event-coverage-scope-smoke.js": {
+      "sha256": "551bed76bcaae04ae8c26332a2c08dd42705cba25c76a517bef0aedcf3ee0b2a",
+      "bytes": 7979
+    },
+    "scripts/events-ios-interaction-smoke.ts": {
+      "sha256": "3508971d40c153ecd6d7a3287dd68d1f08af83334bbba2e80d85361efdffb127",
+      "bytes": 14292
+    },
+    "scripts/events-premium-r2-bulk-smoke.cjs": {
+      "sha256": "d95f0344bc0c6a05b00739bd4a903aa60a1d1af0aa6376d1ade7a3a25558a541",
+      "bytes": 16023
+    }
+  },
+  "updatedUtc": "2026-12-19T03:44:12.608Z",
+  "activeB138Source": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67"
+}

@@ -1,6 +1,6 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from '../viewAs/guardedFunctions';
 
 import { auth, cloudFunctions } from '../firebaseConfig';
 import {
@@ -25,12 +25,16 @@ import {
   EducationalBooking,
   EducationalCheckInResult,
   EducationalQrBundle,
+  EducationalPerson,
   EducationalRequestsCursor,
+  EducationalOperationalOverview,
+  EducationalNotRegisteredPage,
   EducationalSession,
   EducationalSessionOperationsPage,
 } from './educationalActivityTypes';
 import { PublishedEducationalActivityChanges } from './educationalActivityPublishedEdit';
 import { startPerformancePhase } from '../performance/performanceLogger';
+import { viewAsCacheSuffix } from '../viewAs/viewAsRuntime';
 export {
   educationalDateMillis as toMillis,
   formatEducationalDate,
@@ -169,6 +173,43 @@ export function clearEducationalActivitiesCache() {
   inFlight.clear();
 }
 
+function invalidateEducationalCacheKeys(match: (key: string) => boolean) {
+  cacheEpoch += 1;
+  Array.from(memoryCache.keys()).forEach((key) => {
+    if (match(key)) memoryCache.delete(key);
+  });
+}
+
+function invalidateEducationalActivityCaches({
+  activityId,
+  user,
+  available = false,
+  bookings = false,
+  managed = false,
+  speaker = false,
+  operational = false,
+}: {
+  activityId?: string;
+  user?: any;
+  available?: boolean;
+  bookings?: boolean;
+  managed?: boolean;
+  speaker?: boolean;
+  operational?: boolean;
+}) {
+  const cleanActivityId = String(activityId || '').trim();
+  const identityKey = educationalUserCacheKey(user);
+  const authUid = String(user?.authUid || auth.currentUser?.uid || '').trim();
+  invalidateEducationalCacheKeys((key) => (
+    (!!cleanActivityId && key.startsWith(`activity:${authUid}:${cleanActivityId}:`))
+    || (!!cleanActivityId && operational && key === `operational-overview:${authUid}:${cleanActivityId}`)
+    || (available && key.startsWith('available:'))
+    || (bookings && !!identityKey && key === `bookings:${identityKey}`)
+    || (managed && key.startsWith('managed:'))
+    || (speaker && !!identityKey && key === `speaker:${identityKey}`)
+  ));
+}
+
 function availableEducationalCacheKey(
   user: any,
   options: {
@@ -208,7 +249,7 @@ export async function loadAvailableEducationalSessions(
     excludedActivityIds?: string[];
   } = {},
 ): Promise<EducationalAvailablePage> {
-  if (isEducationalDemoUser(user)) return loadDemoAvailableEducationalSessions();
+  if (isEducationalDemoUser(user)) return loadDemoAvailableEducationalSessions(user);
   const max = options.home ? 10 : AVAILABLE_LIMIT;
   const key = availableEducationalCacheKey(user, options);
   return singleFlight(key, async () => {
@@ -219,11 +260,27 @@ export async function loadAvailableEducationalSessions(
       ...(options.cursor || {}),
       excludedActivityIds: options.excludedActivityIds || [],
     }));
+    const sessions = requireEducationalResponseArray<EducationalSession>(callableName, result, 'sessions');
+    const nextCursor = result.nextCursor && typeof result.nextCursor === 'object'
+      ? result.nextCursor as EducationalAvailableCursor
+      : null;
+    const rawSummary = result.summary && typeof result.summary === 'object'
+      ? result.summary as Record<string, any>
+      : null;
     return {
-      sessions: requireEducationalResponseArray<EducationalSession>(callableName, result, 'sessions'),
-      nextCursor: result.nextCursor && typeof result.nextCursor === 'object'
-        ? result.nextCursor as EducationalAvailableCursor
-        : null,
+      sessions,
+      nextCursor,
+      summary: rawSummary ? {
+        visibleActivityCount: Math.max(Number(rawSummary.visibleActivityCount || 0), 0),
+        hasMoreAvailable: rawSummary.hasMoreAvailable === true,
+        mandatoryActionCount: Math.max(Number(rawSummary.mandatoryActionCount || 0), 0),
+        selfBookableCount: Math.max(Number(rawSummary.selfBookableCount || 0), 0),
+        managedActivityCount: Math.max(Number(rawSummary.managedActivityCount || 0), 0),
+        nextBooking: rawSummary.nextBooking && typeof rawSummary.nextBooking === 'object'
+          ? rawSummary.nextBooking as EducationalBooking
+          : null,
+        recommendedTab: rawSummary.recommendedTab === 'bookings' ? 'bookings' : 'available',
+      } : null,
     };
   }, options.force);
 }
@@ -275,10 +332,10 @@ export async function loadManagedEducationalActivities(
   cursor?: { cursorUpdatedAtMillis: number; cursorId: string } | null,
 ): Promise<{ activities: EducationalActivity[]; nextCursor: { cursorUpdatedAtMillis: number; cursorId: string } | null }> {
   if (isEducationalDemoUser(user)) return loadDemoManagedEducationalActivities(user);
-  const role = String(user?.role || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
   const identityKey = educationalUserCacheKey(user);
   const cursorKey = cursor ? `${cursor.cursorUpdatedAtMillis}:${cursor.cursorId}` : 'first';
-  return singleFlight(`managed:${role}:${identityKey}:${cursorKey}`, async () => {
+  const previewCacheSuffix = viewAsCacheSuffix();
+  return singleFlight(`managed:${identityKey}:${cursorKey}${previewCacheSuffix}`, async () => {
     const callableName = 'loadManagedEducationalActivities';
     const result = requireEducationalResponseObject(
       callableName,
@@ -293,23 +350,131 @@ export async function loadManagedEducationalActivities(
   }, force);
 }
 
-export async function loadEducationalActivityBundle(activityId: string, user?: any) {
+export async function loadEducationalActivityBundle(
+  activityId: string,
+  user?: any,
+  options: { mode?: 'employee' | 'management'; force?: boolean } = {},
+) {
   const cleanId = String(activityId || '').trim();
   if (!cleanId) throw new Error('Activity unavailable.');
   if (isEducationalDemoUser(user)) return loadDemoEducationalActivityBundle(cleanId, user);
   const authUid = String(auth.currentUser?.uid || '').trim();
-  return singleFlight(`activity:${authUid}:${cleanId}`, async () => {
+  const mode = options.mode === 'management' ? 'management' : 'employee';
+  const previewCacheSuffix = viewAsCacheSuffix();
+  return singleFlight(`activity:${authUid}:${cleanId}:${mode}${previewCacheSuffix}`, async () => {
     const callableName = 'loadEducationalActivityBundle';
     const result = requireEducationalResponseObject(callableName, await callEducational(
       'loadEducationalActivityBundle',
-      { activityId: cleanId },
+      { activityId: cleanId, mode },
     ));
     if (!result.activity || typeof result.activity !== 'object' || Array.isArray(result.activity)) {
       return malformedEducationalResponse(callableName);
     }
     requireEducationalResponseArray<EducationalSession>(callableName, result, 'sessions');
     return result as EducationalActivityBundle;
-  }, false, false);
+  }, options.force === true, true);
+}
+
+export async function loadEducationalOperationalOverview(
+  activityId: string,
+  user?: any,
+  force = false,
+): Promise<EducationalOperationalOverview> {
+  const cleanId = String(activityId || '').trim();
+  if (!cleanId) throw new Error('Activity unavailable.');
+  if (isEducationalDemoUser(user)) {
+    const bundle = await loadDemoEducationalActivityBundle(cleanId, user);
+    const report = await loadDemoEducationalActivityReport(cleanId);
+    const activeBookings = Math.max(Number(report?.counts?.total || 0) - Number(report?.counts?.cancelledBooking || 0), 0);
+    return {
+      activityId: cleanId,
+      audienceRevision: Number(bundle.activity.audienceSnapshotRevision || 1),
+      audienceCount: Number(bundle.activity.audienceSnapshotCount || report?.activity?.audienceSnapshotCount || 0),
+      waitlistedCount: 0,
+      mandatoryCampaign: {
+        applicable: bundle.activity.activityType === 'mandatory',
+        status: bundle.activity.mandatoryNotificationSentAt ? 'completed' : 'pending',
+        completedRevision: Number(bundle.activity.mandatoryNotificationAudienceRevision || 0),
+        currentRevision: Number(bundle.activity.audienceSnapshotRevision || 1),
+        latestRecipientCount: Number(bundle.activity.mandatoryNotificationRecipientCountLatest || 0),
+        totalRecipientCount: Number(bundle.activity.mandatoryNotificationRecipientCount || 0),
+        sentAt: bundle.activity.mandatoryNotificationSentAt,
+      },
+      autoEnrollment: {
+        applicable: bundle.activity.registrationMode === 'auto_enroll',
+        status: bundle.activity.autoEnrollmentState || 'pending',
+        processed: Number(bundle.activity.autoEnrollmentProcessedEmployeeCount || 0),
+        failed: Number(bundle.activity.autoEnrollmentFailedEmployeeCount || 0),
+        target: Number(bundle.activity.audienceSnapshotCount || 0),
+      },
+      reminders: {
+        total: activeBookings,
+        pending: 0,
+        enqueued: activeBookings,
+        staged: 0,
+        completed: 0,
+        cancelled: 0,
+        expired: 0,
+      },
+      generatedAt: new Date().toISOString(),
+    };
+  }
+  const authUid = String(auth.currentUser?.uid || '').trim();
+  const previewCacheSuffix = viewAsCacheSuffix();
+  return singleFlight(`operational-overview:${authUid}:${cleanId}${previewCacheSuffix}`, async () => {
+    const callableName = 'loadEducationalOperationalOverview';
+    return requireEducationalResponseObject(
+      callableName,
+      await callEducational(callableName, { activityId: cleanId }),
+    ) as EducationalOperationalOverview;
+  }, force);
+}
+
+export async function loadEducationalNotRegisteredEmployees(
+  activityId: string,
+  options: { offset?: number; pageSize?: number; search?: string; coverageToken?: string; refreshCoverage?: boolean } = {},
+  user?: any,
+): Promise<EducationalNotRegisteredPage> {
+  const cleanId = String(activityId || '').trim();
+  if (!cleanId) throw new Error('Activity unavailable.');
+  const pageSize = Math.min(Math.max(Number(options.pageSize || 50), 1), 100);
+  const offset = Math.max(Number(options.offset || 0), 0);
+  const search = String(options.search || '').trim();
+  const coverageToken = String(options.coverageToken || '').trim();
+  if (isEducationalDemoUser(user)) {
+    const report = await loadDemoEducationalActivityReport(cleanId);
+    const all = (report.audienceRows || [])
+      .filter((row) => row.registrationOutcome === 'not_registered')
+      .filter((row) => !search || `${row.employeeName} ${row.employeeId}`.toLowerCase().includes(search.toLowerCase()))
+      .map((row) => ({
+        employeeId: row.employeeId,
+        employeeIdExact: row.employeeId,
+        fullName: row.employeeName,
+        targetReason: row.targetReason,
+        waitlisted: false,
+      }));
+    return {
+      activityId: cleanId,
+      audienceRevision: 1,
+      targetAudienceCount: Number(report.activity.audienceSnapshotCount || 0),
+      registeredCount: Math.max(Number(report.activity.audienceSnapshotCount || 0) - all.length, 0),
+      notRegisteredCount: all.length,
+      waitlistedCount: 0,
+      employees: all.slice(offset, offset + pageSize),
+      nextOffset: offset + pageSize < all.length ? offset + pageSize : null,
+    };
+  }
+  const callableName = 'loadEducationalNotRegisteredEmployees';
+  const result = requireEducationalResponseObject(callableName, await callEducational(callableName, {
+    activityId: cleanId,
+    offset,
+    pageSize,
+    search,
+    coverageToken,
+    refreshCoverage: options.refreshCoverage === true,
+  }));
+  requireEducationalResponseArray(callableName, result, 'employees');
+  return result as EducationalNotRegisteredPage;
 }
 
 export async function loadEducationalSessionOperations(
@@ -374,7 +539,7 @@ export async function saveEducationalActivityDraft(
     activityId: String(activityId || '').trim(),
     draft,
   });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ activityId: result.activityId, user, managed: true });
   return result;
 }
 
@@ -384,7 +549,7 @@ export async function publishEducationalActivity(activityId: string, user?: any)
     return result;
   }
   const result = await callEducational('publishEducationalActivity', { activityId });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ activityId, user, available: true, managed: true, speaker: true, operational: true });
   return result;
 }
 
@@ -398,21 +563,93 @@ export async function updatePublishedEducationalActivity(
     'updatePublishedEducationalActivity',
     { activityId, changes },
   );
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ activityId, user, available: true, managed: true, speaker: true, operational: true });
   return result;
 }
 
 export async function bookEducationalSession(activityId: string, sessionId: string, user?: any) {
   if (isEducationalDemoUser(user)) return bookDemoEducationalSession(activityId, sessionId, user);
   const result = await callEducational('bookEducationalSession', { activityId, sessionId });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ activityId, user, available: true, bookings: true, operational: true });
   return result;
 }
 
-export async function cancelEducationalBooking(bookingId: string, user?: any) {
+export async function registerEducationalCourse(
+  activityId: string,
+  user?: any,
+): Promise<{
+  activityId: string;
+  enrollmentGroupId: string;
+  createdBookingCount: number;
+  status: string;
+}> {
+  if (isEducationalDemoUser(user)) {
+    await recordDemoEducationalAction(`Demo course registration: ${activityId}`);
+    return {
+      activityId,
+      enrollmentGroupId: `demo-course-${activityId}`,
+      createdBookingCount: 0,
+      status: 'registered',
+    };
+  }
+  const result = await callEducational<{
+    activityId: string;
+    enrollmentGroupId: string;
+    createdBookingCount: number;
+    status: string;
+  }>('registerEducationalCourse', { activityId });
+  invalidateEducationalActivityCaches({ activityId, user, available: true, bookings: true, operational: true });
+  return result;
+}
+
+export async function cancelEducationalEnrollment(enrollmentGroupId: string, user?: any, activityId?: string) {
+  if (isEducationalDemoUser(user)) {
+    return recordDemoEducationalAction(`Demo course registration cancelled: ${enrollmentGroupId}`);
+  }
+  const result = await callEducational('cancelEducationalEnrollment', { enrollmentGroupId });
+  invalidateEducationalActivityCaches({ activityId, user, available: true, bookings: true, operational: true });
+  return result;
+}
+
+export async function assignEducationalParticipants(
+  activityId: string,
+  people: EducationalPerson[],
+  user?: any,
+): Promise<{
+  activityId: string;
+  assigned: number;
+  unchanged: number;
+  failed: number;
+  results: Array<{ employeeName?: string; status: string; message?: string }>;
+}> {
+  if (isEducationalDemoUser(user)) {
+    await recordDemoEducationalAction(`Demo course participants assigned: ${activityId}:${people.length}`);
+    return {
+      activityId,
+      assigned: people.length,
+      unchanged: 0,
+      failed: 0,
+      results: people.map((person) => ({
+        employeeName: person.fullName,
+        status: 'assigned',
+      })),
+    };
+  }
+  const result = await callEducational<{
+    activityId: string;
+    assigned: number;
+    unchanged: number;
+    failed: number;
+    results: Array<{ employeeName?: string; status: string; message?: string }>;
+  }>('assignEducationalParticipants', { activityId, people });
+  invalidateEducationalActivityCaches({ activityId, user, available: true, bookings: true, operational: true });
+  return result;
+}
+
+export async function cancelEducationalBooking(bookingId: string, user?: any, activityId?: string) {
   if (isEducationalDemoUser(user)) return cancelDemoEducationalBooking(bookingId);
   const result = await callEducational('cancelEducationalBooking', { bookingId });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ activityId, user, available: true, bookings: true, operational: true });
   return result;
 }
 
@@ -428,14 +665,14 @@ export async function submitEducationalAttendanceRequest(
     requestedSessionId,
     reason,
   });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ activityId, user, available: true, operational: true });
   return result;
 }
 
-export async function withdrawEducationalAttendanceRequest(requestId: string, user?: any) {
+export async function withdrawEducationalAttendanceRequest(requestId: string, user?: any, activityId?: string) {
   if (isEducationalDemoUser(user)) return recordDemoEducationalAction(`Demo attendance request withdrawn: ${requestId}`);
   const result = await callEducational('withdrawEducationalAttendanceRequest', { requestId });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ activityId, user, available: true, operational: true });
   return result;
 }
 
@@ -447,21 +684,21 @@ export async function decideEducationalAttendanceRequest(
 ) {
   if (isEducationalDemoUser(user)) return recordDemoEducationalAction(`Demo attendance request ${decision}: ${requestId}`);
   const result = await callEducational('decideEducationalAttendanceRequest', { requestId, decision, sessionId });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ user, available: true, bookings: true, operational: true });
   return result;
 }
 
 export async function setEducationalAttendanceOpen(sessionId: string, open: boolean, user?: any) {
   if (isEducationalDemoUser(user)) return setDemoEducationalAttendanceOpen(sessionId, open);
   const result = await callEducational('setEducationalAttendanceOpen', { sessionId, open });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ user });
   return result;
 }
 
 export async function startEducationalSession(sessionId: string, user?: any) {
   if (isEducationalDemoUser(user)) return startDemoEducationalSession(sessionId);
   const result = await callEducational('startEducationalSession', { sessionId });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ user, available: true, managed: true, speaker: true });
   return result;
 }
 
@@ -477,7 +714,7 @@ export async function endEducationalSession(
     sessionId,
     bulkAttendanceStatus: bulkAttendanceStatus || '',
   });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ user, bookings: true, managed: true, speaker: true, operational: true });
   return result;
 }
 
@@ -571,7 +808,7 @@ export async function checkInEducationalSession({
     sessionId,
     bookingId: String(bookingId || '').trim(),
   });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ activityId, user, bookings: true, operational: true });
   return result;
 }
 
@@ -582,7 +819,7 @@ export async function updateEducationalManualAttendance(
 ) {
   if (isEducationalDemoUser(user)) return setDemoEducationalManualAttendance(bookingId, attendanceStatus);
   const result = await callEducational('updateEducationalManualAttendance', { bookingId, attendanceStatus });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ user });
   return result;
 }
 
@@ -598,14 +835,44 @@ export async function updateEducationalActivityStatus(
 ) {
   if (isEducationalDemoUser(user)) return updateDemoEducationalActivityStatus(activityId, status);
   const result = await callEducational('updateEducationalActivityStatus', { activityId, status });
-  clearEducationalActivitiesCache();
+  invalidateEducationalActivityCaches({ activityId, user, available: true, bookings: true, managed: true, speaker: true, operational: true });
   return result;
 }
 
-export async function cancelEducationalSession(sessionId: string, user?: any) {
-  if (isEducationalDemoUser(user)) return cancelDemoEducationalSession(sessionId);
-  const result = await callEducational('cancelEducationalSession', { sessionId });
-  clearEducationalActivitiesCache();
+export async function deleteEducationalActivityDraft(activityId: string, user?: any) {
+  if (isEducationalDemoUser(user)) {
+    return recordDemoEducationalAction(`Demo educational Draft deleted: ${activityId}`);
+  }
+  const result = await callEducational<{ activityId: string; deleted: boolean; deletedSessionCount: number }>(
+    'deleteEducationalActivityDraft',
+    { activityId },
+  );
+  invalidateEducationalActivityCaches({
+    activityId,
+    user,
+    available: true,
+    bookings: true,
+    managed: true,
+    speaker: true,
+    operational: true,
+  });
+  return result;
+}
+
+export async function cancelEducationalSession(
+  sessionId: string,
+  options: { cancellationType?: 'cancelled' | 'not_held'; reason?: string } = {},
+  user?: any,
+) {
+  if (isEducationalDemoUser(user)) {
+    return cancelDemoEducationalSession(sessionId, options.cancellationType || 'cancelled');
+  }
+  const result = await callEducational('cancelEducationalSession', {
+    sessionId,
+    cancellationType: options.cancellationType || 'cancelled',
+    reason: String(options.reason || '').trim(),
+  });
+  invalidateEducationalActivityCaches({ user, available: true, bookings: true, managed: true, speaker: true, operational: true });
   return result;
 }
 

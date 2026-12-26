@@ -258,10 +258,23 @@ function seed() {
 }
 
 function handlerFor(db: FakeDb, auth = new FakeAuth(), logger = new FakeLogger()) {
+  const claims: Array<{ uid: string; employeeDocumentId: string }> = [];
   return {
     auth,
     logger,
-    handler: createSelfDeleteAccountHandler({ db, auth, functions: fakeFunctions, logger }),
+    claims,
+    handler: createSelfDeleteAccountHandler({
+      db,
+      auth,
+      functions: fakeFunctions,
+      admin: {},
+      canonicalEmployeeId: (value: unknown) => String(value || '').trim(),
+      claimEmployeeAuthUidBinding: async ({ uid, employeeDocumentId }: { uid: string; employeeDocumentId: string }) => {
+        claims.push({ uid, employeeDocumentId });
+        return { status: 'adopted' };
+      },
+      logger,
+    }),
   };
 }
 
@@ -506,6 +519,9 @@ async function runSourceBoundaryTests() {
     const adminDelete = functionsIndex.slice(functionsIndex.indexOf('exports.deleteEmployeeAccount'), functionsIndex.indexOf('exports.deleteMyAccount'));
     assert(adminDelete.includes('await assertOwner(context, payload)'));
     assert(adminDelete.includes('payload.employeeId'));
+    assert(adminDelete.includes('claimEmployeeAuthUidBinding'));
+    const selfDelete = read('functions/selfDeleteAccount.js');
+    assert(selfDelete.includes('await claimEmployeeAuthUidBinding({'));
   });
 
   await test('My Profile confirmations loading state and Login reset remain unchanged', () => {

@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "preparedBy": "Claude Opus 4.7 (claude-opus-4-7) session 2026-12-20",
+  "runUtc": "2026-12-20T05:16:27Z",
+  "candidateCommit": "4d1bf8d",
+  "packagePath": "C:/Users/abdul/Downloads/DutySync-B138-Event-Intelligence-Claude-Final-Review-V2-20261220-051627Z.zip",
+  "sha256Sidecar": "C:/Users/abdul/Downloads/DutySync-B138-Event-Intelligence-Claude-Final-Review-V2-20261220-051627Z.zip.sha256",
+  "sha256": "BC59125F1754B5C3461B3763E36AD6CCF087D6CDEF9864AD23E6972CD1372AB4",
+  "fileCount": 6857,
+  "zipSizeBytes": 114678846,
+  "rawInputBytes": 228016561,
+  "skippedFiles": 5,
+  "exclusionPolicy": {
+    "excludedDirectories": [".git", "node_modules", ".expo", ".expo-shared", "android", "ios", "build", "dist", "coverage", ".cache", ".next", ".yarn", "__pycache__", "webpack-cache", "metro-cache"],
+    "excludedFileSuffixes": [".keystore", ".jks", ".pem", ".key", ".p12", ".p8", ".env", ".env.local", ".env.production", ".env.development"],
+    "excludedFileSubstrings": ["serviceAccount", "service-account", "firebase-adminsdk", "secrets", "credentials.json"],
+    "excludedArtifactPatterns": ["emulator-RKStorage-*.db", "emulator-RKStorage-journal-backup", "*.db under emulator"],
+    "perFileSizeCapBytes": 33554432
+  },
+  "sessionDeliveries": [
+    "env-only diagnostics gate (app/events/diagnosticsRuntimeGate.cjs + .ts); EventsScreen wiring (canActivateDiagnostics={DIAGNOSTICS_RUNTIME_ALLOWED})",
+    "user-facing error helper (app/ui/userFacingError.cjs + .ts); Scheduling Readiness Alert.alert adoption at four leak sites",
+    "updated events-diagnostics-gate-smoke.cjs (14 assertions) + new events-diagnostics-runtime-gate-behavior-smoke.cjs (27 cases)",
+    "new user-facing-error-copy-behavior-smoke.cjs (24 cases)",
+    "new portal-handler-negative-auth-isolated-smoke.cjs (19 assertions)",
+    "new drive-schedule-sync-api-auth-shape-smoke.cjs (14 assertions)",
+    "new firebase-release-gate-exit-integrity-smoke.cjs (6 assertions)",
+    "new claude-session-regression-runner.cjs (23 suite driver)",
+    "b138-protection contract: new SHA pin for app/EventsScreen.tsx (F66D60DEB84F...8DFF)",
+    "CLAUDE-PROTECTED-CONTRACT-UPDATE.json: documented before/after lineage",
+    "USER-FACING-TEXT-AUDIT.json: CLOSED with per-site findings and new infrastructure references",
+    "FIREBASE-LIVE-EVIDENCE-RECOVERY.json: v17/v18 Node24 lineage + PortalReceipt rebase receipts + bundle paths",
+    "VISUAL-RECOVERY-DIAGNOSIS.json: ADB probe + Metro bundle probe (Android SHA 366BA862..09, iOS SHA 7D110E4E..35) + native-container constraint analysis",
+    "FINAL-ACCEPTANCE-CHECKLIST.json: 5 NOT_RUN items closed from code+smokes (B138-2-011, B138-12-005, B138-12-011, B138-12-013, B138-12-012)",
+    "CLAUDE-SESSION-2-TEST-RESULTS.json + CLAUDE-SESSION-2-BUNDLE-HASHES.json: regression summary and bundle SHAs"
+  ],
+  "preserved": {
+    "noDeploy": true,
+    "noOTAPublish": true,
+    "noFirebaseFunctionsDeploy": true,
+    "noRulesOrIndexDeploy": true,
+    "noCloudRunDeploy": true,
+    "noIAMChange": true,
+    "noFunctionDeletion": true,
+    "noRuntimeOrGenerationMigration": true,
+    "noChannelOrBranchChange": true,
+    "noMeasurementChange": true,
+    "noStoreSubmission": true,
+    "noProductionDataUseForTesting": true,
+    "historicalB137ContractUnchanged": true
+  }
+}

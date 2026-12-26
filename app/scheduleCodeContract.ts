@@ -3,6 +3,7 @@ export {
   findFirstOutOfServiceDate,
   getAreaForCode,
   getDisplayLabelForCode,
+  getAmbulatoryOperationalAssignments,
   getDutyDurationHours,
   getShiftForCode,
   isCoverageCode,
@@ -14,13 +15,16 @@ export {
   normalizeScheduleCode,
   parseOrienteeCode,
   resolveOrienteeTrainerTarget,
+  weekendEducationBridgeDateKeys,
 } from '../functions/shared/domain/scheduleCodes';
 
 export type {
+  AmbulatoryOperationalAssignment,
   ParsedCanonicalOrienteeCode,
   OrienteeTrainerTargetInput,
   ResolvedOrienteeTrainerTarget,
   ScheduleCodeClassification,
   ScheduleCodeOptions,
   ScheduleShift,
+  WeekendEducationBridgeDateKeys,
 } from '../functions/shared/domain/scheduleCodes';

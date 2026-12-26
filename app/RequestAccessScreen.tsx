@@ -1,3 +1,5 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
@@ -7,17 +9,18 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { httpsCallable } from 'firebase/functions';
+import Ionicons from './icons/DutySyncIonicons';
+import SemanticTextInput from './components/SemanticTextInput';
+import AdaptiveGrid from './components/AdaptiveGrid';
+import { httpsCallable } from './viewAs/guardedFunctions';
 
 import { cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { PremiumCard, ui } from './DutySyncUI';
+import { PremiumCard, useDutySyncUI } from './DutySyncUI';
 import { LOGIN_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 
 type RequestedRole = 'employee' | 'supervisor' | 'line_manager' | 'operation';
@@ -30,6 +33,9 @@ const ROLE_OPTIONS: { value: RequestedRole; label: string; subtitle: string }[] 
 ];
 
 export default function RequestAccessScreen({ navigation }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.requestAccess);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const [fullName, setFullName] = useState('');
   const [employeeId, setEmployeeId] = useState('');
   const [email, setEmail] = useState('');
@@ -64,7 +70,7 @@ export default function RequestAccessScreen({ navigation }: any) {
       );
     } catch (error: any) {
       console.log('Submit access request error:', error);
-      Alert.alert('Request failed', error?.message || 'Could not submit your request.');
+      Alert.alert('Request failed', 'Could not submit your request. Please try again.');
     } finally {
       setLoading(false);
     }
@@ -76,7 +82,7 @@ export default function RequestAccessScreen({ navigation }: any) {
         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 40 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={s.header}>
             <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, LOGIN_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
+              <Ionicons name="arrow-back" size={22} color={appearance.color(colors.text, 'text')} />
             </TouchableOpacity>
             <View style={{ flex: 1 }}>
               <Text style={s.title}>Request Access</Text>
@@ -90,34 +96,35 @@ export default function RequestAccessScreen({ navigation }: any) {
               If your employee record already exists, the Owner can approve this request and you can continue with activation.
             </Text>
 
-            <TextInput
+            <SemanticTextInput
               value={fullName}
               onChangeText={setFullName}
               placeholder="Full name"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
               style={s.input}
               autoCapitalize="words"
             />
-            <TextInput
+            <SemanticTextInput
               value={employeeId}
               onChangeText={setEmployeeId}
               placeholder="Employee ID (optional)"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
               style={s.input}
               keyboardType="number-pad"
             />
-            <TextInput
+            <SemanticTextInput
               value={email}
               onChangeText={setEmail}
               placeholder="Work email"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
               style={s.input}
               autoCapitalize="none"
               keyboardType="email-address"
+              semanticType="email"
             />
 
             <Text style={s.sectionLabel}>Requested role</Text>
-            <View style={s.roleGrid}>
+            <AdaptiveGrid minItemWidth={126} maxColumns={2} gap={10} style={s.roleGrid}>
               {ROLE_OPTIONS.map((item) => {
                 const active = requestedRole === item.value;
                 return (
@@ -132,13 +139,13 @@ export default function RequestAccessScreen({ navigation }: any) {
                   </TouchableOpacity>
                 );
               })}
-            </View>
+            </AdaptiveGrid>
 
-            <TextInput
+            <SemanticTextInput
               value={reason}
               onChangeText={setReason}
               placeholder="Reason / notes (optional)"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
               style={[s.input, s.textArea]}
               multiline
               numberOfLines={4}
@@ -151,7 +158,7 @@ export default function RequestAccessScreen({ navigation }: any) {
             </View>
 
             <TouchableOpacity style={[s.button, loading && { opacity: 0.7 }]} onPress={submitRequest} disabled={loading} activeOpacity={0.88}>
-              {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Send Request</Text>}
+              {loading ? <ActivityIndicator color={appearance.palette.onCoralAction} /> : <Text style={s.buttonText}>Send Request</Text>}
             </TouchableOpacity>
           </PremiumCard>
         </ScrollView>
@@ -160,7 +167,7 @@ export default function RequestAccessScreen({ navigation }: any) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },
@@ -170,8 +177,8 @@ const s = StyleSheet.create({
   input: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15, marginBottom: 12 },
   textArea: { minHeight: 110, paddingTop: 14, height: 110 },
   sectionLabel: { color: colors.text, fontSize: 14, fontWeight: '900', marginBottom: 10, marginTop: 4 },
-  roleGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 8 },
-  roleChip: { width: '48%', backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, padding: 14, minHeight: 86, justifyContent: 'center' },
+  roleGrid: { marginBottom: 8 },
+  roleChip: { width: '100%', backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, padding: 14, minHeight: 86, justifyContent: 'center' },
   roleChipOn: { backgroundColor: colors.navy, borderColor: colors.navy },
   roleChipText: { color: colors.text, fontSize: 14, fontWeight: '900' },
   roleChipTextOn: { color: '#fff' },
@@ -181,5 +188,5 @@ const s = StyleSheet.create({
   previewLabel: { color: colors.mutedText, fontSize: 12, fontWeight: '800' },
   previewValue: { color: colors.text, fontSize: 16, fontWeight: '900', marginTop: 4 },
   button: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
-  buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
+  buttonText: { color: colors.navy, fontWeight: '900', fontSize: 15 },
 });

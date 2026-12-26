@@ -1,0 +1,166 @@
+--- historical/app/notifications/NotificationProvider.tsx
++++ active-b138/app/notifications/NotificationProvider.tsx
+@@ -1,7 +1,7 @@
+ import AsyncStorage from '@react-native-async-storage/async-storage';
+ import * as Notifications from 'expo-notifications';
+ import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+-import { Alert, AppState, Platform } from 'react-native';
++import { Alert, AppState, Linking, Platform, Modal, View, Text, Pressable, ScrollView, useColorScheme } from 'react-native';
+ 
+ import { auth } from '../firebaseConfig';
+ import { useDemoMode } from '../demo/DemoModeContext';
+@@ -11,6 +11,7 @@
+ import { startPerformancePhase } from '../performance/performanceLogger';
+ import {
+   hasSeenNotificationPermissionExplanation,
++  readDesiredEnabled,
+   markNotificationPermissionExplanationSeen,
+   notificationTokenChangeKey,
+   registerCurrentNotificationDevice,
+@@ -190,7 +191,9 @@
+   const canonicalRowsRef = useRef<NotificationItem[]>([]);
+   const canonicalReadyRef = useRef(false);
+   const legacyRowsRef = useRef<NotificationItem[]>([]);
+-  const promptInFlightRef = useRef(false);
++  const promptInFlightRef = useRef<symbol | null>(null);
++  const dark = useColorScheme() === 'dark';
++  const [activation, setActivation] = useState<{ accountId: string; canAsk: boolean; finish: (enable: boolean) => Promise<void> } | null>(null);
+   const popupInFlightRef = useRef(false);
+   const [appActiveEpoch, setAppActiveEpoch] = useState(0);
+   const historyPagerRef = useRef<ReturnType<typeof createServerNotificationHistoryPager> | null>(null);
+@@ -405,6 +408,7 @@
+   useEffect(() => {
+     if (isViewAsActive || !currentUser || isDemo || verificationStatus !== 'verified' || Platform.OS === 'web') return;
+     let active = true;
++    const startupAccount = auth.currentUser?.uid;
+     async function prepareDevice() {
+       const explained = await hasSeenNotificationPermissionExplanation();
+       const state = await registerCurrentNotificationDevice(currentUser, {
+@@ -412,27 +416,50 @@
+         source: 'startup',
+         deferUndetermined: !explained,
+       });
+-      if (!active) return;
+-      if (state.permissionStatus === 'undetermined' && !explained && !promptInFlightRef.current) {
+-        promptInFlightRef.current = true;
+-        Alert.alert(
+-          'Enable notifications?',
+-          'Receive DutySync requests, schedule updates, swaps, and operational reminders such as Load Stats handover alerts.',
+-          [
+-            { text: 'Not Now', style: 'cancel', onPress: () => { void markNotificationPermissionExplanationSeen(); promptInFlightRef.current = false; } },
+-            { text: 'Continue', onPress: () => { void markNotificationPermissionExplanationSeen().then(() => refreshCurrentDevice(true)); promptInFlightRef.current = false; } },
+-          ],
+-          { cancelable: false },
+-        );
+-        return;
++      if (!active || !startupAccount || auth.currentUser?.uid !== startupAccount) return;
++      setCurrentDeviceState(state);
++      const accountId = auth.currentUser?.uid;
++      if (!accountId || !(await readDesiredEnabled(currentUser))) return;
++      const permission = await Notifications.getPermissionsAsync();
++      const campaignKey = 'dutysync:notification-activation:20261218-v1';
++      const seen = await AsyncStorage.getItem(campaignKey);
++      if (!active || auth.currentUser?.uid !== accountId || AppState.currentState !== 'active'
++        || permission.granted || permission.ios?.status === Notifications.IosAuthorizationStatus.PROVISIONAL
++        || permission.ios?.status === Notifications.IosAuthorizationStatus.EPHEMERAL
++        || seen || promptInFlightRef.current || popupInFlightRef.current) return;
++      const attempt = Symbol("notification-activation");
++      promptInFlightRef.current = attempt;
++      const releaseAttempt = () => { if (promptInFlightRef.current === attempt) promptInFlightRef.current = null; };
++      try {
++        await AsyncStorage.setItem(campaignKey, 'shown');
++        if (!active || auth.currentUser?.uid !== accountId || AppState.currentState !== 'active') {
++          releaseAttempt();
++          return;
++        }
++        const finish = async (enable: boolean) => {
++          try {
++            if (!active || auth.currentUser?.uid !== accountId) return;
++            await markNotificationPermissionExplanationSeen();
++            if (!enable || !active || auth.currentUser?.uid !== accountId) return;
++            const latest = await Notifications.getPermissionsAsync();
++            if (!active || auth.currentUser?.uid !== accountId) return;
++            if (latest.granted) await refreshCurrentDevice(false);
++            else if (latest.canAskAgain) await refreshCurrentDevice(true);
++            else await Linking.openSettings();
++          } catch (error) { console.warn('Notification activation action failed', error); }
++          finally { releaseAttempt(); }
++        };
++        setActivation({ accountId, canAsk: permission.canAskAgain, finish });
++      } catch (error) {
++        releaseAttempt();
++        throw error;
+       }
+-      setCurrentDeviceState(state);
+-    }
+-    void prepareDevice();
++    }
++    void prepareDevice().catch((error) => console.warn('Notification activation preparation failed', error));
+     const subscription = AppState.addEventListener('change', (state) => {
+       if (state === 'active') {
+         setAppActiveEpoch((current) => current + 1);
+-        void refreshCurrentDevice(false);
++        void prepareDevice().catch((error) => console.warn('Notification foreground preparation failed', error));
+         // UID-less source-linked writers are intentionally not guessed into a
+         // UID. Refresh their bounded server history on foreground, not a timer.
+         void refresh();
+@@ -447,7 +474,7 @@
+       if (recipient && recipient !== String(auth.currentUser?.uid || '').trim()) return;
+       void refresh();
+     });
+-    return () => { active = false; subscription.remove(); tokenSubscription.remove(); receivedSubscription.remove(); };
++    return () => { active = false; promptInFlightRef.current = null; setActivation(null); subscription.remove(); tokenSubscription.remove(); receivedSubscription.remove(); };
+   }, [currentUser, isDemo, isViewAsActive, refreshCurrentDevice, refresh, verificationStatus]);
+ 
+   useEffect(() => {
+@@ -457,7 +484,7 @@
+       || isDemo
+       || verificationStatus !== 'verified'
+       || AppState.currentState !== 'active'
+-      || popupInFlightRef.current
++      || popupInFlightRef.current || promptInFlightRef.current
+     ) return;
+ 
+     const candidates = notifications
+@@ -472,7 +499,7 @@
+         const accountKey = authUid || employeeId || 'account';
+         const seenKey = `dutysync:notifications:popup:v1:${accountKey}:${item.id}`;
+         const seen = await AsyncStorage.getItem(seenKey).catch(() => null);
+-        if (cancelled || seen) continue;
++        if (cancelled || seen || promptInFlightRef.current) continue;
+ 
+         popupInFlightRef.current = true;
+         Alert.alert(
+@@ -538,7 +565,31 @@
+   // on every tap (which re-reads the entire prefix).
+   const loadMore = useCallback(() => { void refresh({ includeCanonical: false }); }, [refresh]);
+   const value = useMemo<NotificationContextValue>(() => ({ notifications, unreadCount, loading, error, hasMore, currentDeviceState, markRead, loadMore, refresh, refreshCurrentDevice, setDeviceEnabled }), [currentDeviceState, error, hasMore, loadMore, loading, markRead, notifications, refresh, refreshCurrentDevice, setDeviceEnabled, unreadCount]);
+-  return <NotificationContext.Provider value={value}>{children}</NotificationContext.Provider>;
++  const visible = !!activation && activation.accountId === auth.currentUser?.uid && !isDemo && !isViewAsActive && verificationStatus === 'verified';
++  const dismissActivation = (enable: boolean) => {
++    if (!activation || !visible) return;
++    setActivation(null);
++    void activation.finish(enable);
++  };
++  const ink = dark ? '#F5F7FA' : '#14283E';
++  const muted = dark ? '#B8C5D5' : '#526477';
++  return <NotificationContext.Provider value={value}>{children}
++    <Modal visible={visible} transparent animationType="fade" onRequestClose={() => dismissActivation(false)}>
++      <View style={{ flex: 1, backgroundColor: '#00000099', justifyContent: 'center', padding: 24 }}>
++        <View accessibilityViewIsModal style={{ backgroundColor: dark ? '#142338' : '#FFFFFF', borderRadius: 28, padding: 24, maxWidth: 480, width: '100%', alignSelf: 'center', maxHeight: '90%' }}>
++          <ScrollView bounces={false}>
++            <Text style={{ color: '#B79552', fontWeight: '700', letterSpacing: 2, fontSize: 12 }}>DUTYSYNC  /  STAY CONNECTED</Text>
++            <Text accessibilityRole="header" style={{ color: ink, fontSize: 29, fontWeight: '800', marginTop: 20 }}>Never miss an important update.</Text>
++            <Text style={{ color: muted, fontSize: 16, lineHeight: 24, marginTop: 12 }}>Stay informed throughout your workday with timely notifications.</Text>
++            {['Smart Swap & duty requests', 'Schedule changes & reminders', 'Approvals & status updates', 'Important announcements'].map((label, index) => <View key={label} style={{ flexDirection: 'row', alignItems: 'center', marginTop: 16 }}><Text style={{ color: '#B79552', fontWeight: '700', marginRight: 14 }}>0{index + 1}</Text><Text style={{ color: ink, flex: 1, fontSize: 15 }}>{label}</Text></View>)}
++            <Pressable accessibilityRole="button" onPress={() => dismissActivation(true)} style={{ backgroundColor: '#173B60', borderRadius: 16, padding: 17, marginTop: 28 }}><Text style={{ color: '#FFFFFF', textAlign: 'center', fontWeight: '700', fontSize: 16 }}>{activation?.canAsk ? 'Enable Notifications' : 'Open Settings'}</Text></Pressable>
++            <Pressable accessibilityRole="button" onPress={() => dismissActivation(false)} style={{ padding: 16 }}><Text style={{ color: muted, textAlign: 'center', fontWeight: '600' }}>Maybe Later</Text></Pressable>
++            <Text style={{ color: muted, fontSize: 12, textAlign: 'center' }}>You can manage your preferences at any time.</Text>
++          </ScrollView>
++        </View>
++      </View>
++    </Modal>
++  </NotificationContext.Provider>;
+ }
+ 
+ export function useNotificationCenter() {

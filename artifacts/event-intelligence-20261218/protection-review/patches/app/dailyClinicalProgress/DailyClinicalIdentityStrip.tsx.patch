@@ -1,0 +1,26 @@
+--- historical/app/dailyClinicalProgress/DailyClinicalIdentityStrip.tsx
++++ active-b138/app/dailyClinicalProgress/DailyClinicalIdentityStrip.tsx
+@@ -9,6 +9,7 @@
+ type Props = {
+   orienteeName: string;
+   preceptorName?: string;
++  preceptorEmployeeId?: string;
+   assignedEducatorName?: string;
+   requiresTrainer?: boolean;
+   compact?: boolean;
+@@ -43,13 +44,13 @@
+   );
+ }
+ 
+-export default function DailyClinicalIdentityStrip({ orienteeName, preceptorName, assignedEducatorName, requiresTrainer = true, compact = false }: Props) {
++export default function DailyClinicalIdentityStrip({ orienteeName, preceptorName, preceptorEmployeeId, assignedEducatorName, requiresTrainer = true, compact = false }: Props) {
+   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.clinicalIdentity);
+   const s = appearance.styles;
+   return (
+     <View style={[s.wrap, compact && s.wrapCompact]}>
+       <Person label="ORIENTEE" name={orienteeName || 'Orientee'} icon="person-outline" tone="orientee" compact={compact} />
+-      <Person label="PRECEPTOR" name={requiresTrainer ? (preceptorName || 'Not assigned') : 'Not required'} icon="medkit-outline" tone="preceptor" compact={compact} />
++      <Person label="PRECEPTOR" name={requiresTrainer ? ([preceptorName || 'Not assigned', preceptorEmployeeId ? `ID ${preceptorEmployeeId}` : ''].filter(Boolean).join(' · ')) : 'Not required'} icon="medkit-outline" tone="preceptor" compact={compact} />
+       <Person label="ASSIGNED EDUCATOR" name={assignedEducatorName || 'Not assigned'} icon="school-outline" tone="educator" compact={compact} />
+     </View>
+   );

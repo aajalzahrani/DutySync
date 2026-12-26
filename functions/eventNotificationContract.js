@@ -50,7 +50,7 @@ function pushContentForNotification(notification, title, body) {
     return specializedEventPushContent(notification)
       || { title: 'Shift Event Updated', body: 'A shift event was updated.' };
   }
-  if (type === 'trainer_updated') return { title: 'Trainer Updated', body };
+  if (type === 'trainer_updated') return { title: 'Preceptor Updated', body };
   return {
     title: String(title || 'DutySync'),
     body: String(body || 'A DutySync update is available.'),

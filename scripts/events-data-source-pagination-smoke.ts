@@ -159,8 +159,20 @@ async function run() {
     userEmployeeId: '1',
     pageSize: EVENT_PENDING_PAGE_SIZE,
   }, operationFake.boundary);
-  equal(operationPending.events.length, 1, 'Absence rows must not consume Operation queue pages');
-  equal(operationPending.events[0].id, 'operation-action', 'Operation actionable row must remain visible');
+  equal(operationPending.events.length, EVENT_PENDING_PAGE_SIZE, 'Operation queue first page stays bounded');
+  const operationIds = new Set(operationPending.events.map((event) => event.id));
+  let operationPage = operationPending;
+  for (let page = 1; page < 8 && operationPage.canLoadMore; page += 1) {
+    operationPage = await loadPendingReviewEvents({
+      role: 'operation', userEmployeeId: '1', pageSize: EVENT_PENDING_PAGE_SIZE,
+      pagination: operationPage.pagination,
+    }, operationFake.boundary);
+    for (const event of operationPage.events) {
+      check(!operationIds.has(event.id), 'Operation queue must not duplicate Events across pages');
+      operationIds.add(event.id);
+    }
+  }
+  check(operationIds.has('operation-action'), 'Operation actionable row must remain reachable');
 
   const managerPendingRows = [
     ...Array.from({ length: 100 }, (_, index) => row(`manager-irrelevant-${index}`, {
@@ -192,10 +204,20 @@ async function run() {
     managedEmployeeIds: ['1306'],
     pageSize: EVENT_PENDING_PAGE_SIZE,
   }, managerFake.boundary);
-  equal(managerPending.events.length, 1, 'non-Absence rows must not consume Line Manager Absence pages');
-  equal(managerPending.events[0].employeeId, '001306', 'original employee ID must preserve leading zeros');
-  equal(managerPending.events[0].employeeIdNormalized, '1306', 'manager matching must use normalized ID');
-  check(!managerPending.events.some((event) => event.id === 'outside-scope'), 'employee outside normalized scope must be excluded');
+  equal(managerPending.events.length, EVENT_PENDING_PAGE_SIZE, 'broad read scope remains page bounded');
+  const managerIds = new Set(managerPending.events.map((event) => event.id));
+  let managerPage = managerPending;
+  for (let page = 1; page < 8 && managerPage.canLoadMore; page += 1) {
+    managerPage = await loadPendingReviewEvents({
+      role: 'line_manager', userEmployeeId: '9', managedEmployeeIds: ['1306'],
+      pageSize: EVENT_PENDING_PAGE_SIZE, pagination: managerPage.pagination,
+    }, managerFake.boundary);
+    for (const event of managerPage.events) {
+      check(!managerIds.has(event.id), 'manager pages must not duplicate Events');
+      managerIds.add(event.id);
+    }
+  }
+  check(managerIds.has('manager-absence'), 'manager Absence remains reachable under current broad read policy');
 
   const pageRows = Array.from({ length: 65 }, (_, index) => row(`page-${String(index).padStart(3, '0')}`, {
     startDate: '2026-07-10',
@@ -232,8 +254,10 @@ async function run() {
     managedEmployeeIds: chunkIds,
     range,
   });
-  equal(rangePlans.length, 2, 'Line Manager range chunks must create independent streams');
-  check(rangePlans.every((plan) => plan.filters.some((filter) => filter.field === 'employeeIdNormalized')), 'Line Manager plans must query normalized IDs');
+  equal(rangePlans.length, 1, 'Line Manager broad read scope uses one bounded stream');
+  const exactPlans = createRangeQueryPlans({ role: 'line_manager', userEmployeeId: '9', managedEmployeeIds: chunkIds, range, exactEmployeeId: '002000' });
+  equal(exactPlans.length, 1, 'exact employee lookup uses one stream');
+  check(exactPlans[0].filters.some((filter) => filter.field === 'employeeIdNormalized' && filter.value === '2000'), 'exact lookup must normalize employee ID before query');
   check(rangePlans.every((plan) => plan.filters.some((filter) => filter.field === 'endDate' && filter.operator === '>=')), 'range plans must filter endDate before limit');
 
   const streamRows = [
@@ -270,10 +294,10 @@ async function run() {
     pageSize: 20,
     pagination: streamPageTwo.pagination,
   }, streamFake.boundary);
-  equal(Object.keys(streamPageOne.pagination.streams).length, 2, 'each manager chunk must retain an independent cursor');
-  equal(streamPageTwo.events.length, 20, 'second multi-stream page must honor one global page target');
-  equal(streamPageThree.events.length, 4, 'third multi-stream page must append only unread buffered rows');
-  check(streamFake.calls.slice(2).every((call) => call.cursor !== null), 'each second-page stream must use its own cursor');
+  equal(Object.keys(streamPageOne.pagination.streams).length, 1, 'global read scope retains one cursor');
+  equal(streamPageTwo.events.length, 20, 'second page must honor one global page target');
+  equal(streamPageThree.events.length, 4, 'third page must append only unread rows');
+  check(streamFake.calls.slice(1).every((call) => call.cursor !== null), 'later pages must use the prior cursor');
 
   const pendingPlans = createPendingReviewQueryPlans({
     role: 'line_manager',
@@ -285,8 +309,8 @@ async function run() {
   check(
     pendingPlans
       .filter((plan) => plan.purpose === 'pending_leave')
-      .every((plan) => !plan.filters.some((filter) => filter.field === 'eventType')),
-    'collapsed Leave streams must query the approved Line Manager stage without eventType',
+      .every((plan) => plan.filters.some((filter) => filter.field === 'eventType' && filter.operator === 'in')),
+    'Leave stream retains indexed type restriction',
   );
 
   const refresh = await loadRangeEvents({ role: 'owner', userEmployeeId: '1', range, pageSize: EVENT_PAGE_SIZE }, pageFake.boundary);
@@ -334,7 +358,11 @@ async function run() {
     'employeeIdNormalized:ASCENDING|startDate:DESCENDING|endDate:ASCENDING',
     'status:ASCENDING|eventType:ASCENDING|createdAt:ASCENDING',
     'employeeIdNormalized:ASCENDING|status:ASCENDING|createdAt:ASCENDING',
+    'employeeIdNormalized:ASCENDING|status:ASCENDING|endDate:ASCENDING',
     'employeeIdNormalized:ASCENDING|status:ASCENDING|eventType:ASCENDING|createdAt:ASCENDING',
+    'employeeIdNormalized:ASCENDING|status:ASCENDING|eventType:ASCENDING|endDate:ASCENDING',
+    'status:ASCENDING|eventType:ASCENDING|endDate:ASCENDING',
+    'endDate:ASCENDING|startDate:ASCENDING',
   ].sort();
   assert.deepEqual(eventIndexes, expectedIndexes, 'final shiftEvents indexes must exactly cover production query plans');
   assertions += 1;

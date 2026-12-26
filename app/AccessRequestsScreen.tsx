@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import {
   ActivityIndicator,
   Alert,
@@ -10,16 +12,18 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { httpsCallable } from 'firebase/functions';
-import { collection, getDocs, limit, orderBy, query } from 'firebase/firestore';
+import Ionicons from './icons/DutySyncIonicons';
+import { httpsCallable } from './viewAs/guardedFunctions';
+import { collection, doc, getDoc, getDocs, limit, orderBy, query } from 'firebase/firestore';
 
 import { auth, cloudFunctions, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, roleKey, ui } from './DutySyncUI';
+import { EmptyBox, PremiumCard, StatusBadge, formatDateTime, roleKey, useDutySyncUI } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { dataLoadErrorMessage } from './dataLoading/dataLoadingCore';
 import { startPerformancePhase } from './performance/performanceLogger';
+import { useAppSession } from './session/AppSessionContext';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
 
@@ -54,8 +58,15 @@ function normalizeRequest(id: string, raw: any): AccessRequestRow {
 }
 
 export default function AccessRequestsScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.accessRequests);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
+  const isPortalPresentation = route?.params?.presentation === 'web';
   const isOwner = roleKey(user?.role) === 'owner';
+  const focusRequestId = String(route?.params?.requestId || '').trim();
+  const [focusedRequestMissing, setFocusedRequestMissing] = useState(false);
   const isPrimaryOwner = normalizeEmployeeIdForSafety(user?.employeeId || user?.id) === PRIMARY_OWNER_EMPLOYEE_ID;
   const cacheKey = String(user?.authUid || user?.employeeDocumentId || user?.employeeId || user?.id || 'owner');
   const cachedRequests = accessRequestsCache.get(cacheKey) || null;
@@ -79,10 +90,13 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
       mountedRef.current = false;
       requestSequenceRef.current += 1;
     };
-  }, [isOwner]);
+  }, [isOwner, focusRequestId]);
 
   async function loadRequests(isRefresh = false) {
-    if (inFlightRef.current) return inFlightRef.current;
+    if (inFlightRef.current) {
+      await inFlightRef.current;
+      return loadRequests(isRefresh);
+    }
     const requestSequence = ++requestSequenceRef.current;
     const performance = startPerformancePhase('access-requests', isRefresh ? 'refresh' : 'initial-load');
     const promise = (async () => {
@@ -90,9 +104,19 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
       if (isRefresh) setRefreshing(true);
       else if (!requests.length) setLoading(true);
       setLoadError('');
-      const snap = await getDocs(query(collection(db, 'accessRequests'), orderBy('createdAt', 'desc'), limit(100)));
+      const [snap, focusSnap] = await Promise.all([
+        getDocs(query(collection(db, 'accessRequests'), orderBy('createdAt', 'desc'), limit(100))),
+        focusRequestId ? getDoc(doc(db, 'accessRequests', focusRequestId)) : Promise.resolve(null),
+      ]);
       if (!mountedRef.current || requestSequence !== requestSequenceRef.current) return;
-      const nextRequests = snap.docs.map((doc) => normalizeRequest(doc.id, doc.data()));
+      const nextRequests = snap.docs.map((document) => normalizeRequest(document.id, document.data()));
+      const match = focusSnap?.exists() ? normalizeRequest(focusSnap.id, focusSnap.data()) : null;
+      setFocusedRequestMissing(Boolean(focusRequestId && !match));
+      if (match) {
+        const index = nextRequests.findIndex((item) => item.id === match.id);
+        if (index >= 0) nextRequests.splice(index, 1);
+        nextRequests.unshift(match);
+      }
       accessRequestsCache.set(cacheKey, nextRequests);
       setRequests(nextRequests);
       performance.success({ rows: nextRequests.length });
@@ -149,7 +173,7 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
               loadRequests(true);
             } catch (error: any) {
               console.log('Review access request error:', error);
-              Alert.alert('Update failed', error?.message || 'Could not update the access request.');
+              Alert.alert('Update failed', 'Could not update the access request. Please try again.');
             }
           },
         },
@@ -158,33 +182,38 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
   }
 
   return (
-    <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
+    <SafeAreaView style={ui.screen} edges={isPortalPresentation ? [] : ['top', 'bottom']}>
       <ScrollView
-        contentContainerStyle={ui.scroll}
+        contentContainerStyle={[ui.scroll, s.journeyScroll]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => isOwner && loadRequests(true)} />}
         showsVerticalScrollIndicator={false}
       >
-        <View style={s.header}>
-          <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-            <Ionicons name="arrow-back" size={22} color={colors.text} />
-          </TouchableOpacity>
-          <View style={{ flex: 1 }}>
-            <Text style={s.title}>Access Requests</Text>
-            <Text style={s.sub}>Approve or reject request access submissions.</Text>
-          </View>
-        </View>
+        {!isPortalPresentation && (
+          <ProfileJourneyHero
+            title="Access Requests"
+            subtitle="Approve or reject access requests."
+            eyebrow="OWNER ACCESS CONTROL"
+            kind="owner"
+            tone="amber"
+            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            preview={session.isViewAsActive}
+          />
+        )}
 
         <PremiumCard>
           <Text style={s.cardTitle}>Owner review</Text>
-          <Text style={s.helper}>This is the approval queue for new access requests submitted from the login page.</Text>
+          <Text style={s.helper}>New access requests appear here for review.</Text>
         </PremiumCard>
 
         {!!loadError && <Text style={s.loadError}>{loadError}</Text>}
+        {isOwner && focusedRequestMissing && !loading && !loadError && (
+          <Text style={s.loadError}>This access request is no longer available.</Text>
+        )}
 
         {!isOwner ? (
           <EmptyBox title="Not allowed" subtitle="Only the Owner can review access requests." />
         ) : loading ? (
-          <ActivityIndicator color={colors.coral} style={{ marginTop: 40 }} />
+          <ActivityIndicator color={appearance.color(colors.coral, 'accent')} style={{ marginTop: 40 }} />
         ) : requests.length === 0 ? (
           <EmptyBox title="No access requests" subtitle="New requests will appear here once users submit them." />
         ) : (
@@ -192,7 +221,7 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
             <PremiumCard key={item.id}>
               <View style={s.cardHead}>
                 <View style={s.iconBox}>
-                  <Ionicons name="person-add-outline" size={22} color={colors.coral} />
+                  <Ionicons name="person-add-outline" size={22} color={appearance.color(colors.coral, 'accent')} />
                 </View>
                 <View style={{ flex: 1 }}>
                   <Text style={s.itemTitle}>{item.fullName}</Text>
@@ -220,10 +249,10 @@ export default function AccessRequestsScreen({ navigation, route }: any) {
 
               {item.status === 'pending' ? (
                 <View style={s.actions}>
-                  <TouchableOpacity style={[s.actionBtn, { backgroundColor: colors.sage }]} onPress={() => reviewRequest(item, 'approved')} activeOpacity={0.88}>
+                  <TouchableOpacity style={[s.actionBtn, { backgroundColor: appearance.color(colors.sage, 'successAction') }]} onPress={() => reviewRequest(item, 'approved')} activeOpacity={0.88}>
                     <Text style={s.actionText}>Approve</Text>
                   </TouchableOpacity>
-                  <TouchableOpacity style={[s.actionBtn, { backgroundColor: colors.red }]} onPress={() => reviewRequest(item, 'rejected')} activeOpacity={0.88}>
+                  <TouchableOpacity style={[s.actionBtn, { backgroundColor: appearance.color(colors.red, 'dangerAction') }]} onPress={() => reviewRequest(item, 'rejected')} activeOpacity={0.88}>
                     <Text style={s.actionText}>Reject</Text>
                   </TouchableOpacity>
                 </View>
@@ -257,7 +286,8 @@ function isProtectedAccessRole(role: string) {
   return value === 'owner' || value === 'operation' || value === 'operations';
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 980, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },

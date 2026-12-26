@@ -1,5 +1,4 @@
 const crypto = require('crypto');
-const { getFunctions } = require('firebase-admin/functions');
 const {
   ATTENDANCE_CORRECTION_MS,
   ATTENDANCE_HISTORY_SCHEMA_VERSION,
@@ -10,10 +9,9 @@ const {
   activityCompletionOperationId,
   attendanceHistoryId,
   attendancePercentage,
+  attendanceCounterTransition,
   attendanceEvidencePatch,
   attendanceStatusIsResolved,
-  canCreateDraft,
-  completionBlockers,
   deterministicOperationId,
   exactEmployeeId,
   legacyEmployeeId,
@@ -29,6 +27,16 @@ const {
   sessionEndOperationId,
 } = require('./educationalActivitiesGovernance');
 const { buildCanonicalNotificationFields } = require('./notificationContract');
+const viewAsConfig = require('./shared/viewAsConfig.json');
+const {
+  attendancePolicyWindowState,
+  courseBookingId,
+  courseCompletionResult,
+  courseEnrollmentGroupId,
+  normalizeEducationalActivityPolicies,
+  requestTypeForCapacityPolicy,
+  validateEducationalActivityPolicies,
+} = require('./educationalActivityV2');
 
 const COLLECTIONS = {
   activities: 'educationalActivities',
@@ -39,7 +47,6 @@ const COLLECTIONS = {
   notifications: 'notifications',
 };
 
-const MANAGER_ROLES = new Set(['owner', 'operation', 'line_manager']);
 const ACTIVITY_TYPES = new Set(['mandatory', 'optional']);
 const DELIVERY_MODES = new Set(['online', 'physical', 'blended']);
 const ATTENDANCE_STATUSES = new Set([
@@ -54,13 +61,19 @@ const SESSION_END_BATCH_SIZE = 200;
 const REPORT_ROW_CHUNK_SIZE = 200;
 const MAX_REPORT_BOOKINGS = 10000;
 const LEGACY_IDENTITY_CACHE_MS = 5 * 60 * 1000;
+const ATTENDANCE_REQUEST_DECISION_LEASE_MS = 5 * 60 * 1000;
 const TASK_QUEUE_NAME = 'educationalSessionReminderTask';
+const AUTO_ENROLL_TASK_QUEUE_NAME = 'educationalAutoEnrollmentTask';
+const MANDATORY_ANNOUNCEMENT_TASK_QUEUE_NAME = 'educationalMandatoryAnnouncementTask';
 const MAX_TASK_SCHEDULE_MS = 29 * 24 * 60 * 60 * 1000;
 const MAX_SESSIONS_PER_ACTIVITY = 100;
 const AVAILABLE_PAGE_SIZE = 30;
+const AVAILABLE_EXACT_CONCURRENCY = 4;
 const MAX_AVAILABLE_SESSION_SCAN = 300;
 const MAX_ACTIVE_BOOKINGS_SCAN = 500;
 const SESSION_OPERATIONS_PAGE_SIZE = 100;
+const STAGED_REMINDER_MAX_PER_RUN = 2000;
+const STAGED_REMINDER_CONCURRENCY = 25;
 const PUBLISHED_IMMUTABLE_FIELDS = [
   'speakerType',
 ];
@@ -99,12 +112,127 @@ const PUBLISHED_SCHEDULE_FIELDS = [
   'excludedSessionKeys',
 ];
 
+
+function taskQueue(queueName) {
+  const { getFunctions } = require('firebase-admin/functions');
+  return getFunctions().taskQueue(queueName);
+}
+
 function clean(value, max = 1000) {
   return String(value ?? '').trim().slice(0, max);
 }
 
+function exactAvailabilityIsVisible(exact) {
+  return ['available', 'all_full'].includes(exact?.availabilityState)
+    && !!exact?.representative;
+}
+
+async function resolveAvailableCandidatesWithBoundedConcurrency({
+  orderedCandidates,
+  resultLimit,
+  exactAvailability,
+  concurrencyLimit = AVAILABLE_EXACT_CONCURRENCY,
+}) {
+  const safeResultLimit = Math.max(Number(resultLimit || 0), 0);
+  const safeConcurrencyLimit = Math.min(
+    Math.max(Number(concurrencyLimit || AVAILABLE_EXACT_CONCURRENCY), 1),
+    AVAILABLE_EXACT_CONCURRENCY,
+  );
+  const selectedCandidates = [];
+  const uncertainCheckLimit = safeResultLimit * 2;
+  let uncertainChecks = 0;
+  let candidateIndex = 0;
+
+  while (candidateIndex < orderedCandidates.length
+    && selectedCandidates.length < safeResultLimit) {
+    const batchEntries = [];
+    const exactCandidates = [];
+    let optimisticSelectionCount = selectedCandidates.length;
+
+    while (candidateIndex < orderedCandidates.length
+      && optimisticSelectionCount < safeResultLimit
+      && exactCandidates.length < safeConcurrencyLimit) {
+      const candidate = orderedCandidates[candidateIndex];
+      candidateIndex += 1;
+      if (candidate.nextBookable) {
+        batchEntries.push({ candidate, exactIndex: -1 });
+        optimisticSelectionCount += 1;
+        continue;
+      }
+      if (uncertainChecks >= uncertainCheckLimit) continue;
+      uncertainChecks += 1;
+      batchEntries.push({ candidate, exactIndex: exactCandidates.length });
+      exactCandidates.push(candidate);
+      optimisticSelectionCount += 1;
+    }
+
+    if (!batchEntries.length) continue;
+    const exactOutcomes = await Promise.all(exactCandidates.map(async (candidate) => {
+      try {
+        return {
+          status: 'fulfilled',
+          value: await exactAvailability(candidate.activityId),
+        };
+      } catch (reason) {
+        return { status: 'rejected', reason };
+      }
+    }));
+
+    for (const entry of batchEntries) {
+      if (selectedCandidates.length >= safeResultLimit) break;
+      if (entry.exactIndex < 0) {
+        selectedCandidates.push({ candidate: entry.candidate, exact: null });
+        continue;
+      }
+      const outcome = exactOutcomes[entry.exactIndex];
+      if (outcome.status === 'rejected') throw outcome.reason;
+      if (exactAvailabilityIsVisible(outcome.value)) {
+        selectedCandidates.push({ candidate: entry.candidate, exact: outcome.value });
+      }
+    }
+  }
+
+  return Promise.all(selectedCandidates.map(async (selection) => ({
+    candidate: selection.candidate,
+    exact: selection.exact
+      || await exactAvailability(selection.candidate.activityId),
+  })));
+}
+
+function educationalDraftDeletionBlockReason({ role, status, hasOperationalHistory = false }) {
+  if (clean(role, 40).toLowerCase() !== 'owner') return 'Only the Owner can delete an Activity Draft.';
+  if (clean(status, 40) !== 'draft') return 'Only Draft Activities can be deleted. Cancel published Activities instead.';
+  if (hasOperationalHistory) return 'This Draft has operational history and cannot be deleted.';
+  return '';
+}
+
 function normalizeEmployeeId(value) {
   return legacyEmployeeId(value);
+}
+
+function educationalIdentityAliases(value = {}) {
+  const aliases = new Set();
+  const authUid = clean(value.employeeAuthUid || value.authUid || value.firebaseAuthUid, 200);
+  const documentId = clean(value.employeeDocumentId || value.documentId, 200);
+  const exact = exactEmployeeId(
+    value.employeeIdExact
+    || value.employeeIdRaw
+    || value.employeeId
+    || value.employeeIdNormalized,
+  );
+  if (authUid) aliases.add(`employeeAuth:${authUid}`);
+  if (documentId) aliases.add(`employeeDoc:${documentId}`);
+  if (exact) aliases.add(`employeeExact:${exact}`);
+  return Array.from(aliases);
+}
+
+function educationalLegacyIdentity(value = {}) {
+  return legacyEmployeeId(
+    value.employeeIdExact
+    || value.employeeIdRaw
+    || value.employeeId
+    || value.employeeIdNormalized,
+  );
 }
 
 function safeErrorCode(value) {
@@ -112,6 +240,20 @@ function safeErrorCode(value) {
     .toUpperCase()
     .replace(/[^A-Z0-9_-]+/g, '_')
     .slice(0, 80);
+}
+
+function retryableAutoEnrollmentError(error) {
+  const code = clean(error?.code || error?.message, 240).toLowerCase();
+  return [
+    'aborted',
+    'unavailable',
+    'deadline-exceeded',
+    'deadline_exceeded',
+    'internal',
+    'unknown',
+  ].some((value) => code === value
+    || code.endsWith(`/${value}`)
+    || code.includes(` ${value}`));
 }
 
 function normalizeRoleValue(value) {
@@ -173,9 +315,26 @@ function qrCheckInEligibility({
     || session.status !== 'in_progress') {
     return { error: 'This booking is no longer active.', alreadyPresent: false };
   }
-  if (!session.attendanceOpen || session.status !== 'in_progress'
-    || !session.actualStartedAt || session.actualEndedAt) {
-    return { error: 'Attendance is not open.', alreadyPresent: false };
+  const policies = normalizeEducationalActivityPolicies({ ...activity, ...session });
+  const windowState = attendancePolicyWindowState({
+    attendancePolicy: policies.attendancePolicy,
+    startsAtMs: session.startsAt?.toMillis?.() || Number(session.startsAtMs || 0),
+    attendanceOpenMinutesBefore: policies.attendanceOpenMinutesBefore,
+    attendanceCloseMinutesAfter: policies.attendanceCloseMinutesAfter,
+    nowMs,
+    attendanceOpen: session.attendanceOpen === true,
+    sessionStatus: session.status,
+    actualEndedAt: session.actualEndedAt,
+  });
+  if (!session.actualStartedAt || session.actualEndedAt || windowState !== 'open') {
+    return {
+      error: windowState === 'too_early'
+        ? 'Attendance is not available yet.'
+        : windowState === 'closed' && policies.attendancePolicy === 'fixed_time_window'
+          ? 'The attendance window has closed.'
+          : 'Attendance is not open.',
+      alreadyPresent: false,
+    };
   }
   const bookingTypeValid = (booking.status === 'booked' && booking.bookingType === 'regular')
     || (booking.status === 'extra_approved' && booking.bookingType === 'extra');
@@ -242,10 +401,13 @@ function sessionCancellationBlockReason({
   activity = {},
   hasRecordedAttendance = false,
   nowMs,
+  cancellationType = 'cancelled',
 }) {
-  if (['ending', 'completed'].includes(session.status)
-    || ['completing', 'completed'].includes(activity.status)) {
-    return 'Completed sessions are read-only.';
+  if (!ACTIVE_ACTIVITY_STATUSES.has(clean(activity.status, 30))) {
+    return 'Only an active Activity Session can be cancelled.';
+  }
+  if (session.status !== 'scheduled') {
+    return 'Only a scheduled Session can be cancelled.';
   }
   if (session.attendanceOpen === true || session.status === 'in_progress') {
     return 'Close Attendance before cancelling this session.';
@@ -254,8 +416,16 @@ function sessionCancellationBlockReason({
     return 'Recorded attendance prevents session cancellation.';
   }
   const startsAtMs = session.startsAt?.toMillis?.() || 0;
-  if (!startsAtMs || nowMs >= startsAtMs) {
-    return 'Sessions cannot be cancelled after they start.';
+  const markingNotHeld = cancellationType === 'not_held';
+  if (!startsAtMs) return 'Session start time is unavailable.';
+  if (!markingNotHeld && nowMs >= startsAtMs) {
+    return 'Use Mark Not Held for a past Session that never started.';
+  }
+  if (markingNotHeld && nowMs < startsAtMs) {
+    return 'A future Session should be cancelled, not marked as Not Held.';
+  }
+  if (markingNotHeld && (session.actualStartedAt || session.actualEndedAt)) {
+    return 'A started Session cannot be marked as Not Held.';
   }
   return '';
 }
@@ -408,8 +578,10 @@ function activityResponse(id, data = {}, options = {}) {
   const speakers = normalizePeople(data.speakers).map((person) => management
     ? person
     : { fullName: person.fullName });
+  const policies = normalizeEducationalActivityPolicies(data);
   const response = {
     id,
+    ...policies,
     title: clean(data.title, 120),
     description: clean(data.description, 1200),
     classification: clean(data.classification || 'General Education', 120),
@@ -432,6 +604,7 @@ function activityResponse(id, data = {}, options = {}) {
     bookingDeadline: clean(data.bookingDeadline, 50),
     status: clean(data.status, 30),
     sessionCount: Math.max(Number(data.sessionCount || 0), 0),
+    requiredSessionCount: Math.max(Number(data.requiredSessionCount || 0), 0),
     createdAt: timestampIso(data.createdAt),
     updatedAt: timestampIso(data.updatedAt),
     publishedAt: timestampIso(data.publishedAt),
@@ -451,7 +624,25 @@ function activityResponse(id, data = {}, options = {}) {
     reportStatus: clean(data.reportStatus || 'none', 30),
     finalReportId: clean(data.finalReportId, 200),
     audienceSnapshotVersion: Number(data.audienceSnapshotVersion || 0),
+    audienceSnapshotRevision: Math.max(Number(data.audienceSnapshotRevision || 0), 0),
+    audienceSnapshotCount: Math.max(Number(data.audienceSnapshotCount || 0), 0),
     audienceSnapshotCreatedAt: timestampIso(data.audienceSnapshotCreatedAt),
+    registeredEmployeeCount: Math.max(Number(data.registeredEmployeeCount || 0), 0),
+    registrationBookingCount: Math.max(Number(data.registrationBookingCount || 0), 0),
+    autoEnrollmentState: clean(data.autoEnrollmentState, 30),
+    autoEnrollmentOperationVersion: Number(data.autoEnrollmentOperationVersion || 0),
+    autoEnrollmentProcessedEmployeeCount: Math.max(
+      Number(data.autoEnrollmentProcessedEmployeeCount || 0),
+      0,
+    ),
+    autoEnrollmentFailedEmployeeCount: Math.max(
+      Number(data.autoEnrollmentFailedEmployeeCount || 0),
+      0,
+    ),
+    autoEnrollmentStartedAt: timestampIso(data.autoEnrollmentStartedAt),
+    autoEnrollmentCompletedAt: timestampIso(data.autoEnrollmentCompletedAt),
+    autoEnrollmentUpdatedAt: timestampIso(data.autoEnrollmentUpdatedAt),
+    audienceRevisionState: clean(data.audienceRevisionState, 40),
     assignment: clean(options.assignment, 30),
   };
   if (management) {
@@ -485,6 +676,24 @@ function activityResponse(id, data = {}, options = {}) {
       organizerEmployeeDocumentId: clean(data.organizerEmployeeDocumentId, 200),
       organizerEmployeeIdExact: exactEmployeeId(data.organizerEmployeeIdExact || data.organizer?.employeeId),
       mandatoryNotificationSentAt: timestampIso(data.mandatoryNotificationSentAt),
+      mandatoryNotificationAudienceRevision: Math.max(
+        Number(data.mandatoryNotificationAudienceRevision || 0),
+        0,
+      ),
+      mandatoryNotificationRecipientCount: Math.max(
+        Number(data.mandatoryNotificationRecipientCount || 0),
+        0,
+      ),
+      mandatoryNotificationRecipientCountLatest: Math.max(
+        Number(data.mandatoryNotificationRecipientCountLatest || 0),
+        0,
+      ),
+      mandatoryNotificationCampaignStatus: clean(data.mandatoryNotificationCampaignStatus, 40),
+      mandatoryNotificationCampaignAudienceRevision: Math.max(
+        Number(data.mandatoryNotificationCampaignAudienceRevision || 0),
+        0,
+      ),
+      mandatoryNotificationStartedAt: timestampIso(data.mandatoryNotificationStartedAt),
     });
   }
   return response;
@@ -496,6 +705,15 @@ function sessionResponse(id, data = {}) {
     activityId: clean(data.activityId, 200),
     activityTitle: clean(data.activityTitle, 120),
     activityType: clean(data.activityType, 20),
+    structureMode: normalizeEducationalActivityPolicies(data).structureMode,
+    registrationMode: normalizeEducationalActivityPolicies(data).registrationMode,
+    attendancePolicy: normalizeEducationalActivityPolicies(data).attendancePolicy,
+    attendanceOpenMinutesBefore: normalizeEducationalActivityPolicies(data).attendanceOpenMinutesBefore,
+    attendanceCloseMinutesAfter: normalizeEducationalActivityPolicies(data).attendanceCloseMinutesAfter,
+    capacityPolicy: normalizeEducationalActivityPolicies(data).capacityPolicy,
+    maxExtraAttendees: normalizeEducationalActivityPolicies(data).maxExtraAttendees,
+    required: data.required === true,
+    requiredSessionCount: Math.max(Number(data.requiredSessionCount || 0), 0),
     classification: clean(data.classification || 'General Education', 120),
     activityStartDateKey: clean(data.activityStartDateKey, 10),
     activityEndDateKey: clean(data.activityEndDateKey, 10),
@@ -535,6 +753,14 @@ function sessionResponse(id, data = {}) {
     endingLastBookingId: clean(data.endingLastBookingId, 200),
     endingStatus: clean(data.endingStatus, 30),
     endingErrorCode: clean(data.endingErrorCode, 80),
+    cancellationType: clean(data.cancellationType, 30),
+    cancellationReason: clean(data.cancellationReason, 500),
+    cancelledAt: timestampIso(data.cancelledAt),
+    cancelledBy: clean(data.cancelledBy, 200),
+    availabilityState: clean(data.availabilityState, 40),
+    bookableSessionCount: Math.max(Number(data.bookableSessionCount || 0), 0),
+    futureSessionCount: Math.max(Number(data.futureSessionCount || 0), 0),
+    totalAvailableSeats: Math.max(Number(data.totalAvailableSeats || 0), 0),
     bookingDeadlineAt: timestampIso(data.bookingDeadlineAt),
     createdAt: timestampIso(data.createdAt),
     updatedAt: timestampIso(data.updatedAt),
@@ -557,6 +783,11 @@ function bookingResponse(id, data = {}, options = {}) {
     sessionStatus: clean(data.sessionStatus, 30),
     attendanceStatus: normalizeAttendanceStatus(data.attendanceStatus),
     bookingType: clean(data.bookingType, 20),
+    enrollmentGroupId: clean(data.enrollmentGroupId, 200),
+    enrollmentMode: clean(data.enrollmentMode || data.registrationMode, 40),
+    structureMode: clean(data.structureMode, 40),
+    requiredSession: data.requiredSession === true,
+    courseSessionCount: Math.max(Number(data.courseSessionCount || 0), 0),
     bookedAt: timestampIso(data.bookedAt),
     cancelledAt: timestampIso(data.cancelledAt),
     cancellationReason: clean(data.cancellationReason, 120),
@@ -584,6 +815,8 @@ function attendanceRequestResponse(id, data = {}, options = {}) {
     id,
     activityId: clean(data.activityId, 200),
     status: clean(data.status, 30),
+    requestType: clean(data.requestType || 'extra_capacity', 40),
+    queuePosition: Math.max(Number(data.queuePosition || 0), 0),
     requestedSessionId: clean(data.requestedSessionId || data.preferredSessionIds?.[0], 200),
     reason: clean(data.reason, 500),
     preferredSessionIds: Array.isArray(data.preferredSessionIds)
@@ -665,6 +898,7 @@ function normalizeDraft(raw = {}) {
     endTime: clean(slot?.endTime, 5),
   }));
   return {
+    ...normalizeEducationalActivityPolicies(raw),
     title: clean(raw.title, 120).replace(/\s+/g, ' '),
     description: clean(raw.description, 1200),
     classification: clean(raw.classification || 'General Education', 120),
@@ -702,7 +936,7 @@ function normalizeDraft(raw = {}) {
 }
 
 function validateDraft(draft) {
-  const errors = [];
+  const errors = [...validateEducationalActivityPolicies(draft)];
   if (!draft.title) errors.push('Activity Title is required.');
   if (!ACTIVITY_TYPES.has(draft.activityType)) errors.push('Select an Activity Type.');
   if (!DELIVERY_MODES.has(draft.deliveryMode)) errors.push('Select Session Delivery.');
@@ -761,7 +995,46 @@ function createEducationalActorResolver({
   todayIsoRiyadh,
   HttpsError,
 }) {
-  return async function actorFor(context, payload = {}) {
+  const viewAsOwnerEmail = clean(viewAsConfig?.ownerEmail, 320).toLowerCase();
+  const viewAsRoles = new Set(['employee', 'orientee', 'supervisor', 'line_manager', 'operation', 'owner']);
+
+  function actorFromEmployeeDoc(employeeDoc, authUid = '') {
+    const employee = employeeDoc.data() || {};
+    const access = evaluateEmployeeAccess(employee, todayIsoRiyadh());
+    if (!access.allowed) throw new HttpsError('permission-denied', 'Employee account is not active.');
+    const employeeId = exactEmployeeId(
+      employee.employeeIdExact
+        || employee.employeeIdRaw
+        || employee.employeeId
+        || employeeDoc.id,
+    );
+    const employeeIdLegacyNormalized = legacyEmployeeId(
+      employee.employeeIdNormalized || employee.employeeId || employeeId,
+    );
+    const resolvedAuthUid = clean(authUid || employee.authUid, 200);
+    const employeeIdentity = personIdentity({
+      ...employee,
+      authUid: resolvedAuthUid,
+      employeeDocumentId: employeeDoc.id,
+      employeeIdExact: employeeId,
+      employeeIdLegacyNormalized,
+    });
+    return {
+      uid: resolvedAuthUid,
+      authUid: resolvedAuthUid,
+      employeeDocId: employeeDoc.id,
+      employee: { ...employee, ...employeeIdentity },
+      employeeId,
+      employeeIdExact: employeeId,
+      employeeIdNormalized: employeeId,
+      employeeIdLegacyNormalized,
+      identitySchemaVersion: IDENTITY_SCHEMA_VERSION,
+      fullName: clean(employee.fullName || employee.employeeName, 160),
+      role: normalizeRoleValue(employee.role),
+    };
+  }
+
+  return async function actorFor(context, payload = {}, options = {}) {
     let uid = clean(context?.auth?.uid, 200);
     let tokenEmail = clean(context?.auth?.token?.email, 320).toLowerCase();
     const suppliedToken = clean(payload?.idToken || payload?.authToken, 10000);
@@ -786,39 +1059,39 @@ function createEducationalActorResolver({
     }
     if (snap.empty) throw new HttpsError('failed-precondition', 'Your employee profile could not be verified.');
     if (snap.size > 1) throw new HttpsError('failed-precondition', 'Employee account requires review.');
-    const employeeDoc = snap.docs[0];
-    const employee = employeeDoc.data() || {};
-    const access = evaluateEmployeeAccess(employee, todayIsoRiyadh());
-    if (!access.allowed) throw new HttpsError('permission-denied', 'Employee account is not active.');
-    const employeeId = exactEmployeeId(
-      employee.employeeIdExact
-        || employee.employeeIdRaw
-        || employee.employeeId
-        || employeeDoc.id,
-    );
-    const employeeIdLegacyNormalized = legacyEmployeeId(
-      employee.employeeIdNormalized || employee.employeeId || employeeId,
-    );
-    const employeeIdentity = personIdentity({
-      ...employee,
-      authUid: uid,
-      employeeDocumentId: employeeDoc.id,
-      employeeIdExact: employeeId,
-      employeeIdLegacyNormalized,
-    });
-    return {
-      uid,
-      authUid: uid,
-      employeeDocId: employeeDoc.id,
-      employee: { ...employee, ...employeeIdentity },
-      employeeId,
-      employeeIdExact: employeeId,
-      employeeIdNormalized: employeeId,
-      employeeIdLegacyNormalized,
-      identitySchemaVersion: IDENTITY_SCHEMA_VERSION,
-      fullName: clean(employee.fullName || employee.employeeName, 160),
-      role: normalizeRoleValue(employee.role),
-    };
+    const realActor = actorFromEmployeeDoc(snap.docs[0], uid);
+    const preview = payload?.viewAsPreview && typeof payload.viewAsPreview === 'object'
+      ? payload.viewAsPreview
+      : null;
+    if (!preview) return realActor;
+    if (!options.allowViewAs) {
+      throw new HttpsError('failed-precondition', 'View As is read-only.');
+    }
+    if (!viewAsOwnerEmail || tokenEmail !== viewAsOwnerEmail || realActor.role !== 'owner') {
+      throw new HttpsError('permission-denied', 'View As is restricted to the configured Owner account.');
+    }
+    const mode = clean(preview.mode, 30);
+    if (mode === 'role') {
+      const role = clean(preview.role, 40).toLowerCase();
+      if (!viewAsRoles.has(role)) throw new HttpsError('invalid-argument', 'Select a valid View As role.');
+      return {
+        ...realActor,
+        employee: {
+          ...realActor.employee,
+          role,
+        },
+        role,
+        viewAsPreview: true,
+      };
+    }
+    if (mode === 'employee') {
+      const employeeDocumentId = clean(preview.employeeDocumentId, 200);
+      if (!employeeDocumentId) throw new HttpsError('invalid-argument', 'Select an employee to preview.');
+      const employeeDoc = await db.collection('employees').doc(employeeDocumentId).get();
+      if (!employeeDoc.exists) throw new HttpsError('not-found', 'Employee profile unavailable.');
+      return { ...actorFromEmployeeDoc(employeeDoc), viewAsPreview: true };
+    }
+    throw new HttpsError('invalid-argument', 'Select a valid View As mode.');
   };
 }
 
@@ -829,17 +1102,194 @@ function createEducationalActivitiesFunctions({
   db,
   evaluateEmployeeAccess,
   todayIsoRiyadh,
+  resolveEducatorHubAccess,
 }) {
   const HttpsError = functions.https.HttpsError;
   const onEducationalCall = (handler) => createEducationalV2Callable(functions, handler);
-  const actorFor = createEducationalActorResolver({
+  const resolveActorFor = createEducationalActorResolver({
     admin,
     db,
     evaluateEmployeeAccess,
     todayIsoRiyadh,
     HttpsError,
   });
+  const EDUCATION_MANAGEMENT_ACCESS_REASONS = new Set(['owner', 'employee_8994', 'education_9d']);
+  async function actorFor(context, payload = {}, options = {}) {
+    const actor = await resolveActorFor(context, payload, options);
+    let managementAccessPromise = null;
+    Object.defineProperty(actor, 'resolveEducationalManagementAccess', {
+      enumerable: false,
+      configurable: false,
+      value: async () => {
+        if (!managementAccessPromise) {
+          managementAccessPromise = (async () => {
+            if (typeof resolveEducatorHubAccess !== 'function') {
+              return {
+                allowed: actor.role === 'owner' && actor.viewAsPreview !== true,
+                reason: actor.role === 'owner' && actor.viewAsPreview !== true ? 'owner' : 'not_authorized',
+              };
+            }
+            try {
+              const result = await resolveEducatorHubAccess(context, {
+                ...(payload?.viewAsPreview ? { viewAsPreview: payload.viewAsPreview } : {}),
+              });
+              const reason = clean(result?.reason, 40);
+              return {
+                allowed: result?.allowed === true && EDUCATION_MANAGEMENT_ACCESS_REASONS.has(reason),
+                reason: EDUCATION_MANAGEMENT_ACCESS_REASONS.has(reason) ? reason : 'not_authorized',
+                readOnly: result?.readOnly === true || actor.viewAsPreview === true,
+              };
+            } catch (error) {
+              const code = clean(error?.code, 120).toLowerCase();
+              if (code.includes('permission-denied')) {
+                return { allowed: false, reason: 'not_authorized', readOnly: actor.viewAsPreview === true };
+              }
+              throw error;
+            }
+          })();
+        }
+        return managementAccessPromise;
+      },
+    });
+    return actor;
+  }
   const legacyIdentityCache = new Map();
+  const operationalCoverageCache = new Map();
+  const OPERATIONAL_COVERAGE_CACHE_MS = 60 * 1000;
+
+  async function aggregateQueryCount(query) {
+    const snapshot = await query.count().get();
+    return Math.max(Number(snapshot.data()?.count || 0), 0);
+  }
+
+  function educationalIndexUnavailable(error) {
+    const value = clean(error?.code || error?.message, 300).toLowerCase();
+    return value.includes('failed-precondition') || value.includes('index');
+  }
+
+  async function loadCoverageActiveBookings(activityId) {
+    try {
+      return await db.collection(COLLECTIONS.bookings)
+        .where('activityId', '==', activityId)
+        .where('status', 'in', Array.from(ACTIVE_BOOKING_STATUSES))
+        .select(
+          'employeeAuthUid',
+          'employeeDocumentId',
+          'employeeIdExact',
+          'employeeId',
+          'employeeIdNormalized',
+        )
+        .get();
+    } catch (error) {
+      if (!educationalIndexUnavailable(error)) throw error;
+      const fallback = await db.collection(COLLECTIONS.bookings)
+        .where('activityId', '==', activityId)
+        .select(
+          'status',
+          'employeeAuthUid',
+          'employeeDocumentId',
+          'employeeIdExact',
+          'employeeId',
+          'employeeIdNormalized',
+        )
+        .get();
+      return { docs: fallback.docs.filter((item) => ACTIVE_BOOKING_STATUSES.has(item.data()?.status)) };
+    }
+  }
+
+  async function loadPendingWaitlistRequests(activityId) {
+    try {
+      return await db.collection(COLLECTIONS.requests)
+        .where('activityId', '==', activityId)
+        .where('requestType', '==', 'waitlist')
+        .where('status', '==', 'pending')
+        .select(
+          'employeeAuthUid',
+          'employeeDocumentId',
+          'employeeIdExact',
+          'employeeId',
+          'employeeIdNormalized',
+        )
+        .get();
+    } catch (error) {
+      if (!educationalIndexUnavailable(error)) throw error;
+      const fallback = await db.collection(COLLECTIONS.requests)
+        .where('activityId', '==', activityId)
+        .select(
+          'requestType',
+          'status',
+          'employeeAuthUid',
+          'employeeDocumentId',
+          'employeeIdExact',
+          'employeeId',
+          'employeeIdNormalized',
+        )
+        .get();
+      return { docs: fallback.docs.filter((item) => (
+        item.data()?.requestType === 'waitlist' && item.data()?.status === 'pending'
+      )) };
+    }
+  }
+
+  async function loadOperationalWaitlistCount(activityId) {
+    try {
+      return await aggregateQueryCount(
+        db.collection(COLLECTIONS.requests)
+          .where('activityId', '==', activityId)
+          .where('requestType', '==', 'waitlist')
+          .where('status', '==', 'pending'),
+      );
+    } catch (error) {
+      if (!educationalIndexUnavailable(error)) throw error;
+      const fallback = await loadPendingWaitlistRequests(activityId);
+      return fallback.docs.length;
+    }
+  }
+
+  async function loadOperationalReminderCounts(activityId) {
+    const states = ['scheduling', 'enqueued', 'staged', 'completed', 'cancelled', 'expired'];
+    try {
+      const counts = await Promise.all(states.map((state) => aggregateQueryCount(
+        db.collection(COLLECTIONS.bookings)
+          .where('activityId', '==', activityId)
+          .where('reminderState', '==', state),
+      )));
+      return Object.fromEntries(states.map((state, index) => [state, counts[index] || 0]));
+    } catch (error) {
+      if (!educationalIndexUnavailable(error)) throw error;
+      const fallback = await db.collection(COLLECTIONS.bookings)
+        .where('activityId', '==', activityId)
+        .select('reminderState')
+        .get();
+      const result = Object.fromEntries(states.map((state) => [state, 0]));
+      fallback.docs.forEach((item) => {
+        const state = clean(item.data()?.reminderState, 40);
+        if (Object.prototype.hasOwnProperty.call(result, state)) result[state] += 1;
+      });
+      return result;
+    }
+  }
+
+  function cachedOperationalCoverage(key) {
+    const value = operationalCoverageCache.get(key);
+    if (!value || value.expiresAt <= Date.now()) {
+      operationalCoverageCache.delete(key);
+      return null;
+    }
+    return value.value;
+  }
+
+  function storeOperationalCoverage(key, value) {
+    if (operationalCoverageCache.size > 30) {
+      const oldest = operationalCoverageCache.keys().next().value;
+      if (oldest) operationalCoverageCache.delete(oldest);
+    }
+    operationalCoverageCache.set(key, {
+      expiresAt: Date.now() + OPERATIONAL_COVERAGE_CACHE_MS,
+      value,
+    });
+    return value;
+  }
 
   async function markOperationFailureIfCurrent({
     ref,
@@ -875,33 +1325,44 @@ function createEducationalActivitiesFunctions({
     }
   }
 
-  function assertManager(actor) {
-    if (!MANAGER_ROLES.has(actor.role)) throw new HttpsError('permission-denied', 'Access restricted.');
+  async function resolveEducationalManagementAccess(actor) {
+    if (actor.educationalManagementAccess) return actor.educationalManagementAccess;
+    const resolver = actor?.resolveEducationalManagementAccess;
+    const decision = typeof resolver === 'function'
+      ? await resolver()
+      : { allowed: false, reason: 'not_authorized', readOnly: actor?.viewAsPreview === true };
+    const normalized = {
+      allowed: decision?.allowed === true,
+      reason: clean(decision?.reason, 40) || 'not_authorized',
+      readOnly: decision?.readOnly === true || actor?.viewAsPreview === true,
+    };
+    Object.defineProperty(actor, 'educationalManagementAccess', {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: normalized,
+    });
+    Object.defineProperty(actor, 'educationalManagementAllowed', {
+      enumerable: false,
+      configurable: false,
+      writable: false,
+      value: normalized.allowed,
+    });
+    return normalized;
   }
 
-  function assertDraftCreator(actor) {
-    if (!canCreateDraft(actor.role)) {
-      throw new HttpsError('permission-denied', 'Only Line Managers and Owners can create or publish Drafts.');
-    }
+  async function assertManager(actor) {
+    const access = await resolveEducationalManagementAccess(actor);
+    if (!access.allowed) throw new HttpsError('permission-denied', 'You do not have access to manage Education Activities.');
+    return access;
   }
 
-  function canManageActivity(actor, activity, legacyUnique = false) {
-    if (['owner', 'operation'].includes(actor.role)) return true;
-    if (actor.role !== 'line_manager') return false;
-    if (clean(activity.createdByAuthUid || activity.createdByUid, 200)) {
-      return clean(activity.createdByAuthUid || activity.createdByUid, 200) === actor.uid;
-    }
-    if (clean(activity.createdByEmployeeDocumentId, 200)) {
-      return clean(activity.createdByEmployeeDocumentId, 200) === actor.employeeDocId;
-    }
-    if (exactEmployeeId(activity.createdByEmployeeIdExact || activity.createdByEmployeeIdRaw)) {
-      return exactEmployeeId(activity.createdByEmployeeIdExact || activity.createdByEmployeeIdRaw)
-        === actor.employeeIdExact;
-    }
-    return legacyUnique
-      && normalizeEmployeeId(
-        activity.createdByEmployeeIdNormalized || activity.createdByEmployeeId,
-      ) === actor.employeeIdLegacyNormalized;
+  async function assertDraftCreator(actor) {
+    return assertManager(actor);
+  }
+
+  function canManageActivity(actor) {
+    return actor?.educationalManagementAllowed === true;
   }
 
   function isAssignedSpeaker(actor, activity, legacyUnique = false) {
@@ -940,7 +1401,7 @@ function createEducationalActivitiesFunctions({
   }
 
   function assertOperationalAccess(actor, activity, legacyUnique = false) {
-    if (!canManageActivity(actor, activity, legacyUnique)
+    if (!canManageActivity(actor)
       && !isAssignedSpeaker(actor, activity, legacyUnique)
       && !isAssignedOrganizer(actor, activity, legacyUnique)) {
       throw new HttpsError('permission-denied', 'Operational access is limited to assigned activities.');
@@ -963,6 +1424,102 @@ function createEducationalActivitiesFunctions({
     const snap = await ref.get();
     if (!snap.exists) throw new HttpsError('not-found', 'Session unavailable.');
     return { ref, id, data: snap.data() || {} };
+  }
+
+  function regularSessionAvailability(sessionData = {}, nowMs = Date.now()) {
+    const startsAtMs = sessionData.startsAt?.toMillis?.() || 0;
+    if (sessionData.status !== 'scheduled' || !startsAtMs || startsAtMs <= nowMs) {
+      return { state: 'unavailable', availableSeats: 0 };
+    }
+    const deadlineMs = sessionData.bookingDeadlineAt?.toMillis?.() || startsAtMs;
+    if (deadlineMs && nowMs >= deadlineMs) {
+      return { state: 'registration_closed', availableSeats: 0 };
+    }
+    const availableSeats = Math.max(
+      Number(sessionData.capacity || 0) - Number(sessionData.bookedCount || 0),
+      0,
+    );
+    return {
+      state: availableSeats > 0 ? 'available' : 'full',
+      availableSeats,
+    };
+  }
+
+  async function exactFutureActivityAvailability(activityId, nowMs = Date.now()) {
+    const normalizedActivityId = clean(activityId, 200);
+    const [activitySnap, snap] = await Promise.all([
+      db.collection(COLLECTIONS.activities).doc(normalizedActivityId).get(),
+      db.collection(COLLECTIONS.sessions)
+        .where('activityId', '==', normalizedActivityId)
+        .where('status', '==', 'scheduled')
+        .where('startsAt', '>', admin.firestore.Timestamp.fromMillis(nowMs))
+        .orderBy('startsAt', 'asc')
+        .limit(MAX_SESSIONS_PER_ACTIVITY + 1)
+        .get(),
+    ]);
+    if (snap.size > MAX_SESSIONS_PER_ACTIVITY) {
+      throw new HttpsError(
+        'resource-exhausted',
+        `Activities can contain up to ${MAX_SESSIONS_PER_ACTIVITY} sessions.`,
+      );
+    }
+    let nextBookable = null;
+    let nextFull = null;
+    let bookableSessionCount = 0;
+    let fullSessionCount = 0;
+    let registrationClosedCount = 0;
+    let totalAvailableSeats = 0;
+    snap.docs.forEach((item) => {
+      const value = item.data() || {};
+      const availability = regularSessionAvailability(value, nowMs);
+      if (availability.state === 'available') {
+        bookableSessionCount += 1;
+        totalAvailableSeats += availability.availableSeats;
+        if (!nextBookable) nextBookable = item;
+      } else if (availability.state === 'full') {
+        fullSessionCount += 1;
+        if (!nextFull) nextFull = item;
+      } else if (availability.state === 'registration_closed') {
+        registrationClosedCount += 1;
+      }
+    });
+    const activityData = activitySnap.exists ? activitySnap.data() || {} : {};
+    const policies = normalizeEducationalActivityPolicies(
+      Object.keys(activityData).length ? activityData : snap.docs[0]?.data() || {},
+    );
+    const requiredSessionCount = snap.docs.filter((item) => item.data()?.required !== false).length;
+    const expectedRequiredSessionCount = Math.max(
+      Number(activityData.requiredSessionCount || 0),
+      requiredSessionCount,
+    );
+    const fullCourseStillRegisterable = requiredSessionCount > 0
+      && requiredSessionCount === expectedRequiredSessionCount;
+    const availabilityState = policies.registrationMode !== 'self_booking'
+      ? 'registration_unavailable'
+      : policies.structureMode === 'multi_session_course'
+        ? !fullCourseStillRegisterable
+          ? 'registration_closed'
+          : bookableSessionCount === requiredSessionCount
+            ? 'available'
+            : fullSessionCount > 0
+              ? 'all_full'
+              : registrationClosedCount > 0
+                ? 'registration_closed'
+                : 'no_future_sessions'
+        : bookableSessionCount > 0
+          ? 'available'
+          : fullSessionCount > 0
+            ? 'all_full'
+            : registrationClosedCount > 0
+              ? 'registration_closed'
+              : 'no_future_sessions';
+    return {
+      availabilityState,
+      representative: nextBookable || nextFull || snap.docs[0] || null,
+      bookableSessionCount,
+      futureSessionCount: snap.size,
+      totalAvailableSeats,
+    };
   }
 
   async function assertSessionActivity(session, activityId) {
@@ -1053,27 +1610,27 @@ function createEducationalActivitiesFunctions({
     return !!owner && owner.employeeDocumentId === actor.employeeDocId;
   }
 
-  async function canManageActivitySafe(actor, activity) {
-    if (canManageActivity(actor, activity, false)) return true;
-    if (actor.role !== 'line_manager') return false;
-    const legacyCreator = normalizeEmployeeId(
-      activity.createdByEmployeeIdNormalized || activity.createdByEmployeeId,
-    );
-    if (!legacyCreator || legacyCreator !== actor.employeeIdLegacyNormalized) return false;
-    return canManageActivity(actor, activity, await legacyIdentityIsUnique(actor));
+  async function canManageActivitySafe(actor) {
+    return (await resolveEducationalManagementAccess(actor)).allowed;
   }
 
   async function operationalLegacyUnique(actor, activity) {
-    if (canManageActivity(actor, activity, false)
-      || isAssignedSpeaker(actor, activity, false)
-      || isAssignedOrganizer(actor, activity, false)) {
+    if (isAssignedSpeaker(actor, activity, false)
+      || isAssignedOrganizer(actor, activity, false)
+      || await canManageActivitySafe(actor)) {
       return false;
     }
     return legacyIdentityIsUnique(actor);
   }
 
   async function assertOperationalAccessSafe(actor, activity) {
-    assertOperationalAccess(actor, activity, await operationalLegacyUnique(actor, activity));
+    if (isAssignedSpeaker(actor, activity, false)
+      || isAssignedOrganizer(actor, activity, false)
+      || await canManageActivitySafe(actor)) {
+      return;
+    }
+    const legacyUnique = await legacyIdentityIsUnique(actor);
+    assertOperationalAccess(actor, activity, legacyUnique);
   }
 
   function actorAudienceMatchesWithLegacy(audienceKeys, actor, legacyUnique) {
@@ -1197,11 +1754,14 @@ function createEducationalActivitiesFunctions({
     expectedSessionStartMs,
     reminderVersion,
   }) {
-    const scheduleTimeMs = expectedSessionStartMs - 30 * 60 * 1000;
-    if (scheduleTimeMs <= Date.now()) return { state: 'past' };
-    if (scheduleTimeMs - Date.now() > MAX_TASK_SCHEDULE_MS) return { state: 'staged' };
+    const nowMs = Date.now();
+    if (expectedSessionStartMs <= nowMs) return { state: 'expired' };
+    const preferredScheduleTimeMs = expectedSessionStartMs - 30 * 60 * 1000;
+    if (preferredScheduleTimeMs - nowMs > MAX_TASK_SCHEDULE_MS) return { state: 'staged' };
+    const immediate = preferredScheduleTimeMs <= nowMs;
+    const scheduleTimeMs = immediate ? nowMs + 1000 : preferredScheduleTimeMs;
     try {
-      await getFunctions().taskQueue(TASK_QUEUE_NAME).enqueue(
+      await taskQueue(TASK_QUEUE_NAME).enqueue(
         {
           bookingId,
           activityId,
@@ -1223,7 +1783,7 @@ function createEducationalActivitiesFunctions({
       const code = clean(error?.code || error?.message, 300).toLowerCase();
       if (!code.includes('task-already-exists') && !code.includes('already exists')) throw error;
     }
-    return { state: 'enqueued' };
+    return { state: 'enqueued', immediate };
   }
 
   async function scheduleBookingReminder(reminder) {
@@ -1250,7 +1810,8 @@ function createEducationalActivitiesFunctions({
       if (!bookingSnap.exists
         || !ACTIVE_BOOKING_STATUSES.has(booking.status)
         || Number(booking.reminderVersion || 0) !== reminder.reminderVersion
-        || clean(booking.sessionId, 200) !== reminder.sessionId) {
+        || clean(booking.sessionId, 200) !== reminder.sessionId
+        || booking.reminderState === 'completed') {
         return;
       }
       transaction.set(bookingRef, {
@@ -1262,6 +1823,264 @@ function createEducationalActivitiesFunctions({
       }, { merge: true });
     });
     return result;
+  }
+
+  function educationalIdentityKey(value = {}) {
+    const identity = personIdentity(value, { forWrite: false });
+    return personStableKey(identity);
+  }
+
+  function courseRequiredSessions(docs = []) {
+    return docs.filter((item) => {
+      const value = item.data() || {};
+      const policies = normalizeEducationalActivityPolicies(value);
+      return policies.structureMode === 'multi_session_course'
+        && value.required !== false
+        && value.status !== 'cancelled';
+    });
+  }
+
+  async function loadCourseSessions(activityId) {
+    const snapshot = await db.collection(COLLECTIONS.sessions)
+      .where('activityId', '==', clean(activityId, 200))
+      .orderBy('startsAt', 'asc')
+      .limit(MAX_SESSIONS_PER_ACTIVITY + 1)
+      .get();
+    if (snapshot.size > MAX_SESSIONS_PER_ACTIVITY) {
+      throw new HttpsError(
+        'resource-exhausted',
+        `Activities can contain up to ${MAX_SESSIONS_PER_ACTIVITY} sessions.`,
+      );
+    }
+    return snapshot.docs;
+  }
+
+  async function createCourseEnrollment({
+    activity,
+    sessionDocs,
+    participant,
+    enrollmentMode,
+    requireAudienceMatch = false,
+    allowApprovedExtra = false,
+  }) {
+    const identity = personIdentity(participant, { forWrite: false });
+    const identityKey = educationalIdentityKey(identity);
+    if (!identityKey) throw new HttpsError('failed-precondition', 'Employee identity is unavailable.');
+    const policies = normalizeEducationalActivityPolicies(activity.data);
+    if (policies.structureMode !== 'multi_session_course') {
+      throw new HttpsError('failed-precondition', 'This Activity is not a Multi-session Course.');
+    }
+    if (policies.registrationMode !== enrollmentMode) {
+      throw new HttpsError('failed-precondition', 'This registration method is unavailable.');
+    }
+    if (requireAudienceMatch) {
+      const allowed = new Set(Array.isArray(activity.data.audienceKeys) ? activity.data.audienceKeys : []);
+      const snapshotReason = clean(participant?.targetReason, 120);
+      const eligible = (snapshotReason && allowed.has(snapshotReason))
+        || buildAudienceKeysForEmployee(participant).some((key) => allowed.has(key));
+      if (!eligible) throw new HttpsError('permission-denied', 'Employee is not eligible for this course.');
+    }
+    const requiredSessions = courseRequiredSessions(sessionDocs);
+    const expectedRequiredSessionCount = Math.max(
+      Number(activity.data.requiredSessionCount || 0),
+      requiredSessions.length,
+    );
+    if (!requiredSessions.length || requiredSessions.length !== expectedRequiredSessionCount) {
+      throw new HttpsError('failed-precondition', 'Full course registration is no longer available.');
+    }
+    const enrollmentGroupId = courseEnrollmentGroupId(activity.id, identityKey);
+    const bookingRefs = requiredSessions.map((session) => db.collection(COLLECTIONS.bookings).doc(
+      courseBookingId(activity.id, session.id, identityKey),
+    ));
+    const result = await db.runTransaction(async (transaction) => {
+      const pendingReminders = [];
+      const [freshActivity, freshSessions, existingBookings] = await Promise.all([
+        transaction.get(activity.ref),
+        Promise.all(requiredSessions.map((item) => transaction.get(item.ref))),
+        Promise.all(bookingRefs.map((ref) => transaction.get(ref))),
+      ]);
+      if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
+      const activityData = freshActivity.data() || {};
+      const freshPolicies = normalizeEducationalActivityPolicies(activityData);
+      if (!ACTIVE_ACTIVITY_STATUSES.has(activityData.status)
+        || freshPolicies.structureMode !== 'multi_session_course'
+        || freshPolicies.registrationMode !== enrollmentMode) {
+        throw new HttpsError('failed-precondition', 'Course registration is unavailable.');
+      }
+      const currentExpectedRequiredSessionCount = Math.max(
+        Number(activityData.requiredSessionCount || 0),
+        freshSessions.length,
+      );
+      if (freshSessions.length !== currentExpectedRequiredSessionCount) {
+        throw new HttpsError('failed-precondition', 'Full course registration is no longer available.');
+      }
+      const nowMs = Date.now();
+      let newBookingCount = 0;
+      let regularCount = 0;
+      let extraCount = 0;
+      let enrollmentVersion = 0;
+      for (let index = 0; index < freshSessions.length; index += 1) {
+        const sessionSnap = freshSessions[index];
+        const sessionData = sessionSnap.data() || {};
+        const bookingSnap = existingBookings[index];
+        const bookingRef = bookingRefs[index];
+        if (!sessionSnap.exists || sessionData.status !== 'scheduled' || sessionData.required === false) {
+          throw new HttpsError('failed-precondition', 'A required Session is unavailable.');
+        }
+        const startsAtMs = sessionData.startsAt?.toMillis?.() || 0;
+        const deadlineMs = sessionData.bookingDeadlineAt?.toMillis?.() || startsAtMs;
+        if (!startsAtMs || startsAtMs <= nowMs || (deadlineMs && nowMs >= deadlineMs)) {
+          throw new HttpsError('failed-precondition', 'Registration has closed for a required Session.');
+        }
+        const existing = bookingSnap.exists ? bookingSnap.data() || {} : {};
+        if (bookingSnap.exists && ACTIVE_BOOKING_STATUSES.has(existing.status)) continue;
+        if (bookingSnap.exists && normalizeAttendanceStatus(existing.attendanceStatus) !== 'not_recorded') {
+          throw new HttpsError('failed-precondition', 'Recorded attendance prevents re-registration.');
+        }
+        const bookedCount = Number(sessionData.bookedCount || 0);
+        const extraAttendeeCount = Number(sessionData.extraAttendeeCount || 0);
+        const capacity = Number(sessionData.capacity || 0);
+        let bookingType = 'regular';
+        let bookingStatus = 'booked';
+        if (bookedCount >= capacity) {
+          if (!allowApprovedExtra
+            || freshPolicies.capacityPolicy !== 'approved_overbooking'
+            || extraAttendeeCount >= freshPolicies.maxExtraAttendees) {
+            throw new HttpsError(
+              freshPolicies.capacityPolicy === 'waitlist' ? 'resource-exhausted' : 'failed-precondition',
+              freshPolicies.capacityPolicy === 'waitlist'
+                ? 'A required Session is full. Join the course waitlist.'
+                : 'A required Session has reached capacity.',
+            );
+          }
+          bookingType = 'extra';
+          bookingStatus = 'extra_approved';
+        }
+        const reminderVersion = Math.max(
+          Number(sessionData.reminderVersion || 1),
+          Number(existing.reminderVersion || 0) + 1,
+        );
+        enrollmentVersion = Math.max(enrollmentVersion, reminderVersion);
+        transaction.set(bookingRef, {
+          activityId: activity.id,
+          sessionId: sessionSnap.id,
+          activityTitle: activityData.title,
+          activityType: activityData.activityType,
+          activityStatus: activityData.status,
+          sessionStatus: sessionData.status,
+          sessionDateKey: sessionData.sessionDateKey,
+          startsAt: sessionData.startsAt,
+          endsAt: sessionData.endsAt,
+          employeeId: identity.employeeId,
+          employeeIdExact: identity.employeeIdExact,
+          employeeIdNormalized: identity.employeeIdExact,
+          employeeIdLegacyNormalized: identity.employeeIdLegacyNormalized,
+          employeeDocumentId: identity.employeeDocumentId,
+          employeeName: identity.fullName,
+          employeeAuthUid: identity.authUid,
+          identitySchemaVersion: IDENTITY_SCHEMA_VERSION,
+          status: bookingStatus,
+          bookingType,
+          attendanceStatus: 'not_recorded',
+          enrollmentGroupId,
+          enrollmentMode,
+          structureMode: 'multi_session_course',
+          requiredSession: true,
+          courseSessionCount: freshSessions.length,
+          bookedAt: admin.firestore.FieldValue.serverTimestamp(),
+          cancelledAt: null,
+          cancellationReason: null,
+          reminderVersion,
+          reminderExpectedSessionStartMs: startsAtMs,
+          reminderAt: admin.firestore.Timestamp.fromMillis(startsAtMs - 30 * 60 * 1000),
+          reminderState: 'scheduling',
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        transaction.set(sessionSnap.ref, {
+          ...(bookingType === 'regular'
+            ? {
+              bookedCount: bookedCount + 1,
+              hasRegularSeat: bookedCount + 1 < capacity,
+            }
+            : { extraAttendeeCount: extraAttendeeCount + 1 }),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        pendingReminders.push({
+          bookingId: bookingRef.id,
+          activityId: activity.id,
+          sessionId: sessionSnap.id,
+          expectedSessionStartMs: startsAtMs,
+          reminderVersion,
+        });
+        newBookingCount += 1;
+        if (bookingType === 'regular') regularCount += 1;
+        else extraCount += 1;
+      }
+      if (newBookingCount > 0) {
+        transaction.set(activity.ref, {
+          registeredEmployeeCount: admin.firestore.FieldValue.increment(1),
+          registrationBookingCount: admin.firestore.FieldValue.increment(newBookingCount),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+      }
+      return {
+        enrollmentGroupId,
+        createdBookingCount: newBookingCount,
+        regularCount,
+        extraCount,
+        enrollmentVersion,
+        reminders: pendingReminders,
+      };
+    });
+    await Promise.all(result.reminders.map((reminder) => scheduleBookingReminder(reminder)));
+    const response = { ...result };
+    delete response.reminders;
+    return response;
+  }
+
+  async function writeCourseEnrollmentNotification({
+    activity,
+    participant,
+    enrollmentMode,
+    enrollmentGroupId,
+    enrollmentVersion,
+  }) {
+    const recipient = personIdentity(participant, { forWrite: false });
+    const recipientKey = personDedupeKey(recipient);
+    if (!recipientKey) return false;
+    const notificationRef = db.collection(COLLECTIONS.notifications).doc(deterministicId(
+      'educational_course_enrollment',
+      activity.id,
+      enrollmentGroupId,
+      recipientKey,
+      Math.max(Number(enrollmentVersion || 1), 1),
+    ));
+    await writeNotification({
+      ref: notificationRef,
+      recipient,
+      type: 'educational_course_enrollment',
+      title: clean(activity.data.title, 120),
+      body: enrollmentMode === 'auto_enroll'
+        ? 'You were automatically enrolled in this multi-session course.'
+        : 'You were assigned to this multi-session course.',
+      activityId: activity.id,
+    });
+    return true;
+  }
+
+  async function enqueueAutoEnrollmentTask(payload) {
+    await taskQueue(AUTO_ENROLL_TASK_QUEUE_NAME).enqueue(payload, {
+      id: deterministicId(
+        'educational_auto_enrollment_task',
+        payload.activityId,
+        payload.chunkIndex,
+        payload.memberOffset,
+        payload.operationVersion || 1,
+      ),
+    }).catch((error) => {
+      const code = clean(error?.code || error?.message, 300).toLowerCase();
+      if (!code.includes('task-already-exists') && !code.includes('already exists')) throw error;
+    });
   }
 
   async function ensureQrSecret(session, actor, regenerate = false) {
@@ -1362,12 +2181,10 @@ function createEducationalActivitiesFunctions({
     return employeeKeys.find((key) => allowed.has(key)) || '';
   }
 
-  async function createAudienceSnapshot(activity, actor) {
-    if (Number(activity.data.audienceSnapshotVersion || 0) >= AUDIENCE_SNAPSHOT_SCHEMA_VERSION) {
-      return Number(activity.data.audienceSnapshotCount || 0);
-    }
+  async function collectAudienceSnapshotMembers(activityData) {
     const members = [];
     let cursor = null;
+    let scanned = 0;
     do {
       let query = db.collection('employees')
         .orderBy(admin.firestore.FieldPath.documentId())
@@ -1378,7 +2195,7 @@ function createEducationalActivitiesFunctions({
       page.docs.forEach((item) => {
         const employee = item.data() || {};
         const access = evaluateEmployeeAccess(employee, todayIsoRiyadh());
-        const reason = snapshotMatchReason(activity.data, {
+        const reason = snapshotMatchReason(activityData, {
           ...employee,
           employeeDocumentId: item.id,
         });
@@ -1398,20 +2215,84 @@ function createEducationalActivitiesFunctions({
           targetReason: reason,
         });
       });
+      scanned += page.size;
+      if (scanned > 10000) {
+        throw new HttpsError('resource-exhausted', 'Target Audience is too large to publish safely.');
+      }
       cursor = page.docs[page.docs.length - 1];
       if (page.size < 300) break;
-    } while (members.length <= 10000);
-    if (members.length > 10000) {
-      throw new HttpsError('resource-exhausted', 'Target Audience is too large to publish safely.');
+    } while (cursor);
+    return members;
+  }
+
+  function personIdentityAliases(value = {}) {
+    return educationalIdentityAliases(value);
+  }
+
+  function audienceSnapshotMemberKey(member = {}) {
+    return personIdentityAliases(member)[0] || '';
+  }
+
+  function audienceSnapshotRevisionMeta(activityData = {}, revision = 0) {
+    const normalizedRevision = Math.max(Number(revision || 0), 0);
+    const effectiveCurrentRevision = Math.max(
+      Number(activityData.audienceSnapshotRevision || 0),
+      Number(activityData.audienceSnapshotVersion || 0) > 0 ? 1 : 0,
+    );
+    const history = activityData.audienceSnapshotRevisions;
+    const stored = history && typeof history === 'object'
+      ? history[String(normalizedRevision)]
+      : null;
+    if (stored && typeof stored === 'object') {
+      return {
+        revision: normalizedRevision,
+        docPrefix: clean(stored.docPrefix, 40),
+        chunkCount: Math.max(Number(stored.chunkCount || 0), 0),
+        count: Math.max(Number(stored.count || 0), 0),
+      };
     }
+    if (normalizedRevision === effectiveCurrentRevision) {
+      return {
+        revision: normalizedRevision,
+        docPrefix: clean(activityData.audienceSnapshotDocPrefix, 40) || 'v1_',
+        chunkCount: Math.max(Number(activityData.audienceSnapshotChunkCount || 0), 0),
+        count: Math.max(Number(activityData.audienceSnapshotCount || 0), 0),
+      };
+    }
+    return { revision: normalizedRevision, docPrefix: '', chunkCount: 0, count: 0 };
+  }
+
+  async function loadAudienceSnapshotMembersByMeta(activityRef, meta = {}) {
+    const expectedChunks = Math.max(Number(meta.chunkCount || 0), 0);
+    const prefix = clean(meta.docPrefix, 40);
+    if (!expectedChunks || !prefix) return [];
+    const refs = Array.from({ length: expectedChunks }, (_, index) => (
+      activityRef.collection('audienceSnapshots').doc(`${prefix}${String(index).padStart(4, '0')}`)
+    ));
+    const snapshots = await db.getAll(...refs);
+    return snapshots.flatMap((item) => (
+      item.exists && Array.isArray(item.data()?.members) ? item.data().members : []
+    ));
+  }
+
+  async function writeAudienceSnapshotChunks({
+    activity,
+    actor,
+    members,
+    revision,
+    docPrefix,
+    snapshotKind,
+  }) {
     const chunkSize = 200;
-    const chunkCount = Math.max(Math.ceil(members.length / chunkSize), 1);
+    const chunkCount = members.length ? Math.ceil(members.length / chunkSize) : 0;
     for (let offset = 0; offset < chunkCount; offset += 400) {
       const batch = db.batch();
       for (let index = offset; index < Math.min(offset + 400, chunkCount); index += 1) {
-        batch.set(activity.ref.collection('audienceSnapshots').doc(`v1_${String(index).padStart(4, '0')}`), {
+        batch.set(activity.ref.collection('audienceSnapshots').doc(`${docPrefix}${String(index).padStart(4, '0')}`), {
           activityId: activity.id,
           schemaVersion: AUDIENCE_SNAPSHOT_SCHEMA_VERSION,
+          audienceRevision: revision,
+          snapshotKind,
           chunkIndex: index,
           memberCount: members.slice(index * chunkSize, (index + 1) * chunkSize).length,
           members: members.slice(index * chunkSize, (index + 1) * chunkSize),
@@ -1421,13 +2302,87 @@ function createEducationalActivitiesFunctions({
       }
       await batch.commit();
     }
+    return chunkCount;
+  }
+
+  async function createAudienceSnapshot(activity, actor, options = {}) {
+    const force = options.force === true;
+    const currentRevision = Math.max(Number(activity.data.audienceSnapshotRevision || 0), 0);
+    if (!force && Number(activity.data.audienceSnapshotVersion || 0) >= AUDIENCE_SNAPSHOT_SCHEMA_VERSION) {
+      return {
+        count: Number(activity.data.audienceSnapshotCount || 0),
+        revision: Math.max(currentRevision, 1),
+        chunkCount: Number(activity.data.audienceSnapshotChunkCount || 0),
+        docPrefix: clean(activity.data.audienceSnapshotDocPrefix, 40) || 'v1_',
+        addedCount: Number(activity.data.audienceSnapshotDeltaCount || 0),
+        deltaChunkCount: Number(activity.data.audienceSnapshotDeltaChunkCount || 0),
+        deltaDocPrefix: clean(activity.data.audienceSnapshotDeltaDocPrefix, 40),
+      };
+    }
+    const previousMeta = audienceSnapshotRevisionMeta(activity.data, currentRevision);
+    const previousMembers = force && currentRevision > 0
+      ? await loadAudienceSnapshotMembersByMeta(activity.ref, previousMeta)
+      : [];
+    const previousKeys = new Set(previousMembers.map(audienceSnapshotMemberKey).filter(Boolean));
+    const members = await collectAudienceSnapshotMembers(activity.data);
+    const addedMembers = members.filter((member) => {
+      const key = audienceSnapshotMemberKey(member);
+      return Boolean(key && !previousKeys.has(key));
+    });
+    const revision = force ? Math.max(currentRevision + 1, 2) : Math.max(currentRevision, 1);
+    const docPrefix = `r${String(revision).padStart(4, '0')}_`;
+    const deltaDocPrefix = `d${String(revision).padStart(4, '0')}_`;
+    const chunkCount = await writeAudienceSnapshotChunks({
+      activity,
+      actor,
+      members,
+      revision,
+      docPrefix,
+      snapshotKind: 'full',
+    });
+    const deltaChunkCount = await writeAudienceSnapshotChunks({
+      activity,
+      actor,
+      members: addedMembers,
+      revision,
+      docPrefix: deltaDocPrefix,
+      snapshotKind: 'added',
+    });
+    const existingHistory = activity.data.audienceSnapshotRevisions
+      && typeof activity.data.audienceSnapshotRevisions === 'object'
+      ? activity.data.audienceSnapshotRevisions
+      : {};
+    const historyEntries = Object.entries({
+      ...existingHistory,
+      [String(revision)]: {
+        docPrefix,
+        chunkCount,
+        count: members.length,
+      },
+    }).sort(([a], [b]) => Number(a) - Number(b)).slice(-10);
+    const audienceSnapshotRevisions = Object.fromEntries(historyEntries);
     await activity.ref.set({
       audienceSnapshotVersion: AUDIENCE_SNAPSHOT_SCHEMA_VERSION,
+      audienceSnapshotRevision: revision,
+      audienceSnapshotDocPrefix: docPrefix,
       audienceSnapshotCount: members.length,
       audienceSnapshotChunkCount: chunkCount,
+      audienceSnapshotDeltaDocPrefix: deltaDocPrefix,
+      audienceSnapshotDeltaCount: addedMembers.length,
+      audienceSnapshotDeltaChunkCount: deltaChunkCount,
+      audienceSnapshotRevisions,
       audienceSnapshotCreatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
     }, { merge: true });
-    return members.length;
+    return {
+      count: members.length,
+      revision,
+      chunkCount,
+      docPrefix,
+      addedCount: addedMembers.length,
+      deltaChunkCount,
+      deltaDocPrefix,
+    };
   }
 
   async function notificationRecipients(activityData, sessionId = '') {
@@ -1499,7 +2454,7 @@ function createEducationalActivitiesFunctions({
 
   const saveEducationalActivityDraft = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
-    assertDraftCreator(actor);
+    await assertDraftCreator(actor);
     const draft = normalizeDraft(data?.draft || {});
     if (!draft.organizer.employeeDocumentId && !draft.organizer.employeeIdExact) {
       draft.organizer = personIdentity(actor);
@@ -1517,7 +2472,7 @@ function createEducationalActivitiesFunctions({
     const existingSnap = await activityRef.get();
     const existing = existingSnap.exists ? existingSnap.data() || {} : null;
     if (existing) {
-      if (!await canManageActivitySafe(actor, existing)) {
+      if (!await canManageActivitySafe(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (existing.status !== 'draft') {
@@ -1541,6 +2496,7 @@ function createEducationalActivitiesFunctions({
       identitySchemaVersion: IDENTITY_SCHEMA_VERSION,
       status: existing?.status || 'draft',
       sessionCount: generated.length,
+      requiredSessionCount: draft.structureMode === 'multi_session_course' ? generated.length : 0,
       createdByEmployeeId: existing?.createdByEmployeeId || actor.employeeId,
       createdByEmployeeIdExact: existing?.createdByEmployeeIdExact || actor.employeeIdExact,
       createdByEmployeeIdNormalized: existing?.createdByEmployeeIdNormalized || actor.employeeIdLegacyNormalized,
@@ -1563,6 +2519,20 @@ function createEducationalActivitiesFunctions({
           identitySchemaVersion: IDENTITY_SCHEMA_VERSION,
           activityTitle: draft.title,
           activityType: draft.activityType,
+          schemaVersion: draft.schemaVersion,
+          structureMode: draft.structureMode,
+          registrationMode: draft.registrationMode,
+          attendancePolicy: draft.attendancePolicy,
+          attendanceOpenMinutesBefore: draft.attendanceOpenMinutesBefore,
+          attendanceCloseMinutesAfter: draft.attendanceCloseMinutesAfter,
+          capacityPolicy: draft.capacityPolicy,
+          maxExtraAttendees: draft.maxExtraAttendees,
+          audiencePolicy: draft.audiencePolicy,
+          completionRule: draft.completionRule,
+          minimumAttendancePercentage: draft.minimumAttendancePercentage,
+          halfAttendanceCreditPercentage: draft.halfAttendanceCreditPercentage,
+          required: draft.structureMode === 'multi_session_course',
+          requiredSessionCount: draft.structureMode === 'multi_session_course' ? generated.length : 0,
           classification: draft.classification,
           activityStartDateKey: draft.startDateKey,
           activityEndDateKey: draft.endDateKey,
@@ -1627,7 +2597,7 @@ function createEducationalActivitiesFunctions({
 
   const updatePublishedEducationalActivity = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
-    assertManager(actor);
+    await assertManager(actor);
     const activityId = clean(data?.activityId, 200);
     if (!activityId) throw new HttpsError('invalid-argument', 'Activity unavailable.');
     const activityRef = db.collection(COLLECTIONS.activities).doc(activityId);
@@ -1637,15 +2607,18 @@ function createEducationalActivitiesFunctions({
     const bookingHistoryQuery = db.collection(COLLECTIONS.bookings)
       .where('activityId', '==', activityId)
       .limit(1);
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
     const nowMs = Date.now();
+    const audienceUpdateOperationId = deterministicId(
+      'educational_audience_update',
+      activityId,
+      personStableKey(actor),
+      nowMs,
+    );
     const result = await db.runTransaction(async (transaction) => {
       const freshActivity = await transaction.get(activityRef);
       if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (!canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (!ACTIVE_ACTIVITY_STATUSES.has(activityData.status)) {
@@ -1687,6 +2660,40 @@ function createEducationalActivitiesFunctions({
         );
       }
       const hasBookingHistory = Boolean(bookingHistory && !bookingHistory.empty);
+      if (audienceChanged) {
+        const currentPolicies = normalizeEducationalActivityPolicies(activityData);
+        if (currentPolicies.audiencePolicy !== 'live_until_registration_close') {
+          throw new HttpsError(
+            'failed-precondition',
+            'Target Audience is locked after publication for this Activity.',
+          );
+        }
+        if (activityData.status !== 'published') {
+          throw new HttpsError(
+            'failed-precondition',
+            'Target Audience can change only before the Activity starts.',
+          );
+        }
+        if (activityData.mandatoryNotificationCampaignStatus === 'processing') {
+          throw new HttpsError(
+            'aborted',
+            'Wait for the mandatory notification campaign to finish before changing the audience.',
+          );
+        }
+        const registrationStillOpen = sessionsSnap.docs.some((item) => {
+          const sessionData = item.data() || {};
+          if (sessionData.status !== 'scheduled') return false;
+          const startsAtMs = sessionData.startsAt?.toMillis?.() || 0;
+          const deadlineMs = sessionData.bookingDeadlineAt?.toMillis?.() || startsAtMs;
+          return deadlineMs > nowMs;
+        });
+        if (!registrationStillOpen && !scheduleChanged) {
+          throw new HttpsError(
+            'failed-precondition',
+            'Target Audience is locked because registration has closed.',
+          );
+        }
+      }
       if (typeChanged
         && (hasBookingHistory || activityData.mandatoryNotificationSentAt)) {
         throw new HttpsError(
@@ -1726,6 +2733,20 @@ function createEducationalActivitiesFunctions({
       const generatedSessions = scheduleChanged
         ? generateSessions(normalized.changes)
         : [];
+      if (audienceChanged && scheduleChanged) {
+        const configuredDeadlineMs = normalized.changes.bookingDeadline
+          ? Date.parse(normalized.changes.bookingDeadline)
+          : 0;
+        const registrationStillOpen = generatedSessions.some((item) => (
+          (configuredDeadlineMs || item.startsAtMs) > nowMs
+        ));
+        if (!registrationStillOpen) {
+          throw new HttpsError(
+            'failed-precondition',
+            'Target Audience is locked because registration has closed.',
+          );
+        }
+      }
       if (generatedSessions.some((item) => item.startsAtMs <= nowMs)) {
         throw new HttpsError(
           'failed-precondition',
@@ -1741,10 +2762,43 @@ function createEducationalActivitiesFunctions({
       transaction.set(activityRef, {
         ...normalized.changes,
         sessionCount: scheduleChanged ? generatedSessions.length : sessionsSnap.size,
+        requiredSessionCount: normalized.changes.structureMode === 'multi_session_course'
+          ? (scheduleChanged ? generatedSessions.length : Math.max(
+            Number(activityData.requiredSessionCount || 0),
+            sessionsSnap.docs.filter((item) => item.data()?.required !== false
+              && item.data()?.status !== 'cancelled').length,
+          ))
+          : 0,
+        ...(audienceChanged ? {
+          audienceRevisionState: 'refreshing_snapshot',
+          audienceRevisionOperationId: audienceUpdateOperationId,
+          audienceRevisionStartedAt: admin.firestore.FieldValue.serverTimestamp(),
+          audienceRevisionErrorCode: null,
+        } : {}),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
       const sessionPatch = {
         identitySchemaVersion: IDENTITY_SCHEMA_VERSION,
+        schemaVersion: normalized.changes.schemaVersion,
+        structureMode: normalized.changes.structureMode,
+        registrationMode: normalized.changes.registrationMode,
+        attendancePolicy: normalized.changes.attendancePolicy,
+        attendanceOpenMinutesBefore: normalized.changes.attendanceOpenMinutesBefore,
+        attendanceCloseMinutesAfter: normalized.changes.attendanceCloseMinutesAfter,
+        capacityPolicy: normalized.changes.capacityPolicy,
+        maxExtraAttendees: normalized.changes.maxExtraAttendees,
+        audiencePolicy: normalized.changes.audiencePolicy,
+        completionRule: normalized.changes.completionRule,
+        minimumAttendancePercentage: normalized.changes.minimumAttendancePercentage,
+        halfAttendanceCreditPercentage: normalized.changes.halfAttendanceCreditPercentage,
+        required: normalized.changes.structureMode === 'multi_session_course',
+        requiredSessionCount: normalized.changes.structureMode === 'multi_session_course'
+          ? (scheduleChanged ? generatedSessions.length : Math.max(
+            Number(activityData.requiredSessionCount || 0),
+            sessionsSnap.docs.filter((item) => item.data()?.required !== false
+              && item.data()?.status !== 'cancelled').length,
+          ))
+          : 0,
         activityTitle: normalized.changes.title,
         activityType: normalized.changes.activityType,
         classification: normalized.changes.classification,
@@ -1801,15 +2855,55 @@ function createEducationalActivitiesFunctions({
           if (!wantedIds.has(item.id)) transaction.delete(item.ref);
         });
       } else {
-        const futureSessions = sessionsSnap.docs.filter((item) => {
+        const descriptiveSessionPatch = {
+          identitySchemaVersion: sessionPatch.identitySchemaVersion,
+          schemaVersion: sessionPatch.schemaVersion,
+          structureMode: sessionPatch.structureMode,
+          registrationMode: sessionPatch.registrationMode,
+          attendancePolicy: sessionPatch.attendancePolicy,
+          attendanceOpenMinutesBefore: sessionPatch.attendanceOpenMinutesBefore,
+          attendanceCloseMinutesAfter: sessionPatch.attendanceCloseMinutesAfter,
+          capacityPolicy: sessionPatch.capacityPolicy,
+          maxExtraAttendees: sessionPatch.maxExtraAttendees,
+          audiencePolicy: sessionPatch.audiencePolicy,
+          completionRule: sessionPatch.completionRule,
+          minimumAttendancePercentage: sessionPatch.minimumAttendancePercentage,
+          halfAttendanceCreditPercentage: sessionPatch.halfAttendanceCreditPercentage,
+          required: sessionPatch.required,
+          requiredSessionCount: sessionPatch.requiredSessionCount,
+          activityTitle: sessionPatch.activityTitle,
+          activityType: sessionPatch.activityType,
+          classification: sessionPatch.classification,
+          activityStartDateKey: sessionPatch.activityStartDateKey,
+          activityEndDateKey: sessionPatch.activityEndDateKey,
+          speakerNames: sessionPatch.speakerNames,
+          speakerEmployeeIdsNormalized: sessionPatch.speakerEmployeeIdsNormalized,
+          speakerEmployeeIdsExact: sessionPatch.speakerEmployeeIdsExact,
+          speakerAuthUids: sessionPatch.speakerAuthUids,
+          speakerEmployeeDocumentIds: sessionPatch.speakerEmployeeDocumentIds,
+          organizer: sessionPatch.organizer,
+          organizerEmployeeDocumentId: sessionPatch.organizerEmployeeDocumentId,
+          organizerAuthUid: sessionPatch.organizerAuthUid,
+          deliveryMode: sessionPatch.deliveryMode,
+          location: sessionPatch.location,
+          meetingLink: sessionPatch.meetingLink,
+          audienceKeys: sessionPatch.audienceKeys,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        };
+        sessionsSnap.docs.forEach((item) => {
           const value = item.data() || {};
-          return value.status === 'scheduled' && (value.startsAt?.toMillis?.() || 0) > nowMs;
-        });
-        futureSessions.forEach((item) => {
-          const bookedCount = Number(item.data()?.bookedCount || 0);
+          const futureScheduled = value.status === 'scheduled'
+            && (value.startsAt?.toMillis?.() || 0) > nowMs;
+          const descriptiveEditable = ['scheduled', 'in_progress', 'ending'].includes(value.status);
+          const bookedCount = Number(value.bookedCount || 0);
+          if (!descriptiveEditable && !futureScheduled) return;
           transaction.set(item.ref, {
-            ...sessionPatch,
-            hasRegularSeat: bookedCount < normalized.changes.capacity,
+            ...(descriptiveEditable ? descriptiveSessionPatch : {}),
+            ...(futureScheduled ? {
+              capacity: normalized.changes.capacity,
+              bookingDeadlineAt,
+              hasRegularSeat: bookedCount < normalized.changes.capacity,
+            } : {}),
           }, { merge: true });
         });
       }
@@ -1817,9 +2911,92 @@ function createEducationalActivitiesFunctions({
         activityData,
         changes: normalized.changes,
         deliveryChanged,
+        audienceChanged,
+        audienceUpdateOperationId,
+        previousAudienceKeys: Array.isArray(activityData.audienceKeys) ? activityData.audienceKeys : [],
+        previousSpecificEmployees: Array.isArray(activityData.specificEmployees)
+          ? activityData.specificEmployees
+          : [],
         sessionCount: scheduleChanged ? generatedSessions.length : sessionsSnap.size,
       };
     });
+    if (result.audienceChanged) {
+      let audienceSnapshot;
+      try {
+        const freshSnapshot = await activityRef.get();
+        const freshActivity = { ref: activityRef, id: activityId, data: freshSnapshot.data() || {} };
+        audienceSnapshot = await createAudienceSnapshot(freshActivity, actor, { force: true });
+        await activityRef.set({
+          audienceRevisionState: 'complete',
+          audienceRevisionOperationId: null,
+          audienceRevisionCompletedAt: admin.firestore.FieldValue.serverTimestamp(),
+          audienceRevisionErrorCode: null,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+      } catch (error) {
+        await db.runTransaction(async (transaction) => {
+          const [currentActivity, currentSessions] = await Promise.all([
+            transaction.get(activityRef),
+            transaction.get(sessionsQuery),
+          ]);
+          const value = currentActivity.data() || {};
+          if (!currentActivity.exists
+            || clean(value.audienceRevisionOperationId, 200)
+              !== result.audienceUpdateOperationId) return;
+          transaction.set(activityRef, {
+            audienceKeys: result.previousAudienceKeys,
+            specificEmployees: result.previousSpecificEmployees,
+            audienceRevisionState: 'failed_rolled_back',
+            audienceRevisionOperationId: null,
+            audienceRevisionErrorCode: safeErrorCode(error),
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }, { merge: true });
+          currentSessions.docs.forEach((item) => {
+            const sessionData = item.data() || {};
+            if (['completed', 'cancelled'].includes(sessionData.status)) return;
+            transaction.set(item.ref, {
+              audienceKeys: result.previousAudienceKeys,
+              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            }, { merge: true });
+          });
+        });
+        throw error;
+      }
+      const currentActivity = await activityRef.get();
+      const currentActivityData = currentActivity.data() || {};
+      const policies = normalizeEducationalActivityPolicies(currentActivityData);
+      const autoEnrollment = policies.structureMode === 'multi_session_course'
+        && policies.registrationMode === 'auto_enroll';
+      if (autoEnrollment && audienceSnapshot.addedCount > 0) {
+        const operationVersion = Date.now();
+        await activityRef.set({
+          autoEnrollmentState: 'pending',
+          autoEnrollmentOperationVersion: operationVersion,
+          autoEnrollmentChunkIndex: 0,
+          autoEnrollmentMemberOffset: 0,
+          autoEnrollmentSnapshotPrefix: audienceSnapshot.deltaDocPrefix,
+          autoEnrollmentSnapshotChunkCount: audienceSnapshot.deltaChunkCount,
+          autoEnrollmentAudienceRevision: audienceSnapshot.revision,
+          autoEnrollmentProcessedEmployeeCount: 0,
+          autoEnrollmentFailedEmployeeCount: 0,
+          autoEnrollmentStartedAt: admin.firestore.FieldValue.serverTimestamp(),
+          autoEnrollmentCompletedAt: null,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        await enqueueAutoEnrollmentTask({
+          activityId,
+          operationVersion,
+          chunkIndex: 0,
+          memberOffset: 0,
+        });
+      }
+      if (currentActivityData.activityType === 'mandatory' && audienceSnapshot.addedCount > 0) {
+        await enqueueMandatoryAnnouncementTask({
+          activityId,
+          audienceRevision: audienceSnapshot.revision,
+        });
+      }
+    }
     if (result.deliveryChanged) {
       await writeOperationalNotifications({
         eventType: 'educational_activity_updated',
@@ -1845,13 +3022,17 @@ function createEducationalActivitiesFunctions({
   });
 
   const loadAvailableEducationalSessions = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
+    const nowMs = Date.now();
     const audienceKeys = buildAudienceKeysForEmployee(actor.employee);
     if (await legacyIdentityIsUnique(actor)) {
       audienceKeys.push(`employee:${actor.employeeIdLegacyNormalized}`);
     }
     const home = data?.home === true;
-    const requestedPageSize = Math.min(Math.max(Number(data?.pageSize || AVAILABLE_PAGE_SIZE), 1), AVAILABLE_PAGE_SIZE);
+    const requestedPageSize = Math.min(
+      Math.max(Number(data?.pageSize || AVAILABLE_PAGE_SIZE), 1),
+      AVAILABLE_PAGE_SIZE,
+    );
     const cursorStartsAtMillis = Number(data?.cursorStartsAtMillis || 0);
     const cursorId = clean(data?.cursorId, 200);
     const excludedActivityIds = new Set(
@@ -1860,102 +3041,186 @@ function createEducationalActivitiesFunctions({
         .filter(Boolean)
         .slice(0, 300),
     );
-    const bookedActivityIds = new Set();
-    let bookingCursor = null;
-    let bookingScanned = 0;
-    do {
-      let bookingQuery = db.collection(COLLECTIONS.bookings)
-        .where('employeeAuthUid', '==', actor.uid)
-        .where('status', 'in', ['booked', 'extra_approved'])
-        .orderBy('startsAt', 'asc')
-        .limit(100);
-      if (bookingCursor) bookingQuery = bookingQuery.startAfter(bookingCursor);
-      const bookingPage = await bookingQuery.get();
-      if (bookingPage.empty) break;
-      bookingPage.docs.forEach((item) => {
-        const activityId = clean(item.data()?.activityId, 200);
-        if (activityId) bookedActivityIds.add(activityId);
-      });
-      bookingScanned += bookingPage.size;
-      bookingCursor = bookingPage.docs[bookingPage.docs.length - 1];
-      if (bookingPage.size < 100) break;
-    } while (bookingScanned < MAX_ACTIVE_BOOKINGS_SCAN);
-    const now = Date.now();
-    const sessions = [];
-    const pageActivityIds = new Set();
-    let scanned = 0;
-    let cursor = cursorStartsAtMillis > 0 && cursorId
-      ? {
-        startsAt: admin.firestore.Timestamp.fromMillis(cursorStartsAtMillis),
-        id: cursorId,
-      }
-      : null;
-    let lastScanned = null;
-    let exhausted = false;
+    const bookingScanCap = home ? 120 : MAX_ACTIVE_BOOKINGS_SCAN;
     const scanLimit = home ? 100 : MAX_AVAILABLE_SESSION_SCAN;
     const resultLimit = home ? 10 : requestedPageSize;
-    do {
-      let sessionQuery = db.collection(COLLECTIONS.sessions)
-        .where('audienceKeys', 'array-contains-any', audienceKeys)
-        .where('activityStatus', '==', 'published')
-        .where('status', '==', 'scheduled');
-      sessionQuery = sessionQuery
-        .where('startsAt', '>', admin.firestore.Timestamp.now())
-        .orderBy('startsAt', 'asc')
-        .orderBy(admin.firestore.FieldPath.documentId(), 'asc')
-        .limit(AVAILABLE_PAGE_SIZE);
-      if (cursor) sessionQuery = sessionQuery.startAfter(cursor.startsAt, cursor.id);
-      let page;
-      try {
-        page = await sessionQuery.get();
-      } catch (error) {
-        console.error('educational_available_query_failed', {
-          code: clean(error?.code, 80),
-          home,
-          audienceKeyCount: audienceKeys.length,
-          hasCursor: !!cursor,
+    const activeBookingsPromise = (async () => {
+      const bookedActivityIds = new Set();
+      let nextBookingDoc = null;
+      let bookingCursor = null;
+      let bookingScanned = 0;
+      do {
+        const bookingPageLimit = Math.min(100, bookingScanCap - bookingScanned);
+        let bookingQuery = db.collection(COLLECTIONS.bookings)
+          .where('employeeAuthUid', '==', actor.uid)
+          .where('status', 'in', ['booked', 'extra_approved'])
+          .orderBy('startsAt', 'asc')
+          .limit(bookingPageLimit);
+        if (bookingCursor) bookingQuery = bookingQuery.startAfter(bookingCursor);
+        const bookingPage = await bookingQuery.get();
+        if (bookingPage.empty) break;
+        bookingPage.docs.forEach((item) => {
+          const bookingData = item.data() || {};
+          const activityId = clean(bookingData.activityId, 200);
+          if (activityId) bookedActivityIds.add(activityId);
+          if (!nextBookingDoc && (bookingData.startsAt?.toMillis?.() || 0) > nowMs) {
+            nextBookingDoc = item;
+          }
         });
-        throw error;
+        bookingScanned += bookingPage.size;
+        bookingCursor = bookingPage.docs[bookingPage.docs.length - 1];
+        if (bookingPage.size < bookingPageLimit) break;
+      } while (bookingScanned < bookingScanCap);
+      return { bookedActivityIds, nextBookingDoc };
+    })();
+
+    const candidateSessionsPromise = (async () => {
+      const candidates = new Map();
+      let scanned = 0;
+      let cursor = cursorStartsAtMillis > 0 && cursorId
+        ? {
+          startsAt: admin.firestore.Timestamp.fromMillis(cursorStartsAtMillis),
+          id: cursorId,
+        }
+        : null;
+      let lastScanned = null;
+      let exhausted = false;
+      do {
+        let sessionQuery = db.collection(COLLECTIONS.sessions)
+          .where('audienceKeys', 'array-contains-any', audienceKeys)
+          .where('activityStatus', '==', 'published')
+          .where('status', '==', 'scheduled')
+          .where('startsAt', '>', admin.firestore.Timestamp.fromMillis(nowMs))
+          .orderBy('startsAt', 'asc')
+          .orderBy(admin.firestore.FieldPath.documentId(), 'asc')
+          .limit(AVAILABLE_PAGE_SIZE);
+        if (cursor) sessionQuery = sessionQuery.startAfter(cursor.startsAt, cursor.id);
+        let page;
+        try {
+          page = await sessionQuery.get();
+        } catch (error) {
+          console.error('educational_available_query_failed', {
+            code: clean(error?.code, 80),
+            home,
+            audienceKeyCount: audienceKeys.length,
+            hasCursor: !!cursor,
+          });
+          throw error;
+        }
+        if (page.empty) {
+          exhausted = true;
+          break;
+        }
+        scanned += page.size;
+        page.docs.forEach((item) => {
+          const value = item.data() || {};
+          const activityId = clean(value.activityId, 200);
+          if (!activityId || excludedActivityIds.has(activityId)) return;
+          const availability = regularSessionAvailability(value, nowMs);
+          const current = candidates.get(activityId) || {
+            activityId,
+            first: item,
+            nextBookable: null,
+            observedBookableSessionCount: 0,
+            observedAvailableSeats: 0,
+          };
+          if (availability.state === 'available') {
+            current.observedBookableSessionCount += 1;
+            current.observedAvailableSeats += availability.availableSeats;
+            if (!current.nextBookable) current.nextBookable = item;
+          }
+          candidates.set(activityId, current);
+        });
+        lastScanned = page.docs[page.docs.length - 1];
+        cursor = {
+          startsAt: lastScanned.data()?.startsAt,
+          id: lastScanned.id,
+        };
+        if (page.size < AVAILABLE_PAGE_SIZE) {
+          exhausted = true;
+          break;
+        }
+      } while (scanned < scanLimit);
+      return { candidates, exhausted, lastScanned };
+    })();
+
+    const [activeBookingsResult, candidateSessionsResult] = await Promise.allSettled([
+      activeBookingsPromise,
+      candidateSessionsPromise,
+    ]);
+    if (activeBookingsResult.status === 'rejected') throw activeBookingsResult.reason;
+    if (candidateSessionsResult.status === 'rejected') throw candidateSessionsResult.reason;
+    const { bookedActivityIds, nextBookingDoc } = activeBookingsResult.value;
+    const { candidates, exhausted, lastScanned } = candidateSessionsResult.value;
+    bookedActivityIds.forEach((activityId) => candidates.delete(activityId));
+
+    const candidatePriority = (candidate) => {
+      const value = candidate.first.data() || {};
+      const selfBooking = clean(value.registrationMode, 40) === 'self_booking';
+      const mandatory = clean(value.activityType, 20) === 'mandatory';
+      if (mandatory && selfBooking) return 0;
+      if (selfBooking) return 1;
+      if (mandatory) return 2;
+      return 3;
+    };
+    const orderedCandidates = Array.from(candidates.values()).sort((left, right) => (
+      candidatePriority(left) - candidatePriority(right)
+      || (left.first.data()?.startsAt?.toMillis?.() || 0)
+        - (right.first.data()?.startsAt?.toMillis?.() || 0)
+    ));
+    const resolvedCandidates = await resolveAvailableCandidatesWithBoundedConcurrency({
+      orderedCandidates,
+      resultLimit,
+      exactAvailability: (activityId) => exactFutureActivityAvailability(activityId, nowMs),
+    });
+    const sessions = resolvedCandidates
+      .filter(({ exact }) => ['available', 'all_full'].includes(exact.availabilityState)
+        && exact.representative)
+      .map(({ exact }) => sessionResponse(exact.representative.id, {
+        ...(exact.representative.data() || {}),
+        availabilityState: exact.availabilityState,
+        bookableSessionCount: exact.bookableSessionCount,
+        futureSessionCount: exact.futureSessionCount,
+        totalAvailableSeats: exact.totalAvailableSeats,
+      }))
+      .slice(0, resultLimit);
+    const nextCursor = !exhausted && lastScanned
+      ? {
+        cursorStartsAtMillis: lastScanned.data()?.startsAt?.toMillis?.() || 0,
+        cursorId: lastScanned.id,
       }
-      if (page.empty) {
-        exhausted = true;
-        break;
-      }
-      scanned += page.size;
-      page.docs.forEach((item) => {
-        if (sessions.length >= resultLimit) return;
-        const session = item.data() || {};
-        const activityId = clean(session.activityId, 200);
-        if (bookedActivityIds.has(activityId)) return;
-        if (excludedActivityIds.has(activityId) || pageActivityIds.has(activityId)) return;
-        if (pageActivityIds.size >= resultLimit) return;
-        pageActivityIds.add(activityId);
-        sessions.push(sessionResponse(item.id, session));
-      });
-      lastScanned = page.docs[page.docs.length - 1];
-      cursor = {
-        startsAt: lastScanned.data()?.startsAt,
-        id: lastScanned.id,
+      : null;
+    const summary = home ? (() => {
+      const selfBookableSessions = sessions.filter((item) => item.registrationMode === 'self_booking');
+      const mandatoryActionCount = selfBookableSessions.filter((item) => (
+        item.activityType === 'mandatory'
+        && (item.availabilityState === 'available'
+          || item.capacityPolicy === 'waitlist'
+          || item.capacityPolicy === 'approved_overbooking')
+      )).length;
+      return {
+        visibleActivityCount: sessions.length,
+        hasMoreAvailable: !!nextCursor,
+        mandatoryActionCount,
+        selfBookableCount: selfBookableSessions.length,
+        managedActivityCount: sessions.length - selfBookableSessions.length,
+        nextBooking: nextBookingDoc
+          ? bookingResponse(nextBookingDoc.id, nextBookingDoc.data() || {})
+          : null,
+        recommendedTab: selfBookableSessions.length
+          ? 'available'
+          : nextBookingDoc ? 'bookings' : 'available',
       };
-      if (page.size < AVAILABLE_PAGE_SIZE) {
-        exhausted = true;
-        break;
-      }
-      if (home && sessions.length >= resultLimit) break;
-    } while (scanned < scanLimit);
+    })() : null;
     return {
       sessions,
-      nextCursor: !exhausted && lastScanned
-        ? {
-          cursorStartsAtMillis: lastScanned.data()?.startsAt?.toMillis?.() || 0,
-          cursorId: lastScanned.id,
-        }
-        : null,
+      nextCursor,
+      ...(summary ? { summary } : {}),
     };
   });
 
   const loadMyEducationalBookings = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const pageSize = Math.min(Math.max(Number(data?.pageSize || 100), 1), 100);
     const docs = await loadActorEducationalDocuments({
       collectionName: COLLECTIONS.bookings,
@@ -1971,8 +3236,8 @@ function createEducationalActivitiesFunctions({
   const publishEducationalActivity = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
     const activity = await getActivity(data?.activityId);
-    assertDraftCreator(actor);
-    if (!await canManageActivitySafe(actor, activity.data)) {
+    await assertDraftCreator(actor);
+    if (!await canManageActivitySafe(actor)) {
       throw new HttpsError('permission-denied', 'Access restricted.');
     }
     const alreadyPublished = activity.data.status === 'published';
@@ -1986,13 +3251,38 @@ function createEducationalActivitiesFunctions({
     if (sessionsSnap.size > MAX_SESSIONS_PER_ACTIVITY) {
       throw new HttpsError('resource-exhausted', `Activities can contain up to ${MAX_SESSIONS_PER_ACTIVITY} sessions.`);
     }
+    let audienceRevision = Math.max(
+      Number(activity.data.audienceSnapshotRevision || 0),
+      Number(activity.data.audienceSnapshotVersion || 0) > 0 ? 1 : 0,
+    );
     if (!alreadyPublished) {
-      await createAudienceSnapshot(activity, actor);
+      const audienceSnapshot = await createAudienceSnapshot(activity, actor);
+      const audienceCount = audienceSnapshot.count;
+      audienceRevision = audienceSnapshot.revision;
+      const policies = normalizeEducationalActivityPolicies(activity.data);
+      const autoEnrollment = policies.structureMode === 'multi_session_course'
+        && policies.registrationMode === 'auto_enroll';
+      const autoEnrollmentOperationVersion = Date.now();
       const batch = db.batch();
       batch.set(activity.ref, {
         status: 'published',
         publishedAt: admin.firestore.FieldValue.serverTimestamp(),
         publishedBy: actor.employeeIdNormalized,
+        ...(autoEnrollment ? {
+          autoEnrollmentState: audienceCount > 0 ? 'pending' : 'completed',
+          autoEnrollmentOperationVersion,
+          autoEnrollmentChunkIndex: 0,
+          autoEnrollmentMemberOffset: 0,
+          autoEnrollmentSnapshotPrefix: audienceSnapshot.deltaDocPrefix || audienceSnapshot.docPrefix,
+          autoEnrollmentSnapshotChunkCount: audienceSnapshot.deltaChunkCount || audienceSnapshot.chunkCount,
+          autoEnrollmentAudienceRevision: audienceSnapshot.revision,
+          autoEnrollmentProcessedEmployeeCount: 0,
+          autoEnrollmentFailedEmployeeCount: 0,
+          autoEnrollmentStartedAt: admin.firestore.FieldValue.serverTimestamp(),
+          autoEnrollmentCompletedAt: audienceCount > 0
+            ? null
+            : admin.firestore.FieldValue.serverTimestamp(),
+        } : {}),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
       sessionsSnap.docs.forEach((item) => batch.set(item.ref, {
@@ -2002,6 +3292,22 @@ function createEducationalActivitiesFunctions({
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true }));
       await batch.commit();
+      if (autoEnrollment && audienceCount > 0) {
+        await enqueueAutoEnrollmentTask({
+          activityId: activity.id,
+          operationVersion: autoEnrollmentOperationVersion,
+          chunkIndex: 0,
+          memberOffset: 0,
+        });
+      }
+    }
+    const notifiedRevision = Math.max(Number(activity.data.mandatoryNotificationAudienceRevision || 0), 0);
+    if (activity.data.activityType === 'mandatory'
+      && audienceRevision > notifiedRevision) {
+      await enqueueMandatoryAnnouncementTask({
+        activityId: activity.id,
+        audienceRevision,
+      });
     }
     console.log('educational_activity_published', { activityId: activity.id, actor: actor.employeeIdNormalized });
     return { activityId: activity.id, published: true, unchanged: alreadyPublished };
@@ -2012,6 +3318,16 @@ function createEducationalActivitiesFunctions({
     const activity = await getActivity(data?.activityId);
     const session = await getSession(data?.sessionId);
     await assertSessionActivity(session, activity.id);
+    const policies = normalizeEducationalActivityPolicies(activity.data);
+    if (policies.structureMode !== 'repeated_offering'
+      || policies.registrationMode !== 'self_booking') {
+      throw new HttpsError(
+        'failed-precondition',
+        policies.structureMode === 'multi_session_course'
+          ? 'Register for the full course instead of one Session.'
+          : 'Self booking is unavailable for this Activity.',
+      );
+    }
     if (!['published', 'in_progress'].includes(activity.data.status) || session.data.status !== 'scheduled') {
       throw new HttpsError('failed-precondition', 'Session is unavailable.');
     }
@@ -2105,6 +3421,201 @@ function createEducationalActivitiesFunctions({
     return { bookingId: selectedBookingRef.id, status: 'booked' };
   });
 
+  const registerEducationalCourse = onEducationalCall(async (data, context) => {
+    const actor = await actorFor(context, data);
+    const activity = await getActivity(data?.activityId);
+    const policies = normalizeEducationalActivityPolicies(activity.data);
+    if (policies.structureMode !== 'multi_session_course'
+      || policies.registrationMode !== 'self_booking') {
+      throw new HttpsError('failed-precondition', 'Self registration is unavailable for this Activity.');
+    }
+    if (!ACTIVE_ACTIVITY_STATUSES.has(activity.data.status)
+      || !await actorAudienceMatches(activity.data.audienceKeys, actor)) {
+      throw new HttpsError('permission-denied', 'You are not eligible for this course.');
+    }
+    const sessionDocs = await loadCourseSessions(activity.id);
+    const result = await createCourseEnrollment({
+      activity,
+      sessionDocs,
+      participant: {
+        authUid: actor.uid,
+        employeeDocumentId: actor.employeeDocId,
+        employeeId: actor.employeeId,
+        employeeIdExact: actor.employeeIdExact,
+        employeeIdLegacyNormalized: actor.employeeIdLegacyNormalized,
+        fullName: actor.fullName,
+        role: actor.role,
+      },
+      enrollmentMode: 'self_booking',
+      allowApprovedExtra: false,
+    });
+    return { activityId: activity.id, status: 'registered', ...result };
+  });
+
+  const cancelEducationalEnrollment = onEducationalCall(async (data, context) => {
+    const actor = await actorFor(context, data);
+    const enrollmentGroupId = clean(data?.enrollmentGroupId, 200);
+    if (!enrollmentGroupId) throw new HttpsError('invalid-argument', 'Course registration unavailable.');
+    const bookingsSnap = await db.collection(COLLECTIONS.bookings)
+      .where('enrollmentGroupId', '==', enrollmentGroupId)
+      .limit(MAX_SESSIONS_PER_ACTIVITY + 1)
+      .get();
+    if (bookingsSnap.empty) throw new HttpsError('not-found', 'Course registration unavailable.');
+    if (bookingsSnap.size > MAX_SESSIONS_PER_ACTIVITY) {
+      throw new HttpsError('resource-exhausted', 'Course registration is too large to cancel safely.');
+    }
+    const first = bookingsSnap.docs[0].data() || {};
+    const activity = await getActivity(first.activityId);
+    const legacyUnique = await legacyIdentityIsUnique(actor);
+    const actorOwnsEnrollment = bookingsSnap.docs.every((item) => personMatches(
+      item.data() || {},
+      actor,
+      { allowLegacy: true, legacyUnique },
+    ));
+    const managerAccess = await canManageActivitySafe(actor);
+    if (!actorOwnsEnrollment && !managerAccess) {
+      throw new HttpsError('permission-denied', 'Access restricted.');
+    }
+    if (actorOwnsEnrollment
+      && !managerAccess
+      && clean(first.enrollmentMode, 40) !== 'self_booking') {
+      throw new HttpsError(
+        'failed-precondition',
+        'This course registration is managed by the Activity manager.',
+      );
+    }
+    const cancellationReason = managerAccess && !actorOwnsEnrollment
+      ? 'manager_removed_course_enrollment'
+      : 'employee_cancelled_course';
+    const cancelledCount = await db.runTransaction(async (transaction) => {
+      const [freshActivity, freshBookings, freshSessions] = await Promise.all([
+        transaction.get(activity.ref),
+        Promise.all(bookingsSnap.docs.map((item) => transaction.get(item.ref))),
+        Promise.all(bookingsSnap.docs.map((item) => transaction.get(
+          db.collection(COLLECTIONS.sessions).doc(clean(item.data()?.sessionId, 200)),
+        ))),
+      ]);
+      if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
+      let cancelled = 0;
+      for (let index = 0; index < freshBookings.length; index += 1) {
+        const bookingSnap = freshBookings[index];
+        const sessionSnap = freshSessions[index];
+        if (!bookingSnap.exists || !sessionSnap.exists) continue;
+        const booking = bookingSnap.data() || {};
+        const session = sessionSnap.data() || {};
+        if (!ACTIVE_BOOKING_STATUSES.has(booking.status)) continue;
+        const block = bookingCancellationBlockReason({
+          booking,
+          session,
+          activity: freshActivity.data() || {},
+          nowMs: Date.now(),
+        });
+        if (block) throw new HttpsError('failed-precondition', block);
+        const counter = booking.bookingType === 'extra' ? 'extraAttendeeCount' : 'bookedCount';
+        transaction.set(bookingSnap.ref, {
+          status: 'cancelled',
+          cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
+          cancelledBy: personStableKey(actor),
+          cancellationReason,
+          reminderVersion: Number(booking.reminderVersion || 1) + 1,
+          reminderState: 'cancelled',
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        transaction.set(sessionSnap.ref, {
+          [counter]: Math.max(Number(session[counter] || 0) - 1, 0),
+          ...(counter === 'bookedCount'
+            ? { hasRegularSeat: Number(session.bookedCount || 0) - 1 < Number(session.capacity || 0) }
+            : {}),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+        cancelled += 1;
+      }
+      if (cancelled > 0) {
+        const activityData = freshActivity.data() || {};
+        transaction.set(activity.ref, {
+          registeredEmployeeCount: Math.max(Number(activityData.registeredEmployeeCount || 0) - 1, 0),
+          registrationBookingCount: Math.max(
+            Number(activityData.registrationBookingCount || 0) - cancelled,
+            0,
+          ),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+      }
+      return cancelled;
+    });
+    return { enrollmentGroupId, status: 'cancelled', cancelledBookingCount: cancelledCount };
+  });
+
+  const assignEducationalParticipants = onEducationalCall(async (data, context) => {
+    const actor = await actorFor(context, data);
+    await assertManager(actor);
+    const activity = await getActivity(data?.activityId);
+    if (!await canManageActivitySafe(actor)) {
+      throw new HttpsError('permission-denied', 'Access restricted.');
+    }
+    const policies = normalizeEducationalActivityPolicies(activity.data);
+    if (policies.structureMode !== 'multi_session_course'
+      || policies.registrationMode !== 'manager_assignment') {
+      throw new HttpsError('failed-precondition', 'Manager Assignment is unavailable for this Activity.');
+    }
+    const people = normalizePeople(data?.people).slice(0, 25);
+    if (!people.length) throw new HttpsError('invalid-argument', 'Select at least one employee.');
+    const sessionDocs = await loadCourseSessions(activity.id);
+    const results = [];
+    for (const participant of people) {
+      try {
+        const enrollment = await createCourseEnrollment({
+          activity,
+          sessionDocs,
+          participant,
+          enrollmentMode: 'manager_assignment',
+          requireAudienceMatch: true,
+          allowApprovedExtra: true,
+        });
+        let notificationWarning = '';
+        if (enrollment.createdBookingCount > 0) {
+          try {
+            await writeCourseEnrollmentNotification({
+              activity,
+              participant,
+              enrollmentMode: 'manager_assignment',
+              enrollmentGroupId: enrollment.enrollmentGroupId,
+              enrollmentVersion: enrollment.enrollmentVersion,
+            });
+          } catch (notificationError) {
+            notificationWarning = 'Enrollment was created, but its notification could not be delivered.';
+            console.error('educational_course_assignment_notification_failed', {
+              activityId: activity.id,
+              employeeIdExact: participant.employeeIdExact,
+              message: clean(notificationError?.message, 240),
+            });
+          }
+        }
+        results.push({
+          employeeIdExact: participant.employeeIdExact,
+          employeeName: participant.fullName,
+          status: enrollment.createdBookingCount > 0 ? 'assigned' : 'unchanged',
+          enrollmentGroupId: enrollment.enrollmentGroupId,
+          ...(notificationWarning ? { message: notificationWarning } : {}),
+        });
+      } catch (error) {
+        results.push({
+          employeeIdExact: participant.employeeIdExact,
+          employeeName: participant.fullName,
+          status: 'failed',
+          message: clean(error?.message, 240),
+        });
+      }
+    }
+    return {
+      activityId: activity.id,
+      assigned: results.filter((item) => item.status === 'assigned').length,
+      unchanged: results.filter((item) => item.status === 'unchanged').length,
+      failed: results.filter((item) => item.status === 'failed').length,
+      results,
+    };
+  });
+
   const cancelEducationalBooking = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
     const bookingRef = db.collection(COLLECTIONS.bookings).doc(clean(data?.bookingId, 200));
@@ -2156,6 +3667,11 @@ function createEducationalActivitiesFunctions({
   const submitEducationalAttendanceRequest = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
     const activity = await getActivity(data?.activityId);
+    const policies = normalizeEducationalActivityPolicies(activity.data);
+    if (policies.capacityPolicy === 'strict_capacity') {
+      throw new HttpsError('failed-precondition', 'This Activity uses strict capacity and does not accept requests.');
+    }
+    const requestType = requestTypeForCapacityPolicy(policies.capacityPolicy);
     const requestedSessionId = clean(data?.requestedSessionId, 200);
     const reason = clean(data?.reason, 500);
     if (!requestedSessionId) throw new HttpsError('invalid-argument', 'Select one full session.');
@@ -2174,12 +3690,18 @@ function createEducationalActivitiesFunctions({
       .where('startsAt', '>', admin.firestore.Timestamp.fromMillis(nowMs))
       .orderBy('startsAt', 'asc')
       .limit(MAX_SESSIONS_PER_ACTIVITY + 1);
+    const actorCourseBookingsQuery = db.collection(COLLECTIONS.bookings)
+      .where('employeeAuthUid', '==', actor.uid)
+      .where('activityId', '==', activity.id)
+      .orderBy('startsAt', 'asc')
+      .limit(MAX_SESSIONS_PER_ACTIVITY);
     await db.runTransaction(async (transaction) => {
-      const [freshActivity, futureSessionsSnap, requestSnaps, bookingSnaps] = await Promise.all([
+      const [freshActivity, futureSessionsSnap, requestSnaps, bookingSnaps, actorCourseBookings] = await Promise.all([
         transaction.get(activity.ref),
         transaction.get(futureSessionsQuery),
         Promise.all(requestRefs.map((ref) => transaction.get(ref))),
         Promise.all(bookingRefs.map((ref) => transaction.get(ref))),
+        transaction.get(actorCourseBookingsQuery),
       ]);
       const requestSnap = scopedSnapshotForActor(requestSnaps, actor, legacyUnique);
       const bookingSnap = scopedSnapshotForActor(bookingSnaps, actor, legacyUnique);
@@ -2200,26 +3722,59 @@ function createEducationalActivitiesFunctions({
       if (!requestedSessionSnap) {
         throw new HttpsError('failed-precondition', 'Selected session is unavailable.');
       }
-      const hasAvailableRegularSeat = futureSessionsSnap.docs.some((item) => {
-        const sessionData = item.data() || {};
-        return Number(sessionData.bookedCount || 0) < Number(sessionData.capacity || 0);
-      });
+      const requiredSessions = futureSessionsSnap.docs.filter((item) => item.data()?.required !== false);
+      const availableRequiredCount = requiredSessions.filter((item) => (
+        regularSessionAvailability(item.data() || {}, nowMs).state === 'available'
+      )).length;
+      const hasAvailableRegularSeat = policies.structureMode === 'multi_session_course'
+        ? requiredSessions.length > 0 && availableRequiredCount === requiredSessions.length
+        : availableRequiredCount > 0;
       if (hasAvailableRegularSeat) {
-        throw new HttpsError('failed-precondition', 'Book an available session instead.');
+        throw new HttpsError(
+          'failed-precondition',
+          policies.structureMode === 'multi_session_course'
+            ? 'Register for the available course instead.'
+            : 'Book an available session instead.',
+        );
       }
       const requestedSessionData = requestedSessionSnap.data() || {};
+      if (policies.structureMode === 'multi_session_course') {
+        const expectedRequiredSessionCount = Math.max(
+          Number(activityData.requiredSessionCount || 0),
+          requiredSessions.length,
+        );
+        if (!requiredSessions.length || requiredSessions.length !== expectedRequiredSessionCount) {
+          throw new HttpsError('failed-precondition', 'Full course registration has closed.');
+        }
+      }
       if (clean(requestedSessionData.activityId, 200) !== activity.id
         || requestedSessionData.status !== 'scheduled'
         || (requestedSessionData.startsAt?.toMillis?.() || 0) <= nowMs) {
         throw new HttpsError('failed-precondition', 'Session unavailable.');
       }
+      const requestedAvailability = regularSessionAvailability(requestedSessionData, nowMs);
+      if (requestedAvailability.state !== 'full') {
+        throw new HttpsError(
+          'failed-precondition',
+          requestedAvailability.state === 'registration_closed'
+            ? 'Registration is closed for the selected Session.'
+            : 'Attendance Requests are available only for a full Session.',
+        );
+      }
       const existingRequest = requestSnap?.exists ? requestSnap.data() || {} : {};
       if (['pending', 'approved'].includes(existingRequest.status)) {
         throw new HttpsError('already-exists', 'Attendance request already exists.');
       }
-      if (bookingSnap?.exists && ACTIVE_BOOKING_STATUSES.has(bookingSnap.data()?.status)) {
+      const hasActiveCourseBooking = actorCourseBookings.docs.some((item) => (
+        ACTIVE_BOOKING_STATUSES.has(item.data()?.status)
+      ));
+      if ((bookingSnap?.exists && ACTIVE_BOOKING_STATUSES.has(bookingSnap.data()?.status))
+        || hasActiveCourseBooking) {
         throw new HttpsError('already-exists', 'You already have a booking for this activity.');
       }
+      const queuePosition = requestType === 'waitlist'
+        ? Number(requestedSessionData.waitlistSequence || 0) + 1
+        : 0;
       transaction.set(requestRef, {
         activityId: activity.id,
         employeeId: actor.employeeId,
@@ -2232,6 +3787,8 @@ function createEducationalActivitiesFunctions({
         identitySchemaVersion: IDENTITY_SCHEMA_VERSION,
         requestedSessionId: requestedSessionSnap.id,
         preferredSessionIds: [requestedSessionSnap.id],
+        requestType,
+        queuePosition,
         reason,
         status: 'pending',
         approvedSessionId: null,
@@ -2243,6 +3800,12 @@ function createEducationalActivitiesFunctions({
         requestedAt: admin.firestore.FieldValue.serverTimestamp(),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
+      if (requestType === 'waitlist') {
+        transaction.set(requestedSessionSnap.ref, {
+          waitlistSequence: queuePosition,
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+      }
     });
     const decisionMakers = new Map();
     const addDecisionMaker = (value) => {
@@ -2299,31 +3862,94 @@ function createEducationalActivitiesFunctions({
     return { requestId: requestRef.id, status: 'cancelled' };
   });
 
+  async function loadActorActivityBookings(activityId, actor) {
+    try {
+      return await db.collection(COLLECTIONS.bookings)
+        .where('employeeAuthUid', '==', actor.uid)
+        .where('activityId', '==', activityId)
+        .orderBy('startsAt', 'asc')
+        .limit(MAX_SESSIONS_PER_ACTIVITY)
+        .get();
+    } catch (error) {
+      const code = clean(error?.code || error?.message, 300).toLowerCase();
+      if (!code.includes('failed-precondition') && !code.includes('index')) throw error;
+      const fallback = await db.collection(COLLECTIONS.bookings)
+        .where('employeeAuthUid', '==', actor.uid)
+        .orderBy('startsAt', 'desc')
+        .limit(MAX_ACTIVE_BOOKINGS_SCAN)
+        .get();
+      return {
+        docs: fallback.docs
+          .filter((item) => clean(item.data()?.activityId, 200) === activityId)
+          .sort((left, right) => (left.data()?.startsAt?.toMillis?.() || 0)
+            - (right.data()?.startsAt?.toMillis?.() || 0)),
+      };
+    }
+  }
+
   const loadEducationalActivityBundle = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const activity = await getActivity(data?.activityId);
-    const [bookingSnap, requestSnap] = await Promise.all([
-      resolveActorEducationalDocument({
-        collectionName: COLLECTIONS.bookings,
-        activityId: activity.id,
-        actor,
-      }),
-      resolveActorEducationalDocument({
-        collectionName: COLLECTIONS.requests,
-        activityId: activity.id,
-        actor,
-      }),
-    ]);
-    const employeeVisible = activity.data.status !== 'draft'
-      && ((activity.data.status !== 'cancelled' && await actorAudienceMatches(activity.data.audienceKeys, actor))
-        || bookingSnap?.exists);
-    const assignmentLegacyUnique = await operationalLegacyUnique(actor, activity.data);
+    const mode = clean(data?.mode, 30) === 'management' ? 'management' : 'employee';
+    const stableScopedAssignment = isAssignedSpeaker(actor, activity.data, false)
+      || isAssignedOrganizer(actor, activity.data, false);
+    const managerAccess = mode === 'management'
+      ? await canManageActivitySafe(actor)
+      : false;
+    const assignmentLegacyUnique = stableScopedAssignment || managerAccess
+      ? false
+      : await legacyIdentityIsUnique(actor);
     const speakerVisible = !['draft', 'cancelled'].includes(activity.data.status)
       && isAssignedSpeaker(actor, activity.data, assignmentLegacyUnique);
     const organizerVisible = !['draft', 'cancelled'].includes(activity.data.status)
       && isAssignedOrganizer(actor, activity.data, assignmentLegacyUnique);
-    const managerAccess = await canManageActivitySafe(actor, activity.data);
+
+    let bookingSnap = null;
+    let requestSnap = null;
+    let actorBookingDocs = [];
+    if (mode !== 'management') {
+      const [resolvedBooking, resolvedRequest, actorBookingsPage] = await Promise.all([
+        resolveActorEducationalDocument({
+          collectionName: COLLECTIONS.bookings,
+          activityId: activity.id,
+          actor,
+        }),
+        resolveActorEducationalDocument({
+          collectionName: COLLECTIONS.requests,
+          activityId: activity.id,
+          actor,
+        }),
+        loadActorActivityBookings(activity.id, actor),
+      ]);
+      bookingSnap = resolvedBooking;
+      requestSnap = resolvedRequest;
+      actorBookingDocs = actorBookingsPage.docs.length
+        ? actorBookingsPage.docs
+        : bookingSnap?.exists ? [bookingSnap] : [];
+      const enrollmentGroupId = clean(bookingSnap?.data()?.enrollmentGroupId, 200);
+      if (actorBookingDocs.length <= 1 && enrollmentGroupId) {
+        const enrollmentBookings = await db.collection(COLLECTIONS.bookings)
+          .where('enrollmentGroupId', '==', enrollmentGroupId)
+          .limit(MAX_SESSIONS_PER_ACTIVITY + 1)
+          .get();
+        if (enrollmentBookings.size > MAX_SESSIONS_PER_ACTIVITY) {
+          throw new HttpsError('resource-exhausted', 'Course registration is too large to load safely.');
+        }
+        actorBookingDocs = enrollmentBookings.docs.sort((left, right) => (
+          (left.data()?.startsAt?.toMillis?.() || 0) - (right.data()?.startsAt?.toMillis?.() || 0)
+        ));
+      }
+    }
+
+    const employeeVisible = mode === 'management'
+      ? false
+      : activity.data.status !== 'draft'
+        && ((activity.data.status !== 'cancelled' && await actorAudienceMatches(activity.data.audienceKeys, actor))
+          || actorBookingDocs.length > 0);
     if (!employeeVisible && !managerAccess && !speakerVisible && !organizerVisible) {
+      throw new HttpsError('permission-denied', 'Activity unavailable.');
+    }
+    if (mode === 'management' && !managerAccess && !speakerVisible && !organizerVisible) {
       throw new HttpsError('permission-denied', 'Activity unavailable.');
     }
     const sessionsSnap = await db.collection(COLLECTIONS.sessions)
@@ -2337,7 +3963,10 @@ function createEducationalActivitiesFunctions({
     return {
       activity: activityResponse(activity.id, activity.data, { management: managerAccess }),
       sessions: sessionsSnap.docs.map((item) => sessionResponse(item.id, item.data() || {})),
-      myBooking: bookingSnap?.exists ? bookingResponse(bookingSnap.id, bookingSnap.data() || {}) : null,
+      myBooking: actorBookingDocs.length
+        ? bookingResponse(actorBookingDocs[0].id, actorBookingDocs[0].data() || {})
+        : null,
+      myBookings: actorBookingDocs.map((item) => bookingResponse(item.id, item.data() || {})),
       myAttendanceRequest: requestSnap?.exists
         ? attendanceRequestResponse(requestSnap.id, requestSnap.data() || {})
         : null,
@@ -2345,61 +3974,49 @@ function createEducationalActivitiesFunctions({
         canManage: managerAccess,
         isSpeaker: speakerVisible,
         isOrganizer: organizerVisible,
-        canCreateDraft: canCreateDraft(actor.role),
-        canPublish: canCreateDraft(actor.role),
+        canCreateDraft: managerAccess && actor.viewAsPreview !== true,
+        canPublish: managerAccess && actor.viewAsPreview !== true,
         canOperate: managerAccess || speakerVisible || organizerVisible,
-        canViewReport: ['owner', 'operation'].includes(actor.role)
-          || (actor.role === 'line_manager' && managerAccess),
+        canViewReport: managerAccess,
       },
     };
   });
 
   const loadManagedEducationalActivities = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
-    assertManager(actor);
+    const actor = await actorFor(context, data, { allowViewAs: true });
+    const access = await assertManager(actor);
     const pageSize = 20;
     const cursorMillis = Number(data?.cursorUpdatedAtMillis || 0);
     const cursorId = clean(data?.cursorId, 200);
-    const base = db.collection(COLLECTIONS.activities);
-    let activityQuery = ['owner', 'operation'].includes(actor.role)
-      ? base.orderBy('updatedAt', 'desc').orderBy(admin.firestore.FieldPath.documentId(), 'desc')
-      : base.where('createdByAuthUid', '==', actor.uid).orderBy('updatedAt', 'desc').orderBy(admin.firestore.FieldPath.documentId(), 'desc');
+    let query = db.collection(COLLECTIONS.activities)
+      .orderBy('updatedAt', 'desc')
+      .orderBy(admin.firestore.FieldPath.documentId(), 'desc');
     if (cursorMillis > 0 && cursorId) {
-      activityQuery = activityQuery.startAfter(admin.firestore.Timestamp.fromMillis(cursorMillis), cursorId);
+      query = query.startAfter(admin.firestore.Timestamp.fromMillis(cursorMillis), cursorId);
     }
-    activityQuery = activityQuery.limit(pageSize);
-    let snap = await activityQuery.get();
-    let managerLegacyUnique = false;
-    if (actor.role === 'line_manager' && snap.empty) {
-      managerLegacyUnique = await legacyIdentityIsUnique(actor);
-      if (managerLegacyUnique) {
-        let legacyQuery = base
-          .where('createdByEmployeeIdNormalized', '==', actor.employeeIdLegacyNormalized)
-          .orderBy('updatedAt', 'desc')
-          .orderBy(admin.firestore.FieldPath.documentId(), 'desc');
-        if (cursorMillis > 0 && cursorId) {
-          legacyQuery = legacyQuery.startAfter(
-            admin.firestore.Timestamp.fromMillis(cursorMillis),
-            cursorId,
-          );
-        }
-        snap = await legacyQuery.limit(pageSize).get();
-      }
-    }
-    const last = snap.docs[snap.docs.length - 1];
+    const snap = await query.limit(pageSize + 1).get();
+    const docs = snap.docs.slice(0, pageSize);
+    const hasMore = snap.size > pageSize;
+    const last = docs[docs.length - 1];
     return {
-      activities: snap.docs
-        .filter((item) => actor.role !== 'operation' || item.data()?.status !== 'draft')
-        .filter((item) => canManageActivity(actor, item.data() || {}, managerLegacyUnique))
-        .map((item) => activityResponse(item.id, item.data() || {}, { management: true })),
-      nextCursor: snap.size === pageSize && last
-        ? { cursorUpdatedAtMillis: last.data()?.updatedAt?.toMillis?.() || 0, cursorId: last.id }
+      activities: docs.map((item) => activityResponse(
+        item.id,
+        item.data() || {},
+        { management: true },
+      )),
+      nextCursor: hasMore && last
+        ? {
+          cursorUpdatedAtMillis: last.data()?.updatedAt?.toMillis?.() || 0,
+          cursorId: last.id,
+        }
         : null,
+      accessReason: access.reason,
+      readOnly: access.readOnly === true,
     };
   });
 
   const loadSpeakerEducationalActivities = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const stableKey = personStableKey(actor);
     const legacyUnique = await legacyIdentityIsUnique(actor);
     const [stableSpeakers, legacySpeakers, organizers] = await Promise.all([
@@ -2440,8 +4057,188 @@ function createEducationalActivitiesFunctions({
     };
   });
 
+  async function buildOperationalRegistrationCoverage(activity, options = {}) {
+    const revision = Math.max(
+      Number(activity.data.audienceSnapshotRevision || 0),
+      Number(activity.data.audienceSnapshotVersion || 0) > 0 ? 1 : 0,
+    );
+    const coverageToken = clean(options.coverageToken, 80) || 'shared';
+    const cacheKey = `${activity.id}:${revision}:${coverageToken}`;
+    if (options.force !== true) {
+      const cached = cachedOperationalCoverage(cacheKey);
+      if (cached) return cached;
+    }
+    const [audienceMembers, activeBookingsSnap, waitlistSnap] = await Promise.all([
+      loadAudienceSnapshotMembers(activity, revision),
+      loadCoverageActiveBookings(activity.id),
+      loadPendingWaitlistRequests(activity.id),
+    ]);
+    const registeredAliases = new Set();
+    const registeredLegacyIds = new Set();
+    activeBookingsSnap.docs.forEach((item) => {
+      const value = item.data() || {};
+      personIdentityAliases(value).forEach((alias) => registeredAliases.add(alias));
+      const legacyId = educationalLegacyIdentity(value);
+      if (legacyId) registeredLegacyIds.add(legacyId);
+    });
+    const waitlistedAliases = new Set();
+    const waitlistedLegacyIds = new Set();
+    waitlistSnap.docs.forEach((item) => {
+      const value = item.data() || {};
+      personIdentityAliases(value).forEach((alias) => waitlistedAliases.add(alias));
+      const legacyId = educationalLegacyIdentity(value);
+      if (legacyId) waitlistedLegacyIds.add(legacyId);
+    });
+    const targetMembers = [];
+    const seenTargetAliases = new Set();
+    const targetLegacyCounts = new Map();
+    audienceMembers.forEach((member) => {
+      const aliases = personIdentityAliases(member);
+      if (!aliases.length || aliases.some((alias) => seenTargetAliases.has(alias))) return;
+      aliases.forEach((alias) => seenTargetAliases.add(alias));
+      const legacyId = educationalLegacyIdentity(member);
+      if (legacyId) targetLegacyCounts.set(legacyId, Number(targetLegacyCounts.get(legacyId) || 0) + 1);
+      targetMembers.push({ member, aliases, legacyId });
+    });
+    const hasUniqueLegacyMatch = (legacyId, candidates) => (
+      !!legacyId && targetLegacyCounts.get(legacyId) === 1 && candidates.has(legacyId)
+    );
+    const isRegisteredTarget = ({ aliases, legacyId }) => (
+      aliases.some((alias) => registeredAliases.has(alias))
+      || hasUniqueLegacyMatch(legacyId, registeredLegacyIds)
+    );
+    const isWaitlistedTarget = ({ aliases, legacyId }) => (
+      aliases.some((alias) => waitlistedAliases.has(alias))
+      || hasUniqueLegacyMatch(legacyId, waitlistedLegacyIds)
+    );
+    const registeredTargetMembers = targetMembers.filter(isRegisteredTarget);
+    const employees = targetMembers
+      .filter((target) => !isRegisteredTarget(target))
+      .map(({ member, aliases, legacyId }) => ({
+        employeeDocumentId: clean(member.employeeDocumentId, 200),
+        employeeAuthUid: clean(member.employeeAuthUid || member.authUid, 200),
+        employeeId: exactEmployeeId(
+          member.employeeIdExact || member.employeeIdRaw || member.employeeId,
+        ),
+        employeeIdExact: exactEmployeeId(
+          member.employeeIdExact || member.employeeIdRaw || member.employeeId,
+        ),
+        fullName: clean(member.fullName || member.employeeName, 160),
+        targetReason: clean(member.targetReason, 120),
+        waitlisted: isWaitlistedTarget({ aliases, legacyId }),
+      }))
+      .sort((left, right) => (
+        left.fullName.localeCompare(right.fullName, 'en', { sensitivity: 'base' })
+        || left.employeeId.localeCompare(right.employeeId)
+      ));
+    return storeOperationalCoverage(cacheKey, {
+      audienceRevision: revision,
+      targetAudienceCount: targetMembers.length,
+      registeredCount: registeredTargetMembers.length,
+      notRegisteredCount: employees.length,
+      waitlistedCount: employees.filter((item) => item.waitlisted).length,
+      employees,
+    });
+  }
+
+  const loadEducationalOperationalOverview = onEducationalCall(async (data, context) => {
+    const actor = await actorFor(context, data, { allowViewAs: true });
+    const activity = await getActivity(data?.activityId);
+    if (!await canManageActivitySafe(actor)) {
+      throw new HttpsError('permission-denied', 'Operational metrics are available to the Activity manager.');
+    }
+    const policies = normalizeEducationalActivityPolicies(activity.data);
+    const reminderStates = ['scheduling', 'enqueued', 'staged', 'completed', 'cancelled', 'expired'];
+    const [waitlistedCount, reminderByState] = await Promise.all([
+      loadOperationalWaitlistCount(activity.id),
+      loadOperationalReminderCounts(activity.id),
+    ]);
+    const currentRevision = Math.max(
+      Number(activity.data.audienceSnapshotRevision || 0),
+      Number(activity.data.audienceSnapshotVersion || 0) > 0 ? 1 : 0,
+    );
+    const completedRevision = Math.max(
+      Number(activity.data.mandatoryNotificationAudienceRevision || 0),
+      0,
+    );
+    return {
+      activityId: activity.id,
+      audienceRevision: currentRevision,
+      audienceCount: Math.max(Number(activity.data.audienceSnapshotCount || 0), 0),
+      waitlistedCount,
+      mandatoryCampaign: {
+        applicable: activity.data.activityType === 'mandatory',
+        status: clean(
+          activity.data.mandatoryNotificationCampaignStatus
+            || (completedRevision >= currentRevision && currentRevision > 0 ? 'completed' : 'pending'),
+          40,
+        ),
+        completedRevision,
+        currentRevision,
+        latestRecipientCount: Math.max(
+          Number(activity.data.mandatoryNotificationRecipientCountLatest || 0),
+          0,
+        ),
+        totalRecipientCount: Math.max(
+          Number(activity.data.mandatoryNotificationRecipientCount || 0),
+          0,
+        ),
+        startedAt: timestampIso(activity.data.mandatoryNotificationStartedAt),
+        sentAt: timestampIso(activity.data.mandatoryNotificationSentAt),
+      },
+      autoEnrollment: {
+        applicable: policies.registrationMode === 'auto_enroll',
+        status: clean(activity.data.autoEnrollmentState || 'pending', 40),
+        processed: Math.max(Number(activity.data.autoEnrollmentProcessedEmployeeCount || 0), 0),
+        failed: Math.max(Number(activity.data.autoEnrollmentFailedEmployeeCount || 0), 0),
+        target: Math.max(Number(activity.data.audienceSnapshotCount || 0), 0),
+      },
+      reminders: {
+        total: reminderStates.reduce((sum, state) => sum + Number(reminderByState[state] || 0), 0),
+        pending: Number(reminderByState.scheduling || 0),
+        enqueued: Number(reminderByState.enqueued || 0),
+        staged: Number(reminderByState.staged || 0),
+        completed: Number(reminderByState.completed || 0),
+        cancelled: Number(reminderByState.cancelled || 0),
+        expired: Number(reminderByState.expired || 0),
+      },
+      generatedAt: new Date().toISOString(),
+    };
+  });
+
+  const loadEducationalNotRegisteredEmployees = onEducationalCall(async (data, context) => {
+    const actor = await actorFor(context, data, { allowViewAs: true });
+    const activity = await getActivity(data?.activityId);
+    if (!await canManageActivitySafe(actor)) {
+      throw new HttpsError('permission-denied', 'Registration coverage is available to the Activity manager.');
+    }
+    const offset = Math.max(Number(data?.offset || 0), 0);
+    const pageSize = Math.min(Math.max(Number(data?.pageSize || 50), 1), 100);
+    const search = clean(data?.search, 160).toLowerCase();
+    const coverageToken = clean(data?.coverageToken, 80);
+    const coverage = await buildOperationalRegistrationCoverage(activity, {
+      coverageToken,
+      force: data?.refreshCoverage === true,
+    });
+    const filtered = search
+      ? coverage.employees.filter((item) => (
+        `${item.fullName} ${item.employeeId}`.toLowerCase().includes(search)
+      ))
+      : coverage.employees;
+    return {
+      activityId: activity.id,
+      audienceRevision: coverage.audienceRevision,
+      targetAudienceCount: coverage.targetAudienceCount,
+      registeredCount: coverage.registeredCount,
+      notRegisteredCount: coverage.notRegisteredCount,
+      waitlistedCount: coverage.waitlistedCount,
+      employees: filtered.slice(offset, offset + pageSize),
+      nextOffset: offset + pageSize < filtered.length ? offset + pageSize : null,
+    };
+  });
+
   const loadEducationalSessionOperations = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const session = await getSession(data?.sessionId);
     const activity = await getActivity(session.data.activityId);
     await assertOperationalAccessSafe(actor, activity.data);
@@ -2453,10 +4250,10 @@ function createEducationalActivitiesFunctions({
     const requestsRequestedAtMillis = Number(data?.requestsRequestedAtMillis || 0);
     const requestsCursorId = clean(data?.requestsCursorId, 200);
     let bookingsQuery = db.collection(COLLECTIONS.bookings)
-        .where('sessionId', '==', session.id)
-        .orderBy('bookedAt', 'asc')
-        .orderBy(admin.firestore.FieldPath.documentId(), 'asc')
-        .limit(SESSION_OPERATIONS_PAGE_SIZE);
+      .where('sessionId', '==', session.id)
+      .orderBy('bookedAt', 'asc')
+      .orderBy(admin.firestore.FieldPath.documentId(), 'asc')
+      .limit(SESSION_OPERATIONS_PAGE_SIZE);
     if (bookingsBookedAtMillis > 0 && bookingsCursorId) {
       bookingsQuery = bookingsQuery.startAfter(
         admin.firestore.Timestamp.fromMillis(bookingsBookedAtMillis),
@@ -2474,16 +4271,29 @@ function createEducationalActivitiesFunctions({
         requestsCursorId,
       );
     }
-    const [bookingsSnap, requestsSnap] = await Promise.all([
-      scope === 'both' || scope === 'bookings' ? bookingsQuery.get() : Promise.resolve(null),
-      scope === 'both' || scope === 'requests' ? requestsQuery.get() : Promise.resolve(null),
+    const includeBookings = scope === 'both' || scope === 'bookings';
+    const includeRequests = scope === 'both' || scope === 'requests';
+    const includeBookingTotals = includeBookings
+      && !(bookingsBookedAtMillis > 0 && bookingsCursorId);
+    const includeRequestTotals = includeRequests
+      && !(requestsRequestedAtMillis > 0 && requestsCursorId);
+    const [bookingsSnap, requestsSnap, bookingTotals, requestTotals] = await Promise.all([
+      includeBookings ? bookingsQuery.get() : Promise.resolve(null),
+      includeRequests ? requestsQuery.get() : Promise.resolve(null),
+      includeBookingTotals ? sessionAttendanceSummary(session.id) : Promise.resolve(null),
+      includeRequestTotals ? sessionRequestSummary(session.id) : Promise.resolve(null),
     ]);
     const lastBooking = bookingsSnap?.docs?.[bookingsSnap.docs.length - 1];
     const lastRequest = requestsSnap?.docs?.[requestsSnap.docs.length - 1];
     return {
       bookings: bookingsSnap
-        ? bookingsSnap.docs.map((item) => bookingResponse(item.id, item.data() || {}, { includeEmployee: true }))
+        ? bookingsSnap.docs.map((item) => bookingResponse(
+          item.id,
+          item.data() || {},
+          { includeEmployee: true },
+        ))
         : [],
+      bookingTotals,
       bookingsNextCursor: bookingsSnap?.size === SESSION_OPERATIONS_PAGE_SIZE && lastBooking
         ? {
           bookingsBookedAtMillis: lastBooking.data()?.bookedAt?.toMillis?.() || 0,
@@ -2491,8 +4301,13 @@ function createEducationalActivitiesFunctions({
         }
         : null,
       requests: requestsSnap
-        ? requestsSnap.docs.map((item) => attendanceRequestResponse(item.id, item.data() || {}, { includeEmployee: true }))
+        ? requestsSnap.docs.map((item) => attendanceRequestResponse(
+          item.id,
+          item.data() || {},
+          { includeEmployee: true },
+        ))
         : [],
+      requestTotals,
       requestsNextCursor: requestsSnap?.size === SESSION_OPERATIONS_PAGE_SIZE && lastRequest
         ? {
           requestsRequestedAtMillis: lastRequest.data()?.requestedAt?.toMillis?.() || 0,
@@ -2531,6 +4346,155 @@ function createEducationalActivitiesFunctions({
     if (requestSchemaVersion < IDENTITY_SCHEMA_VERSION && !legacyOwner) {
       throw new HttpsError('failed-precondition', 'Identity conflict detected.');
     }
+    const policies = normalizeEducationalActivityPolicies(activity.data);
+    const requestType = clean(request.requestType, 40)
+      || requestTypeForCapacityPolicy(policies.capacityPolicy);
+
+    if (policies.structureMode === 'multi_session_course') {
+      const policyMatchesRequest = (requestType === 'waitlist' && policies.capacityPolicy === 'waitlist')
+        || (requestType === 'extra_capacity' && policies.capacityPolicy === 'approved_overbooking');
+      if (!policyMatchesRequest || policies.registrationMode !== 'self_booking') {
+        throw new HttpsError('failed-precondition', 'This capacity request is no longer valid.');
+      }
+      let enrollment = null;
+      if (decision === 'rejected') {
+        await db.runTransaction(async (transaction) => {
+          const freshRequest = await transaction.get(requestRef);
+          const requestData = freshRequest.data() || {};
+          if (!freshRequest.exists || requestData.status !== 'pending') {
+            throw new HttpsError('failed-precondition', 'Attendance request has already been decided.');
+          }
+          const processingAtMs = requestData.decisionProcessingAt?.toMillis?.() || 0;
+          const processingIsActive = clean(requestData.decisionOperationId, 200)
+            && processingAtMs > Date.now() - ATTENDANCE_REQUEST_DECISION_LEASE_MS;
+          if (processingIsActive) {
+            throw new HttpsError('aborted', 'This Attendance Request is already being processed.');
+          }
+          transaction.set(requestRef, {
+            status: 'rejected',
+            approvedSessionId: null,
+            enrollmentGroupId: null,
+            decisionOperationId: admin.firestore.FieldValue.delete(),
+            decisionProcessingAt: admin.firestore.FieldValue.delete(),
+            decisionProcessingBy: admin.firestore.FieldValue.delete(),
+            decidedAt: admin.firestore.FieldValue.serverTimestamp(),
+            decidedBy: actor.employeeIdNormalized,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }, { merge: true });
+        });
+      } else {
+        const decisionOperationId = deterministicId(
+          'educational_course_request_decision',
+          requestRef.id,
+          randomToken(),
+        );
+        await db.runTransaction(async (transaction) => {
+          const freshRequest = await transaction.get(requestRef);
+          const requestData = freshRequest.data() || {};
+          if (!freshRequest.exists || requestData.status !== 'pending') {
+            throw new HttpsError('failed-precondition', 'Attendance request has already been decided.');
+          }
+          const processingAtMs = requestData.decisionProcessingAt?.toMillis?.() || 0;
+          const processingIsActive = clean(requestData.decisionOperationId, 200)
+            && processingAtMs > Date.now() - ATTENDANCE_REQUEST_DECISION_LEASE_MS;
+          if (processingIsActive) {
+            throw new HttpsError('aborted', 'This Attendance Request is already being processed.');
+          }
+          transaction.set(requestRef, {
+            decisionOperationId,
+            decisionProcessingAt: admin.firestore.FieldValue.serverTimestamp(),
+            decisionProcessingBy: actor.employeeIdNormalized,
+            updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+          }, { merge: true });
+        });
+        try {
+          const sessionDocs = await loadCourseSessions(activity.id);
+          enrollment = await createCourseEnrollment({
+            activity,
+            sessionDocs,
+            participant: {
+              ...requestPerson,
+              fullName: clean(request.employeeName, 160),
+            },
+            enrollmentMode: 'self_booking',
+            requireAudienceMatch: true,
+            allowApprovedExtra: requestType === 'extra_capacity',
+          });
+          await db.runTransaction(async (transaction) => {
+            const freshRequest = await transaction.get(requestRef);
+            const requestData = freshRequest.data() || {};
+            if (!freshRequest.exists
+              || requestData.status !== 'pending'
+              || clean(requestData.decisionOperationId, 200) !== decisionOperationId) {
+              throw new HttpsError('aborted', 'Attendance request decision ownership was lost.');
+            }
+            transaction.set(requestRef, {
+              status: 'approved',
+              approvedSessionId: requestedSessionId,
+              enrollmentGroupId: enrollment.enrollmentGroupId,
+              decisionOperationId: admin.firestore.FieldValue.delete(),
+              decisionProcessingAt: admin.firestore.FieldValue.delete(),
+              decisionProcessingBy: admin.firestore.FieldValue.delete(),
+              decidedAt: admin.firestore.FieldValue.serverTimestamp(),
+              decidedBy: actor.employeeIdNormalized,
+              updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+            }, { merge: true });
+          });
+        } catch (error) {
+          await db.runTransaction(async (transaction) => {
+            const freshRequest = await transaction.get(requestRef);
+            const requestData = freshRequest.data() || {};
+            if (freshRequest.exists
+              && requestData.status === 'pending'
+              && clean(requestData.decisionOperationId, 200) === decisionOperationId) {
+              transaction.set(requestRef, {
+                decisionOperationId: admin.firestore.FieldValue.delete(),
+                decisionProcessingAt: admin.firestore.FieldValue.delete(),
+                decisionProcessingBy: admin.firestore.FieldValue.delete(),
+                updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+              }, { merge: true });
+            }
+          }).catch((rollbackError) => {
+            console.error('educational_course_request_decision_rollback_failed', {
+              requestId: requestRef.id,
+              decisionOperationId,
+              message: clean(rollbackError?.message, 300),
+            });
+          });
+          throw error;
+        }
+      }
+      const recipient = legacyOwner || requestPerson;
+      if (personDedupeKey(recipient)) {
+        await writeNotification({
+          ref: db.collection(COLLECTIONS.notifications).doc(deterministicId(
+            'educational_attendance_request_decision',
+            requestRef.id,
+            decision,
+            Number(request.submissionVersion || 1),
+          )),
+          recipient,
+          type: 'educational_attendance_request',
+          title: clean(activity.data.title, 120),
+          body: decision === 'approved'
+            ? (requestType === 'waitlist'
+              ? 'A course seat became available. Your full course registration is confirmed.'
+              : 'Your approved extra attendance covers every required course session.')
+            : (requestType === 'waitlist'
+              ? 'Your course waitlist request was not approved.'
+              : 'Your course extra-attendance request was not approved.'),
+          activityId: activity.id,
+          sessionId: requestedSessionId,
+          bookingId: '',
+        });
+      }
+      return {
+        requestId: requestRef.id,
+        status: decision,
+        enrollmentGroupId: enrollment?.enrollmentGroupId || '',
+      };
+    }
+
     const bookingRefs = identityScopedRefs(COLLECTIONS.bookings, activity.id, requestPerson);
     let selectedBookingRef = bookingRefs[0];
     const reminder = await db.runTransaction(async (transaction) => {
@@ -2575,8 +4539,29 @@ function createEducationalActivitiesFunctions({
       if (!startsAtMs || startsAtMs <= Date.now() || sessionData.status !== 'scheduled') {
         throw new HttpsError('failed-precondition', 'Session unavailable.');
       }
-      if (Number(sessionData.bookedCount || 0) < Number(sessionData.capacity || 0)) {
-        throw new HttpsError('failed-precondition', 'A regular seat is available for this session.');
+      const freshPolicies = normalizeEducationalActivityPolicies(activityData);
+      const freshRequestType = clean(requestData.requestType, 40)
+        || requestTypeForCapacityPolicy(freshPolicies.capacityPolicy);
+      const bookedCount = Number(sessionData.bookedCount || 0);
+      const extraAttendeeCount = Number(sessionData.extraAttendeeCount || 0);
+      const capacity = Number(sessionData.capacity || 0);
+      if (freshRequestType === 'waitlist') {
+        if (freshPolicies.capacityPolicy !== 'waitlist') {
+          throw new HttpsError('failed-precondition', 'This waitlist request is no longer valid.');
+        }
+        if (bookedCount >= capacity) {
+          throw new HttpsError('failed-precondition', 'No regular seat is available yet.');
+        }
+      } else {
+        if (freshPolicies.capacityPolicy !== 'approved_overbooking') {
+          throw new HttpsError('failed-precondition', 'Approved extra attendance is unavailable.');
+        }
+        if (bookedCount < capacity) {
+          throw new HttpsError('failed-precondition', 'A regular seat is available for this session.');
+        }
+        if (extraAttendeeCount >= freshPolicies.maxExtraAttendees) {
+          throw new HttpsError('resource-exhausted', 'The approved extra-attendance limit has been reached.');
+        }
       }
       if (bookingSnap?.exists && ACTIVE_BOOKING_STATUSES.has(bookingSnap.data()?.status)) throw new HttpsError('already-exists', 'Employee already has a booking.');
       const oldBooking = bookingSnap?.exists ? bookingSnap.data() || {} : {};
@@ -2605,8 +4590,10 @@ function createEducationalActivitiesFunctions({
         employeeName: clean(requestData.employeeName, 160),
         employeeAuthUid: requestPerson.authUid,
         identitySchemaVersion: IDENTITY_SCHEMA_VERSION,
-        status: 'extra_approved',
-        bookingType: 'extra',
+        status: freshRequestType === 'waitlist' ? 'booked' : 'extra_approved',
+        bookingType: freshRequestType === 'waitlist' ? 'regular' : 'extra',
+        structureMode: freshPolicies.structureMode,
+        enrollmentMode: freshPolicies.registrationMode,
         attendanceRequestId: requestRef.id,
         attendanceStatus: 'not_recorded',
         bookedAt: admin.firestore.FieldValue.serverTimestamp(),
@@ -2619,7 +4606,12 @@ function createEducationalActivitiesFunctions({
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
       transaction.update(session.ref, {
-        extraAttendeeCount: admin.firestore.FieldValue.increment(1),
+        ...(freshRequestType === 'waitlist'
+          ? {
+            bookedCount: admin.firestore.FieldValue.increment(1),
+            hasRegularSeat: bookedCount + 1 < capacity,
+          }
+          : { extraAttendeeCount: admin.firestore.FieldValue.increment(1) }),
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       });
       transaction.set(requestRef, {
@@ -2651,8 +4643,12 @@ function createEducationalActivitiesFunctions({
         type: 'educational_attendance_request',
         title: clean(activity.data.title, 120),
         body: decision === 'approved'
-          ? 'Your Attendance Request was approved.'
-          : 'Your Attendance Request was not approved.',
+          ? (requestType === 'waitlist'
+            ? 'A seat became available. Your registration is confirmed.'
+            : 'Your Attendance Request was approved.')
+          : (requestType === 'waitlist'
+            ? 'Your waitlist request was not approved.'
+            : 'Your Attendance Request was not approved.'),
         activityId: activity.id,
         sessionId: requestedSessionId,
         bookingId: reminder?.bookingId || selectedBookingRef?.id || '',
@@ -2682,8 +4678,18 @@ function createEducationalActivitiesFunctions({
         throw new HttpsError('failed-precondition', 'This Session cannot be started.');
       }
       const startsAtMs = sessionData.startsAt?.toMillis?.() || 0;
-      if (!startsAtMs || Date.now() < startsAtMs - 15 * 60 * 1000) {
-        throw new HttpsError('failed-precondition', 'Session can be started 15 minutes before its scheduled time.');
+      const attendancePolicies = normalizeEducationalActivityPolicies({
+        ...activityData,
+        ...sessionData,
+      });
+      const startMinutesBefore = attendancePolicies.attendancePolicy === 'fixed_time_window'
+        ? attendancePolicies.attendanceOpenMinutesBefore
+        : 15;
+      if (!startsAtMs || Date.now() < startsAtMs - startMinutesBefore * 60 * 1000) {
+        throw new HttpsError(
+          'failed-precondition',
+          `Session can be started ${startMinutesBefore} minutes before its scheduled time.`,
+        );
       }
       transaction.set(session.ref, {
         status: 'in_progress',
@@ -2773,7 +4779,8 @@ function createEducationalActivitiesFunctions({
     method = 'manual',
     operationId = '',
   }) {
-    const actorLegacyUnique = await legacyIdentityIsUnique(actor);
+    const managerAccess = await canManageActivitySafe(actor);
+    const actorLegacyUnique = managerAccess ? false : await legacyIdentityIsUnique(actor);
     await db.runTransaction(async (transaction) => {
       const bookingSnap = await transaction.get(bookingRef);
       if (!bookingSnap.exists || !ACTIVE_BOOKING_STATUSES.has(bookingSnap.data()?.status)) {
@@ -2789,40 +4796,26 @@ function createEducationalActivitiesFunctions({
       const sessionData = freshSession.data() || {};
       const activityData = freshActivity.data() || {};
       assertOperationalAccess(actor, activityData, actorLegacyUnique);
-      if (['completing', 'completed'].includes(activityData.status)) {
-        throw new HttpsError('failed-precondition', 'Attendance is locked after Activity completion.');
+      if (!ACTIVE_ACTIVITY_STATUSES.has(activityData.status)) {
+        throw new HttpsError('failed-precondition', 'Attendance is available only for an active Activity.');
       }
       if (sessionData.status === 'ending') {
         throw new HttpsError('failed-precondition', 'Session closure is already in progress.');
       }
-      const fullManager = ['owner', 'operation'].includes(actor.role)
-        || canManageActivity(actor, activityData, actorLegacyUnique);
       const endedAtMs = sessionData.actualEndedAt?.toMillis?.() || 0;
+      const isActiveSession = sessionData.status === 'in_progress' && !endedAtMs;
+      const isCompletedSession = sessionData.status === 'completed' && endedAtMs > 0;
+      if (!isActiveSession && !isCompletedSession) {
+        throw new HttpsError('failed-precondition', 'Attendance is unavailable until the Session starts.');
+      }
+      const fullManager = managerAccess;
       if (!fullManager && endedAtMs && Date.now() > endedAtMs + ATTENDANCE_CORRECTION_MS) {
         throw new HttpsError('failed-precondition', 'The attendance correction window has closed.');
-      }
-      if (!fullManager && sessionData.status !== 'in_progress' && !endedAtMs) {
-        throw new HttpsError('failed-precondition', 'Attendance is unavailable.');
       }
       const oldStatus = normalizeAttendanceStatus(booking.attendanceStatus);
       if (oldStatus === status) return;
       const revision = Number(booking.attendanceRevision || 0) + 1;
-      const counts = {
-        attendedCount: Number(sessionData.attendedCount ?? sessionData.attendanceCount ?? 0),
-        attendedHalfCount: Number(sessionData.attendedHalfCount || 0),
-        noShowCount: Number(sessionData.noShowCount || 0),
-      };
-      const counterFor = (value) => value === 'attended'
-        ? 'attendedCount'
-        : value === 'attended_half'
-          ? 'attendedHalfCount'
-          : value === 'no_show'
-            ? 'noShowCount'
-            : '';
-      const oldCounter = counterFor(oldStatus);
-      const nextCounter = counterFor(status);
-      if (oldCounter) counts[oldCounter] = Math.max(counts[oldCounter] - 1, 0);
-      if (nextCounter) counts[nextCounter] += 1;
+      const counts = attendanceCounterTransition(sessionData, oldStatus, status);
       const evidence = attendanceEvidencePatch({
         status,
         timestamp: admin.firestore.FieldValue.serverTimestamp(),
@@ -2882,6 +4875,9 @@ function createEducationalActivitiesFunctions({
 
   async function sessionAttendanceSummary(sessionId) {
     const summary = {
+      total: 0,
+      active: 0,
+      cancelled: 0,
       unresolved: 0,
       attended: 0,
       attendedHalf: 0,
@@ -2890,7 +4886,12 @@ function createEducationalActivitiesFunctions({
     await scanSessionBookings(sessionId, async (docs) => {
       docs.forEach((item) => {
         const booking = item.data() || {};
-        if (!ACTIVE_BOOKING_STATUSES.has(booking.status)) return;
+        summary.total += 1;
+        if (!ACTIVE_BOOKING_STATUSES.has(booking.status)) {
+          summary.cancelled += 1;
+          return;
+        }
+        summary.active += 1;
         const status = normalizeAttendanceStatus(booking.attendanceStatus);
         if (status === 'attended') summary.attended += 1;
         else if (status === 'attended_half') summary.attendedHalf += 1;
@@ -2899,6 +4900,43 @@ function createEducationalActivitiesFunctions({
       });
       return true;
     });
+    return summary;
+  }
+
+  async function sessionRequestSummary(sessionId) {
+    const summary = {
+      total: 0,
+      pending: 0,
+      approved: 0,
+      rejected: 0,
+      cancelled: 0,
+    };
+    let cursor = null;
+    let scanned = 0;
+    do {
+      let query = db.collection(COLLECTIONS.requests)
+        .where('requestedSessionId', '==', sessionId)
+        .orderBy('requestedAt', 'desc')
+        .orderBy(admin.firestore.FieldPath.documentId(), 'desc')
+        .limit(SESSION_END_BATCH_SIZE);
+      if (cursor) query = query.startAfter(cursor);
+      const page = await query.get();
+      if (page.empty) break;
+      page.docs.forEach((item) => {
+        const status = clean(item.data()?.status, 30);
+        summary.total += 1;
+        if (status === 'pending') summary.pending += 1;
+        else if (status === 'approved') summary.approved += 1;
+        else if (status === 'rejected') summary.rejected += 1;
+        else if (status === 'cancelled') summary.cancelled += 1;
+      });
+      scanned += page.size;
+      if (scanned > MAX_REPORT_BOOKINGS) {
+        throw new HttpsError('resource-exhausted', 'This Session has too many attendance requests.');
+      }
+      cursor = page.docs[page.docs.length - 1];
+      if (page.size < SESSION_END_BATCH_SIZE) break;
+    } while (cursor);
     return summary;
   }
 
@@ -3217,6 +5255,13 @@ function createEducationalActivitiesFunctions({
       if (sessionData.status !== 'in_progress' || !sessionData.actualStartedAt || sessionData.actualEndedAt) {
         throw new HttpsError('failed-precondition', 'Start Session before changing attendance access.');
       }
+      const policies = normalizeEducationalActivityPolicies({ ...activityData, ...sessionData });
+      if (policies.attendancePolicy === 'fixed_time_window') {
+        throw new HttpsError(
+          'failed-precondition',
+          'This Session uses an automatic fixed attendance window.',
+        );
+      }
       transaction.set(session.ref, {
         attendanceOpen: open,
         status: 'in_progress',
@@ -3357,11 +5402,15 @@ function createEducationalActivitiesFunctions({
         attendanceRevision: revision,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
-      transaction.update(session.ref, {
-        attendedCount: admin.firestore.FieldValue.increment(1),
-        attendanceCount: admin.firestore.FieldValue.increment(1),
+      const counts = attendanceCounterTransition(
+        sessionData,
+        normalizeAttendanceStatus(booking.attendanceStatus),
+        'attended',
+      );
+      transaction.set(session.ref, {
+        ...counts,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
-      });
+      }, { merge: true });
       const history = attendanceHistoryPayload({
         activityId: activity.id,
         sessionId: session.id,
@@ -3420,91 +5469,139 @@ function createEducationalActivitiesFunctions({
     return { bookingId: bookingRef.id, attendanceStatus: status };
   });
 
-  const sendEducationalMandatoryAnnouncement = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
-    assertManager(actor);
-    const activityId = clean(data?.activityId, 200);
-    if (!activityId) throw new HttpsError('invalid-argument', 'Activity unavailable.');
-    const activityRef = db.collection(COLLECTIONS.activities).doc(activityId);
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
-    const campaignId = `mandatory_${activityId}`;
+  function mandatoryAnnouncementBody(activityData = {}, newlyAdded = false) {
+    const policies = normalizeEducationalActivityPolicies(activityData);
+    if (newlyAdded) {
+      if (policies.registrationMode === 'auto_enroll') {
+        return 'You were added to a mandatory course. Your automatic enrollment is being processed.';
+      }
+      if (policies.registrationMode === 'manager_assignment') {
+        return 'You were added to a mandatory course. Participant assignment is managed by the activity organizer.';
+      }
+      return 'You were added to a mandatory educational activity. Open it to choose a session and register.';
+    }
+    if (policies.registrationMode === 'auto_enroll') {
+      return 'A mandatory course was published. Your automatic enrollment is being processed.';
+    }
+    if (policies.registrationMode === 'manager_assignment') {
+      return 'A mandatory course was published. Participant assignment is managed by the activity organizer.';
+    }
+    return 'A mandatory educational activity is available. Open it to choose a session and register.';
+  }
+
+  async function runMandatoryAnnouncement({
+    activityId,
+    actor = null,
+    expectedRevision = 0,
+    automatic = false,
+  }) {
+    const activityRef = db.collection(COLLECTIONS.activities).doc(clean(activityId, 200));
+    if (!activityRef.id) throw new HttpsError('invalid-argument', 'Activity unavailable.');
+    if (actor) {
+      await assertManager(actor);
+    }
     const leaseExpiresAt = admin.firestore.Timestamp.fromMillis(Date.now() + 10 * 60 * 1000);
     const campaignActivityData = await db.runTransaction(async (transaction) => {
       const freshActivity = await transaction.get(activityRef);
       if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (actor && !canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (activityData.status === 'completing') {
         throw new HttpsError('failed-precondition', 'Activity completion is already in progress.');
       }
       if (activityData.activityType !== 'mandatory' || activityData.status !== 'published') {
+        if (automatic) return { skipped: true, reason: 'activity_inactive' };
         throw new HttpsError(
           'failed-precondition',
           'Only a published Mandatory activity can send this notification.',
         );
       }
-      if (activityData.mandatoryNotificationSentAt
-        || activityData.mandatoryNotificationCampaignStatus === 'completed') {
-        throw new HttpsError('already-exists', 'Mandatory notification has already been sent.');
+      const currentRevision = Math.max(Number(activityData.audienceSnapshotRevision || 1), 1);
+      if (expectedRevision > 0 && currentRevision !== expectedRevision) {
+        return { skipped: true, reason: 'stale_revision' };
+      }
+      const notifiedRevision = Math.max(
+        Number(activityData.mandatoryNotificationAudienceRevision || 0),
+        0,
+      );
+      if (notifiedRevision >= currentRevision) {
+        if (automatic) return { skipped: true, reason: 'already_completed' };
+        throw new HttpsError(
+          'already-exists',
+          'Mandatory notification has already been sent to the current audience.',
+        );
       }
       const activeLease = activityData.mandatoryNotificationCampaignStatus === 'processing'
         && (activityData.mandatoryNotificationLeaseExpiresAt?.toMillis?.() || 0) > Date.now();
-      if (activeLease) {
+      if (activeLease && !automatic) {
         throw new HttpsError('aborted', 'Mandatory notification is already being sent.');
       }
+      const campaignId = `mandatory_${activityRef.id}_r${currentRevision}`;
       transaction.set(activityRef, {
         mandatoryNotificationCampaignId: campaignId,
         mandatoryNotificationCampaignStatus: 'processing',
-        mandatoryNotificationStartedBy: personStableKey(actor),
-        mandatoryNotificationStartedAt: activityData.mandatoryNotificationStartedAt
-          || admin.firestore.FieldValue.serverTimestamp(),
+        mandatoryNotificationCampaignAudienceRevision: currentRevision,
+        mandatoryNotificationStartedBy: actor ? personStableKey(actor) : 'system:mandatory-publish',
+        mandatoryNotificationStartedAt: admin.firestore.FieldValue.serverTimestamp(),
         mandatoryNotificationLeaseExpiresAt: leaseExpiresAt,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
-      return activityData;
+      return {
+        activityData,
+        campaignId,
+        currentRevision,
+        notifiedRevision,
+      };
     });
-    let cursor = null;
+    if (campaignActivityData?.skipped) {
+      return {
+        activityId: activityRef.id,
+        recipientCount: 0,
+        completed: false,
+        skipped: true,
+        reason: campaignActivityData.reason,
+      };
+    }
+    const campaign = campaignActivityData;
+    const activity = { ref: activityRef, id: activityRef.id, data: campaign.activityData };
+    const currentMembers = await loadAudienceSnapshotMembers(activity, campaign.currentRevision);
+    const previousMembers = campaign.notifiedRevision > 0
+      ? await loadAudienceSnapshotMembers(activity, campaign.notifiedRevision)
+      : [];
+    const previouslyNotified = new Set(
+      previousMembers.map(audienceSnapshotMemberKey).filter(Boolean),
+    );
+    const recipientsToNotify = currentMembers.filter((member) => {
+      const key = audienceSnapshotMemberKey(member);
+      return Boolean(key && !previouslyNotified.has(key));
+    });
     let recipients = 0;
-    do {
-      let employeeQuery = db.collection('employees')
-        .orderBy(admin.firestore.FieldPath.documentId())
-        .limit(300);
-      if (cursor) employeeQuery = employeeQuery.startAfter(cursor);
-      const employeeSnap = await employeeQuery.get();
-      if (employeeSnap.empty) break;
+    for (let offset = 0; offset < recipientsToNotify.length; offset += 400) {
       const writer = db.bulkWriter();
-      employeeSnap.docs.forEach((employeeDoc) => {
-        const employee = employeeDoc.data() || {};
-        const access = evaluateEmployeeAccess(employee, todayIsoRiyadh());
-        if (!access.allowed || !audienceMatches(campaignActivityData.audienceKeys, employee)) return;
-        const recipient = personIdentity({
-          ...employee,
-          employeeDocumentId: employeeDoc.id,
-          employeeIdExact: employee.employeeIdExact || employee.employeeIdRaw || employee.employeeId,
-        });
+      recipientsToNotify.slice(offset, offset + 400).forEach((member) => {
+        const recipient = personIdentity(member);
         const recipientKey = personDedupeKey(recipient);
         if (!recipientKey) return;
         const notificationRef = db.collection(COLLECTIONS.notifications).doc(
-          deterministicId(campaignId, recipientKey),
+          deterministicId(campaign.campaignId, recipientKey),
         );
         writeNotification({
           ref: { set: (payload) => writer.set(notificationRef, payload, { merge: false }) },
           recipient,
           type: 'educational_activity',
-          title: campaignActivityData.title,
-          body: 'A mandatory educational activity is available.',
-          activityId,
+          title: campaign.activityData.title,
+          body: mandatoryAnnouncementBody(
+            campaign.activityData,
+            campaign.notifiedRevision > 0,
+          ),
+          activityId: activityRef.id,
         });
         recipients += 1;
       });
       await writer.close();
-      cursor = employeeSnap.docs[employeeSnap.docs.length - 1];
-      if (employeeSnap.size < 300) break;
-    } while (cursor);
+    }
     const finalized = await db.runTransaction(async (transaction) => {
       const freshActivity = await transaction.get(activityRef);
       if (!freshActivity.exists) return false;
@@ -3512,9 +5609,11 @@ function createEducationalActivitiesFunctions({
       const currentCampaign = clean(activityData.mandatoryNotificationCampaignId, 200);
       if (activityData.status !== 'published'
         || activityData.activityType !== 'mandatory'
-        || currentCampaign !== campaignId
+        || currentCampaign !== campaign.campaignId
+        || Number(activityData.mandatoryNotificationCampaignAudienceRevision || 0)
+          !== campaign.currentRevision
         || activityData.mandatoryNotificationCampaignStatus !== 'processing') {
-        if (currentCampaign === campaignId
+        if (currentCampaign === campaign.campaignId
           && activityData.mandatoryNotificationCampaignStatus === 'processing') {
           transaction.set(activityRef, {
             mandatoryNotificationCampaignStatus: 'interrupted',
@@ -3526,9 +5625,11 @@ function createEducationalActivitiesFunctions({
       }
       transaction.set(activityRef, {
         mandatoryNotificationSentAt: admin.firestore.FieldValue.serverTimestamp(),
-        mandatoryNotificationCampaignId: campaignId,
+        mandatoryNotificationAudienceRevision: campaign.currentRevision,
+        mandatoryNotificationCampaignId: campaign.campaignId,
         mandatoryNotificationCampaignStatus: 'completed',
-        mandatoryNotificationRecipientCount: recipients,
+        mandatoryNotificationRecipientCountLatest: recipients,
+        mandatoryNotificationRecipientCount: admin.firestore.FieldValue.increment(recipients),
         mandatoryNotificationLeaseExpiresAt: null,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
@@ -3540,7 +5641,61 @@ function createEducationalActivitiesFunctions({
         'The Activity changed while the mandatory announcement was being sent.',
       );
     }
-    return { activityId, recipientCount: recipients, completed: true };
+    return {
+      activityId: activityRef.id,
+      recipientCount: recipients,
+      audienceRevision: campaign.currentRevision,
+      completed: true,
+    };
+  }
+
+  async function enqueueMandatoryAnnouncementTask({ activityId, audienceRevision }) {
+    try {
+      await taskQueue(MANDATORY_ANNOUNCEMENT_TASK_QUEUE_NAME).enqueue(
+        { activityId, audienceRevision },
+        {
+          id: deterministicId(
+            'educational_mandatory_announcement_task',
+            activityId,
+            audienceRevision,
+          ),
+        },
+      );
+      return { queued: true };
+    } catch (error) {
+      const code = clean(error?.code || error?.message, 300).toLowerCase();
+      if (code.includes('task-already-exists') || code.includes('already exists')) {
+        return { queued: true, duplicate: true };
+      }
+      console.error('educational_mandatory_announcement_enqueue_failed', {
+        activityId,
+        audienceRevision,
+        message: clean(error?.message, 300),
+      });
+      return runMandatoryAnnouncement({
+        activityId,
+        expectedRevision: audienceRevision,
+        automatic: true,
+      });
+    }
+  }
+
+  const educationalMandatoryAnnouncementTask = functionsV1.tasks.taskQueue({
+    retryConfig: { maxAttempts: 5, minBackoffSeconds: 60 },
+    rateLimits: { maxConcurrentDispatches: 1 },
+  }).onDispatch(async (data) => runMandatoryAnnouncement({
+    activityId: clean(data?.activityId, 200),
+    expectedRevision: Number(data?.audienceRevision || 0),
+    automatic: true,
+  }));
+
+  const sendEducationalMandatoryAnnouncement = onEducationalCall(async (data, context) => {
+    const actor = await actorFor(context, data);
+    return runMandatoryAnnouncement({
+      activityId: clean(data?.activityId, 200),
+      actor,
+      automatic: false,
+    });
   });
 
   async function updateRelatedBookings({
@@ -3599,28 +5754,19 @@ function createEducationalActivitiesFunctions({
     return updated;
   }
 
-  async function loadAudienceSnapshotMembers(activity) {
-    const expectedChunks = Math.max(Number(activity.data.audienceSnapshotChunkCount || 0), 0);
-    if (!expectedChunks) return [];
-    const snapshot = await activity.ref.collection('audienceSnapshots')
-      .where('schemaVersion', '==', AUDIENCE_SNAPSHOT_SCHEMA_VERSION)
-      .orderBy('chunkIndex', 'asc')
-      .limit(expectedChunks)
-      .get();
-    return snapshot.docs.flatMap((item) => (
-      Array.isArray(item.data()?.members) ? item.data().members : []
-    ));
+  async function loadAudienceSnapshotMembers(activity, revision = null) {
+    const targetRevision = revision == null
+      ? Math.max(
+        Number(activity.data.audienceSnapshotRevision || 0),
+        Number(activity.data.audienceSnapshotVersion || 0) > 0 ? 1 : 0,
+      )
+      : Math.max(Number(revision || 0), 0);
+    const meta = audienceSnapshotRevisionMeta(activity.data, targetRevision);
+    return loadAudienceSnapshotMembersByMeta(activity.ref, meta);
   }
 
   function reportPersonKey(value = {}) {
-    const authUid = clean(value.employeeAuthUid || value.authUid, 200);
-    if (authUid) return `employeeAuth:${authUid}`;
-    const documentId = clean(value.employeeDocumentId, 200);
-    if (documentId) return `employeeDoc:${documentId}`;
-    const exact = exactEmployeeId(
-      value.employeeIdExact || value.employeeIdRaw || value.employeeId,
-    );
-    return exact ? `employeeExact:${exact}` : '';
+    return personIdentityAliases(value)[0] || '';
   }
 
   function buildEducationalReportData({
@@ -3632,6 +5778,7 @@ function createEducationalActivitiesFunctions({
     generatedAt = new Date().toISOString(),
     completionOperationId = '',
   }) {
+    const policies = normalizeEducationalActivityPolicies(activity.data);
     const sessionById = new Map(sessions.map((session) => [session.id, session]));
     const audienceByKey = new Map();
     const people = new Map();
@@ -3668,6 +5815,22 @@ function createEducationalActivitiesFunctions({
       const active = person.bookings.filter((booking) => ACTIVE_BOOKING_STATUSES.has(booking.status));
       const cancelled = person.bookings.filter((booking) => booking.status === 'cancelled');
       const outcome = reportOutcome(active.map((booking) => booking.attendanceStatus));
+      const requiredCourseSessions = sessions.filter((session) => (
+        session.required !== false && session.status !== 'cancelled'
+      ));
+      const courseResult = policies.structureMode === 'multi_session_course'
+        ? courseCompletionResult({
+          attendanceStatuses: requiredCourseSessions.map((session) => {
+            const booking = active.find((item) => clean(item.sessionId, 200) === session.id);
+            return booking
+              ? normalizeAttendanceStatus(booking.attendanceStatus)
+              : 'not_recorded';
+          }),
+          completionRule: policies.completionRule,
+          minimumAttendancePercentage: policies.minimumAttendancePercentage,
+          halfAttendanceCreditPercentage: policies.halfAttendanceCreditPercentage,
+        })
+        : null;
       const attendanceStatus = outcome !== 'not_recorded'
         ? outcome
         : active.length
@@ -3710,6 +5873,11 @@ function createEducationalActivitiesFunctions({
           const session = sessionById.get(id);
           return session ? `${clean(session.sessionDateKey, 10)} ${timestampIso(session.startsAt) || ''}`.trim() : '';
         }).filter(Boolean),
+        structureMode: policies.structureMode,
+        courseCompleted: courseResult?.completed ?? null,
+        courseAttendancePercentage: courseResult?.percentage ?? null,
+        requiredSessionCount: courseResult?.total ?? 0,
+        attendedSessionCredits: courseResult?.attendedCredits ?? 0,
       };
     }).sort((left, right) => left.employeeName.localeCompare(right.employeeName)
       || left.employeeId.localeCompare(right.employeeId));
@@ -3724,6 +5892,12 @@ function createEducationalActivitiesFunctions({
       regularBookings: rows.filter((row) => row.bookingType === 'regular').length,
       extraBookings: rows.filter((row) => row.bookingType === 'extra').length,
       legacyReview: rows.filter((row) => row.attendanceStatus === 'excused_legacy').length,
+      courseCompleted: policies.structureMode === 'multi_session_course'
+        ? rows.filter((row) => row.courseCompleted === true).length
+        : 0,
+      courseIncomplete: policies.structureMode === 'multi_session_course'
+        ? rows.filter((row) => row.courseCompleted === false && row.bookingStatus).length
+        : 0,
     };
     const sessionRows = sessions.map((session) => {
       const activeBookings = bookings.filter((booking) =>
@@ -3811,6 +5985,10 @@ function createEducationalActivitiesFunctions({
         endDateKey: clean(activity.data.endDateKey, 10),
         sessionCount: sessions.length,
         audienceSnapshotCount: Math.max(Number(activity.data.audienceSnapshotCount || 0), 0),
+        structureMode: policies.structureMode,
+        registrationMode: policies.registrationMode,
+        completionRule: policies.completionRule,
+        minimumAttendancePercentage: policies.minimumAttendancePercentage,
       },
       final,
       reportStatus: final ? 'final' : 'in_progress',
@@ -4087,14 +6265,12 @@ function createEducationalActivitiesFunctions({
   }
 
   async function beginActivityCompletion(activity, actor) {
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
+    await canManageActivitySafe(actor);
     return db.runTransaction(async (transaction) => {
       const freshActivity = await transaction.get(activity.ref);
       if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (!canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (activityData.status === 'completed') {
@@ -4468,9 +6644,7 @@ function createEducationalActivitiesFunctions({
     operationId,
     reportId,
   }) {
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
+    await canManageActivitySafe(actor);
     const operationRef = completionOperationRef(activity.ref, operationId);
     const reportRef = activity.ref.collection('reports').doc(reportId);
     await db.runTransaction(async (transaction) => {
@@ -4480,7 +6654,7 @@ function createEducationalActivitiesFunctions({
         transaction.get(reportRef),
       ]);
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (!canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (activityData.status === 'completed') return;
@@ -4718,10 +6892,10 @@ function createEducationalActivitiesFunctions({
   }
 
   const loadEducationalActivityReport = onEducationalCall(async (data, context) => {
-    const actor = await actorFor(context, data);
+    const actor = await actorFor(context, data, { allowViewAs: true });
     const activity = await getActivity(data?.activityId);
-    if (!await canManageActivitySafe(actor, activity.data)) {
-      throw new HttpsError('permission-denied', 'Reports are available to the Activity creator, Operation, and Owner.');
+    if (!await canManageActivitySafe(actor)) {
+      throw new HttpsError('permission-denied', 'You do not have access to this report.');
     }
     if (activity.data.status === 'completed') {
       const frozen = await loadFrozenEducationalReport(activity);
@@ -4730,9 +6904,91 @@ function createEducationalActivitiesFunctions({
     return { report: await buildEducationalReport(activity, { final: false }) };
   });
 
+  const deleteEducationalActivityDraft = onEducationalCall(async (data, context) => {
+    const actor = await actorFor(context, data);
+    const activityId = clean(data?.activityId, 200);
+    if (!activityId) throw new HttpsError('invalid-argument', 'Activity unavailable.');
+    const roleBlock = educationalDraftDeletionBlockReason({ role: actor.role, status: 'draft' });
+    if (roleBlock) throw new HttpsError('permission-denied', roleBlock);
+
+    const activityRef = db.collection(COLLECTIONS.activities).doc(activityId);
+    const sessionsQuery = db.collection(COLLECTIONS.sessions)
+      .where('activityId', '==', activityId)
+      .limit(MAX_SESSIONS_PER_ACTIVITY + 1);
+    const sessionsForHistory = await sessionsQuery.get();
+    if (sessionsForHistory.size > MAX_SESSIONS_PER_ACTIVITY) {
+      throw new HttpsError(
+        'resource-exhausted',
+        `Activities can contain up to ${MAX_SESSIONS_PER_ACTIVITY} sessions.`,
+      );
+    }
+    const relatedChecks = [
+      db.collection(COLLECTIONS.bookings).where('activityId', '==', activityId).limit(1).get(),
+      db.collection(COLLECTIONS.requests).where('activityId', '==', activityId).limit(1).get(),
+      db.collection(COLLECTIONS.secrets).where('activityId', '==', activityId).limit(1).get(),
+      db.collection(COLLECTIONS.notifications).where('activityId', '==', activityId).limit(1).get(),
+      activityRef.collection('audienceSnapshots').limit(1).get(),
+      activityRef.collection('attendanceHistory').limit(1).get(),
+      activityRef.collection('completionOperations').limit(1).get(),
+      activityRef.collection('reports').limit(1).get(),
+      activityRef.collection('reportChunks').limit(1).get(),
+      ...sessionsForHistory.docs.map((item) => item.ref.collection('endingOperations').limit(1).get()),
+    ];
+    const relatedSnapshots = await Promise.all(relatedChecks);
+    const hasUnexpectedSessionState = sessionsForHistory.docs.some((item) => {
+      const session = item.data() || {};
+      const status = clean(session.status, 40);
+      return (status && status !== 'scheduled')
+        || Number(session.bookedCount || 0) > 0
+        || Number(session.attendedCount || 0) > 0;
+    });
+    const hasOperationalHistory = hasUnexpectedSessionState
+      || relatedSnapshots.some((snapshot) => !snapshot.empty);
+    const historyBlock = educationalDraftDeletionBlockReason({
+      role: actor.role,
+      status: 'draft',
+      hasOperationalHistory,
+    });
+    if (historyBlock) throw new HttpsError('failed-precondition', historyBlock);
+
+    const deletedSessionCount = await db.runTransaction(async (transaction) => {
+      const [freshActivity, sessionsSnap] = await Promise.all([
+        transaction.get(activityRef),
+        transaction.get(sessionsQuery),
+      ]);
+      if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
+      const activityData = freshActivity.data() || {};
+      const blockReason = educationalDraftDeletionBlockReason({
+        role: actor.role,
+        status: activityData.status,
+        hasOperationalHistory: false,
+      });
+      if (blockReason) {
+        const code = actor.role !== 'owner' ? 'permission-denied' : 'failed-precondition';
+        throw new HttpsError(code, blockReason);
+      }
+      if (sessionsSnap.size > MAX_SESSIONS_PER_ACTIVITY) {
+        throw new HttpsError(
+          'resource-exhausted',
+          `Activities can contain up to ${MAX_SESSIONS_PER_ACTIVITY} sessions.`,
+        );
+      }
+      sessionsSnap.docs.forEach((item) => transaction.delete(item.ref));
+      transaction.delete(activityRef);
+      return sessionsSnap.size;
+    });
+
+    console.log('educational_activity_draft_deleted', {
+      activityId,
+      actor: actor.employeeIdNormalized,
+      deletedSessionCount,
+    });
+    return { activityId, deleted: true, deletedSessionCount };
+  });
+
   const updateEducationalActivityStatus = onEducationalCall(async (data, context) => {
     const actor = await actorFor(context, data);
-    assertManager(actor);
+    await assertManager(actor);
     const activityId = clean(data?.activityId, 200);
     if (!activityId) throw new HttpsError('invalid-argument', 'Activity unavailable.');
     const activityRef = db.collection(COLLECTIONS.activities).doc(activityId);
@@ -4742,14 +6998,11 @@ function createEducationalActivitiesFunctions({
     }
     if (status === 'completed') {
       const activity = await getActivity(activityId);
-      if (!await canManageActivitySafe(actor, activity.data)) {
+      if (!await canManageActivitySafe(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       return completeEducationalActivity(activity, actor);
     }
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
     const sessionsQuery = db.collection(COLLECTIONS.sessions)
       .where('activityId', '==', activityId)
       .limit(MAX_SESSIONS_PER_ACTIVITY + 1);
@@ -4760,7 +7013,7 @@ function createEducationalActivitiesFunctions({
       ]);
       if (!freshActivity.exists) throw new HttpsError('not-found', 'Activity unavailable.');
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (!canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
       if (activityData.status === 'completing') {
@@ -4823,7 +7076,6 @@ function createEducationalActivitiesFunctions({
         sessionCount: sessionsSnap.size,
       };
     });
-    const activity = { ref: activityRef, id: activityId, data: claim.activityData };
     const cancellationRecipients = await notificationRecipients({
       ...claim.activityData,
       id: activityId,
@@ -4861,13 +7113,14 @@ function createEducationalActivitiesFunctions({
     const actor = await actorFor(context, data);
     const session = await getSession(data?.sessionId);
     const activity = await getActivity(session.data.activityId);
-    const managerLegacyUnique = actor.role === 'line_manager'
-      ? await legacyIdentityIsUnique(actor)
-      : false;
-    if (!canManageActivity(actor, activity.data, managerLegacyUnique)) {
+    if (!await canManageActivitySafe(actor)) {
       throw new HttpsError('permission-denied', 'Access restricted.');
     }
-    const cancellationReason = clean(data?.reason, 500) || 'Cancelled by management.';
+    const cancellationType = clean(data?.cancellationType, 30) === 'not_held'
+      ? 'not_held'
+      : 'cancelled';
+    const cancellationReason = clean(data?.reason, 500)
+      || (cancellationType === 'not_held' ? 'Session was not held.' : 'Cancelled by management.');
     const cancellationRecipients = await notificationRecipients(
       { ...activity.data, id: activity.id },
       session.id,
@@ -4884,7 +7137,7 @@ function createEducationalActivitiesFunctions({
       .where('attendanceRecordedAt', '!=', null)
       .orderBy('attendanceRecordedAt', 'asc')
       .limit(1);
-    const unchanged = await db.runTransaction(async (transaction) => {
+    const cancellationResult = await db.runTransaction(async (transaction) => {
       const [freshSession, freshActivity, attendedBooked, attendedExtra] = await Promise.all([
         transaction.get(session.ref),
         transaction.get(activity.ref),
@@ -4896,15 +7149,23 @@ function createEducationalActivitiesFunctions({
       }
       const sessionData = freshSession.data() || {};
       const activityData = freshActivity.data() || {};
-      if (!canManageActivity(actor, activityData, managerLegacyUnique)) {
+      if (!canManageActivity(actor)) {
         throw new HttpsError('permission-denied', 'Access restricted.');
       }
-      if (sessionData.status === 'cancelled') return true;
+      if (sessionData.status === 'cancelled') {
+        return {
+          unchanged: true,
+          cancellationType: clean(sessionData.cancellationType, 30) === 'not_held'
+            ? 'not_held'
+            : 'cancelled',
+        };
+      }
       const blocked = sessionCancellationBlockReason({
         session: sessionData,
         activity: activityData,
         hasRecordedAttendance: !attendedBooked.empty || !attendedExtra.empty,
         nowMs: Date.now(),
+        cancellationType,
       });
       if (blocked) throw new HttpsError('failed-precondition', blocked);
       transaction.set(session.ref, {
@@ -4917,20 +7178,37 @@ function createEducationalActivitiesFunctions({
         reminderVersion: Number(sessionData.reminderVersion || 1) + 1,
         cancelledAt: admin.firestore.FieldValue.serverTimestamp(),
         cancelledBy: actor.employeeIdNormalized,
+        cancellationType,
         cancellationReason,
+        notHeldAt: cancellationType === 'not_held'
+          ? admin.firestore.FieldValue.serverTimestamp()
+          : null,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       }, { merge: true });
-      return false;
+      if (sessionData.required === true
+        && normalizeEducationalActivityPolicies(activityData).structureMode === 'multi_session_course') {
+        transaction.set(activity.ref, {
+          requiredSessionCount: Math.max(
+            Number(activityData.requiredSessionCount || activityData.sessionCount || 0) - 1,
+            0,
+          ),
+          updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        }, { merge: true });
+      }
+      return { unchanged: false, cancellationType };
     });
+    const effectiveCancellationType = cancellationResult.cancellationType;
     const updatedBookings = await updateRelatedBookings({
       field: 'sessionId',
       value: session.id,
       activityStatus: activity.data.status,
       sessionStatus: 'cancelled',
-      cancellationReason: 'session_cancelled',
+      cancellationReason: effectiveCancellationType === 'not_held'
+        ? 'session_not_held'
+        : 'session_cancelled',
       actor,
     });
-    if (!unchanged) {
+    if (!cancellationResult.unchanged) {
       await Promise.all(cancellationRecipients.map((recipient) => writeNotification({
         ref: db.collection(COLLECTIONS.notifications).doc(deterministicId(
           'educational_session_cancelled',
@@ -4941,13 +7219,158 @@ function createEducationalActivitiesFunctions({
         recipient,
         type: 'educational_session_cancelled',
         title: clean(activity.data.title, 120),
-        body: 'This Educational Activity Session was cancelled.',
+        body: effectiveCancellationType === 'not_held'
+          ? 'This Educational Activity Session was marked as Not Held.'
+          : 'This Educational Activity Session was cancelled.',
         activityId: activity.id,
         sessionId: session.id,
       })));
     }
-    return { sessionId: session.id, status: 'cancelled', unchanged, updatedBookings };
+    return {
+      sessionId: session.id,
+      status: 'cancelled',
+      cancellationType: effectiveCancellationType,
+      unchanged: cancellationResult.unchanged,
+      updatedBookings,
+    };
   });
+
+  async function executeAutoEnrollment(data) {
+    const activityId = clean(data?.activityId, 200);
+    const operationVersion = Number(data?.operationVersion || 0);
+    const chunkIndex = Math.max(Number(data?.chunkIndex || 0), 0);
+    const memberOffset = Math.max(Number(data?.memberOffset || 0), 0);
+    if (!activityId || !Number.isSafeInteger(operationVersion) || operationVersion < 1
+      || !Number.isInteger(chunkIndex) || !Number.isInteger(memberOffset)) {
+      return { processed: 0, failed: 0, reason: 'invalid_payload' };
+    }
+    const activity = await getActivity(activityId);
+    const policies = normalizeEducationalActivityPolicies(activity.data);
+    if (policies.structureMode !== 'multi_session_course'
+      || policies.registrationMode !== 'auto_enroll') {
+      return { processed: 0, failed: 0, reason: 'policy_changed' };
+    }
+    const expectedVersion = Number(activity.data.autoEnrollmentOperationVersion || 0);
+    const expectedChunk = Number(activity.data.autoEnrollmentChunkIndex || 0);
+    const expectedOffset = Number(activity.data.autoEnrollmentMemberOffset || 0);
+    if (expectedVersion !== operationVersion
+      || expectedChunk !== chunkIndex
+      || expectedOffset !== memberOffset
+      || activity.data.autoEnrollmentState === 'completed') {
+      return { processed: 0, failed: 0, reason: 'stale_task' };
+    }
+    const snapshotPrefix = clean(
+      activity.data.autoEnrollmentSnapshotPrefix
+        || activity.data.audienceSnapshotDeltaDocPrefix
+        || activity.data.audienceSnapshotDocPrefix,
+      40,
+    ) || 'v1_';
+    const snapshotRef = activity.ref.collection('audienceSnapshots')
+      .doc(`${snapshotPrefix}${String(chunkIndex).padStart(4, '0')}`);
+    const snapshot = await snapshotRef.get();
+    const members = snapshot.exists && Array.isArray(snapshot.data()?.members)
+      ? snapshot.data().members
+      : [];
+    const sessionDocs = members.length > memberOffset ? await loadCourseSessions(activity.id) : [];
+    const requiredSessionCount = courseRequiredSessions(sessionDocs).length;
+    const batchSize = Math.max(
+      1,
+      Math.min(10, Math.floor(180 / Math.max(requiredSessionCount, 1))),
+    );
+    const selected = members.slice(memberOffset, memberOffset + batchSize);
+    let processed = 0;
+    let failed = 0;
+    const failures = [];
+    for (const member of selected) {
+      try {
+        const enrollment = await createCourseEnrollment({
+          activity,
+          sessionDocs,
+          participant: member,
+          enrollmentMode: 'auto_enroll',
+          requireAudienceMatch: true,
+          allowApprovedExtra: false,
+        });
+        if (enrollment.createdBookingCount > 0) {
+          try {
+            await writeCourseEnrollmentNotification({
+              activity,
+              participant: member,
+              enrollmentMode: 'auto_enroll',
+              enrollmentGroupId: enrollment.enrollmentGroupId,
+              enrollmentVersion: enrollment.enrollmentVersion,
+            });
+          } catch (notificationError) {
+            console.error('educational_auto_enrollment_notification_failed', {
+              activityId,
+              employeeDocumentId: clean(member?.employeeDocumentId, 200),
+              message: clean(notificationError?.message, 240),
+            });
+          }
+        }
+        processed += 1;
+      } catch (error) {
+        if (retryableAutoEnrollmentError(error)) {
+          throw error;
+        }
+        failed += 1;
+        failures.push({
+          employeeDocumentId: clean(member?.employeeDocumentId, 200),
+          employeeIdExact: exactEmployeeId(member?.employeeIdExact || member?.employeeId),
+          message: clean(error?.message, 240),
+        });
+      }
+    }
+    let nextChunk = chunkIndex;
+    let nextOffset = memberOffset + selected.length;
+    const chunkCount = Math.max(Number(
+      activity.data.autoEnrollmentSnapshotChunkCount
+        || activity.data.audienceSnapshotDeltaChunkCount
+        || activity.data.audienceSnapshotChunkCount
+        || 0,
+    ), 0);
+    if (!snapshot.exists || nextOffset >= members.length) {
+      nextChunk += 1;
+      nextOffset = 0;
+    }
+    const completed = nextChunk >= chunkCount;
+    const advanced = await db.runTransaction(async (transaction) => {
+      const fresh = await transaction.get(activity.ref);
+      const value = fresh.data() || {};
+      if (!fresh.exists
+        || Number(value.autoEnrollmentOperationVersion || 0) !== operationVersion
+        || Number(value.autoEnrollmentChunkIndex || 0) !== chunkIndex
+        || Number(value.autoEnrollmentMemberOffset || 0) !== memberOffset) {
+        return false;
+      }
+      transaction.set(activity.ref, {
+        autoEnrollmentState: completed ? 'completed' : 'processing',
+        autoEnrollmentChunkIndex: nextChunk,
+        autoEnrollmentMemberOffset: nextOffset,
+        autoEnrollmentProcessedEmployeeCount: admin.firestore.FieldValue.increment(processed),
+        autoEnrollmentFailedEmployeeCount: admin.firestore.FieldValue.increment(failed),
+        autoEnrollmentLastFailures: failures.slice(0, 10),
+        autoEnrollmentUpdatedAt: admin.firestore.FieldValue.serverTimestamp(),
+        ...(completed ? { autoEnrollmentCompletedAt: admin.firestore.FieldValue.serverTimestamp() } : {}),
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      }, { merge: true });
+      return true;
+    });
+    if (advanced && !completed) {
+      await enqueueAutoEnrollmentTask({
+        activityId,
+        operationVersion,
+        chunkIndex: nextChunk,
+        memberOffset: nextOffset,
+      });
+    }
+    return { processed, failed, completed, advanced };
+  }
+
+  const educationalAutoEnrollmentTask = functionsV1.tasks.taskQueue({
+    retryConfig: { maxAttempts: 5, minBackoffSeconds: 60 },
+    rateLimits: { maxConcurrentDispatches: 1 },
+  }).onDispatch(executeAutoEnrollment);
 
   async function executeReminder(data) {
     const bookingId = clean(data?.bookingId, 200);
@@ -4985,12 +7408,19 @@ function createEducationalActivitiesFunctions({
     const notificationRef = db.collection(COLLECTIONS.notifications).doc(
       deterministicId('educational_booking_reminder', bookingId, reminderVersion, expectedSessionStartMs),
     );
+    const remainingMinutes = Math.max(
+      1,
+      Math.ceil((expectedSessionStartMs - Date.now()) / (60 * 1000)),
+    );
+    const reminderBody = remainingMinutes >= 29
+      ? 'Your booked session starts in 30 minutes.'
+      : `Your booked session starts in ${remainingMinutes} minute${remainingMinutes === 1 ? '' : 's'}.`;
     await writeNotification({
       ref: notificationRef,
       recipient,
       type: 'educational_session_reminder',
       title: activity.title,
-      body: 'Your booked session starts in 30 minutes.',
+      body: reminderBody,
       activityId,
       sessionId,
       bookingId,
@@ -5008,8 +7438,9 @@ function createEducationalActivitiesFunctions({
     rateLimits: { maxConcurrentDispatches: 10 },
   }).onDispatch(executeReminder);
 
-  const stageEducationalSessionReminders = functionsV1.pubsub
-    .schedule('every day 01:10')
+  const stageEducationalSessionReminders = functionsV1
+    .runWith({ timeoutSeconds: 540, memory: '512MB' })
+    .pubsub.schedule('every day 01:10')
     .timeZone('Asia/Riyadh')
     .onRun(async () => {
       const threshold = admin.firestore.Timestamp.fromMillis(Date.now() + MAX_TASK_SCHEDULE_MS);
@@ -5017,18 +7448,26 @@ function createEducationalActivitiesFunctions({
         .where('reminderState', '==', 'staged')
         .where('reminderAt', '<=', threshold)
         .orderBy('reminderAt', 'asc')
-        .limit(200)
+        .limit(STAGED_REMINDER_MAX_PER_RUN)
         .get();
-      await Promise.all(snap.docs.map(async (item) => {
-        const booking = item.data() || {};
-        await scheduleBookingReminder({
-          bookingId: item.id,
-          activityId: clean(booking.activityId, 200),
-          sessionId: clean(booking.sessionId, 200),
-          expectedSessionStartMs: Number(booking.reminderExpectedSessionStartMs || booking.startsAt?.toMillis?.() || 0),
-          reminderVersion: Number(booking.reminderVersion || 1),
-        });
-      }));
+      for (let index = 0; index < snap.docs.length; index += STAGED_REMINDER_CONCURRENCY) {
+        const slice = snap.docs.slice(index, index + STAGED_REMINDER_CONCURRENCY);
+        await Promise.all(slice.map(async (item) => {
+          const booking = item.data() || {};
+          await scheduleBookingReminder({
+            bookingId: item.id,
+            activityId: clean(booking.activityId, 200),
+            sessionId: clean(booking.sessionId, 200),
+            expectedSessionStartMs: Number(
+              booking.reminderExpectedSessionStartMs
+                || booking.startsAt?.toMillis?.()
+                || 0,
+            ),
+            reminderVersion: Number(booking.reminderVersion || 1),
+          });
+        }));
+      }
+      console.log('educational_staged_reminders_processed', { processed: snap.size });
       return null;
     });
 
@@ -5040,9 +7479,14 @@ function createEducationalActivitiesFunctions({
     loadEducationalActivityBundle,
     loadManagedEducationalActivities,
     loadSpeakerEducationalActivities,
+    loadEducationalOperationalOverview,
+    loadEducationalNotRegisteredEmployees,
     loadEducationalSessionOperations,
     publishEducationalActivity,
     bookEducationalSession,
+    registerEducationalCourse,
+    cancelEducationalEnrollment,
+    assignEducationalParticipants,
     cancelEducationalBooking,
     submitEducationalAttendanceRequest,
     withdrawEducationalAttendanceRequest,
@@ -5055,9 +7499,12 @@ function createEducationalActivitiesFunctions({
     checkInEducationalSession,
     updateEducationalManualAttendance,
     sendEducationalMandatoryAnnouncement,
+    deleteEducationalActivityDraft,
     updateEducationalActivityStatus,
     loadEducationalActivityReport,
     cancelEducationalSession,
+    educationalAutoEnrollmentTask,
+    educationalMandatoryAnnouncementTask,
     educationalSessionReminderTask,
     stageEducationalSessionReminders,
   };
@@ -5066,6 +7513,7 @@ function createEducationalActivitiesFunctions({
 module.exports = {
   ACTIVE_BOOKING_STATUSES,
   ATTENDANCE_STATUSES,
+  AVAILABLE_EXACT_CONCURRENCY,
   COLLECTIONS,
   MAX_SESSIONS_PER_ACTIVITY,
   MAX_TASK_SCHEDULE_MS,
@@ -5086,6 +7534,8 @@ module.exports = {
   createEducationalV2Callable,
   createEducationalActivitiesFunctions,
   deterministicId,
+  educationalDraftDeletionBlockReason,
+  educationalIdentityAliases,
   generateSessions,
   normalizeDraft,
   normalizeEmployeeId,
@@ -5093,6 +7543,7 @@ module.exports = {
   qrAccessAllowed,
   qrCheckInEligibility,
   requestDecisionHistory,
+  resolveAvailableCandidatesWithBoundedConcurrency,
   sessionCancellationBlockReason,
   sessionResponse,
   publishedAudienceChangeNarrows,

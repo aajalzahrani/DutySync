@@ -1,5 +1,4 @@
 import {
-  Timestamp,
   collection,
   doc,
   documentId,
@@ -8,7 +7,6 @@ import {
   limit,
   orderBy,
   query,
-  runTransaction,
   startAfter,
   where,
 } from 'firebase/firestore';
@@ -25,7 +23,13 @@ import {
   type ScopedEventLoad,
 } from './eventQueryPagination';
 import { normalizeEvent } from './eventTypes';
-import { executeEventDecision } from './eventWorkflow';
+import { EventDecisionError } from './eventWorkflow';
+import {
+  completeOperationalEventFollowUp,
+  closeOperationalShiftEvent,
+  decideOperationalShiftEvent,
+  ShiftEventOperationalMutationError,
+} from './shiftEventMutation';
 import {
   NOOP_EVENT_OPERATION_RECORDER,
   type EventOperationRecorder,
@@ -108,19 +112,62 @@ export async function applyEventDecisionTransaction(
   request: EventDecisionRequest,
   recorder: EventOperationRecorder = NOOP_EVENT_OPERATION_RECORDER,
 ) {
-  return runTransaction(db, async (transaction) => {
-    const ref = doc(db, 'shiftEvents', request.eventId);
-    return executeEventDecision({
-      read: async () => {
-        recorder.record('transaction_read');
-        const snapshot = await transaction.get(ref);
-        return snapshot.exists() ? normalizeEvent(snapshot.id, snapshot.data()) : null;
-      },
-      write: (_eventId, patch) => {
-        recorder.record('document_write');
-        transaction.update(ref, patch);
-      },
-      now: () => Timestamp.now(),
-    }, request);
-  });
+  try {
+    recorder.record('transaction_read');
+    recorder.record('document_write');
+    const result = await decideOperationalShiftEvent({
+      eventId: request.eventId,
+      expectedStatus: request.expectedStatus,
+      expectedRevision: request.expectedRevision,
+      decision: request.decision,
+    });
+    return { event: normalizeEvent(result.eventId, result.event), patch: result.event };
+  } catch (error) {
+    if (error instanceof ShiftEventOperationalMutationError) {
+      if (error.mutationCode === 'stale_revision') throw new EventDecisionError('conflict');
+      if (error.mutationCode === 'not_found') throw new EventDecisionError('not_found');
+      if (error.mutationCode === 'not_allowed' || error.mutationCode === 'scope_denied') throw new EventDecisionError('not_allowed');
+    }
+    throw error;
+  }
+}
+
+
+export async function closeEventOperationTransaction(input: {
+  eventId: string;
+  expectedStatus: string;
+  expectedRevision: number;
+}, recorder: EventOperationRecorder = NOOP_EVENT_OPERATION_RECORDER) {
+  try {
+    recorder.record('transaction_read');
+    recorder.record('document_write', 2);
+    const result = await closeOperationalShiftEvent(input);
+    return { event: normalizeEvent(result.eventId, result.event), patch: result.event };
+  } catch (error) {
+    if (error instanceof ShiftEventOperationalMutationError) {
+      if (error.mutationCode === 'stale_revision') throw new EventDecisionError('conflict');
+      if (error.mutationCode === 'not_found') throw new EventDecisionError('not_found');
+      if (['not_allowed', 'scope_denied', 'not_ready'].includes(error.mutationCode)) throw new EventDecisionError('not_allowed');
+    }
+    throw error;
+  }
+}
+
+export async function completeEventFollowUpTransaction(input: {
+  eventId: string;
+  expectedRevision: number;
+}, recorder: EventOperationRecorder = NOOP_EVENT_OPERATION_RECORDER) {
+  try {
+    recorder.record('transaction_read');
+    recorder.record('document_write', 2);
+    const result = await completeOperationalEventFollowUp(input);
+    return { event: normalizeEvent(result.eventId, result.event), patch: result.event };
+  } catch (error) {
+    if (error instanceof ShiftEventOperationalMutationError) {
+      if (error.mutationCode === 'stale_revision') throw new EventDecisionError('conflict');
+      if (error.mutationCode === 'not_found') throw new EventDecisionError('not_found');
+      if (error.mutationCode === 'not_allowed' || error.mutationCode === 'scope_denied') throw new EventDecisionError('not_allowed');
+    }
+    throw error;
+  }
 }

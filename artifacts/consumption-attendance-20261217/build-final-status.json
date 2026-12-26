@@ -1,0 +1,16 @@
+{
+  "results": {
+    "images": [
+      {
+        "artifactRegistryPackage": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts/packages/traineeattendanceapi-consumption/versions/sha256:b26ef4ada233afb2eb7840f74dfd289200811c7c6d7de53a8c522973a51db275",
+        "digest": "sha256:b26ef4ada233afb2eb7840f74dfd289200811c7c6d7de53a8c522973a51db275",
+        "name": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/traineeattendanceapi-consumption:18fac15be30e1910",
+        "pushTiming": {
+          "endTime": "2026-12-17T10:35:29.002618994Z",
+          "startTime": "2026-12-17T10:35:27.472517643Z"
+        }
+      }
+    ]
+  },
+  "status": "SUCCESS"
+}

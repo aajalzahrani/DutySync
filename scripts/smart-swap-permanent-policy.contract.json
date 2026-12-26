@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "contractId": "DutySync-SmartSwap-PermanentPolicy-v1",
+  "scope": {
+    "smartSwapOnly": true,
+    "manualSingleSwapUnaffected": true,
+    "singleAuthoritativeEligibility": true,
+    "linkedAuthoritativePackageValidation": true,
+    "viewAsDiscoveryOnly": true
+  },
+  "schedulePolicy": {
+    "excludeOrientee": true,
+    "excludeNineDuty": true,
+    "requireRecognizedWorking12HourDayOrNight": true,
+    "excludedExactCodes": [
+      "DS",
+      "NS",
+      "AD",
+      "PD",
+      "AN",
+      "PN",
+      "GNS",
+      "GDS"
+    ],
+    "daPrefix": "DA",
+    "daParity": "DA_WITH_DA_ONLY"
+  },
+  "workflow": {
+    "minimumLeadHours": 1,
+    "startedShiftBehavior": "FAIL_CLOSED",
+    "requirePersonnelFileCompliance": true,
+    "requireWorkRestRules": true,
+    "requireReciprocalAvailability": true,
+    "requireCoverageContext": true,
+    "requireSmartCandidateVerification": true
+  },
+  "viewAs": {
+    "callable": "createSwapRequest",
+    "requestMode": "smart",
+    "discoveryOnly": true,
+    "ownerOnly": true,
+    "mutationAllowed": false
+  },
+  "referenceMatrix": [
+    { "from": "D23", "to": "D28", "eligibleFamilyPair": true },
+    { "from": "D23", "to": "D40", "eligibleFamilyPair": true },
+    { "from": "D23", "to": "DA1", "eligibleFamilyPair": false },
+    { "from": "DA1", "to": "DA2", "eligibleFamilyPair": true },
+    { "from": "DA1", "to": "D28", "eligibleFamilyPair": false }
+  ]
+}

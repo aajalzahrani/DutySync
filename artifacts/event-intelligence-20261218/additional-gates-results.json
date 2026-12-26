@@ -1,0 +1,231 @@
+[
+  {
+    "name": "events-automation-wave1-smoke.js",
+    "exit": 1,
+    "failures": [
+      "AssertionError [ERR_ASSERTION]: linked Coverage Event status avoids exposing internal closure workflow copy",
+      "  actual: false,",
+      "  expected: true,"
+    ],
+    "tail": [
+      "    at ok (C:\\projects\\DutySync\\scripts\\events-automation-wave1-smoke.js:10:41)",
+      "    at Object.<anonymous> (C:\\projects\\DutySync\\scripts\\events-automation-wave1-smoke.js:82:1)",
+      "    at Module._compile (node:internal/modules/cjs/loader:1812:14)",
+      "    at Object..js (node:internal/modules/cjs/loader:1943:10)",
+      "    at Module.load (node:internal/modules/cjs/loader:1533:32)",
+      "    at Module._load (node:internal/modules/cjs/loader:1335:12)",
+      "    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)",
+      "    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)",
+      "    at node:internal/main/run_main_module:33:47 {",
+      "  generatedMessage: false,",
+      "  code: 'ERR_ASSERTION',",
+      "  actual: false,",
+      "  expected: true,",
+      "  operator: '==',",
+      "  diff: 'simple'",
+      "}",
+      "",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "events-automation-wave2-smoke.js",
+    "exit": 1,
+    "failures": [
+      "AssertionError [ERR_ASSERTION]: lifecycle scheduler uses one due-field query instead of client polling",
+      "  actual: false,",
+      "  expected: true,"
+    ],
+    "tail": [
+      "    at ok (C:\\projects\\DutySync\\scripts\\events-automation-wave2-smoke.js:15:41)",
+      "    at Object.<anonymous> (C:\\projects\\DutySync\\scripts\\events-automation-wave2-smoke.js:95:1)",
+      "    at Module._compile (node:internal/modules/cjs/loader:1812:14)",
+      "    at Object..js (node:internal/modules/cjs/loader:1943:10)",
+      "    at Module.load (node:internal/modules/cjs/loader:1533:32)",
+      "    at Module._load (node:internal/modules/cjs/loader:1335:12)",
+      "    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)",
+      "    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)",
+      "    at node:internal/main/run_main_module:33:47 {",
+      "  generatedMessage: false,",
+      "  code: 'ERR_ASSERTION',",
+      "  actual: false,",
+      "  expected: true,",
+      "  operator: '==',",
+      "  diff: 'simple'",
+      "}",
+      "",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "events-automation-wave3-smoke.js",
+    "exit": 1,
+    "failures": [
+      "AssertionError [ERR_ASSERTION]: Line Manager My Actions has one bounded closure stream",
+      "  actual: false,",
+      "  expected: true,"
+    ],
+    "tail": [
+      "    at ok (C:\\projects\\DutySync\\scripts\\events-automation-wave3-smoke.js:15:41)",
+      "    at Object.<anonymous> (C:\\projects\\DutySync\\scripts\\events-automation-wave3-smoke.js:80:1)",
+      "    at Module._compile (node:internal/modules/cjs/loader:1812:14)",
+      "    at Object..js (node:internal/modules/cjs/loader:1943:10)",
+      "    at Module.load (node:internal/modules/cjs/loader:1533:32)",
+      "    at Module._load (node:internal/modules/cjs/loader:1335:12)",
+      "    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)",
+      "    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)",
+      "    at node:internal/main/run_main_module:33:47 {",
+      "  generatedMessage: false,",
+      "  code: 'ERR_ASSERTION',",
+      "  actual: false,",
+      "  expected: true,",
+      "  operator: '==',",
+      "  diff: 'simple'",
+      "}",
+      "",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "events-code-change-direct-impact-smoke.ts",
+    "exit": 1,
+    "failures": [
+      "AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:",
+      "  actual: 'Active',",
+      "  expected: 'Applied \u00c2\u00b7 Schedule Pending',"
+    ],
+    "tail": [
+      "",
+      "    at main (C:\\projects\\DutySync\\scripts\\events-code-change-direct-impact-smoke.ts:52:10)",
+      "    at assert (C:\\projects\\DutySync\\scripts\\events-code-change-direct-impact-smoke.ts:140:1)",
+      "    at Object.<anonymous> (C:\\projects\\DutySync\\scripts\\events-code-change-direct-impact-smoke.ts:143:2)",
+      "    at Module._compile (node:internal/modules/cjs/loader:1812:14)",
+      "    at Object.transformer (C:\\projects\\DutySync\\node_modules\\tsx\\dist\\register-BLUABhh3.cjs:9:3252)",
+      "    at Module.load (node:internal/modules/cjs/loader:1533:32)",
+      "    at Module._load (node:internal/modules/cjs/loader:1335:12)",
+      "    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)",
+      "    at loadCJSModuleWithModuleLoad (node:internal/modules/esm/translators:328:3)",
+      "    at ModuleWrap.<anonymous> (node:internal/modules/esm/translators:233:7) {",
+      "  generatedMessage: true,",
+      "  code: 'ERR_ASSERTION',",
+      "  actual: 'Active',",
+      "  expected: 'Applied \u00c2\u00b7 Schedule Pending',",
+      "  operator: 'strictEqual',",
+      "  diff: 'simple'",
+      "}"
+    ]
+  },
+  {
+    "name": "events-ambulatory-code-change-e2e-smoke.js",
+    "exit": 1,
+    "failures": [
+      "  throw new AssertionError(obj);",
+      "AssertionError [ERR_ASSERTION]: B137_CURRENT_SOURCE_CHANGED firestore.rules",
+      "  actual: 'BE7E6D792068B24EBD3C1C9C063D00FD9BF4E570ADBDBBBBD21521E636A636A6',",
+      "  expected: '92B15811A572BFAEE94EAC8321A938225100512229B9C107BF34CA8730CF7ED6',"
+    ],
+    "tail": [
+      "    at restore (C:\\projects\\DutySync\\scripts\\helpers\\b137-approved18-source-provenance.cjs:23:15)",
+      "    at Object.beforeProtected (C:\\projects\\DutySync\\scripts\\helpers\\b137-approved18-source-provenance.cjs:52:10)",
+      "    at beforeAdministrativeClosureRules (C:\\projects\\DutySync\\scripts\\helpers\\reviewed-events-global-read-rules.cjs:33:60)",
+      "    at Object.originalRules (C:\\projects\\DutySync\\scripts\\helpers\\reviewed-events-global-read-rules.cjs:44:23)",
+      "    at C:\\projects\\DutySync\\scripts\\events-ambulatory-code-change-e2e-smoke.js:131:6",
+      "    at check (C:\\projects\\DutySync\\scripts\\events-ambulatory-code-change-e2e-smoke.js:20:3)",
+      "    at Object.<anonymous> (C:\\projects\\DutySync\\scripts\\events-ambulatory-code-change-e2e-smoke.js:127:1)",
+      "    at Module._compile (node:internal/modules/cjs/loader:1812:14)",
+      "    at Object..js (node:internal/modules/cjs/loader:1943:10) {",
+      "  generatedMessage: false,",
+      "  code: 'ERR_ASSERTION',",
+      "  actual: 'BE7E6D792068B24EBD3C1C9C063D00FD9BF4E570ADBDBBBBD21521E636A636A6',",
+      "  expected: '92B15811A572BFAEE94EAC8321A938225100512229B9C107BF34CA8730CF7ED6',",
+      "  operator: 'strictEqual',",
+      "  diff: 'simple'",
+      "}",
+      "",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "events-education-hub-event-coverage-scope-smoke.js",
+    "exit": 1,
+    "failures": [
+      "AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:",
+      "  actual: false,",
+      "  expected: true,"
+    ],
+    "tail": [
+      "",
+      "    at Object.<anonymous> (C:\\projects\\DutySync\\scripts\\events-education-hub-event-coverage-scope-smoke.js:63:1)",
+      "    at Module._compile (node:internal/modules/cjs/loader:1812:14)",
+      "    at Object..js (node:internal/modules/cjs/loader:1943:10)",
+      "    at Module.load (node:internal/modules/cjs/loader:1533:32)",
+      "    at Module._load (node:internal/modules/cjs/loader:1335:12)",
+      "    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)",
+      "    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)",
+      "    at node:internal/main/run_main_module:33:47 {",
+      "  generatedMessage: true,",
+      "  code: 'ERR_ASSERTION',",
+      "  actual: false,",
+      "  expected: true,",
+      "  operator: '==',",
+      "  diff: 'simple'",
+      "}",
+      "",
+      "Node.js v24.14.1"
+    ]
+  },
+  {
+    "name": "events-ios-interaction-smoke.ts",
+    "exit": 1,
+    "failures": [
+      "AssertionError [ERR_ASSERTION]: The input did not match the regular expression /if \\(!actionGuard\\.acquire\\(item\\.id\\)\\)/. Input:",
+      "  actual: 'async function performDecision(item: ShiftEvent, decision: EventDecision) {\\r\\n' +",
+      "  expected: /if \\(!actionGuard\\.acquire\\(item\\.id\\)\\)/,"
+    ],
+    "tail": [
+      "    at main (C:\\projects\\DutySync\\scripts\\events-ios-interaction-smoke.ts:119:9) {",
+      "  generatedMessage: true,",
+      "  code: 'ERR_ASSERTION',",
+      "  actual: 'async function performDecision(item: ShiftEvent, decision: EventDecision) {\\r\\n' +",
+      "    '    const actionGuard = actionGuardRef.current;\\r\\n' +",
+      "    \"    if (session.isViewAsActive || (decision !== 'cancel' && !canTakeEventAction(item, currentRole, user?.employeeId, managedEmployeeIds)) || !actionGuard.acquire(item.id)) {\\r\\n\" +",
+      "    \"      recordEventDiagnostic('guard blocked duplicate action', '', decision);\\r\\n\" +",
+      "    '      updateEventDetailsRoute(item.id, {\\r\\n' +",
+      "    \"        actionMessage: 'This action is already in progress.',\\r\\n\" +",
+      "    \"        actionOutcome: 'error',\\r\\n\" +",
+      "    '      });\\r\\n' +",
+      "    '      return false;\\r\\n' +",
+      "    '    }\\r\\n' +",
+      "    '...',",
+      "  expected: /if \\(!actionGuard\\.acquire\\(item\\.id\\)\\)/,",
+      "  operator: 'match',",
+      "  diff: 'simple'",
+      "}"
+    ]
+  },
+  {
+    "name": "events-premium-r2-bulk-smoke.cjs",
+    "exit": 1,
+    "failures": [
+      "AssertionError [ERR_ASSERTION]: two commits",
+      "  actual: 0,",
+      "  expected: 2,"
+    ],
+    "tail": [
+      "",
+      "AssertionError [ERR_ASSERTION]: two commits",
+      "",
+      "0 !== 2",
+      "",
+      "    at equal (C:\\projects\\DutySync\\scripts\\events-premium-r2-bulk-smoke.cjs:16:10)",
+      "    at main (C:\\projects\\DutySync\\scripts\\events-premium-r2-bulk-smoke.cjs:251:2) {",
+      "  generatedMessage: false,",
+      "  code: 'ERR_ASSERTION',",
+      "  actual: 0,",
+      "  expected: 2,",
+      "  operator: 'deepStrictEqual',",
+      "  diff: 'simple'",
+      "}"
+    ]
+  }
+]

@@ -26,7 +26,7 @@ export type LoadStatsServiceAdapter = Readonly<{
     collectionName: string,
     documentId: string,
     payload: Record<string, unknown>,
-    options: Readonly<{ merge: true }>,
+    options: Readonly<{ merge: true; expectedRevision?: number }>,
   ) => Promise<void>;
   serverTimestamp: () => unknown;
 }>;
@@ -75,7 +75,7 @@ export function createLoadStatsService(adapter: LoadStatsServiceAdapter) {
       selection,
       updatedAt: adapter.serverTimestamp(),
     });
-    await adapter.writeDocument(LOAD_STATS_COLLECTION, documentId, payload, { merge: true });
+    await adapter.writeDocument(LOAD_STATS_COLLECTION, documentId, payload, { merge: true, expectedRevision: input.expectedRevision ?? 0 });
     return Object.freeze({ selection, documentId });
   }
 

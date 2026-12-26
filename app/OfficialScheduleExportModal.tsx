@@ -1,4 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -8,18 +12,19 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import { LinearGradient } from 'expo-linear-gradient';
+import DutySyncDateRangeCalendar from './components/DutySyncDateRangeCalendar';
 import * as DocumentPicker from 'expo-document-picker';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from './icons/DutySyncIonicons';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
+import { roleKey } from './DutySyncUI';
 import {
   emailOfficialExport,
   generateOfficialScheduleExport,
@@ -71,6 +76,10 @@ const FORMAT_OPTIONS: Array<{ label: string; value: OfficialExportFormat }> = [
 ];
 
 export default function OfficialScheduleExportModal({ visible, onClose, user, defaultArea = 'all', defaultShift = 'both' }: Props) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
+  const canExportOfficialSchedule = ['owner', 'operation'].includes(roleKey(user?.role));
   const today = useMemo(() => toIsoDate(new Date()), []);
   const [startDate, setStartDate] = useState(today);
   const [endDate, setEndDate] = useState(toIsoDate(addDays(new Date(), 6)));
@@ -93,20 +102,43 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
   const [result, setResult] = useState<OfficialScheduleExportResult | null>(null);
 
   useEffect(() => {
-    if (!visible) return;
+    if (visible && !canExportOfficialSchedule) onClose();
+  }, [canExportOfficialSchedule, onClose, visible]);
+
+  useEffect(() => {
+    if (!visible || !canExportOfficialSchedule) return;
     setArea(defaultArea);
     setShift(defaultShift);
     setPreparedBy(personFromUser(user));
+    setPickerTarget(null);
+    setEmployeeSearch('');
+    setDateTarget(null);
     setResult(null);
-  }, [visible, defaultArea, defaultShift, user?.employeeId, user?.employeeName, user?.fullName]);
+  }, [visible, canExportOfficialSchedule, defaultArea, defaultShift, user?.employeeId, user?.employeeName, user?.fullName]);
 
   useEffect(() => {
-    if (!visible || employees.length) return;
+    setResult(null);
+  }, [
+    startDate,
+    endDate,
+    area,
+    shift,
+    format,
+    preparedBy.employeeId,
+    approvedBy.employeeId,
+    includeLogo,
+    organizationLogoUri,
+    includeSummary,
+    includeEventAppendix,
+  ]);
+
+  useEffect(() => {
+    if (!visible || !canExportOfficialSchedule || employees.length) return;
     let mounted = true;
     async function loadEmployees() {
       try {
         setLoadingEmployees(true);
-        const snap = await getDocs(query(collection(db, 'employees'), where('isActive', '==', true), limit(700)));
+        const snap = await getDocs(query(collection(db, 'employeeDirectory'), where('isActive', '==', true), limit(700)));
         if (!mounted) return;
         const rows = snap.docs
           .map((docSnap) => {
@@ -130,7 +162,7 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
     return () => {
       mounted = false;
     };
-  }, [visible, employees.length]);
+  }, [visible, canExportOfficialSchedule, employees.length]);
 
   const filteredEmployees = useMemo(() => {
     const search = normalizeSearch(employeeSearch);
@@ -175,6 +207,10 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
   }
 
   async function generate() {
+    if (!canExportOfficialSchedule) {
+      onClose();
+      return;
+    }
     const validation = validateOfficialScheduleExport(options);
     if (validation) {
       Alert.alert('Review export', validation);
@@ -200,67 +236,94 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
     setEmployeeSearch('');
   }
 
-  function onDateChange(_: any, nextDate?: Date) {
-    if (Platform.OS !== 'ios') setDateTarget(null);
-    if (!nextDate || !dateTarget) return;
-    const iso = toIsoDate(nextDate);
-    if (dateTarget === 'start') {
-      setStartDate(iso);
-      if (parseIsoDate(endDate) < parseIsoDate(iso)) setEndDate(iso);
-      return;
-    }
-    setEndDate(iso);
+  function closeEmployeePicker() {
+    setPickerTarget(null);
+    setEmployeeSearch('');
   }
 
+  function handleRequestClose() {
+    if (pickerTarget) {
+      closeEmployeePicker();
+      return;
+    }
+    onClose();
+  }
+
+  function applyDateRange(fromDate: Date, toDate: Date) {
+    const start = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate());
+    const end = new Date(toDate.getFullYear(), toDate.getMonth(), toDate.getDate());
+    const dayCount = Math.round((end.getTime() - start.getTime()) / 86400000) + 1;
+    if (dayCount > 42) {
+      Alert.alert('Maximum 42 days', 'Official Schedule export supports up to 42 consecutive days.');
+      return;
+    }
+    setStartDate(toIsoDate(start));
+    setEndDate(toIsoDate(end));
+    setDateTarget(null);
+    setResult(null);
+  }
+
+  if (!canExportOfficialSchedule) return null;
+
   return (
-    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={onClose}>
+    <Modal visible={visible} animationType="slide" presentationStyle="fullScreen" onRequestClose={handleRequestClose}>
       <SafeAreaView style={styles.screen} edges={['top', 'bottom']}>
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <View style={styles.header}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.title}>Export Official Schedule</Text>
-            </View>
-            <TouchableOpacity style={styles.closeButton} onPress={onClose} activeOpacity={0.82} hitSlop={HIT_SLOP_10}>
-              <Ionicons name="close" size={28} color={colors.text} />
-            </TouchableOpacity>
+          <View style={styles.headerWrap}>
+            <LinearGradient colors={[colors.navy, colors.navy2]} style={styles.hero}>
+              <View style={styles.heroIcon}>
+                <Ionicons name="document-text-outline" size={22} color="#FFFFFF" />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.heroEyebrow}>OFFICIAL OUTPUT</Text>
+                <Text style={styles.title}>Export Schedule</Text>
+                <Text style={styles.subtitle}>Print-ready DutySync schedule for up to 42 consecutive days.</Text>
+              </View>
+              <View style={styles.heroLimit}>
+                <Text style={styles.heroLimitValue}>42</Text>
+                <Text style={styles.heroLimitLabel}>DAYS MAX</Text>
+              </View>
+              <TouchableOpacity style={styles.closeButton} onPress={handleRequestClose} activeOpacity={0.82} hitSlop={HIT_SLOP_10}>
+                <Ionicons name="close" size={22} color="#FFFFFF" />
+              </TouchableOpacity>
+            </LinearGradient>
           </View>
 
           <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>Period</Text>
-              <View style={styles.twoCol}>
-                <DateButton label="Start Date" value={formatDisplayDate(startDate)} onPress={() => setDateTarget('start')} />
-                <DateButton label="End Date" value={formatDisplayDate(endDate)} onPress={() => setDateTarget('end')} />
+              <View style={styles.sectionHeadingRow}>
+                <View style={styles.sectionIcon}><Ionicons name="calendar-outline" size={16} color={appearanceColor(colors.coral, 'accent')} /></View>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.sectionTitle}>Schedule Period</Text>
+                  <Text style={styles.sectionSub}>Choose the full export window in the DutySync calendar.</Text>
+                </View>
               </View>
-              {dateTarget && (
-                <DateTimePicker
-                  value={parseIsoDate(dateTarget === 'start' ? startDate : endDate)}
-                  mode="date"
-                  display={Platform.OS === 'ios' ? 'inline' : 'default'}
-                  onChange={onDateChange}
-                />
-              )}
-              <Text style={styles.helper}>Maximum 6 weeks.</Text>
+              <View style={styles.dateRail}>
+                <DateButton label="FROM" value={formatDisplayDate(startDate)} onPress={() => setDateTarget('start')} tone="blue" />
+                <View style={styles.dateBridge}>
+                  <View style={styles.dateBridgeLine} />
+                  <View style={styles.dateBridgeNode}><Ionicons name="arrow-forward" size={13} color="#FFFFFF" /></View>
+                </View>
+                <DateButton label="TO" value={formatDisplayDate(endDate)} onPress={() => setDateTarget('end')} tone="coral" />
+              </View>
+              <Text style={styles.helper}>{rangeDayCount(startDate, endDate)} selected days - maximum 42.</Text>
             </View>
 
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>Scope</Text>
+              <Text style={[styles.sectionTitle, styles.sectionTitleStandalone]}>Scope</Text>
               <SegmentedRow items={AREA_OPTIONS} value={area} onChange={(value) => setArea(value as OfficialExportArea)} />
               <SegmentedRow items={SHIFT_OPTIONS} value={shift} onChange={(value) => setShift(value as OfficialExportShift)} />
               <SegmentedRow items={FORMAT_OPTIONS} value={format} onChange={(value) => setFormat(value as OfficialExportFormat)} />
-              {area === 'all' && (
-                <Text style={styles.noteText}></Text>
-              )}
             </View>
 
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>Signatures</Text>
+              <Text style={[styles.sectionTitle, styles.sectionTitleStandalone]}>Signatures</Text>
               <PersonButton label="Prepared By" person={preparedBy} onPress={() => setPickerTarget('prepared')} />
               <PersonButton label="Approved By" person={approvedBy} onPress={() => setPickerTarget('approved')} />
             </View>
 
             <View style={styles.card}>
-              <Text style={styles.sectionTitle}>Package</Text>
+              <Text style={[styles.sectionTitle, styles.sectionTitleStandalone]}>Package</Text>
               <ToggleRow label="Include Organization Logo" value={includeLogo} onPress={() => setIncludeLogo((value) => !value)} />
               <TouchableOpacity style={styles.logoPicker} onPress={pickOrganizationLogo} activeOpacity={0.84} hitSlop={HIT_SLOP_8}>
                 <View style={{ flex: 1 }}>
@@ -277,10 +340,10 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
                     activeOpacity={0.82}
                     hitSlop={HIT_SLOP_10}
                   >
-                    <Ionicons name="close" size={16} color={colors.coral} />
+                    <Ionicons name="close" size={16} color={appearanceColor(colors.coral, 'accent')} />
                   </TouchableOpacity>
                 )}
-                <Ionicons name="image-outline" size={20} color={colors.coral} />
+                <Ionicons name="image-outline" size={20} color={appearanceColor(colors.coral, 'accent')} />
               </TouchableOpacity>
               <ToggleRow label="Include Summary" value={includeSummary} onPress={() => setIncludeSummary((value) => !value)} />
               <ToggleRow label="Include Event Appendix" value={includeEventAppendix} onPress={() => setIncludeEventAppendix((value) => !value)} />
@@ -295,7 +358,7 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
               <View style={styles.resultCard}>
                 <View style={styles.resultTop}>
                   <View style={styles.resultIcon}>
-                    <Ionicons name="checkmark-circle-outline" size={26} color={colors.sage} />
+                    <Ionicons name="checkmark-circle-outline" size={26} color={appearanceColor(colors.sage, 'success')} />
                   </View>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.resultTitle}>Export ready</Text>
@@ -319,30 +382,54 @@ export default function OfficialScheduleExportModal({ visible, onClose, user, de
             loading={loadingEmployees}
             onChangeSearch={setEmployeeSearch}
             onSelect={selectEmployee}
-            onClose={() => {
-              setPickerTarget(null);
-              setEmployeeSearch('');
-            }}
+            onClose={closeEmployeePicker}
           />
+
+          <Modal transparent animationType="fade" visible={!!dateTarget} onRequestClose={() => setDateTarget(null)}>
+            <View style={styles.calendarOverlay}>
+              <View style={styles.calendarSheet}>
+                <DutySyncDateRangeCalendar
+                  key={`official-export-range:${dateTarget}:${startDate}:${endDate}`}
+                  mode="range"
+                  title="Official Schedule Period"
+                  subtitle="Choose From and To in one calendar. Maximum 42 consecutive days."
+                  startDate={parseIsoDate(startDate)}
+                  endDate={parseIsoDate(endDate)}
+                  fallbackDate={parseIsoDate(dateTarget === 'start' ? startDate : endDate)}
+                  initialField={dateTarget || 'start'}
+                  startLabel="From"
+                  endLabel="To"
+                  applyLabel="Apply Period"
+                  onApplyRange={applyDateRange}
+                  onClose={() => setDateTarget(null)}
+                />
+              </View>
+            </View>
+          </Modal>
         </KeyboardAvoidingView>
       </SafeAreaView>
     </Modal>
   );
 }
 
-function DateButton({ label, value, onPress }: { label: string; value: string; onPress: () => void }) {
+function DateButton({ label, value, onPress, tone }: { label: string; value: string; onPress: () => void; tone: 'blue' | 'coral' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   return (
-    <TouchableOpacity style={styles.dateButton} onPress={onPress} activeOpacity={0.84} hitSlop={HIT_SLOP_8}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      <View style={styles.valueRow}>
-        <Text style={styles.fieldValue}>{value}</Text>
-        <Ionicons name="calendar-outline" size={18} color={colors.coral} />
+    <TouchableOpacity style={[styles.dateButton, tone === 'blue' ? styles.dateButtonBlue : styles.dateButtonCoral]} onPress={onPress} activeOpacity={0.84} hitSlop={HIT_SLOP_8}>
+      <View style={styles.dateButtonTop}>
+        <Text style={styles.fieldLabel}>{label}</Text>
+        <Ionicons name="calendar-outline" size={16} color={appearance.color(tone === 'blue' ? colors.blue : colors.coral, tone === 'blue' ? 'info' : 'accent')} />
       </View>
+      <Text style={styles.dateValue}>{value}</Text>
     </TouchableOpacity>
   );
 }
 
 function PersonButton({ label, person, onPress }: { label: string; person: OfficialExportPerson; onPress: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity style={styles.personButton} onPress={onPress} activeOpacity={0.84} hitSlop={HIT_SLOP_8}>
       <View style={{ flex: 1 }}>
@@ -350,12 +437,14 @@ function PersonButton({ label, person, onPress }: { label: string; person: Offic
         <Text style={styles.fieldValue} numberOfLines={1}>{person.employeeName || 'Select employee'}</Text>
         {!!person.employeeId && <Text style={styles.personMeta}>{person.employeeId}</Text>}
       </View>
-      <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+      <Ionicons name="chevron-forward" size={20} color={appearanceColor(colors.mutedText, 'secondary')} />
     </TouchableOpacity>
   );
 }
 
 function ToggleRow({ label, value, onPress }: { label: string; value: boolean; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity style={styles.toggleRow} onPress={onPress} activeOpacity={0.84} hitSlop={HIT_SLOP_8}>
       <Text style={styles.toggleLabel}>{label}</Text>
@@ -367,6 +456,8 @@ function ToggleRow({ label, value, onPress }: { label: string; value: boolean; o
 }
 
 function SegmentedRow({ items, value, onChange }: { items: Array<{ label: string; value: string }>; value: string; onChange: (value: string) => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   return (
     <View style={styles.segmentWrap}>
       {items.map((item) => {
@@ -382,9 +473,12 @@ function SegmentedRow({ items, value, onChange }: { items: Array<{ label: string
 }
 
 function ActionButton({ icon, label, onPress }: { icon: any; label: string; onPress: () => void }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity style={styles.actionButton} onPress={onPress} activeOpacity={0.84} hitSlop={HIT_SLOP_8}>
-      <Ionicons name={icon} size={18} color={colors.navy} />
+      <Ionicons name={icon} size={18} color={appearanceColor(colors.navy, 'text')} />
       <Text style={styles.actionText}>{label}</Text>
     </TouchableOpacity>
   );
@@ -409,31 +503,36 @@ function EmployeePicker({
   onSelect: (employee: OfficialExportPerson) => void;
   onClose: () => void;
 }) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.officialScheduleExport);
+  const styles = appearance.styles;
   const insets = useSafeAreaInsets();
 
+  if (!visible) return null;
+
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
+    <View style={[StyleSheet.absoluteFillObject, styles.inlinePickerOverlay]} accessibilityViewIsModal>
       <KeyboardAvoidingView style={[styles.pickerOverlay, { paddingTop: insets.top + 8 }]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={[styles.pickerSheet, { paddingBottom: Math.max(16, insets.bottom + 14) }]}>
           <View style={styles.pickerHeader}>
             <Text style={styles.pickerTitle}>{title}</Text>
             <TouchableOpacity style={styles.smallClose} onPress={onClose} activeOpacity={0.82} hitSlop={HIT_SLOP_10}>
-              <Ionicons name="close" size={22} color={colors.text} />
+              <Ionicons name="close" size={22} color={appearanceColor(colors.text, 'text')} />
             </TouchableOpacity>
           </View>
           <View style={styles.searchBox}>
-            <Ionicons name="search" size={18} color={colors.mutedText} />
+            <Ionicons name="search" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
             <TextInput
               value={search}
               onChangeText={onChangeSearch}
               placeholder="Search by name or ID"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
               style={styles.searchInput}
               autoCapitalize="none"
             />
           </View>
           {loading ? (
-            <ActivityIndicator color={colors.coral} style={{ marginTop: 24 }} />
+            <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginTop: 24 }} />
           ) : (
             <ScrollView contentContainerStyle={styles.employeeList} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
               {employees.map((employee) => (
@@ -452,7 +551,7 @@ function EmployeePicker({
           )}
         </View>
       </KeyboardAvoidingView>
-    </Modal>
+    </View>
   );
 }
 
@@ -490,25 +589,47 @@ function formatDisplayDate(value: string) {
   return parseIsoDate(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+function rangeDayCount(startDate: string, endDate: string) {
+  const start = parseIsoDate(startDate);
+  const end = parseIsoDate(endDate);
+  return Math.max(1, Math.round((end.getTime() - start.getTime()) / 86400000) + 1);
+}
+
 function initials(name: string) {
   const parts = String(name || '').trim().split(/\s+/).filter(Boolean);
   return (parts.slice(0, 2).map((part) => part[0]).join('') || '?').toUpperCase();
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
-  header: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, paddingHorizontal: 18, paddingTop: 8, paddingBottom: 12 },
-  title: { color: colors.text, fontSize: 28, lineHeight: 34, fontWeight: '900' },
-  subtitle: { color: colors.mutedText, fontSize: 13, lineHeight: 19, fontWeight: '800', marginTop: 4 },
-  closeButton: { width: 56, height: 56, borderRadius: 20, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+  headerWrap: { paddingHorizontal: 18, paddingTop: 8, paddingBottom: 12 },
+  hero: { minHeight: 112, borderRadius: 26, padding: 16, flexDirection: 'row', alignItems: 'center', gap: 12, ...shadow.soft },
+  heroIcon: { width: 48, height: 48, borderRadius: 17, backgroundColor: 'rgba(255,255,255,0.12)', alignItems: 'center', justifyContent: 'center' },
+  heroEyebrow: { color: 'rgba(255,255,255,0.66)', fontSize: 10, fontWeight: '900', letterSpacing: 1.1, marginBottom: 3 },
+  title: { color: '#FFFFFF', fontSize: 25, lineHeight: 30, fontWeight: '900' },
+  subtitle: { color: 'rgba(255,255,255,0.76)', fontSize: 12, lineHeight: 17, fontWeight: '700', marginTop: 3 },
+  heroLimit: { minWidth: 56, height: 56, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 8 },
+  heroLimitValue: { color: '#FFFFFF', fontSize: 20, lineHeight: 22, fontWeight: '900' },
+  heroLimitLabel: { color: 'rgba(255,255,255,0.62)', fontSize: 7, fontWeight: '900', letterSpacing: 0.5, marginTop: 1 },
+  closeButton: { width: 42, height: 42, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)', alignItems: 'center', justifyContent: 'center' },
   content: { paddingHorizontal: 18, paddingBottom: 34, gap: 12 },
   card: { borderRadius: 22, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, padding: 14, ...shadow.soft },
-  sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '900', marginBottom: 12 },
-  twoCol: { flexDirection: 'row', gap: 10 },
-  dateButton: { flex: 1, minHeight: 56, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12 },
-  fieldLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900', marginBottom: 6 },
+  sectionHeadingRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 12 },
+  sectionIcon: { width: 34, height: 34, borderRadius: 12, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  sectionTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
+  sectionTitleStandalone: { marginBottom: 12 },
+  sectionSub: { color: colors.mutedText, fontSize: 11, lineHeight: 16, fontWeight: '700', marginTop: 2 },
+  dateRail: { flexDirection: 'row', alignItems: 'center' },
+  dateButton: { flex: 1, minHeight: 72, borderRadius: 19, borderWidth: 1, padding: 12, justifyContent: 'space-between' },
+  dateButtonBlue: { backgroundColor: colors.blueSoft, borderColor: '#CFEAF7' },
+  dateButtonCoral: { backgroundColor: colors.coralSoft, borderColor: '#F7D6D0' },
+  dateButtonTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  dateValue: { color: colors.text, fontSize: 14, lineHeight: 18, fontWeight: '900', marginTop: 8 },
+  dateBridge: { width: 42, alignItems: 'center', justifyContent: 'center' },
+  dateBridgeLine: { position: 'absolute', left: 0, right: 0, height: 2, backgroundColor: '#DFE5EC' },
+  dateBridgeNode: { width: 26, height: 26, borderRadius: 13, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center' },
+  fieldLabel: { color: colors.mutedText, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
   fieldValue: { color: colors.text, fontSize: 14, fontWeight: '900' },
-  valueRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   helper: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 10 },
   noteBox: { borderRadius: 16, backgroundColor: colors.blueSoft, borderWidth: 1, borderColor: '#D7ECFA', padding: 11, marginTop: 2 },
   noteText: { color: colors.mutedText, fontSize: 11, lineHeight: 17, fontWeight: '800' },
@@ -536,6 +657,9 @@ const styles = StyleSheet.create({
   actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 14 },
   actionButton: { flexGrow: 1, minHeight: 44, borderRadius: 15, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
   actionText: { color: colors.text, fontSize: 12, fontWeight: '900' },
+  calendarOverlay: { flex: 1, backgroundColor: 'rgba(14,28,49,0.50)', justifyContent: 'flex-end', paddingHorizontal: 12, paddingTop: 24 },
+  calendarSheet: { width: '100%', maxHeight: '92%', borderTopLeftRadius: 28, borderTopRightRadius: 28, overflow: 'hidden', backgroundColor: colors.cream, ...shadow.soft },
+  inlinePickerOverlay: { zIndex: 90, elevation: 50 },
   pickerOverlay: { flex: 1, backgroundColor: 'rgba(14,28,49,0.45)', justifyContent: 'flex-end' },
   pickerSheet: { maxHeight: '82%', borderTopLeftRadius: 26, borderTopRightRadius: 26, backgroundColor: colors.cream, padding: 16 },
   pickerHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 12 },

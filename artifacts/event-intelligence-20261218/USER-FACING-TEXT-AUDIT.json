@@ -1,0 +1,15 @@
+{
+  "updatedUtc": "2026-12-20T10:21:06.759194+00:00",
+  "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+  "status": "PARTIAL",
+  "verified": [
+    "External safe-error behavior 27/27 PASS: unknown errors use safe fallback; approved operational reasons remain readable",
+    "Current local Demo card/detail/history strings inspected in light and dark",
+    "Event secondary, loading, retry and confirmation copy inspected in frozen source",
+    "Event push title/body and fallback source reviewed; event notification contract smoke 21 PASS"
+  ],
+  "limitations": [
+    "All roles and real notification surfaces not visually exercised on native devices",
+    "Source review does not establish native confirmation/action-sheet appearance"
+  ]
+}

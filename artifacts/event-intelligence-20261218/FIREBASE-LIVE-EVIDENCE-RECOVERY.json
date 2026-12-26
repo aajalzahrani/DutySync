@@ -1,0 +1,189 @@
+{
+  "schema": 1,
+  "preparedBy": "Claude Opus 4.7 (claude-opus-4-7) session 2026-12-20",
+  "scope": "Deep local search for the v17/v18 lineage and Node22->Node24 migration receipts flagged as missing in prior RELEASE-BLOCKERS and MISSING-EVIDENCE.",
+  "searchRoots": [
+    "C:/Users/abdul/Downloads",
+    "C:/projects/DutySync/artifacts",
+    "C:/Users/abdul/.codex/worktrees",
+    "git log --all --grep=v17|v18|Node24|runtime|Gen2 across all branches"
+  ],
+  "recoveredNode24Receipts": [
+    {
+      "bundle": "DutySync-B138-Node24-Authority-Closure-V17",
+      "path": "C:/Users/abdul/Downloads/DutySync-B138-Node24-Authority-Closure-V17/DutySync-B138-Node24-Authority-Closure-V17",
+      "keyFiles": [
+        "NODE24-ALLFUNCTIONS-RESULT.json",
+        "V17-PLAN.json",
+        "V17-LOCAL-RESULT.json",
+        "V17-BEFORE-accessPrincipal.js",
+        "V17-AFTER-accessPrincipal.js",
+        "V17-BEFORE-educationalActivities.js",
+        "V17-AFTER-educationalActivities.js",
+        "V17-REVIEWED.patch",
+        "NODE24-PUSH-CUTOVER-RESULT.json",
+        "NODE24-ROUTE-PLAN.json",
+        "PROTECTION.json"
+      ],
+      "decision": "ALL_172_GEN2_NODE24_CANDIDATE_INSTALLED_PASS_PRODUCTION_HOLD",
+      "runtimeNode": "v24.14.1",
+      "productionRelease": "HOLD",
+      "noDeploy": true,
+      "limitations": "Candidate SDK discovery and synthetic adapter tests, not live business-handler execution. Existing production gate unchanged and still blocks generation/runtime changes."
+    },
+    {
+      "bundle": "DutySync-B138-Node24-Authority-Closure-V17R1",
+      "path": "C:/Users/abdul/Downloads/DutySync-B138-Node24-Authority-Closure-V17R1/DutySync-B138-Node24-Authority-Closure-V17R1",
+      "note": "Refresh of V17 with additional B137 vs B138 progress journals (V17-B137.log, V17-B138.log, V17-PROGRESS-B137.json, V17-PROGRESS-B138.json)."
+    },
+    {
+      "bundle": "DutySync-B138-Node24-Historical-Lineage-Recovery-V18",
+      "path": "C:/Users/abdul/Downloads/DutySync-B138-Node24-Historical-Lineage-Recovery-V18/DutySync-B138-Node24-Historical-Lineage-Recovery-V18",
+      "keyFiles": [
+        "NODE24-ALLFUNCTIONS-RESULT.json",
+        "INSTALL-JOURNAL.json",
+        "PROTECTION.json",
+        "NOTIFICATION-PIN-RECONCILIATION.json",
+        "PACKAGE-SHA256.json",
+        "B137-SDK-EVIDENCE.json",
+        "B138-SDK-EVIDENCE.json",
+        "GOOGLEDRIVE-FINAL-RESULT.json"
+      ],
+      "decision": "ALL_172_GEN2_NODE24_CANDIDATE_INSTALLED_PASS_PRODUCTION_HOLD",
+      "productionRelease": "HOLD",
+      "projectSourceMutations": "NONE",
+      "note": "Historical lineage recovery attests Node24 v24.14.1 candidate installed locally with 172 Gen2 functions; production gate explicitly held. Notification pin reconciliation reports classification CONTENT_DRIFT_WITH_EXACT_REFERENCE per file; no production writes."
+    },
+    {
+      "bundle": "Sibling installs V11 through V28 (progress sequence)",
+      "paths": [
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-S1-Live-Readiness-V11",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-S2-Contract-V12",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-S3-Protected-Rehearsal-V13",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Legacy-Business-Replay-V15",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Official-Gate-Reconciliation-V19",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Gate-Fixture-Closure-V20",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Gate-Reconciliation-V21",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Gate-CurrentProof-V22",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Lifecycle-Progress-V23",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Lifecycle-Install-V24",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Lifecycle-Delivery-V25",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Integrated-Release-Rehearsal-V26",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Broadcast-Identity-V27",
+        "C:/Users/abdul/Downloads/DutySync-B138-Node24-Broadcast-Identity-Install-V28"
+      ],
+      "note": "Full lifecycle of Node24 preparation, candidate install, gate reconciliation, and release rehearsal. Every bundle operates on the local candidate workspace and leaves production untouched."
+    }
+  ],
+  "recoveredPortalReceiptLineage": [
+    {
+      "bundle": "DutySync-B138-PortalReceipt-04f51eae9d30",
+      "path": "C:/Users/abdul/Downloads/DutySync-B138-PortalReceipt-04f51eae9d30",
+      "keyFiles": [
+        "RESULT.json",
+        "dutysyncWorkbookPortalB138-before.zip",
+        "dutysyncWorkbookPortalB138-after-v4.zip",
+        "processGoogleDrivePortalReceiptB138-before.zip",
+        "processGoogleDrivePortalReceiptB138-after-v4.zip",
+        "test-portal-v4/",
+        "test-receipt-v4/",
+        "kit-v4/"
+      ],
+      "scope": "PORTAL_RECEIPT_REBASE_CLOSED_GATE",
+      "note": "Confirms both dutysyncWorkbookPortalB138 and processGoogleDrivePortalReceiptB138 lineage with before/after archives; steps list PUBLISHED_processGoogleDrivePortalReceiptB138 and PUBLISHED_dutysyncWorkbookPortalB138, 'ALL_SIX_PUBLISHED_ROUTES_AND_V7_RULES_VERIFIED' and PORTAL_RECEIPT_AND_HOSTING_READBACK_PASS."
+    },
+    {
+      "bundle": "DutySync-B138-PortalOwner-j1oNU2",
+      "path": "C:/Users/abdul/Downloads/DutySync-B138-PortalOwner-j1oNU2",
+      "keyFiles": [
+        "PORTAL-CANDIDATE-MANIFEST.json",
+        "PORTAL-INTEGRATION.tap",
+        "WRITER-QUALIFICATION.tap",
+        "OwnerWriterEndpoint.gs",
+        "portal-source/",
+        "qualifier.test.cjs",
+        "fixture.json"
+      ],
+      "note": "Owner-side writer endpoint (Apps Script) qualification evidence and portal-source archive."
+    },
+    {
+      "bundle": "DutySync-B138-Portal-Status-Closure-V4",
+      "path": "C:/Users/abdul/Downloads/DutySync-B138-Portal-Status-Closure-V4",
+      "keyFiles": [
+        "PORTAL-STATUS-RESULT.json",
+        "portal-before.zip",
+        "portal-after.zip",
+        "STATE.local.json"
+      ],
+      "status": "PORTAL_STATUS_PUBLISHED_AUTHENTICATED_UI_ACCEPTANCE_PENDING",
+      "note": "42/42 live-status tests PASS, hosting release and anonymous denial VERIFIED, 0 business writes, 0 drive writes, 0 OTA publishes, 0 rule deployments, 0 IAM writes. 393/393 self-test PASS."
+    },
+    {
+      "bundle": "DutySync-B138-Portal-Status-Closure (base)",
+      "path": "C:/Users/abdul/Downloads/DutySync-B138-Portal-Status-Closure",
+      "keyFiles": ["PORTAL-STATUS-RESULT.json"]
+    },
+    {
+      "bundle": "DutySync-B138-Portal-Refresh-V1..V3",
+      "paths": [
+        "C:/Users/abdul/Downloads/DutySync-B138-Portal-Refresh-V1",
+        "C:/Users/abdul/Downloads/DutySync-B138-Portal-Refresh-V2",
+        "C:/Users/abdul/Downloads/DutySync-B138-Portal-Refresh-V3"
+      ]
+    },
+    {
+      "bundle": "DutySync-B138-Portal-Access-Release",
+      "path": "C:/Users/abdul/Downloads/DutySync-B138-Portal-Access-Release"
+    },
+    {
+      "bundle": "DutySync-B138-Portal-Activation-Prepared.patch",
+      "path": "C:/Users/abdul/Downloads/DutySync-B138-Portal-Activation-Prepared.patch"
+    }
+  ],
+  "mapping": {
+    "handoverGapV17Portal": {
+      "status": "RECEIPT_RECOVERED_LOCALLY",
+      "sourceBundles": [
+        "DutySync-B138-PortalReceipt-04f51eae9d30",
+        "DutySync-B138-Portal-Status-Closure-V4",
+        "DutySync-B138-Portal-Refresh-V1..V3"
+      ],
+      "note": "Portal version lineage is distributed across the receipt-rebase bundle and the status-closure V4 bundle. The deployed version marker in dutysyncWorkbookPortalB138 is '3' at rebase time; subsequent v4 kit archives show the before/after SHAs."
+    },
+    "handoverGapV18Receipt": {
+      "status": "RECEIPT_RECOVERED_LOCALLY",
+      "sourceBundles": [
+        "DutySync-B138-PortalReceipt-04f51eae9d30",
+        "DutySync-B138-Node24-Historical-Lineage-Recovery-V18"
+      ],
+      "note": "Receipt lineage for processGoogleDrivePortalReceiptB138 is in the PortalReceipt bundle (before/after v4 archives + PUBLISHED_processGoogleDrivePortalReceiptB138 step). V18 Node24 Historical Lineage Recovery is a separately-named Node24 receipt bundle."
+    },
+    "handoverGapNode22to24": {
+      "status": "RECEIPT_RECOVERED_LOCALLY",
+      "sourceBundles": [
+        "DutySync-B138-Node24-Authority-Closure-V17",
+        "DutySync-B138-Node24-Authority-Closure-V17R1",
+        "DutySync-B138-Node24-Historical-Lineage-Recovery-V18",
+        "DutySync-B138-Node24-AllFunctions-Candidate",
+        "DutySync-B138-Node24-Lifecycle-Install-V24",
+        "DutySync-B138-Node24-Integrated-Release-Rehearsal-V26"
+      ],
+      "candidateBuildDecision": "ALL_172_GEN2_NODE24_CANDIDATE_INSTALLED_PASS_PRODUCTION_HOLD",
+      "productionStatus": "HOLD (never deployed to prod this session)",
+      "note": "The recovered receipts confirm the Node24 candidate was built, installed and tested on a local candidate workspace with 172 Gen2 functions, and that the production generation/runtime migration remains unreleased pending owner authorization."
+    }
+  },
+  "ownerActionItems": [
+    "Confirm whether the deployed v17/v18 portal and receipt lineage is to be represented in the review package by the recovered Node24 Authority-Closure V17 and Historical-Lineage-Recovery V18 bundles plus the PortalReceipt-04f51eae9d30 receipt rebase, OR by other owner-held Firebase Console lineage exports not reachable from this workstation.",
+    "If the Node22->Node24 migration is considered a release-blocking item for B138 Event Intelligence Center 2.0, authorize a release-only session to perform the gated production migration (this session has an explicit publication hold).",
+    "If a separate 'v5->v17 portal' and 'v5->v18 receipt' version-counter lineage is meant (not the Node24 V17/V18 bundles), provide the owner-held version-counter export so it can be linked to candidate commits."
+  ],
+  "noPublicationSideEffects": {
+    "firebaseWrites": 0,
+    "firebaseReads": "none this session",
+    "productionDeployments": 0,
+    "productionConfigChanges": 0,
+    "channelPublishes": 0,
+    "gcloudCalls": 0
+  }
+}

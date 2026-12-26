@@ -1,0 +1,23 @@
+{
+  "reviewedUtc": "2026-12-20T05:34:30.487295+00:00",
+  "file": "app/EventsScreen.tsx",
+  "preChangeCommit": "851489648c94046457d73b219d10175193aab311",
+  "previousReviewedSha256": "F66D60DEB84F8DFFB26BB5F7C921531DFD3E455702316F4CB80D0CA8852CA3AC",
+  "newReviewedSha256": "BECC92D557327602F4C166A481F2C52D7A1119959BB870BCD5B7CA2801BF494C",
+  "lineage": [
+    "38F2A04A7FD5160118803C0C81A7EF49C908F1A9EA46A9B736531EA59824AE0D",
+    "F66D60DEB84F8DFFB26BB5F7C921531DFD3E455702316F4CB80D0CA8852CA3AC",
+    "BECC92D557327602F4C166A481F2C52D7A1119959BB870BCD5B7CA2801BF494C"
+  ],
+  "semanticReview": [
+    "Add View As state to session identity so diagnostics and Event datasets clear on identity-mode switch",
+    "Deny diagnostic activation while View As is active",
+    "Suppress already-open diagnostics immediately during View As transition",
+    "No changes to queries, decision permissions, server requests, or event mutation rules"
+  ],
+  "tests": [
+    "events-diagnostics-runtime-gate-behavior-smoke.cjs",
+    "events-diagnostics-gate-smoke.cjs"
+  ],
+  "productionPublication": false
+}

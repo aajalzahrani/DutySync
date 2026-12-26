@@ -420,8 +420,8 @@ async function main() {
   assertCoverage("DCC", "gc", "cc", "day");
   assertCoverage("NCC", "gc", "cc", "night");
   assertCoverage("N", "gc", "gc", "night");
-  assertCoverage("D50", "cc", "cctt_bronch", "day");
-  assertCoverage("N50", "gc", "cctt_bronch", "night");
+  assertCoverage("D50", "cc", "er", "day");
+  assertCoverage("N50", "gc", "er", "night");
   assertCoverage("D", "cc", "cc", "day");
   for (let number = 40; number <= 45; number += 1) {
     assertCoverage(`D${number}`, "cc", "er", "day");
@@ -493,12 +493,12 @@ async function main() {
   );
   assert.deepEqual(
     { gcDay: byType.gc.gcDay, gcNight: byType.gc.gcNight, erDay: byType.gc.erDay, erNight: byType.gc.erNight },
-    { gcDay: 14, gcNight: 14, erDay: 0, erNight: 0 },
+    { gcDay: 14, gcNight: 14, erDay: 0, erNight: 1 },
   );
   assertMember(byType.cc, "onDutyStaffNight", "9959", "NGC", "gc");
   assert.equal(byType.cc.onDutyStaffDay.some((item) => item.employeeIdNormalized === "9959"), false);
   assertMember(byType.cc, "onDutyStaffDay", "20096", "DGC", "gc");
-  assertMember(byType.gc, "coverageStaff", "1999", "N50", "cctt_bronch");
+  assertMember(byType.gc, "onDutyStaffNight", "1999", "N50", "er");
   assertMember(byType.gc, "onDutyStaffNight", "7983", "N", "gc");
   for (const summary of julySummaries) {
     assert.equal(summary.onDutyStaffDay.some((item) => item.employeeIdNormalized === "14657"), false);
@@ -506,7 +506,7 @@ async function main() {
     assert.equal(summary.coverageStaff.some((item) => item.employeeIdNormalized === "14657"), false);
   }
   const totals = totalsFromSummaries(julySummaries);
-  assert.deepEqual(totals, { ccDay: 21, gcDay: 15, erDay: 3, ccNight: 20, gcNight: 15, erNight: 3 });
+  assert.deepEqual(totals, { ccDay: 21, gcDay: 15, erDay: 3, ccNight: 20, gcNight: 15, erNight: 4 });
 
   const julyGroups = groupJulyRows(allRows);
   const matrixRows = buildMatrixRows(allRows);

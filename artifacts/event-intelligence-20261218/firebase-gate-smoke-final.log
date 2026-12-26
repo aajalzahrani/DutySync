@@ -1,0 +1,35 @@
+
+> dutysync@1.18.0 firebase:release-gate:smoke
+> node scripts/firebase-production-release-gate-smoke.js
+
+PASS production project is pinned to staff-request-app
+PASS default Firestore database is pinned
+node:assert:152
+  throw new AssertionError(obj);
+  ^
+
+AssertionError [ERR_ASSERTION]: B137_SOURCE_DRIFT app/EventsScreen.tsx
++ actual - expected
+
++ 'EDDE6AB5C21271291AE5DE21A4CCAE494F8835BEE09AA2C026FC13B42FA638C7'
+- '4FD5C90F11C010A89CFBE7FE0CB9EE7C1581C0A07A3E1838B8468E9E2689E57E'
+
+    at Object.verify (C:\projects\DutySync\scripts\helpers\b137-approved18-source-provenance.cjs:58:12)
+    at Object.historicalContract (C:\projects\DutySync\scripts\helpers\v7-release-compat.cjs:50:54)
+    at Object.<anonymous> (C:\projects\DutySync\scripts\firebase-production-release-gate-smoke.js:27:69)
+    at Module._compile (node:internal/modules/cjs/loader:1812:14)
+    at Object..js (node:internal/modules/cjs/loader:1943:10)
+    at Module.load (node:internal/modules/cjs/loader:1533:32)
+    at Module._load (node:internal/modules/cjs/loader:1335:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:255:19)
+    at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)
+    at node:internal/main/run_main_module:33:47 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: 'EDDE6AB5C21271291AE5DE21A4CCAE494F8835BEE09AA2C026FC13B42FA638C7',
+  expected: '4FD5C90F11C010A89CFBE7FE0CB9EE7C1581C0A07A3E1838B8468E9E2689E57E',
+  operator: 'strictEqual',
+  diff: 'simple'
+}
+
+Node.js v24.14.1

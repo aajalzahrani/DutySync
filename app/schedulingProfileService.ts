@@ -1,4 +1,4 @@
-import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, startAfter, writeBatch } from 'firebase/firestore';
+import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, startAfter } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import {
@@ -55,6 +55,7 @@ import type {
   SchedulingPeriodParticipation,
 } from './schedulingEngine/types';
 import { collectPaginatedResults, executeSchedulingWriteBatches } from './schedulingEngine/production/schedulingPagination';
+import { setDoc, writeBatch } from './viewAs/guardedFirestore';
 
 export type SchedulingProfileEditorBundle = {
   staff: StaffDirectoryRecord;
@@ -122,6 +123,11 @@ export const SCHEDULING_TYPE_OPTIONS: ScheduleType[] = ['12H', '9H', '6H', 'mixe
 export const SCHEDULING_RELIGION_OPTIONS: ReligionGroup[] = ['Muslim', 'Non-Muslim', 'Unknown'];
 export const SCHEDULING_HOME_AREA_OPTIONS: HomeScheduleArea[] = ['CC', 'GC', 'None', 'Needs Review'];
 export const SCHEDULING_CATEGORY_OPTIONS: SchedulingCategory[] = ['12-Hour Shift Staff', '9-Hour Staff', 'Trainee / Student', 'Special Role', 'Not Scheduled', 'Needs Review'];
+
+export function schedulingCategoryDisplayLabel(value: SchedulingCategory | string): string {
+  const category = String(value || '');
+  return category === 'Trainee / Student' ? 'Orientee / Student' : category;
+}
 export const SCHEDULING_CROSS_COVERAGE_OPTIONS: CrossCoverageEligibility[] = ['Yes', 'No', 'Needs Review'];
 export const SCHEDULING_PERIOD_EXCLUSION_REASON_OPTIONS: SchedulingPeriodExclusionReason[] = ['External Plan', 'Training', 'Temporary Assignment', 'Not Yet Started', 'Leaving During Period', 'Operational Exclusion', 'Medical or Administrative Exclusion', 'Other'];
 
@@ -204,7 +210,7 @@ function fromEmployeeDoc(snap: any): StaffDirectoryRecord | null {
 
 async function loadStaffDirectoryForScheduling(): Promise<StaffDirectoryRecord[]> {
   const docs = await collectPaginatedResults(async (cursor: any | null) => {
-    const snap = await getDocs(query(collection(db, 'employees'), orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(400)));
+    const snap = await getDocs(query(collection(db, 'employeeStaffDirectory'), orderBy(documentId()), ...(cursor ? [startAfter(cursor)] : []), limit(400)));
     return snap.docs;
   });
   return docs.flatMap((item) => {
@@ -543,7 +549,7 @@ export async function loadSchedulingProfileForStaff(staff: StaffDirectoryRecord)
 
 export async function loadSchedulingProfileByEmployeeId(employeeId: string): Promise<SchedulingProfileEditorBundle | null> {
   const normalized = normalizeEmployeeDirectoryId(employeeId);
-  const exact = normalized ? await getDoc(doc(db, 'employees', normalized)) : null;
+  const exact = normalized ? await getDoc(doc(db, 'employeeStaffDirectory', normalized)) : null;
 
   if (exact?.exists()) {
     const data = exact.data() || {};

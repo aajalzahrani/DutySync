@@ -14,11 +14,17 @@ const CANONICAL_NOTIFICATION_TYPES = Object.freeze([
   "educational_activity",
   "educational_session_reminder",
   "attendance",
+  "time_balance",
   "trainer_updated",
   "orientee_matching",
   "orientee_matching_review",
   "management",
+  "daily_clinical_progress",
+  "personnel",
   "broadcast",
+  "load_stats_reminder",
+  "manpower_needed",
+  "technical_support",
   "schedule_sync",
 ]);
 
@@ -38,17 +44,30 @@ const TYPE_ALIASES = Object.freeze({
   swap: "swap",
   event: "event",
   educational_activity: "educational_activity",
+  educational_course_enrollment: "educational_activity",
   educational_activity_updated: "educational_activity",
   educational_activity_cancelled: "educational_activity",
   educational_session_cancelled: "educational_activity",
   educational_session_reminder: "educational_session_reminder",
   educational_attendance_request: "attendance",
   attendance: "attendance",
+  time_balance: "time_balance",
+  coverage: "time_balance",
+  time_back: "time_balance",
   trainer_updated: "trainer_updated",
   orientee_matching: "orientee_matching",
   orientee_matching_review: "orientee_matching_review",
   management: "management",
+  daily_clinical_progress: "daily_clinical_progress",
+  daily_progress: "daily_clinical_progress",
+  personnel: "personnel",
+  personnel_expiry: "personnel",
+  personnel_queue: "personnel",
   broadcast: "broadcast",
+  load_stats_reminder: "load_stats_reminder",
+  load_stats: "load_stats_reminder",
+  manpower_needed: "manpower_needed",
+  technical_support: "technical_support",
   schedule_sync: "schedule_sync",
   schedule_sync_log: "schedule_sync",
   roster_sync: "schedule_sync",
@@ -68,12 +87,18 @@ const ALLOWED_ROUTES_BY_TYPE = Object.freeze({
   event: ["Events"],
   educational_activity: ["EducationalActivityDetails"],
   educational_session_reminder: ["EducationalActivityDetails"],
-  attendance: ["EducationalActivityDetails"],
+  attendance: ["EducationalActivityDetails", "PreceptorChangeRequest"],
+  time_balance: ["TimeBalance"],
   trainer_updated: ["Alerts"],
   orientee_matching: ["Alerts"],
   orientee_matching_review: ["Alerts"],
-  management: ["EmployeeManagement"],
+  management: ["EmployeeManagement", "Alerts"],
+  daily_clinical_progress: ["DailyClinicalProgress", "MyEvaluationDetails", "EducatorHub", "Alerts"],
+  personnel: ["PersonnelFile", "StaffPersonnelFileLookupScreen", "Alerts"],
   broadcast: ["Alerts"],
+  load_stats_reminder: ["LoadStats"],
+  manpower_needed: ["Alerts"],
+  technical_support: ["ProfileGroupDetail"],
   schedule_sync: [],
 });
 
@@ -108,6 +133,7 @@ function notificationEntityId(type, data = {}) {
   if (["educational_activity", "educational_session_reminder", "attendance"].includes(canonicalType)) {
     return text(data.activityId || data.entityId || data.relatedId || data.targetId);
   }
+  if (canonicalType === "time_balance") return text(data.entityId || data.targetId || data.relatedId || data.opportunityId || data.claimId || data.timeBackRequestId);
   return text(data.entityId || data.targetId || data.relatedId);
 }
 
@@ -148,6 +174,10 @@ function buildCanonicalNotificationFields({
     "educational_activity",
     "educational_session_reminder",
     "attendance",
+    "time_balance",
+    "manpower_needed",
+    "technical_support",
+    "personnel",
   ]);
   if (!text(recipientEmployeeId)) throw new Error("Notification recipient is required.");
   if (entityRequired.has(canonicalType) && !canonicalEntityId) {

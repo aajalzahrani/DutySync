@@ -1,0 +1,29 @@
+{
+  "kind": "current-production-infrastructure-recertification",
+  "authority": "C:/Users/abdul/.codex/attachments/69007fe0-59d7-4e16-a0d2-c91f1f103cd0/Pasted text.txt",
+  "project": "staff-request-app",
+  "localSourceExports": 170,
+  "activeProductionFunctions": 174,
+  "generationDistribution": {"v2": 143, "v1": 31},
+  "runtimeDistribution": {"nodejs24": 143, "nodejs22": 31},
+  "additionalGoogleDriveFunctions": [
+    "dutysyncWorkbookPortalB138",
+    "googleDriveScheduleSyncApi",
+    "processGoogleDrivePortalReceiptB138",
+    "processGoogleDriveScheduleSync"
+  ],
+  "technicalReceipts": [
+    "LIVE-174-CURRENT-RECONCILIATION.json",
+    "LIVE-174-IAM-RECERT.json",
+    "LIVE-GEN1-29-BUILD-SOURCES.json",
+    "LIVE-GENERATION-25-DETAILS.json",
+    "LIVE-GENERATION-6-CALLABLE-SOURCES.json",
+    "LIVE-BUILD-PROVENANCE.json",
+    "live-scheduler-jobs-recert.json",
+    "live-task-queues-recert.json"
+  ],
+  "fixedBaseline": "scripts/b138-protection/production-infrastructure.b138.json",
+  "historicalPublicationReceiptsClaimedRecovered": false,
+  "firebaseInfrastructureChanged": false,
+  "approvalCondition": "All mandatory final automated gates, including the independent strict live check, must pass before OTA publication."
+}

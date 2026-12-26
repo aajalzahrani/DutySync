@@ -1,0 +1,44 @@
+--- active-b138/scripts/rca-challenges-owner-preview-smoke.js
++++ candidate/scripts/rca-challenges-owner-preview-smoke.js
+@@ -2,6 +2,7 @@
+ const crypto = require('node:crypto');
+ const fs = require('node:fs');
+ const path = require('node:path');
++const {execFileSync} = require('node:child_process');
+ 
+ const root = path.resolve(__dirname, '..');
+ const read = (relative) => fs.readFileSync(path.join(root, relative), 'utf8');
+@@ -33,13 +34,14 @@
+ function match(source, regex, label) { assert.match(source, regex, label); pass(label); }
+ function sha256(value) { return crypto.createHash('sha256').update(value, 'utf8').digest('hex').toUpperCase(); }
+ 
+-const contractStart = home.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
+-const renderStart = home.indexOf('  return (\n    <SafeAreaView', contractStart);
++const normalizedHome = home.replace(/\r\n/g, '\n');
++const contractStart = normalizedHome.indexOf('const HOME_LIFECYCLE_REFRESH_COOLDOWN_MS');
++const renderStart = normalizedHome.indexOf('  return (\n    <SafeAreaView', contractStart);
+ check(contractStart >= 0 && renderStart > contractStart, 'Home audited data/lifecycle block is present');
+ assert.equal(
+-  sha256(require('./helpers/premium-dark-home-delta.cjs')(home.slice(contractStart, renderStart))),
+-  '7FAA5C60DDCC83AA344A733325857301B68550DAC1814314B8832A716617C4F7',
+-  'RCA Challenges changed the audited Home data/lifecycle block',
++  normalizedHome,
++  execFileSync('git', ['show', '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:app/HomeScreen.tsx']).toString('utf8'),
++  'RCA Challenges must preserve the active B138 Home source',
+ );
+ pass('Home audited data/lifecycle block stays byte-for-byte preserved');
+ match(home, /isOwner && !showcase && !session\.isViewAsActive && session\.verificationStatus === 'verified'/, 'Home card preserves real verified Owner access');
+@@ -142,9 +144,11 @@
+ 
+ for (const collection of ['rcaChallenges', 'rcaChallengeSecrets', 'rcaChallengeSeasons']) {
+   match(rules, new RegExp(`match \\/${collection}\\/\\{document=\\*\\*\\} \\{[\\s\\S]*?allow read, write: if false;`), `${collection} is callable-only in Firestore Rules`);
+-  check(rules.includes(`collectionId != '${collection}'`)
+-    || require('./helpers/r3-rules-consistency-review.cjs').excludesCollection(rules, collection), `${collection} is excluded from the permissive fallback rule`);
++  check(!/match \/\{collectionId\}\//.test(rules)
++    && /match \/\{document=\*\*\} \{\r?\n\s*allow read, write: if false;/.test(rules), `${collection} is excluded from any permissive fallback rule`);
+ }
++assert.equal(rules.replace(/\r\n/g, '\n'), execFileSync('git', ['show',
++  '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:firestore.rules']).toString('utf8'));
+ 
+ const questions = [
+   { id: 'q1', type: 'single', prompt: 'One', options: [{ id: 'a', text: 'A' }, { id: 'b', text: 'B' }], correctOptionIds: ['b'], explanation: 'Because B', points: 1 },

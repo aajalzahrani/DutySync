@@ -1,6 +1,8 @@
+import { useReviewedSurface } from '../../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../../appearance/reviewedSurfaceSpecs';
 import React, { useMemo, useState } from 'react';
 import { Alert, Linking, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '../../icons/DutySyncIonicons';
 
 import { PremiumCard } from '../../DutySyncUI';
 import { colors } from '../../theme';
@@ -13,10 +15,14 @@ type SlotChoice = 'current' | 'next';
 export default function OnDutySupervisorsCard({
   current,
   next,
+  allowedArea,
 }: {
   current: SupervisorCoverageSlot;
   next: SupervisorCoverageSlot;
+  allowedArea?: 'cc' | 'gc';
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.supervisors);
+  const styles = appearance.styles;
   const [selectedSlot, setSelectedSlot] = useState<SlotChoice>('current');
   const slot = selectedSlot === 'current' ? current : next;
   const supervisors = useMemo(
@@ -34,32 +40,40 @@ export default function OnDutySupervisorsCard({
 
       <View style={styles.slotHeader}>
         <View style={styles.slotIcon}>
-          <Ionicons name={isNight ? 'moon-outline' : 'sunny-outline'} size={20} color={colors.coral} />
+          <Ionicons name={isNight ? 'moon-outline' : 'sunny-outline'} size={20} color={appearance.color(colors.coral, 'accent')} />
         </View>
         <View style={styles.slotText}>
           <Text style={styles.slotTitle}>{isNight ? 'Night Shift' : 'Day Shift'}</Text>
-          <Text style={styles.slotMeta}>{slot.dateLabel} | {isNight ? '19:00 - 07:00' : '07:00 - 19:00'}</Text>
+          <Text style={styles.slotMeta}>{slot.dateLabel} · {isNight ? '19:00–07:00' : '07:00–19:00'}</Text>
         </View>
       </View>
 
       <View style={styles.groups}>
-        <SupervisorGroup
-          title="CC"
-          projection={supervisors.cc}
-          contacts={[SUPERVISOR_CONTACTS.adultCc, SUPERVISOR_CONTACTS.pediatricCc]}
-        />
-        <View style={styles.columnDivider} />
-        <SupervisorGroup
-          title="GC"
-          projection={supervisors.gc}
-          contacts={[SUPERVISOR_CONTACTS.generalCare]}
-        />
+        {allowedArea !== 'gc' && (
+          <SupervisorGroup
+            title="CC"
+            projection={supervisors.cc}
+            namesLimited={slot.coverageDay.detailsScope === 'managed'}
+            contacts={[SUPERVISOR_CONTACTS.adultCc, SUPERVISOR_CONTACTS.pediatricCc]}
+          />
+        )}
+        {!allowedArea && <View style={styles.columnDivider} />}
+        {allowedArea !== 'cc' && (
+          <SupervisorGroup
+            title="GC"
+            projection={supervisors.gc}
+            namesLimited={slot.coverageDay.detailsScope === 'managed'}
+            contacts={[SUPERVISOR_CONTACTS.generalCare]}
+          />
+        )}
       </View>
     </PremiumCard>
   );
 }
 
 function SlotButton({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.supervisors);
+  const styles = appearance.styles;
   return (
     <TouchableOpacity
       style={[styles.segmentButton, selected && styles.segmentButtonSelected]}
@@ -78,16 +92,20 @@ function SupervisorGroup({
   title,
   projection,
   contacts,
+  namesLimited,
 }: {
   title: string;
   projection: SupervisorGroupProjection;
   contacts: readonly SupervisorContact[];
+  namesLimited?: boolean;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.supervisors);
+  const styles = appearance.styles;
   return (
     <View style={styles.group}>
       <Text style={styles.groupTitle}>{title}</Text>
       <View style={styles.rows}>
-        {projection.rows.map((row) => <SupervisorRows key={row.code} row={row} />)}
+        {projection.rows.map((row) => <SupervisorRows key={row.code} row={row} namesLimited={namesLimited} />)}
       </View>
       <View style={styles.actions}>
         {contacts.map((contact) => (
@@ -100,7 +118,7 @@ function SupervisorGroup({
             activeOpacity={0.85}
           >
             <View style={styles.callIcon}>
-              <Ionicons name="call" size={16} color={colors.navy} />
+              <Ionicons name="call" size={16} color={appearance.color(colors.navy, 'text')} />
             </View>
             <View style={styles.callCopy}>
               <Text style={styles.callText} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.78}>
@@ -117,7 +135,9 @@ function SupervisorGroup({
   );
 }
 
-function SupervisorRows({ row }: { row: SupervisorCodeRow }) {
+function SupervisorRows({ row, namesLimited }: { row: SupervisorCodeRow; namesLimited?: boolean }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.supervisors);
+  const styles = appearance.styles;
   const names = row.employees.length ? row.employees : [null];
   return (
     <>
@@ -125,7 +145,7 @@ function SupervisorRows({ row }: { row: SupervisorCodeRow }) {
         <View key={employee ? `${employee.employeeId || employee.employeeName}-${index}` : `${row.code}-missing`} style={styles.personRow}>
           <View style={styles.codeBadge}><Text style={styles.codeText}>{row.code}</Text></View>
           <Text style={[styles.personName, !employee && styles.missingName]}>
-            {employee?.employeeName || 'Not assigned'}
+            {employee?.employeeName || (namesLimited ? 'Names unavailable' : 'Not assigned')}
           </Text>
         </View>
       ))}
@@ -154,32 +174,42 @@ async function openDialer(phoneNumber: string) {
   }
 }
 
-const styles = StyleSheet.create({
-  card: { marginBottom: 16 },
-  segment: { flexDirection: 'row', gap: 8, padding: 4, borderRadius: 16, backgroundColor: colors.cream2 },
-  segmentButton: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
+const baseReviewedStyles = StyleSheet.create({
+  card: {
+    marginBottom: 14,
+    borderRadius: 22,
+    backgroundColor: '#FFFFFF',
+    borderWidth: 0,
+    padding: 14,
+    shadowOpacity: 0,
+    shadowRadius: 0,
+    shadowOffset: { width: 0, height: 0 },
+    elevation: 0,
+  },
+  segment: { flexDirection: 'row', gap: 6, padding: 4, borderRadius: 17, backgroundColor: colors.cream2 },
+  segmentButton: { flex: 1, minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 13 },
   segmentButtonSelected: { backgroundColor: colors.navy },
-  segmentText: { color: colors.mutedText, fontSize: 13, fontWeight: '900' },
+  segmentText: { color: '#5F6B7C', fontSize: 13.5, lineHeight: 18, fontWeight: '900' },
   segmentTextSelected: { color: '#FFFFFF' },
-  slotHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 14, marginBottom: 16 },
-  slotIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  slotHeader: { flexDirection: 'row', alignItems: 'center', gap: 11, marginTop: 14, marginBottom: 13 },
+  slotIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', borderWidth: 0 },
   slotText: { flex: 1, minWidth: 0 },
-  slotTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
-  slotMeta: { color: colors.mutedText, fontSize: 12, fontWeight: '800', marginTop: 3 },
-  groups: { flexDirection: 'row', alignItems: 'stretch', gap: 12 },
-  group: { flex: 1, minWidth: 0, gap: 10 },
-  groupTitle: { color: colors.text, fontSize: 15, fontWeight: '900' },
-  rows: { gap: 7 },
-  personRow: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  slotTitle: { color: colors.text, fontSize: 16.5, lineHeight: 21, fontWeight: '900' },
+  slotMeta: { color: '#5F6B7C', fontSize: 12.5, lineHeight: 17, fontWeight: '700', marginTop: 2 },
+  groups: { flexDirection: 'row', alignItems: 'stretch', gap: 8 },
+  group: { flex: 1, minWidth: 0, gap: 8, borderRadius: 16, backgroundColor: '#FFF7EE', borderWidth: 0, padding: 9 },
+  groupTitle: { color: colors.text, fontSize: 15.5, lineHeight: 20, fontWeight: '900' },
+  rows: { gap: 6 },
+  personRow: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 7 },
   codeBadge: { width: 40, minHeight: 32, borderRadius: 10, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
-  codeText: { color: '#FFFFFF', fontSize: 12, fontWeight: '900' },
-  personName: { flex: 1, minWidth: 0, color: colors.text, fontSize: 12, fontWeight: '900' },
-  missingName: { color: colors.mutedText, fontWeight: '800' },
-  actions: { gap: 8, marginTop: 'auto' },
-  callButton: { minHeight: 62, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 12, backgroundColor: colors.coral, paddingHorizontal: 10, paddingVertical: 9 },
-  callIcon: { width: 28, height: 28, borderRadius: 9, backgroundColor: 'rgba(6,27,53,0.1)', alignItems: 'center', justifyContent: 'center' },
+  codeText: { color: '#FFFFFF', fontSize: 12.5, lineHeight: 16, fontWeight: '900' },
+  personName: { flex: 1, minWidth: 0, color: colors.text, fontSize: 13, lineHeight: 17, fontWeight: '900' },
+  missingName: { color: '#5F6B7C', fontWeight: '700' },
+  actions: { gap: 7, marginTop: 'auto' },
+  callButton: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 13, backgroundColor: '#FFF0EC', paddingHorizontal: 9, paddingVertical: 7 },
+  callIcon: { width: 30, height: 30, borderRadius: 10, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
   callCopy: { flex: 1, minWidth: 0 },
-  callText: { color: colors.navy, fontSize: 11, fontWeight: '900' },
-  callNumber: { color: colors.navy, fontSize: 10, fontWeight: '800', marginTop: 3, opacity: 0.82 },
-  columnDivider: { width: 1, alignSelf: 'stretch', backgroundColor: colors.lightBorder },
+  callText: { color: colors.navy, fontSize: 12, lineHeight: 16, fontWeight: '900' },
+  callNumber: { color: colors.navy, fontSize: 12.5, lineHeight: 16, fontWeight: '800', marginTop: 2, opacity: 0.82 },
+  columnDivider: { width: 1, alignSelf: 'stretch', backgroundColor: 'rgba(16,33,61,0.07)' },
 });

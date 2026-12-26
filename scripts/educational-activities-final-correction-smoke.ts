@@ -9,7 +9,7 @@ const backend = require('../functions/educationalActivities.js');
 const source = fs.readFileSync(
   path.resolve(__dirname, '..', 'functions', 'educationalActivities.js'),
   'utf8',
-);
+).replace(/\r\n/g, '\n');
 
 let assertions = 0;
 function check(value: unknown, message: string) {

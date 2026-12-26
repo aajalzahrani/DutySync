@@ -1,6 +1,7 @@
-import { Ionicons } from '@expo/vector-icons';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import Ionicons from './icons/DutySyncIonicons';
+import DateTimePicker from './components/SemanticDateTimePicker';
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -8,13 +9,13 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { AppHeader, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
+import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import type {
   EmployeeSchedulingProfile,
   EmployeeRole,
@@ -27,6 +28,7 @@ import type {
 import { validateSchedulingProfile } from './schedulingEngine/profileValidation';
 import {
   SCHEDULING_CATEGORY_OPTIONS,
+  schedulingCategoryDisplayLabel,
   SCHEDULING_CROSS_COVERAGE_OPTIONS,
   SCHEDULING_HOME_AREA_OPTIONS,
   SCHEDULING_PERIOD_EXCLUSION_REASON_OPTIONS,
@@ -65,6 +67,7 @@ function ProfileDateField({ label, value, fallback, emptyLabel = 'Use Respirator
 }
 
 export default function SchedulingEmployeeProfileEditorScreen({ navigation, route }: any) {
+  const ui = useDutySyncUI();
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
   const allowed = ['owner', 'operation'].includes(roleKey(user?.role));
@@ -216,8 +219,8 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <ScrollView
+        {...keyboardAwareScrollProps}
         contentContainerStyle={[s.scrollContent, { paddingBottom: Math.max(insets.bottom + 120, 152) }]}
-        keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
         <AppHeader title="Profile Editor" subtitle="Staff Directory connected Scheduling Profiles" user={user} />
@@ -297,7 +300,7 @@ export default function SchedulingEmployeeProfileEditorScreen({ navigation, rout
                 )}
               </View>
               <Text style={s.label}>Scheduling Category</Text>
-              <View style={s.chipWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((value) => renderOption(value, draft.schedulingCategory === value, () => patchDraft({ schedulingCategory: value, scheduleType: value === '12-Hour Shift Staff' ? '12H' : value === '9-Hour Staff' ? '9H' : draft.scheduleType, reviewStatus: 'needs_review' })))}</View>
+              <View style={s.chipWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((value) => renderOption(schedulingCategoryDisplayLabel(value), draft.schedulingCategory === value, () => patchDraft({ schedulingCategory: value, scheduleType: value === '12-Hour Shift Staff' ? '12H' : value === '9-Hour Staff' ? '9H' : draft.scheduleType, reviewStatus: 'needs_review' })))}</View>
               <Text style={s.label}>Cross Coverage Eligible</Text>
               <View style={s.chipWrap}>{SCHEDULING_CROSS_COVERAGE_OPTIONS.map((value) => renderOption(value, draft.crossCoverageEligible === value, () => patchDraft({ crossCoverageEligible: value, deployment: { ...draft.deployment, canCrossCover: value === 'Yes' }, reviewStatus: 'needs_review' })))}</View>
               <ProfileDateField label="First Working Date" value={draft.firstWorkingDateOverride} fallback={bundle.employee.respiratoryHiringDate} onChange={(value) => patchDraft({ firstWorkingDateOverride: value, reviewStatus: 'needs_review' })} />

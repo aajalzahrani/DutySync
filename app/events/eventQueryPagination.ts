@@ -13,6 +13,11 @@ import {
 
 export const EVENT_PAGE_SIZE = 30;
 export const EVENT_PENDING_PAGE_SIZE = 20;
+// An indexed first lane surfaces current-workflow Events without scanning
+// hundreds of historically sealed pre-cutoff records. Every record not
+// matching this fast lane remains discoverable in the legacy fallback.
+export const EVENT_PENDING_RECENT_END_DATE = '2026-10-15';
+export type PendingQueryLane = 'recent' | 'all';
 export const EVENT_STREAM_BATCH_SIZE = 3;
 export const EVENT_STREAM_PRIME_SIZE = 1;
 export const EVENT_QUERY_CONCURRENCY_LIMIT = 6;
@@ -33,7 +38,7 @@ export type EventQueryOrder = {
 
 export type EventQueryPlan = {
   id: string;
-  purpose: 'range' | 'pending_operation' | 'pending_leave' | 'pending_absence';
+  purpose: 'range' | 'pending_operation' | 'pending_leave' | 'pending_absence' | 'pending_closure' | 'pending_followup' | 'pending_operation_close';
   filters: EventQueryFilter[];
   order: EventQueryOrder[];
 };
@@ -51,6 +56,7 @@ export type EventStreamPagination = {
 
 export type EventPaginationState = {
   streams: Record<string, EventStreamPagination>;
+  pendingLane?: PendingQueryLane;
 };
 
 export type EventQueryDocument = {
@@ -79,10 +85,12 @@ export type ScopedEventLoad = {
   role: EventRole;
   userEmployeeId: string;
   managedEmployeeIds?: string[];
+  exactEmployeeId?: string;
   range: EventDateRange;
   pageSize?: number;
   streamBatchSize?: number;
   pagination?: EventPaginationState | null;
+  pendingLane?: PendingQueryLane;
   recorder?: EventOperationRecorder;
 };
 
@@ -90,19 +98,20 @@ const OWNER_OPERATION_ACTION_TYPES = EVENT_TYPE_OPTIONS
   .map((item) => item.key as string)
   .filter((eventType) => eventType !== 'absence');
 
-function chunkIds(values: string[], size = 30) {
-  const chunks: string[][] = [];
-  for (let index = 0; index < values.length; index += size) {
-    chunks.push(values.slice(index, index + size));
-  }
-  return chunks;
+// Reject fuzzy input at the planner boundary. Non-ID searches remain local
+// to loaded pages until a separately indexed full-text contract exists.
+export function normalizeExactEmployeeSearch(value: unknown): string {
+  const raw = String(value || '').trim();
+  return /^\d{1,20}$/.test(raw) ? normalizeEmployeeId(raw) : '';
 }
 
-function normalizedIdChunks(values: string[]) {
-  const normalized = Array.from(new Set(
-    values.map(normalizeEmployeeId).filter(Boolean)
-  )).sort();
-  return chunkIds(normalized, 30);
+// A name result is selected from the authorized employeeDirectory, and may
+// include an alphanumeric Orientee ID. Free-text search remains separate.
+export function normalizeIndexedEmployeeSearchId(value: unknown): string {
+  const raw = String(value || '').trim();
+  if (/^\d{1,20}$/.test(raw)) return normalizeEmployeeId(raw);
+  if (/^(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9]{2,20}$/.test(raw)) return raw.toUpperCase();
+  return '';
 }
 
 function rangeOrder(): EventQueryOrder[] {
@@ -126,81 +135,76 @@ export function createRangeQueryPlans(input: ScopedEventLoad): EventQueryPlan[] 
     { field: 'endDate', operator: '>=', value: input.range.startDate },
   ];
 
-  if (input.role === 'owner' || input.role === 'operation') {
+  // Global reading remains one bounded stream. Exact ID lookup switches to
+  // the existing employeeIdNormalized/startDate/endDate composite index,
+  // rather than filtering only the first loaded global page. Read scope does
+  // not grant any new mutation/approval authority.
+  if (['owner', 'operation', 'line_manager', 'supervisor'].includes(input.role)) {
+    const employeeId = normalizeIndexedEmployeeSearchId(input.exactEmployeeId);
     return [{
-      id: 'range:global',
+      id: employeeId ? `range:employee:${employeeId}` : 'range:global',
       purpose: 'range',
-      filters: overlapFilters,
+      filters: employeeId
+        ? [{ field: 'employeeIdNormalized', operator: '==', value: employeeId }, ...overlapFilters]
+        : overlapFilters,
       order: rangeOrder(),
     }];
-  }
-
-  if (input.role === 'line_manager') {
-    return normalizedIdChunks(input.managedEmployeeIds || []).map((ids, index) => ({
-      id: `range:managed:${index}:${ids.join(',')}`,
-      purpose: 'range' as const,
-      filters: [
-        { field: 'employeeIdNormalized', operator: 'in' as const, value: ids },
-        ...overlapFilters,
-      ],
-      order: rangeOrder(),
-    }));
-  }
-
-  if (input.role === 'supervisor') {
-    const employeeId = String(input.userEmployeeId || '').trim();
-    return employeeId ? [{
-      id: `range:creator:${employeeId}`,
-      purpose: 'range',
-      filters: [
-        { field: 'createdBy', operator: '==', value: employeeId },
-        ...overlapFilters,
-      ],
-      order: rangeOrder(),
-    }] : [];
   }
 
   return [];
 }
 
 export function createPendingReviewQueryPlans(input: Omit<ScopedEventLoad, 'range'>): EventQueryPlan[] {
-  if (input.role === 'owner' || input.role === 'operation') {
-    return [{
-      id: 'pending:operation',
-      purpose: 'pending_operation',
-      filters: [
-        { field: 'status', operator: '==', value: 'pending_operation_review' },
-        { field: 'eventType', operator: 'in', value: OWNER_OPERATION_ACTION_TYPES },
-      ],
-      order: pendingOrder(),
-    }];
-  }
-
-  if (input.role !== 'line_manager') return [];
-
+  const exactEmployeeId = normalizeIndexedEmployeeSearchId(input.exactEmployeeId);
+  const employeeFilter: EventQueryFilter[] = exactEmployeeId
+    ? [{ field: 'employeeIdNormalized', operator: '==', value: exactEmployeeId }] : [];
+  if (input.role !== 'owner' && input.role !== 'operation' && input.role !== 'line_manager') return [];
+  const allOperationalRoles = input.role === 'operation' || input.role === 'line_manager';
   const plans: EventQueryPlan[] = [];
-  normalizedIdChunks(input.managedEmployeeIds || []).forEach((ids, chunkIndex) => {
+  function lane(id: string, purpose: EventQueryPlan['purpose'], status: string, types: string[]) {
     plans.push({
-      id: `pending:leave:${chunkIndex}:${ids.join(',')}`,
-      purpose: 'pending_leave',
+      id,
+      purpose,
       filters: [
-        { field: 'employeeIdNormalized', operator: 'in', value: ids },
-        { field: 'status', operator: '==', value: 'pending_line_manager_approval' },
+        ...employeeFilter,
+        { field: 'status', operator: '==', value: status },
+        // Reuses the deployed status/eventType/createdAt and exact-ID composite indexes.
+        { field: 'eventType', operator: 'in', value: types },
       ],
       order: pendingOrder(),
     });
-    plans.push({
-      id: `pending:absence:${chunkIndex}:${ids.join(',')}`,
-      purpose: 'pending_absence',
-      filters: [
-        { field: 'employeeIdNormalized', operator: 'in', value: ids },
-        { field: 'status', operator: '==', value: 'pending_operation_review' },
-        { field: 'eventType', operator: '==', value: 'absence' },
-      ],
-      order: pendingOrder(),
-    });
-  });
+  }
+  lane('pending:operation', 'pending_operation', 'pending_operation_review', OWNER_OPERATION_ACTION_TYPES);
+  if (!allOperationalRoles) return plans;
+  lane('pending:absence', 'pending_absence', 'pending_operation_review', ['absence']);
+  lane('pending:leave', 'pending_leave', 'pending_line_manager_approval',
+    ['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave']);
+  lane('pending:followup', 'pending_followup', 'schedule_updated_pending_line_manager_followup',
+    ['sick_leave', 'emergency_leave', 'annual_leave', 'death_leave', 'accompany_leave', 'absence']);
+  lane('pending:closure', 'pending_closure', 'schedule_updated_pending_line_manager_closure',
+    ['early_leave', 'late_coming']);
+  for (const status of ['approved_schedule_pending_update', 'schedule_updated_pending_operation_closure']) {
+    lane(`pending:operation-close:${status}`, 'pending_operation_close', status, ['overtime', 'time_owing']);
+  }
   return plans;
+}
+
+/** Indexed fast lane. Does NOT replace the canonical query: night shifts
+ * ending on 14 October, linked coverage with a later effective end, and
+ * unusual/missing endDate rows must remain reachable via the all lane. */
+export function createRecentPendingReviewQueryPlans(input: Omit<ScopedEventLoad, 'range'>): EventQueryPlan[] {
+  return createPendingReviewQueryPlans(input).map((plan) => ({
+    ...plan,
+    id: `recent:${plan.id}`,
+    filters: [
+      ...plan.filters,
+      { field: 'endDate', operator: '>=' as const, value: EVENT_PENDING_RECENT_END_DATE },
+    ],
+    order: [
+      { field: 'endDate', direction: 'asc' as const },
+      { field: '__name__', direction: 'asc' as const },
+    ],
+  }));
 }
 
 async function runWithConcurrencyLimit<T>(
@@ -418,7 +422,8 @@ export async function loadPendingReviewEventPage(
   input: Omit<ScopedEventLoad, 'range'>,
   boundary: EventQueryBoundary,
 ): Promise<EventLoadResult> {
-  const plans = createPendingReviewQueryPlans(input);
+  const plans = input.pendingLane === 'recent'
+    ? createRecentPendingReviewQueryPlans(input) : createPendingReviewQueryPlans(input);
   const loaded = await executeEventQueryStreams(
     plans,
     normalizedPageSize(input.pageSize, EVENT_PENDING_PAGE_SIZE),

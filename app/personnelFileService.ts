@@ -1,4 +1,5 @@
-import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
+import { doc, getDoc, limit, where } from 'firebase/firestore';
 import { db } from './firebaseConfig';
 import { isDemoUser } from './demoData';
 
@@ -19,6 +20,11 @@ export type PersonnelFileItem = {
   waived?: boolean;
   blocksSwap?: boolean;
   blocksDaysOff?: boolean;
+  evidenceSubmissionId?: string;
+  verificationStatus?: string;
+  verificationMethod?: string;
+  expirySource?: string;
+  documentDetails?: Record<string, any> | null;
 };
 
 export type PersonnelFileRecord = {
@@ -147,18 +153,19 @@ export function canViewStaffPersonnelFiles(role: any) {
 
 export async function searchPersonnelFiles(searchText: string, maxResults = 100): Promise<PersonnelFileRecord[]> {
   const settings = await loadPersonnelFileSettings();
+  const reads = await openScheduleReadForCurrentMode(db);
   const safeLimit = Math.min(Math.max(Number(maxResults) || 100, 1), 500);
   const textNeedle = normalizeSearchText(searchText);
   const idNeedle = normalizePersonnelEmployeeId(searchText);
 
   if (idNeedle) {
-    const directRecords = await loadPersonnelFilesByIdNeedle(searchText, idNeedle, settings);
+    const directRecords = await loadPersonnelFilesByIdNeedle(searchText, idNeedle, settings, reads);
     if (directRecords.length) {
       return directRecords.sort((a, b) => String(a.staffName || '').localeCompare(String(b.staffName || '')));
     }
   }
 
-  const snap = await getDocs(query(collection(db, 'personnelFiles'), limit(safeLimit)));
+  const snap = await reads.readQuery('personnelFiles', limit(safeLimit));
   const records = dedupePersonnelRecords(snap.docs.map((item) => normalizePersonnelFileRecord(item.data(), item.id, settings)));
 
   const filtered = !textNeedle && !idNeedle
@@ -182,7 +189,8 @@ export async function getPersonnelFileByEmployeeId(employeeIdNormalized: any): P
   const employeeId = normalizePersonnelEmployeeId(employeeIdNormalized);
   if (!employeeId) return null;
   const settings = await loadPersonnelFileSettings();
-  const snap = await getDoc(doc(db, 'personnelFiles', employeeId));
+  const reads = await openScheduleReadForCurrentMode(db);
+  const snap = await reads.readDocument('personnelFiles', employeeId);
   return snap.exists() ? normalizePersonnelFileRecord(snap.data(), employeeId, settings) : null;
 }
 
@@ -190,19 +198,19 @@ function toBool(value: any, fallback: boolean) {
   return typeof value === 'boolean' ? value : fallback;
 }
 
-async function loadPersonnelFilesByIdNeedle(searchText: string, normalizedId: string, settings: PersonnelFileSettings) {
+async function loadPersonnelFilesByIdNeedle(searchText: string, normalizedId: string, settings: PersonnelFileSettings, reads: Awaited<ReturnType<typeof openScheduleReadForCurrentMode>>) {
   const rawDigits = String(searchText || '').replace(/\D/g, '').trim();
   const paddedSix = normalizedId ? normalizedId.padStart(6, '0') : '';
   const docIds = Array.from(new Set([normalizedId, rawDigits, paddedSix].filter(Boolean)));
-  const directSnaps = await Promise.all(docIds.map((id) => getDoc(doc(db, 'personnelFiles', id))));
+  const directSnaps = await Promise.all(docIds.map((id) => reads.readDocument('personnelFiles', id)));
   const directRecords = directSnaps
     .map((snap, index) => (snap.exists() ? normalizePersonnelFileRecord(snap.data(), docIds[index], settings) : null))
     .filter(Boolean) as PersonnelFileRecord[];
 
   const fieldQueries = await Promise.all([
-    getDocs(query(collection(db, 'personnelFiles'), where('employeeIdNormalized', '==', normalizedId), limit(5))),
+    reads.readQuery('personnelFiles', where('employeeIdNormalized', '==', normalizedId), limit(5)),
     rawDigits && rawDigits !== normalizedId
-      ? getDocs(query(collection(db, 'personnelFiles'), where('employeeIdRaw', '==', rawDigits), limit(5)))
+      ? reads.readQuery('personnelFiles', where('employeeIdRaw', '==', rawDigits), limit(5))
       : Promise.resolve(null as any),
   ]);
 
@@ -258,11 +266,12 @@ export async function loadPersonnelFileForUser(user: any): Promise<{ settings: P
     return { settings: { ...DEFAULT_SETTINGS, enabled: true, employeeHomeCardEnabled: true }, file: buildDemoPersonnelFile(user) };
   }
   const settings = await loadPersonnelFileSettings();
+  const reads = await openScheduleReadForCurrentMode(db);
   if (!settings.enabled && !settings.employeeHomeCardEnabled) return { settings, file: null };
   const employeeId = normalizePersonnelEmployeeId(user?.employeeId || user?.id || user?.employeeIdNormalized);
   if (!employeeId) return { settings, file: null };
   try {
-    const snap = await getDoc(doc(db, 'personnelFiles', employeeId));
+    const snap = await reads.readDocument('personnelFiles', employeeId);
     return { settings, file: snap.exists() ? normalizePersonnelFileRecord(snap.data(), employeeId, settings) : null };
   } catch (error) {
     console.log('Personnel file load error:', error);

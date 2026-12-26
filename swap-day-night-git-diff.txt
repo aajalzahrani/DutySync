@@ -1,0 +1,2856 @@
+﻿============================================================
+DUTYSYNC SWAP DAY/NIGHT - EXACT GIT DIFF
+============================================================
+
+CURRENT HEAD
+7195ac6df3487a6b736ef3941fddb36823a9b754
+
+============================================================
+1. BEFORE JULY 7 -> JULY 7 CHECKPOINT
+============================================================
+diff --git a/app/SwapRequestScreen.tsx b/app/SwapRequestScreen.tsx
+index f1a730d..4d88760 100644
+--- a/app/SwapRequestScreen.tsx
++++ b/app/SwapRequestScreen.tsx
+@@ -1,277 +1,461 @@
+ import React, { useMemo, useState } from 'react';
+ import {
+   ActivityIndicator,
+   Alert,
+   KeyboardAvoidingView,
+   Platform,
+   ScrollView,
+   StyleSheet,
+   Text,
+   TextInput,
+   TouchableOpacity,
+   View,
+ } from 'react-native';
+ import DateTimePicker from '@react-native-community/datetimepicker';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+ import { Ionicons } from '@expo/vector-icons';
+-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
++import { addDoc, collection, getDocs, limit, query, serverTimestamp, where } from 'firebase/firestore';
+ 
+ import { db } from './firebaseConfig';
++import DutySyncAdBanner from './DutySyncAdBanner';
+ import { colors, shadow } from './theme';
+ import { AppHeader, PremiumCard, FieldRow, formatHumanDate, ui } from './DutySyncUI';
+ import { useEmployees } from './useEmployees';
+ import EmployeeSearchPicker from './components/EmployeeSearchPicker';
+ import type { Employee } from './useEmployees';
++import { SwapCandidate, useSwapSuggestions } from './useSwapSuggestions';
++import { makeTimelineEvent } from './requestTimeline';
++import { normalizeEmployeeId } from './useRoster';
++import { isDemoUser } from './demoData';
++import { checkPersonnelFileRequestAllowed } from './personnelFileService';
+ 
+ type ShiftType = 'Day' | 'Night';
++type SwapMode = 'manual' | 'smart';
++const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
+ 
+ function formatDate(date: Date): string {
+   const y = date.getFullYear();
+   const m = String(date.getMonth() + 1).padStart(2, '0');
+   const d = String(date.getDate()).padStart(2, '0');
+   return `${y}-${m}-${d}`;
+ }
+ 
+ export default function SwapRequestScreen({ navigation, route }: any) {
+   const user = route?.params?.user || {};
+   const { employees } = useEmployees(true);
+ 
+   const [colleague, setColleague] = useState<Employee | null>(null);
+   const [yourShiftDate, setYourShiftDate] = useState(new Date());
+   const [colleagueShiftDate, setColleagueShiftDate] = useState(new Date());
+   const [yourShiftType, setYourShiftType] = useState<ShiftType>('Day');
+   const [colleagueShiftType, setColleagueShiftType] = useState<ShiftType>('Day');
++  const [mode, setMode] = useState<SwapMode>('smart');
+   const [showYourPicker, setShowYourPicker] = useState(false);
+   const [showColPicker, setShowColPicker] = useState(false);
+   const [note, setNote] = useState('');
+   const [loading, setLoading] = useState(false);
+ 
+   const yourDateTxt = useMemo(() => formatDate(yourShiftDate), [yourShiftDate]);
+   const colDateTxt = useMemo(() => formatDate(colleagueShiftDate), [colleagueShiftDate]);
++  const { candidates, loading: loadingSuggestions, fromCache: suggestionsFromCache } = useSwapSuggestions(colDateTxt, colleagueShiftType, user?.employeeId || '', yourDateTxt);
++
++  function openSmartMode() {
++    setMode('smart');
++    setColleague(null);
++    setColleagueShiftType(yourShiftType);
++  }
++
++  function updateYourShiftType(nextType: ShiftType) {
++    setYourShiftType(nextType);
++    if (mode === 'smart') setColleagueShiftType(nextType);
++  }
++
++  function applySuggestion(candidate: SwapCandidate) {
++    const fullName = candidate.employeeName || candidate.fullName || candidate.employeeId;
++    setColleague({
++      id: candidate.employeeId,
++      employeeId: candidate.employeeId,
++      fullName,
++      employeeName: fullName,
++      role: 'employee' as any,
++      isActive: true,
++    });
++    setColleagueShiftType(candidate.shift === 'night' ? 'Night' : 'Day');
++    setMode('smart');
++  }
+ 
+   async function notifyUser(userId: string, title: string, message: string, relatedId: string, status: string) {
+     await addDoc(collection(db, 'notifications'), {
+       userId,
++      employeeId: userId,
+       type: 'swap',
+       relatedId,
++      requestId: relatedId,
++      swapId: relatedId,
++      targetId: relatedId,
++      targetType: 'swap',
+       title,
+       message,
+       status,
+       isRead: false,
+       createdAt: serverTimestamp(),
+     });
+   }
+ 
++  function isSupervisorShiftCode(value: any) {
++    return SUPERVISOR_SHIFT_CODES.has(String(value || '').replace(/\s+/g, '').trim().toUpperCase());
++  }
++
++  async function loadEmployeeScheduleSnapshot(employeeId: string, date: string) {
++    const normalized = normalizeEmployeeId(employeeId);
++    if (!normalized) return { codeOnDate: '', hasSupervisorShift: false };
++
++    const snap = await getDocs(query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', normalized), limit(10)));
++    let codeOnDate = '';
++    let hasSupervisorShift = false;
++
++    snap.docs.forEach((docSnap) => {
++      const data: any = docSnap.data() || {};
++      const shifts = data.shifts || {};
++      Object.values(shifts).forEach((shift: any) => {
++        if (isSupervisorShiftCode(shift?.codeKey || shift?.code)) hasSupervisorShift = true;
++      });
++      const dayShift = shifts[date];
++      if (dayShift?.code || dayShift?.codeKey) codeOnDate = String(dayShift.codeKey || dayShift.code || '');
++    });
++
++    return { codeOnDate, hasSupervisorShift };
++  }
++
++  async function supervisorSwapAllowed() {
++    if (!colleague?.employeeId) return true;
++
++    const [mine, theirs] = await Promise.all([
++      loadEmployeeScheduleSnapshot(user.employeeId, yourDateTxt),
++      loadEmployeeScheduleSnapshot(colleague.employeeId, colDateTxt),
++    ]);
++
++    const myShiftIsSupervisor = isSupervisorShiftCode(mine.codeOnDate);
++    const theirShiftIsSupervisor = isSupervisorShiftCode(theirs.codeOnDate);
++
++    if (myShiftIsSupervisor && !theirs.hasSupervisorShift) {
++      Alert.alert('Supervisor swap only', 'This supervisor shift can only be swapped with an employee who has worked a supervisor shift in the current schedule.');
++      return false;
++    }
++
++    if (theirShiftIsSupervisor && !mine.hasSupervisorShift) {
++      Alert.alert('Supervisor swap only', 'You can receive a supervisor shift only if you have worked a supervisor shift in the current schedule.');
++      return false;
++    }
++
++    return true;
++  }
++
+   async function handleSubmit() {
++    if (isDemoUser(user)) {
++      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to send real swap requests.');
++      return;
++    }
+     if (!user?.employeeId) {
+       Alert.alert('Missing user', 'User information is missing.');
+       return;
+     }
+     if (!colleague) {
+-      Alert.alert('Select employee', 'Please select the employee you want to swap with.');
++      Alert.alert(mode === 'smart' ? 'Select a match' : 'Select employee', mode === 'smart' ? 'Please select one of the smart suggestions first.' : 'Please select the employee you want to swap with.');
+       return;
+     }
+ 
+     setLoading(true);
+     try {
++      const requesterPersonnelAllowed = await checkPersonnelFileRequestAllowed(user, 'swap');
++      if (!requesterPersonnelAllowed.allowed) {
++        Alert.alert('Personnel File', 'This swap request cannot be submitted because one of the involved employees has expired Personnel File requirements.');
++        return;
++      }
++
++      const colleaguePersonnelAllowed = await checkPersonnelFileRequestAllowed({
++        ...colleague,
++        id: colleague.employeeId,
++        employeeId: colleague.employeeId,
++        employeeIdNormalized: colleague.employeeId,
++      }, 'swap');
++      if (!colleaguePersonnelAllowed.allowed) {
++        Alert.alert('Personnel File', 'This swap request cannot be submitted because one of the involved employees has expired Personnel File requirements.');
++        return;
++      }
++
++      const allowed = await supervisorSwapAllowed();
++      if (!allowed) return;
++
+       const docRef = await addDoc(collection(db, 'swaps'), {
+         requestType: 'Shift Swap Request',
+         fromUserId: user.employeeId,
+         fromUserName: user.fullName || user.name || '',
+         toUserId: colleague.employeeId,
+         toUserName: colleague.fullName,
+         yourShiftDate: yourDateTxt,
+         yourShiftType,
+         colleagueShiftDate: colDateTxt,
+         colleagueShiftType,
+         note: note.trim(),
+         status: 'pending_b',
+         createdAt: serverTimestamp(),
+         updatedAt: serverTimestamp(),
+         respondedByBAt: null,
+         operationDecisionAt: null,
++        timeline: [makeTimelineEvent('submitted', 'Submitted', user.fullName || user.employeeId || '')],
+       });
+ 
+       await notifyUser(
+         colleague.employeeId,
+         'New Shift Swap Request',
+         `${user.fullName || 'A colleague'} wants to swap ${yourShiftType} on ${yourDateTxt} with your ${colleagueShiftType} on ${colDateTxt}.`,
+         docRef.id,
+         'pending_b'
+       );
+ 
+-      await notifyUser(
+-        user.employeeId,
+-        'Shift Swap Request Sent',
+-        `Your request was sent to ${colleague.fullName}.`,
+-        docRef.id,
+-        'pending_b'
+-      );
+-
+-      Alert.alert('Request sent', 'The employee will be notified first. If accepted, the request will go to Operation.', [
+-        { text: 'OK', onPress: () => navigation?.goBack?.() },
++      Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
++        { text: 'Open Inbox', onPress: () => navigation?.replace?.('SwapInbox', { user, swapId: docRef.id }) },
+       ]);
+     } catch (error) {
+       console.log('Submit swap error:', error);
+       Alert.alert('Error', 'Could not submit the shift swap request.');
+     } finally {
+       setLoading(false);
+     }
+   }
+ 
+   return (
+     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
+       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 54 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+           <View style={s.topRow}>
+             <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
+               <Ionicons name="arrow-back" size={22} color={colors.text} />
+             </TouchableOpacity>
+             <View style={{ flex: 1 }}>
+               <AppHeader title="Shift Swap" subtitle="" user={user} />
+             </View>
+           </View>
+ 
+           <PremiumCard style={s.infoCard}>
+             <Text style={s.infoTitle}>Workflow</Text>
+             <Text style={s.infoText}>The request goes to the selected employee first. Operation is notified only if the employee accepts.</Text>
+           </PremiumCard>
+ 
+-          <PremiumCard>
+-            <Text style={s.sectionTitle}>Swap With</Text>
+-            <EmployeeSearchPicker
+-              employees={employees}
+-              selected={colleague}
+-              onSelect={setColleague}
+-              excludeId={user?.employeeId}
+-              placeholder="Search by employee name"
+-            />
+-            {!!colleague && (
+-              <View style={s.selectedBox}>
+-                <Ionicons name="checkmark-circle" size={19} color={colors.sage} />
+-                <Text style={s.selectedText}>{colleague.fullName}  {colleague.employeeId}</Text>
+-              </View>
+-            )}
+-          </PremiumCard>
++          <View style={s.modeTabs}>
++            <ModeTab label="Manual" icon="person-outline" active={mode === 'manual'} onPress={() => setMode('manual')} />
++            <ModeTab label="Smart Shifter" icon="sparkles-outline" active={mode === 'smart'} onPress={openSmartMode} />
++          </View>
+ 
+           <PremiumCard>
+             <Text style={s.sectionTitle}>My Shift</Text>
+             <DateField label="Date" date={yourShiftDate} onPress={() => setShowYourPicker(true)} />
+             {showYourPicker && (
+               <DateTimePicker
+                 value={yourShiftDate}
+                 mode="date"
+                 display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                 onChange={(_, d) => {
+                   if (Platform.OS !== 'ios') setShowYourPicker(false);
+                   if (d) setYourShiftDate(d);
+                 }}
+               />
+             )}
+             {Platform.OS === 'ios' && showYourPicker && <DoneButton onPress={() => setShowYourPicker(false)} />}
+-            <ShiftToggle value={yourShiftType} onChange={setYourShiftType} />
++            <ShiftToggle value={yourShiftType} onChange={updateYourShiftType} />
+           </PremiumCard>
+ 
+           <PremiumCard>
+-            <Text style={s.sectionTitle}>Selected Employee Shift</Text>
++            <Text style={s.sectionTitle}>{mode === 'manual' ? 'Selected Employee Shift' : 'Target Shift'}</Text>
+             <DateField label="Date" date={colleagueShiftDate} onPress={() => setShowColPicker(true)} />
+             {showColPicker && (
+               <DateTimePicker
+                 value={colleagueShiftDate}
+                 mode="date"
+                 display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                 onChange={(_, d) => {
+                   if (Platform.OS !== 'ios') setShowColPicker(false);
+                   if (d) setColleagueShiftDate(d);
+                 }}
+               />
+             )}
+             {Platform.OS === 'ios' && showColPicker && <DoneButton onPress={() => setShowColPicker(false)} />}
+             <ShiftToggle value={colleagueShiftType} onChange={setColleagueShiftType} />
+           </PremiumCard>
+ 
++          {mode === 'manual' ? (
++            <PremiumCard>
++              <Text style={s.sectionTitle}>Swap With</Text>
++              <EmployeeSearchPicker
++                employees={employees}
++                selected={colleague}
++                onSelect={setColleague}
++                excludeId={user?.employeeId}
++                placeholder="Search by employee name"
++              />
++              {!!colleague && (
++                <View style={s.selectedBox}>
++                  <Ionicons name="checkmark-circle" size={19} color={colors.sage} />
++                  <Text style={s.selectedText}>{colleague.fullName}  {colleague.employeeId}</Text>
++                </View>
++              )}
++            </PremiumCard>
++          ) : (
++            <PremiumCard>
++              <View style={s.suggestHead}>
++                <View style={{ flex: 1 }}>
++                  <Text style={s.sectionTitleNoMargin}>Smart Shifter</Text>
++                  <Text style={s.suggestSub}>{suggestionsFromCache ? 'Saved suggestions while updating' : ''}</Text>
++                </View>
++                {loadingSuggestions && <ActivityIndicator color={colors.coral} size="small" />}
++              </View>
++              {candidates.length ? (
++                <View style={s.smartList}>
++                  {candidates.map((candidate) => {
++                    const selected = colleague?.employeeId === candidate.employeeId;
++                    return (
++                      <TouchableOpacity
++                        key={`${candidate.employeeId}_${candidate.date}_${candidate.shiftCode}`}
++                        style={[s.smartCard, selected && s.smartCardOn]}
++                        onPress={() => applySuggestion(candidate)}
++                        activeOpacity={0.85}
++                      >
++                        <View style={{ flex: 1, minWidth: 0 }}>
++                          <Text style={s.suggestName}>{candidate.employeeName || candidate.employeeId}</Text>
++                          <Text style={s.suggestMeta}>{candidate.employeeId}</Text>
++                        </View>
++                        <View style={s.smartShiftPill}>
++                          <Text style={s.suggestShift}>{candidate.shiftCode || candidate.shiftLabel || colleagueShiftType}</Text>
++                        </View>
++                        {selected && <Ionicons name="checkmark-circle" size={20} color={colors.sage} />}
++                      </TouchableOpacity>
++                    );
++                  })}
++                </View>
++              ) : (
++                <View style={s.noSuggestBox}>
++                  <Ionicons name="information-circle-outline" size={18} color={colors.mutedText} />
++                  <Text style={s.noSuggestText}>No smart matches for this date and shift yet.</Text>
++                </View>
++              )}
++            </PremiumCard>
++          )}
++
+           <PremiumCard>
+             <Text style={s.sectionTitle}>Notes / Reason</Text>
+             <TextInput
+               value={note}
+               onChangeText={setNote}
+               placeholder="Add notes if needed"
+               placeholderTextColor={colors.mutedText}
+               multiline
+               textAlignVertical="top"
+               style={s.notesInput}
+             />
+           </PremiumCard>
+ 
+           <PremiumCard>
+             <Text style={s.sectionTitle}>Summary</Text>
+             <FieldRow label="My Shift" value={`${yourShiftType}  ${formatHumanDate(yourDateTxt)}`} />
+             <FieldRow label="Their Shift" value={`${colleagueShiftType}  ${formatHumanDate(colDateTxt)}`} />
++            <FieldRow label="Swap With" value={colleague?.fullName || (mode === 'smart' ? 'Select a smart match' : 'Not selected')} />
+             <FieldRow label="Next Step" value="Employee response" />
+           </PremiumCard>
+ 
+           <TouchableOpacity style={[s.submitBtn, loading && { opacity: 0.65 }]} onPress={handleSubmit} disabled={loading} activeOpacity={0.85}>
+             {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.submitText}>Submit Shift Swap</Text>}
+           </TouchableOpacity>
++
++          <DutySyncAdBanner placement="default" />
+         </ScrollView>
+       </KeyboardAvoidingView>
+     </SafeAreaView>
+   );
+ }
+ 
++function ModeTab({ label, icon, active, onPress }: { label: string; icon: any; active: boolean; onPress: () => void }) {
++  return (
++    <TouchableOpacity style={[s.modeTab, active && s.modeTabOn]} onPress={onPress} activeOpacity={0.86}>
++      <Ionicons name={icon} size={17} color={active ? '#fff' : colors.mutedText} />
++      <Text style={[s.modeText, active && s.modeTextOn]}>{label}</Text>
++    </TouchableOpacity>
++  );
++}
++
+ function DateField({ label, date, onPress }: { label: string; date: Date; onPress: () => void }) {
+   return (
+     <TouchableOpacity style={s.dateBtn} onPress={onPress} activeOpacity={0.85}>
+       <View>
+         <Text style={s.dateLabel}>{label}</Text>
+         <Text style={s.dateValue}>{formatHumanDate(formatDate(date), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</Text>
+       </View>
+       <Ionicons name="calendar-outline" size={22} color={colors.coral} />
+     </TouchableOpacity>
+   );
+ }
+ 
+ function ShiftToggle({ value, onChange }: { value: ShiftType; onChange: (v: ShiftType) => void }) {
+   return (
+     <View style={s.toggleRow}>
+       {(['Day', 'Night'] as ShiftType[]).map((type) => (
+         <TouchableOpacity key={type} style={[s.toggleBtn, value === type && s.toggleOn]} onPress={() => onChange(type)} activeOpacity={0.85}>
+           <Ionicons name={type === 'Day' ? 'sunny-outline' : 'moon-outline'} size={17} color={value === type ? '#fff' : colors.mutedText} />
+           <Text style={[s.toggleText, value === type && s.toggleTextOn]}>{type} Shift</Text>
+         </TouchableOpacity>
+       ))}
+     </View>
+   );
+ }
+ 
+ function DoneButton({ onPress }: { onPress: () => void }) {
+   return (
+     <TouchableOpacity style={s.doneBtn} onPress={onPress}>
+       <Text style={s.doneText}>Done</Text>
+     </TouchableOpacity>
+   );
+ }
+ 
+ const s = StyleSheet.create({
+   topRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
+   infoCard: { backgroundColor: colors.navy },
+   infoTitle: { color: '#fff', fontSize: 17, fontWeight: '900' },
+   infoText: { color: 'rgba(255,255,255,0.72)', fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 7 },
+   sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '900', marginBottom: 12 },
++  sectionTitleNoMargin: { color: colors.text, fontSize: 17, fontWeight: '900' },
++  modeTabs: { flexDirection: 'row', gap: 10, marginBottom: 14 },
++  modeTab: { flex: 1, minHeight: 48, borderRadius: 17, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, ...shadow.soft },
++  modeTabOn: { backgroundColor: colors.navy, borderColor: colors.navy },
++  modeText: { color: colors.mutedText, fontSize: 13, fontWeight: '900' },
++  modeTextOn: { color: '#fff' },
++  suggestHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 12 },
++  suggestSub: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 3 },
++  suggestList: { gap: 10, paddingRight: 4 },
++  suggestCard: { width: 138, minHeight: 92, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, justifyContent: 'space-between' },
++  smartList: { gap: 9 },
++  smartCard: { minHeight: 64, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
++  smartCardOn: { borderColor: colors.sage, backgroundColor: colors.sageSoft },
++  smartShiftPill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder },
++  suggestName: { color: colors.text, fontSize: 13, fontWeight: '900', lineHeight: 18, flexWrap: 'wrap' },
++  suggestMeta: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 3 },
++  suggestShift: { color: colors.purple, fontSize: 12, fontWeight: '900', marginTop: 8 },
++  noSuggestBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.cream2, borderRadius: 16, padding: 12 },
++  noSuggestText: { color: colors.mutedText, fontSize: 12, fontWeight: '800', flex: 1 },
+   selectedBox: { marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.sageSoft, borderRadius: 16, padding: 12 },
+   selectedText: { color: colors.sage, fontSize: 13, fontWeight: '900', flex: 1 },
+   dateBtn: { minHeight: 64, borderRadius: 20, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+   dateLabel: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
+   dateValue: { color: colors.text, fontSize: 15, fontWeight: '900', marginTop: 4 },
+   doneBtn: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: colors.coralSoft, marginBottom: 10 },
+   doneText: { color: colors.coral, fontWeight: '900' },
+   toggleRow: { flexDirection: 'row', gap: 10 },
+   toggleBtn: { flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 },
+   toggleOn: { backgroundColor: colors.navy, borderColor: colors.navy },
+   toggleText: { color: colors.mutedText, fontSize: 13, fontWeight: '900' },
+   toggleTextOn: { color: '#fff' },
+   notesInput: { minHeight: 118, borderRadius: 20, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 14, color: colors.text, fontWeight: '800' },
+   submitBtn: { minHeight: 56, borderRadius: 20, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+   submitText: { color: '#fff', fontSize: 15, fontWeight: '900' },
+ });
++
+diff --git a/app/useSwapSuggestions.ts b/app/useSwapSuggestions.ts
+new file mode 100644
+index 0000000..64d04b5
+--- /dev/null
++++ b/app/useSwapSuggestions.ts
+@@ -0,0 +1,335 @@
++import { useCallback, useEffect, useMemo, useState } from 'react';
++import AsyncStorage from '@react-native-async-storage/async-storage';
++import { doc, getDoc } from 'firebase/firestore';
++
++import { db } from './firebaseConfig';
++import { RosterType, normalizeEmployeeId } from './useRoster';
++
++export type SwapCandidate = {
++  employeeId: string;
++  employeeIdNormalized?: string;
++  employeeName: string;
++  fullName?: string;
++  rosterType?: RosterType;
++  sourceRosterType?: RosterType;
++  area?: string;
++  shiftCode?: string;
++  shiftLabel?: string;
++  date?: string;
++  shift?: 'day' | 'night';
++  prevWork?: boolean;
++  nextWork?: boolean;
++  workRunLength?: number;
++  workRunPosition?: number;
++  isMiddleOfWorkRun?: boolean;
++  hasSupervisorShift?: boolean;
++  receiverDateIsWorking?: boolean;
++  createsSingleWorkDay?: boolean;
++};
++
++const ROSTER_TYPES: RosterType[] = ['cc', 'gc', 'ambulatory', 'admin'];
++const CACHE_PREFIX = 'dutysync:swap-suggestions:v4';
++const VALIDATION_RADIUS_DAYS = 6;
++const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
++
++type SwapDailyContext = {
++  employeeIdNormalized: string;
++  isWorking: boolean;
++  shift?: 'day' | 'night' | null;
++  shiftCode?: string;
++  hasSupervisorShift?: boolean;
++};
++
++type EmployeeContextMap = Map<string, Map<string, SwapDailyContext>>;
++
++function normalizedShiftOptions(value: any): ('day' | 'night')[] {
++  const text = String(value || '').toLowerCase();
++  if (text.includes('any') || text.includes('all') || text.includes('both')) return ['day', 'night'];
++  return text.includes('night') ? ['night'] : ['day'];
++}
++
++function cacheKey(date: string, shiftKey: string, receiverDate: string, employeeId: string) {
++  return `${CACHE_PREFIX}:${employeeId || 'unknown'}:${date}:${shiftKey}:${receiverDate || 'no-receiver-date'}`;
++}
++
++function normalizeCandidate(raw: any): SwapCandidate {
++  return {
++    employeeId: String(raw?.employeeId || ''),
++    employeeIdNormalized: String(raw?.employeeIdNormalized || ''),
++    employeeName: String(raw?.employeeName || raw?.fullName || ''),
++    fullName: String(raw?.fullName || raw?.employeeName || ''),
++    rosterType: raw?.rosterType,
++    sourceRosterType: raw?.sourceRosterType,
++    area: String(raw?.area || raw?.rosterType || ''),
++    shiftCode: String(raw?.shiftCode || ''),
++    shiftLabel: String(raw?.shiftLabel || ''),
++    date: String(raw?.date || ''),
++    shift: raw?.shift === 'night' ? 'night' : 'day',
++    prevWork: Boolean(raw?.prevWork),
++    nextWork: Boolean(raw?.nextWork),
++    workRunLength: Number(raw?.workRunLength || 0),
++    workRunPosition: Number(raw?.workRunPosition || 0),
++    isMiddleOfWorkRun: Boolean(raw?.isMiddleOfWorkRun),
++    hasSupervisorShift: Boolean(raw?.hasSupervisorShift),
++    receiverDateIsWorking: Boolean(raw?.receiverDateIsWorking),
++    createsSingleWorkDay: Boolean(raw?.createsSingleWorkDay),
++  };
++}
++
++function normalizeShiftCode(value: any) {
++  return String(value || '').replace(/\s+/g, '').trim().toUpperCase();
++}
++
++function isSupervisorShiftCode(value: any) {
++  return SUPERVISOR_SHIFT_CODES.has(normalizeShiftCode(value));
++}
++
++function startsWithLetterCode(value: any) {
++  return /^[A-Z]/.test(normalizeShiftCode(value));
++}
++
++function normalizeContextEmployee(raw: any) {
++  return {
++    employeeIdNormalized: String(raw?.employeeIdNormalized || raw?.employeeId || ''),
++    isWorking: Boolean(raw?.isWorking),
++    shift: raw?.shift === 'night' || raw?.shift === 'day' ? raw.shift : null,
++    shiftCode: normalizeShiftCode(raw?.shiftCode),
++    prevWork: Boolean(raw?.prevWork),
++    nextWork: Boolean(raw?.nextWork),
++    hasSupervisorShift: Boolean(raw?.hasSupervisorShift),
++  };
++}
++
++function parseIsoDate(date: string) {
++  return new Date(`${date}T00:00:00`);
++}
++
++function addDaysIso(date: string, days: number) {
++  const value = parseIsoDate(date);
++  value.setDate(value.getDate() + days);
++  const y = value.getFullYear();
++  const m = String(value.getMonth() + 1).padStart(2, '0');
++  const d = String(value.getDate()).padStart(2, '0');
++  return `${y}-${m}-${d}`;
++}
++
++function validationDates(dates: string[]) {
++  const set = new Set<string>();
++  dates.filter(Boolean).forEach((date) => {
++    for (let offset = -VALIDATION_RADIUS_DAYS; offset <= VALIDATION_RADIUS_DAYS; offset += 1) {
++      set.add(addDaysIso(date, offset));
++    }
++  });
++  return Array.from(set).sort();
++}
++
++function setEmployeeContext(context: EmployeeContextMap, date: string, raw: any) {
++  const normalized = normalizeEmployeeId(raw.employeeIdNormalized);
++  if (!normalized) return;
++
++  if (!context.has(normalized)) context.set(normalized, new Map());
++  const employeeMap = context.get(normalized)!;
++  const existing = employeeMap.get(date);
++
++  employeeMap.set(date, {
++    employeeIdNormalized: normalized,
++    isWorking: Boolean(existing?.isWorking || raw.isWorking),
++    shift: raw.isWorking ? raw.shift : existing?.shift || null,
++    shiftCode: raw.isWorking ? normalizeShiftCode(raw.shiftCode) : existing?.shiftCode || '',
++    hasSupervisorShift: Boolean(existing?.hasSupervisorShift || raw.hasSupervisorShift),
++  });
++}
++
++function isWorkingOn(employeeMap: Map<string, SwapDailyContext> | undefined, date: string, fallback = false) {
++  if (!employeeMap || !date) return fallback;
++  const row = employeeMap.get(date);
++  return row ? row.isWorking : fallback;
++}
++
++function employeeHasSupervisorShift(employeeMap: Map<string, SwapDailyContext> | undefined, candidate?: SwapCandidate) {
++  if (candidate?.hasSupervisorShift) return true;
++  if (!employeeMap) return false;
++  return Array.from(employeeMap.values()).some((row) => row.hasSupervisorShift || isSupervisorShiftCode(row.shiftCode));
++}
++
++function simulatedFlag(employeeMap: Map<string, SwapDailyContext> | undefined, date: string, onDate: string, offDate: string) {
++  if (date === onDate) return true;
++  if (date === offDate) return false;
++  return isWorkingOn(employeeMap, date, false);
++}
++
++function runLengthAt(flags: { date: string; isWorking: boolean }[], date: string) {
++  const index = flags.findIndex((row) => row.date === date);
++  if (index < 0) return { isWorking: false, length: 0 };
++
++  const target = flags[index].isWorking;
++  let start = index;
++  let end = index;
++  while (start > 0 && flags[start - 1].isWorking === target) start -= 1;
++  while (end < flags.length - 1 && flags[end + 1].isWorking === target) end += 1;
++
++  return { isWorking: target, length: end - start + 1 };
++}
++
++function validRun(run: { isWorking: boolean; length: number }) {
++  if (!run.length) return false;
++  if (run.isWorking) return run.length >= 2 && run.length <= 4;
++  return run.length >= 2 && run.length <= 5;
++}
++
++function employeePassesSwapRules(
++  employeeMap: Map<string, SwapDailyContext> | undefined,
++  dates: string[],
++  onDate: string,
++  offDate: string
++) {
++  if (!employeeMap || !onDate || !offDate) return false;
++
++  const flags = dates
++    .filter((date) => employeeMap.has(date) || date === onDate || date === offDate)
++    .map((date) => ({ date, isWorking: simulatedFlag(employeeMap, date, onDate, offDate) }))
++    .sort((a, b) => a.date.localeCompare(b.date));
++
++  const touchedDates = Array.from(new Set([
++    onDate,
++    offDate,
++    addDaysIso(onDate, -1),
++    addDaysIso(onDate, 1),
++    addDaysIso(offDate, -1),
++    addDaysIso(offDate, 1),
++  ]));
++
++  return touchedDates.every((date) => {
++    if (!flags.some((row) => row.date === date)) return true;
++    return validRun(runLengthAt(flags, date));
++  });
++}
++
++function isValidSwapCandidate(
++  candidate: SwapCandidate,
++  requesterId: string,
++  requesterDate: string,
++  candidateDate: string,
++  dates: string[],
++  context: EmployeeContextMap
++) {
++  if (!requesterDate || !candidateDate) return false;
++
++  const candidateId = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
++  if (!candidateId || candidateId === requesterId) return false;
++
++  const requesterMap = context.get(requesterId);
++  const candidateMap = context.get(candidateId);
++  const requesterDay = requesterMap?.get(requesterDate);
++  const candidateDay = candidateMap?.get(candidateDate);
++  const requesterCode = requesterDay?.shiftCode || '';
++  const candidateCode = candidate.shiftCode || candidateDay?.shiftCode || '';
++
++  if (!isWorkingOn(requesterMap, requesterDate)) return false;
++  if (!startsWithLetterCode(requesterCode)) return false;
++  if (!startsWithLetterCode(candidateCode)) return false;
++  if (isWorkingOn(requesterMap, candidateDate)) return false;
++  if (!isWorkingOn(candidateMap, candidateDate, true)) return false;
++  if (isWorkingOn(candidateMap, requesterDate)) return false;
++  if (isSupervisorShiftCode(requesterDay?.shiftCode) && !employeeHasSupervisorShift(candidateMap, candidate)) return false;
++  if (isSupervisorShiftCode(candidate.shiftCode || candidateDay?.shiftCode) && !employeeHasSupervisorShift(requesterMap)) return false;
++
++  return (
++    employeePassesSwapRules(requesterMap, dates, candidateDate, requesterDate) &&
++    employeePassesSwapRules(candidateMap, dates, requesterDate, candidateDate)
++  );
++}
++
++export function useSwapSuggestions(date: string, shiftType: string, employeeId: string, receiverDate = '') {
++  const shiftOptions = useMemo(() => normalizedShiftOptions(shiftType), [shiftType]);
++  const shiftKey = useMemo(() => shiftOptions.join('_'), [shiftOptions]);
++  const currentEmployeeId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
++  const [candidates, setCandidates] = useState<SwapCandidate[]>([]);
++  const [loading, setLoading] = useState(false);
++  const [fromCache, setFromCache] = useState(false);
++
++  const loadSuggestions = useCallback(async () => {
++    if (!date) {
++      setCandidates([]);
++      return;
++    }
++
++    const key = cacheKey(date, shiftKey, receiverDate, currentEmployeeId);
++    let cachedRows: SwapCandidate[] = [];
++
++    try {
++      setLoading(true);
++      const cached = await AsyncStorage.getItem(key);
++      if (cached) {
++        cachedRows = JSON.parse(cached).map(normalizeCandidate);
++        setCandidates(cachedRows);
++        setFromCache(true);
++        setLoading(false);
++      }
++
++      const ids = ROSTER_TYPES.flatMap((type) => shiftOptions.map((option) => `${date}_${type}_${option}`));
++      const dates = validationDates([date, receiverDate]);
++      const contextIds = receiverDate
++        ? dates.flatMap((day) => ROSTER_TYPES.map((type) => `${day}_${type}_context`))
++        : [];
++      const [snaps, contextSnaps] = await Promise.all([
++        Promise.all(ids.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
++        Promise.all(contextIds.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
++      ]);
++
++      const contextByEmployee: EmployeeContextMap = new Map();
++      contextSnaps
++        .filter((snap) => snap.exists())
++        .forEach((snap) => {
++          const data: any = snap.data() || {};
++          const contextDate = String(data.date || '');
++          const employees = Array.isArray(data.employees) ? data.employees : [];
++          employees.map(normalizeContextEmployee).forEach((employee: any) => {
++            setEmployeeContext(contextByEmployee, contextDate, employee);
++          });
++        });
++
++      const fresh = snaps
++        .filter((snap) => snap.exists())
++        .flatMap((snap) => {
++          const data: any = snap.data() || {};
++          return Array.isArray(data.candidates) ? data.candidates.map(normalizeCandidate) : [];
++        })
++        .sort((a, b) => String(a.employeeName || '').localeCompare(String(b.employeeName || ''), 'en'));
++
++      const filtered = filterCandidates(fresh, currentEmployeeId, receiverDate, date, dates, contextByEmployee);
++      await AsyncStorage.setItem(key, JSON.stringify(filtered));
++      setCandidates(filtered);
++      setFromCache(false);
++    } catch (error) {
++      console.log('Swap suggestions error:', error);
++      if (!cachedRows.length) setCandidates([]);
++    } finally {
++      setLoading(false);
++    }
++  }, [currentEmployeeId, date, receiverDate, shiftKey, shiftOptions]);
++
++  useEffect(() => {
++    loadSuggestions();
++  }, [loadSuggestions]);
++
++  return { candidates, loading, fromCache, refresh: loadSuggestions };
++}
++
++function filterCandidates(
++  rows: SwapCandidate[],
++  currentEmployeeId: string,
++  requesterDate: string,
++  candidateDate: string,
++  dates: string[],
++  context: EmployeeContextMap
++) {
++  const seen = new Set<string>();
++  return rows.filter((candidate) => {
++    const normalized = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
++    if (!normalized || normalized === currentEmployeeId || seen.has(normalized)) return false;
++    if (!isValidSwapCandidate(candidate, currentEmployeeId, requesterDate, candidateDate, dates, context)) return false;
++    seen.add(normalized);
++    return true;
++  }).slice(0, 50);
++}
+
+============================================================
+2. JULY 7 -> JULY 30
+============================================================
+diff --git a/app/SwapRequestScreen.tsx b/app/SwapRequestScreen.tsx
+index 4d88760..1fcf762 100644
+--- a/app/SwapRequestScreen.tsx
++++ b/app/SwapRequestScreen.tsx
+@@ -1,333 +1,371 @@
+ import React, { useMemo, useState } from 'react';
+ import {
+   ActivityIndicator,
+   Alert,
+   KeyboardAvoidingView,
+   Platform,
+   ScrollView,
+   StyleSheet,
+   Text,
+   TextInput,
+   TouchableOpacity,
+   View,
+ } from 'react-native';
+ import DateTimePicker from '@react-native-community/datetimepicker';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+ import { Ionicons } from '@expo/vector-icons';
+ import { addDoc, collection, getDocs, limit, query, serverTimestamp, where } from 'firebase/firestore';
+ 
+ import { db } from './firebaseConfig';
+ import DutySyncAdBanner from './DutySyncAdBanner';
+ import { colors, shadow } from './theme';
+ import { AppHeader, PremiumCard, FieldRow, formatHumanDate, ui } from './DutySyncUI';
+ import { useEmployees } from './useEmployees';
+ import EmployeeSearchPicker from './components/EmployeeSearchPicker';
+ import type { Employee } from './useEmployees';
+ import { SwapCandidate, useSwapSuggestions } from './useSwapSuggestions';
+ import { makeTimelineEvent } from './requestTimeline';
+ import { normalizeEmployeeId } from './useRoster';
+-import { isDemoUser } from './demoData';
++import { getDemoEmployees, isDemoUser } from './demoData';
++import { dispatchDemoAction } from './demo/demoStore';
+ import { checkPersonnelFileRequestAllowed } from './personnelFileService';
++import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
++import { buildClientNotificationDocument } from './notifications/notificationDocument';
+ 
+ type ShiftType = 'Day' | 'Night';
+ type SwapMode = 'manual' | 'smart';
+ const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
+ 
+ function formatDate(date: Date): string {
+   const y = date.getFullYear();
+   const m = String(date.getMonth() + 1).padStart(2, '0');
+   const d = String(date.getDate()).padStart(2, '0');
+   return `${y}-${m}-${d}`;
+ }
+ 
+ export default function SwapRequestScreen({ navigation, route }: any) {
+   const user = route?.params?.user || {};
+-  const { employees } = useEmployees(true);
++  const demo = isDemoUser(user);
++  const demoEmployees = useMemo(() => demo ? getDemoEmployees() as Employee[] : undefined, [demo]);
++  const { employees } = useEmployees(true, demoEmployees);
+ 
+   const [colleague, setColleague] = useState<Employee | null>(null);
+   const [yourShiftDate, setYourShiftDate] = useState(new Date());
+   const [colleagueShiftDate, setColleagueShiftDate] = useState(new Date());
+   const [yourShiftType, setYourShiftType] = useState<ShiftType>('Day');
+   const [colleagueShiftType, setColleagueShiftType] = useState<ShiftType>('Day');
+   const [mode, setMode] = useState<SwapMode>('smart');
+   const [showYourPicker, setShowYourPicker] = useState(false);
+   const [showColPicker, setShowColPicker] = useState(false);
+   const [note, setNote] = useState('');
+   const [loading, setLoading] = useState(false);
++  const [initialDates] = useState(() => {
++    const today = formatDate(new Date());
++    return { your: today, colleague: today };
++  });
+ 
+   const yourDateTxt = useMemo(() => formatDate(yourShiftDate), [yourShiftDate]);
+   const colDateTxt = useMemo(() => formatDate(colleagueShiftDate), [colleagueShiftDate]);
++  const swapIsDirty = !!colleague
++    || mode !== 'smart'
++    || yourDateTxt !== initialDates.your
++    || colDateTxt !== initialDates.colleague
++    || yourShiftType !== 'Day'
++    || colleagueShiftType !== 'Day'
++    || !!note.trim();
++  const { allowNextExit } = useUnsavedChangesGuard(navigation, swapIsDirty);
+   const { candidates, loading: loadingSuggestions, fromCache: suggestionsFromCache } = useSwapSuggestions(colDateTxt, colleagueShiftType, user?.employeeId || '', yourDateTxt);
+ 
+   function openSmartMode() {
+     setMode('smart');
+     setColleague(null);
+     setColleagueShiftType(yourShiftType);
+   }
+ 
+   function updateYourShiftType(nextType: ShiftType) {
+     setYourShiftType(nextType);
+     if (mode === 'smart') setColleagueShiftType(nextType);
+   }
+ 
+   function applySuggestion(candidate: SwapCandidate) {
+     const fullName = candidate.employeeName || candidate.fullName || candidate.employeeId;
+     setColleague({
+       id: candidate.employeeId,
+       employeeId: candidate.employeeId,
+       fullName,
+       employeeName: fullName,
+       role: 'employee' as any,
+       isActive: true,
+     });
+     setColleagueShiftType(candidate.shift === 'night' ? 'Night' : 'Day');
+     setMode('smart');
+   }
+ 
+   async function notifyUser(userId: string, title: string, message: string, relatedId: string, status: string) {
+-    await addDoc(collection(db, 'notifications'), {
+-      userId,
+-      employeeId: userId,
++    await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
++      recipientEmployeeId: userId,
+       type: 'swap',
+-      relatedId,
+-      requestId: relatedId,
+       swapId: relatedId,
+-      targetId: relatedId,
+-      targetType: 'swap',
+       title,
+-      message,
++      body: message,
+       status,
+-      isRead: false,
+       createdAt: serverTimestamp(),
+-    });
++    }));
+   }
+ 
+   function isSupervisorShiftCode(value: any) {
+     return SUPERVISOR_SHIFT_CODES.has(String(value || '').replace(/\s+/g, '').trim().toUpperCase());
+   }
+ 
+   async function loadEmployeeScheduleSnapshot(employeeId: string, date: string) {
+     const normalized = normalizeEmployeeId(employeeId);
+     if (!normalized) return { codeOnDate: '', hasSupervisorShift: false };
+ 
+     const snap = await getDocs(query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', normalized), limit(10)));
+     let codeOnDate = '';
+     let hasSupervisorShift = false;
+ 
+     snap.docs.forEach((docSnap) => {
+       const data: any = docSnap.data() || {};
+       const shifts = data.shifts || {};
+       Object.values(shifts).forEach((shift: any) => {
+         if (isSupervisorShiftCode(shift?.codeKey || shift?.code)) hasSupervisorShift = true;
+       });
+       const dayShift = shifts[date];
+       if (dayShift?.code || dayShift?.codeKey) codeOnDate = String(dayShift.codeKey || dayShift.code || '');
+     });
+ 
+     return { codeOnDate, hasSupervisorShift };
+   }
+ 
+   async function supervisorSwapAllowed() {
+     if (!colleague?.employeeId) return true;
+ 
+     const [mine, theirs] = await Promise.all([
+       loadEmployeeScheduleSnapshot(user.employeeId, yourDateTxt),
+       loadEmployeeScheduleSnapshot(colleague.employeeId, colDateTxt),
+     ]);
+ 
+     const myShiftIsSupervisor = isSupervisorShiftCode(mine.codeOnDate);
+     const theirShiftIsSupervisor = isSupervisorShiftCode(theirs.codeOnDate);
+ 
+     if (myShiftIsSupervisor && !theirs.hasSupervisorShift) {
+       Alert.alert('Supervisor swap only', 'This supervisor shift can only be swapped with an employee who has worked a supervisor shift in the current schedule.');
+       return false;
+     }
+ 
+     if (theirShiftIsSupervisor && !mine.hasSupervisorShift) {
+       Alert.alert('Supervisor swap only', 'You can receive a supervisor shift only if you have worked a supervisor shift in the current schedule.');
+       return false;
+     }
+ 
+     return true;
+   }
+ 
+   async function handleSubmit() {
+-    if (isDemoUser(user)) {
+-      Alert.alert('Demo mode', 'This is sample data. Sign in with your account to send real swap requests.');
+-      return;
+-    }
+     if (!user?.employeeId) {
+       Alert.alert('Missing user', 'User information is missing.');
+       return;
+     }
+     if (!colleague) {
+       Alert.alert(mode === 'smart' ? 'Select a match' : 'Select employee', mode === 'smart' ? 'Please select one of the smart suggestions first.' : 'Please select the employee you want to swap with.');
+       return;
+     }
++    if (demo) {
++      dispatchDemoAction({
++        type: 'create_swap',
++        toUserId: colleague.employeeId,
++        toUserName: colleague.fullName,
++        yourShiftDate: yourDateTxt,
++        yourShiftType,
++        colleagueShiftDate: colDateTxt,
++        colleagueShiftType,
++        note: note.trim(),
++      });
++      Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
++        {
++          text: 'Open Inbox',
++          onPress: () => {
++            allowNextExit();
++            navigation?.replace?.('SwapInbox', { user });
++          },
++        },
++      ]);
++      return;
++    }
+ 
+     setLoading(true);
+     try {
+       const requesterPersonnelAllowed = await checkPersonnelFileRequestAllowed(user, 'swap');
+       if (!requesterPersonnelAllowed.allowed) {
+         Alert.alert('Personnel File', 'This swap request cannot be submitted because one of the involved employees has expired Personnel File requirements.');
+         return;
+       }
+ 
+       const colleaguePersonnelAllowed = await checkPersonnelFileRequestAllowed({
+         ...colleague,
+         id: colleague.employeeId,
+         employeeId: colleague.employeeId,
+         employeeIdNormalized: colleague.employeeId,
+       }, 'swap');
+       if (!colleaguePersonnelAllowed.allowed) {
+         Alert.alert('Personnel File', 'This swap request cannot be submitted because one of the involved employees has expired Personnel File requirements.');
+         return;
+       }
+ 
+       const allowed = await supervisorSwapAllowed();
+       if (!allowed) return;
+ 
+       const docRef = await addDoc(collection(db, 'swaps'), {
+         requestType: 'Shift Swap Request',
+         fromUserId: user.employeeId,
+         fromUserName: user.fullName || user.name || '',
+         toUserId: colleague.employeeId,
+         toUserName: colleague.fullName,
+         yourShiftDate: yourDateTxt,
+         yourShiftType,
+         colleagueShiftDate: colDateTxt,
+         colleagueShiftType,
+         note: note.trim(),
+         status: 'pending_b',
+         createdAt: serverTimestamp(),
+         updatedAt: serverTimestamp(),
+         respondedByBAt: null,
+         operationDecisionAt: null,
+         timeline: [makeTimelineEvent('submitted', 'Submitted', user.fullName || user.employeeId || '')],
+       });
+ 
+       await notifyUser(
+         colleague.employeeId,
+         'New Shift Swap Request',
+         `${user.fullName || 'A colleague'} wants to swap ${yourShiftType} on ${yourDateTxt} with your ${colleagueShiftType} on ${colDateTxt}.`,
+         docRef.id,
+         'pending_b'
+       );
+ 
+       Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
+-        { text: 'Open Inbox', onPress: () => navigation?.replace?.('SwapInbox', { user, swapId: docRef.id }) },
++        { text: 'Open Inbox', onPress: () => {
++          allowNextExit();
++          navigation?.replace?.('SwapInbox', { user, swapId: docRef.id });
++        } },
+       ]);
+     } catch (error) {
+       console.log('Submit swap error:', error);
+       Alert.alert('Error', 'Could not submit the shift swap request.');
+     } finally {
+       setLoading(false);
+     }
+   }
+ 
+   return (
+     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
+       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 54 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+           <View style={s.topRow}>
+-            <TouchableOpacity style={s.backBtn} onPress={() => navigation.goBack()} activeOpacity={0.85}>
++            <TouchableOpacity
++              style={s.backBtn}
++              onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
++              activeOpacity={0.85}
++              accessibilityRole="button"
++              accessibilityLabel="Go back"
++            >
+               <Ionicons name="arrow-back" size={22} color={colors.text} />
+             </TouchableOpacity>
+             <View style={{ flex: 1 }}>
+               <AppHeader title="Shift Swap" subtitle="" user={user} />
+             </View>
+           </View>
+ 
+           <PremiumCard style={s.infoCard}>
+             <Text style={s.infoTitle}>Workflow</Text>
+             <Text style={s.infoText}>The request goes to the selected employee first. Operation is notified only if the employee accepts.</Text>
+           </PremiumCard>
+ 
+           <View style={s.modeTabs}>
+             <ModeTab label="Manual" icon="person-outline" active={mode === 'manual'} onPress={() => setMode('manual')} />
+             <ModeTab label="Smart Shifter" icon="sparkles-outline" active={mode === 'smart'} onPress={openSmartMode} />
+           </View>
+ 
+           <PremiumCard>
+             <Text style={s.sectionTitle}>My Shift</Text>
+             <DateField label="Date" date={yourShiftDate} onPress={() => setShowYourPicker(true)} />
+             {showYourPicker && (
+               <DateTimePicker
+                 value={yourShiftDate}
+                 mode="date"
+                 display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                 onChange={(_, d) => {
+                   if (Platform.OS !== 'ios') setShowYourPicker(false);
+                   if (d) setYourShiftDate(d);
+                 }}
+               />
+             )}
+             {Platform.OS === 'ios' && showYourPicker && <DoneButton onPress={() => setShowYourPicker(false)} />}
+             <ShiftToggle value={yourShiftType} onChange={updateYourShiftType} />
+           </PremiumCard>
+ 
+           <PremiumCard>
+             <Text style={s.sectionTitle}>{mode === 'manual' ? 'Selected Employee Shift' : 'Target Shift'}</Text>
+             <DateField label="Date" date={colleagueShiftDate} onPress={() => setShowColPicker(true)} />
+             {showColPicker && (
+               <DateTimePicker
+                 value={colleagueShiftDate}
+                 mode="date"
+                 display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                 onChange={(_, d) => {
+                   if (Platform.OS !== 'ios') setShowColPicker(false);
+                   if (d) setColleagueShiftDate(d);
+                 }}
+               />
+             )}
+             {Platform.OS === 'ios' && showColPicker && <DoneButton onPress={() => setShowColPicker(false)} />}
+             <ShiftToggle value={colleagueShiftType} onChange={setColleagueShiftType} />
+           </PremiumCard>
+ 
+           {mode === 'manual' ? (
+             <PremiumCard>
+               <Text style={s.sectionTitle}>Swap With</Text>
+               <EmployeeSearchPicker
+                 employees={employees}
+                 selected={colleague}
+                 onSelect={setColleague}
+                 excludeId={user?.employeeId}
+                 placeholder="Search by employee name"
+               />
+               {!!colleague && (
+                 <View style={s.selectedBox}>
+                   <Ionicons name="checkmark-circle" size={19} color={colors.sage} />
+                   <Text style={s.selectedText}>{colleague.fullName}  {colleague.employeeId}</Text>
+                 </View>
+               )}
+             </PremiumCard>
+           ) : (
+             <PremiumCard>
+               <View style={s.suggestHead}>
+                 <View style={{ flex: 1 }}>
+                   <Text style={s.sectionTitleNoMargin}>Smart Shifter</Text>
+                   <Text style={s.suggestSub}>{suggestionsFromCache ? 'Saved suggestions while updating' : ''}</Text>
+                 </View>
+                 {loadingSuggestions && <ActivityIndicator color={colors.coral} size="small" />}
+               </View>
+               {candidates.length ? (
+                 <View style={s.smartList}>
+                   {candidates.map((candidate) => {
+                     const selected = colleague?.employeeId === candidate.employeeId;
+                     return (
+                       <TouchableOpacity
+                         key={`${candidate.employeeId}_${candidate.date}_${candidate.shiftCode}`}
+                         style={[s.smartCard, selected && s.smartCardOn]}
+                         onPress={() => applySuggestion(candidate)}
+                         activeOpacity={0.85}
+                       >
+                         <View style={{ flex: 1, minWidth: 0 }}>
+                           <Text style={s.suggestName}>{candidate.employeeName || candidate.employeeId}</Text>
+                           <Text style={s.suggestMeta}>{candidate.employeeId}</Text>
+                         </View>
+                         <View style={s.smartShiftPill}>
+                           <Text style={s.suggestShift}>{candidate.shiftCode || candidate.shiftLabel || colleagueShiftType}</Text>
+                         </View>
+                         {selected && <Ionicons name="checkmark-circle" size={20} color={colors.sage} />}
+                       </TouchableOpacity>
+                     );
+@@ -361,101 +399,100 @@ export default function SwapRequestScreen({ navigation, route }: any) {
+             <FieldRow label="Their Shift" value={`${colleagueShiftType}  ${formatHumanDate(colDateTxt)}`} />
+             <FieldRow label="Swap With" value={colleague?.fullName || (mode === 'smart' ? 'Select a smart match' : 'Not selected')} />
+             <FieldRow label="Next Step" value="Employee response" />
+           </PremiumCard>
+ 
+           <TouchableOpacity style={[s.submitBtn, loading && { opacity: 0.65 }]} onPress={handleSubmit} disabled={loading} activeOpacity={0.85}>
+             {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.submitText}>Submit Shift Swap</Text>}
+           </TouchableOpacity>
+ 
+           <DutySyncAdBanner placement="default" />
+         </ScrollView>
+       </KeyboardAvoidingView>
+     </SafeAreaView>
+   );
+ }
+ 
+ function ModeTab({ label, icon, active, onPress }: { label: string; icon: any; active: boolean; onPress: () => void }) {
+   return (
+     <TouchableOpacity style={[s.modeTab, active && s.modeTabOn]} onPress={onPress} activeOpacity={0.86}>
+       <Ionicons name={icon} size={17} color={active ? '#fff' : colors.mutedText} />
+       <Text style={[s.modeText, active && s.modeTextOn]}>{label}</Text>
+     </TouchableOpacity>
+   );
+ }
+ 
+ function DateField({ label, date, onPress }: { label: string; date: Date; onPress: () => void }) {
+   return (
+     <TouchableOpacity style={s.dateBtn} onPress={onPress} activeOpacity={0.85}>
+       <View>
+         <Text style={s.dateLabel}>{label}</Text>
+         <Text style={s.dateValue}>{formatHumanDate(formatDate(date), { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' })}</Text>
+       </View>
+       <Ionicons name="calendar-outline" size={22} color={colors.coral} />
+     </TouchableOpacity>
+   );
+ }
+ 
+ function ShiftToggle({ value, onChange }: { value: ShiftType; onChange: (v: ShiftType) => void }) {
+   return (
+     <View style={s.toggleRow}>
+       {(['Day', 'Night'] as ShiftType[]).map((type) => (
+         <TouchableOpacity key={type} style={[s.toggleBtn, value === type && s.toggleOn]} onPress={() => onChange(type)} activeOpacity={0.85}>
+           <Ionicons name={type === 'Day' ? 'sunny-outline' : 'moon-outline'} size={17} color={value === type ? '#fff' : colors.mutedText} />
+           <Text style={[s.toggleText, value === type && s.toggleTextOn]}>{type} Shift</Text>
+         </TouchableOpacity>
+       ))}
+     </View>
+   );
+ }
+ 
+ function DoneButton({ onPress }: { onPress: () => void }) {
+   return (
+     <TouchableOpacity style={s.doneBtn} onPress={onPress}>
+       <Text style={s.doneText}>Done</Text>
+     </TouchableOpacity>
+   );
+ }
+ 
+ const s = StyleSheet.create({
+   topRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
+   infoCard: { backgroundColor: colors.navy },
+   infoTitle: { color: '#fff', fontSize: 17, fontWeight: '900' },
+   infoText: { color: 'rgba(255,255,255,0.72)', fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 7 },
+   sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '900', marginBottom: 12 },
+   sectionTitleNoMargin: { color: colors.text, fontSize: 17, fontWeight: '900' },
+   modeTabs: { flexDirection: 'row', gap: 10, marginBottom: 14 },
+   modeTab: { flex: 1, minHeight: 48, borderRadius: 17, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7, ...shadow.soft },
+   modeTabOn: { backgroundColor: colors.navy, borderColor: colors.navy },
+   modeText: { color: colors.mutedText, fontSize: 13, fontWeight: '900' },
+   modeTextOn: { color: '#fff' },
+   suggestHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, marginBottom: 12 },
+   suggestSub: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 3 },
+   suggestList: { gap: 10, paddingRight: 4 },
+   suggestCard: { width: 138, minHeight: 92, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, justifyContent: 'space-between' },
+   smartList: { gap: 9 },
+   smartCard: { minHeight: 64, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 },
+   smartCardOn: { borderColor: colors.sage, backgroundColor: colors.sageSoft },
+   smartShiftPill: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder },
+   suggestName: { color: colors.text, fontSize: 13, fontWeight: '900', lineHeight: 18, flexWrap: 'wrap' },
+   suggestMeta: { color: colors.mutedText, fontSize: 11, fontWeight: '800', marginTop: 3 },
+   suggestShift: { color: colors.purple, fontSize: 12, fontWeight: '900', marginTop: 8 },
+   noSuggestBox: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.cream2, borderRadius: 16, padding: 12 },
+   noSuggestText: { color: colors.mutedText, fontSize: 12, fontWeight: '800', flex: 1 },
+   selectedBox: { marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: colors.sageSoft, borderRadius: 16, padding: 12 },
+   selectedText: { color: colors.sage, fontSize: 13, fontWeight: '900', flex: 1 },
+   dateBtn: { minHeight: 64, borderRadius: 20, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 16, paddingVertical: 12, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
+   dateLabel: { color: colors.mutedText, fontSize: 12, fontWeight: '900' },
+   dateValue: { color: colors.text, fontSize: 15, fontWeight: '900', marginTop: 4 },
+   doneBtn: { alignSelf: 'flex-end', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 12, backgroundColor: colors.coralSoft, marginBottom: 10 },
+   doneText: { color: colors.coral, fontWeight: '900' },
+   toggleRow: { flexDirection: 'row', gap: 10 },
+   toggleBtn: { flex: 1, minHeight: 48, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6 },
+   toggleOn: { backgroundColor: colors.navy, borderColor: colors.navy },
+   toggleText: { color: colors.mutedText, fontSize: 13, fontWeight: '900' },
+   toggleTextOn: { color: '#fff' },
+   notesInput: { minHeight: 118, borderRadius: 20, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, padding: 14, color: colors.text, fontWeight: '800' },
+   submitBtn: { minHeight: 56, borderRadius: 20, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center', ...shadow.soft },
+   submitText: { color: '#fff', fontSize: 15, fontWeight: '900' },
+ });
+-
+diff --git a/app/useSwapSuggestions.ts b/app/useSwapSuggestions.ts
+index 64d04b5..a126edc 100644
+--- a/app/useSwapSuggestions.ts
++++ b/app/useSwapSuggestions.ts
+@@ -1,106 +1,107 @@
+ import { useCallback, useEffect, useMemo, useState } from 'react';
+ import AsyncStorage from '@react-native-async-storage/async-storage';
+ import { doc, getDoc } from 'firebase/firestore';
+ 
+ import { db } from './firebaseConfig';
+ import { RosterType, normalizeEmployeeId } from './useRoster';
++import { getDemoEmployees, isDemoUser } from './demoData';
+ 
+ export type SwapCandidate = {
+   employeeId: string;
+   employeeIdNormalized?: string;
+   employeeName: string;
+   fullName?: string;
+   rosterType?: RosterType;
+   sourceRosterType?: RosterType;
+   area?: string;
+   shiftCode?: string;
+   shiftLabel?: string;
+   date?: string;
+   shift?: 'day' | 'night';
+   prevWork?: boolean;
+   nextWork?: boolean;
+   workRunLength?: number;
+   workRunPosition?: number;
+   isMiddleOfWorkRun?: boolean;
+   hasSupervisorShift?: boolean;
+   receiverDateIsWorking?: boolean;
+   createsSingleWorkDay?: boolean;
+ };
+ 
+ const ROSTER_TYPES: RosterType[] = ['cc', 'gc', 'ambulatory', 'admin'];
+ const CACHE_PREFIX = 'dutysync:swap-suggestions:v4';
+ const VALIDATION_RADIUS_DAYS = 6;
+ const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
+ 
+ type SwapDailyContext = {
+   employeeIdNormalized: string;
+   isWorking: boolean;
+   shift?: 'day' | 'night' | null;
+   shiftCode?: string;
+   hasSupervisorShift?: boolean;
+ };
+ 
+ type EmployeeContextMap = Map<string, Map<string, SwapDailyContext>>;
+ 
+ function normalizedShiftOptions(value: any): ('day' | 'night')[] {
+   const text = String(value || '').toLowerCase();
+   if (text.includes('any') || text.includes('all') || text.includes('both')) return ['day', 'night'];
+   return text.includes('night') ? ['night'] : ['day'];
+ }
+ 
+ function cacheKey(date: string, shiftKey: string, receiverDate: string, employeeId: string) {
+   return `${CACHE_PREFIX}:${employeeId || 'unknown'}:${date}:${shiftKey}:${receiverDate || 'no-receiver-date'}`;
+ }
+ 
+ function normalizeCandidate(raw: any): SwapCandidate {
+   return {
+     employeeId: String(raw?.employeeId || ''),
+     employeeIdNormalized: String(raw?.employeeIdNormalized || ''),
+     employeeName: String(raw?.employeeName || raw?.fullName || ''),
+     fullName: String(raw?.fullName || raw?.employeeName || ''),
+     rosterType: raw?.rosterType,
+     sourceRosterType: raw?.sourceRosterType,
+     area: String(raw?.area || raw?.rosterType || ''),
+     shiftCode: String(raw?.shiftCode || ''),
+     shiftLabel: String(raw?.shiftLabel || ''),
+     date: String(raw?.date || ''),
+     shift: raw?.shift === 'night' ? 'night' : 'day',
+     prevWork: Boolean(raw?.prevWork),
+     nextWork: Boolean(raw?.nextWork),
+     workRunLength: Number(raw?.workRunLength || 0),
+     workRunPosition: Number(raw?.workRunPosition || 0),
+     isMiddleOfWorkRun: Boolean(raw?.isMiddleOfWorkRun),
+     hasSupervisorShift: Boolean(raw?.hasSupervisorShift),
+     receiverDateIsWorking: Boolean(raw?.receiverDateIsWorking),
+     createsSingleWorkDay: Boolean(raw?.createsSingleWorkDay),
+   };
+ }
+ 
+ function normalizeShiftCode(value: any) {
+   return String(value || '').replace(/\s+/g, '').trim().toUpperCase();
+ }
+ 
+ function isSupervisorShiftCode(value: any) {
+   return SUPERVISOR_SHIFT_CODES.has(normalizeShiftCode(value));
+ }
+ 
+ function startsWithLetterCode(value: any) {
+   return /^[A-Z]/.test(normalizeShiftCode(value));
+ }
+ 
+ function normalizeContextEmployee(raw: any) {
+   return {
+     employeeIdNormalized: String(raw?.employeeIdNormalized || raw?.employeeId || ''),
+     isWorking: Boolean(raw?.isWorking),
+     shift: raw?.shift === 'night' || raw?.shift === 'day' ? raw.shift : null,
+     shiftCode: normalizeShiftCode(raw?.shiftCode),
+     prevWork: Boolean(raw?.prevWork),
+     nextWork: Boolean(raw?.nextWork),
+     hasSupervisorShift: Boolean(raw?.hasSupervisorShift),
+   };
+ }
+ 
+ function parseIsoDate(date: string) {
+   return new Date(`${date}T00:00:00`);
+ }
+ 
+@@ -144,192 +145,209 @@ function isWorkingOn(employeeMap: Map<string, SwapDailyContext> | undefined, dat
+   if (!employeeMap || !date) return fallback;
+   const row = employeeMap.get(date);
+   return row ? row.isWorking : fallback;
+ }
+ 
+ function employeeHasSupervisorShift(employeeMap: Map<string, SwapDailyContext> | undefined, candidate?: SwapCandidate) {
+   if (candidate?.hasSupervisorShift) return true;
+   if (!employeeMap) return false;
+   return Array.from(employeeMap.values()).some((row) => row.hasSupervisorShift || isSupervisorShiftCode(row.shiftCode));
+ }
+ 
+ function simulatedFlag(employeeMap: Map<string, SwapDailyContext> | undefined, date: string, onDate: string, offDate: string) {
+   if (date === onDate) return true;
+   if (date === offDate) return false;
+   return isWorkingOn(employeeMap, date, false);
+ }
+ 
+ function runLengthAt(flags: { date: string; isWorking: boolean }[], date: string) {
+   const index = flags.findIndex((row) => row.date === date);
+   if (index < 0) return { isWorking: false, length: 0 };
+ 
+   const target = flags[index].isWorking;
+   let start = index;
+   let end = index;
+   while (start > 0 && flags[start - 1].isWorking === target) start -= 1;
+   while (end < flags.length - 1 && flags[end + 1].isWorking === target) end += 1;
+ 
+   return { isWorking: target, length: end - start + 1 };
+ }
+ 
+ function validRun(run: { isWorking: boolean; length: number }) {
+   if (!run.length) return false;
+   if (run.isWorking) return run.length >= 2 && run.length <= 4;
+   return run.length >= 2 && run.length <= 5;
+ }
+ 
+ function employeePassesSwapRules(
+   employeeMap: Map<string, SwapDailyContext> | undefined,
+   dates: string[],
+   onDate: string,
+   offDate: string
+ ) {
+   if (!employeeMap || !onDate || !offDate) return false;
+ 
+   const flags = dates
+     .filter((date) => employeeMap.has(date) || date === onDate || date === offDate)
+     .map((date) => ({ date, isWorking: simulatedFlag(employeeMap, date, onDate, offDate) }))
+     .sort((a, b) => a.date.localeCompare(b.date));
+ 
+   const touchedDates = Array.from(new Set([
+     onDate,
+     offDate,
+     addDaysIso(onDate, -1),
+     addDaysIso(onDate, 1),
+     addDaysIso(offDate, -1),
+     addDaysIso(offDate, 1),
+   ]));
+ 
+   return touchedDates.every((date) => {
+     if (!flags.some((row) => row.date === date)) return true;
+     return validRun(runLengthAt(flags, date));
+   });
+ }
+ 
+ function isValidSwapCandidate(
+   candidate: SwapCandidate,
+   requesterId: string,
+   requesterDate: string,
+   candidateDate: string,
+   dates: string[],
+   context: EmployeeContextMap
+ ) {
+   if (!requesterDate || !candidateDate) return false;
+ 
+   const candidateId = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
+   if (!candidateId || candidateId === requesterId) return false;
+ 
+   const requesterMap = context.get(requesterId);
+   const candidateMap = context.get(candidateId);
+   const requesterDay = requesterMap?.get(requesterDate);
+   const candidateDay = candidateMap?.get(candidateDate);
+   const requesterCode = requesterDay?.shiftCode || '';
+   const candidateCode = candidate.shiftCode || candidateDay?.shiftCode || '';
+ 
+   if (!isWorkingOn(requesterMap, requesterDate)) return false;
+   if (!startsWithLetterCode(requesterCode)) return false;
+   if (!startsWithLetterCode(candidateCode)) return false;
+   if (isWorkingOn(requesterMap, candidateDate)) return false;
+   if (!isWorkingOn(candidateMap, candidateDate, true)) return false;
+   if (isWorkingOn(candidateMap, requesterDate)) return false;
+   if (isSupervisorShiftCode(requesterDay?.shiftCode) && !employeeHasSupervisorShift(candidateMap, candidate)) return false;
+   if (isSupervisorShiftCode(candidate.shiftCode || candidateDay?.shiftCode) && !employeeHasSupervisorShift(requesterMap)) return false;
+ 
+   return (
+     employeePassesSwapRules(requesterMap, dates, candidateDate, requesterDate) &&
+     employeePassesSwapRules(candidateMap, dates, requesterDate, candidateDate)
+   );
+ }
+ 
+ export function useSwapSuggestions(date: string, shiftType: string, employeeId: string, receiverDate = '') {
++  const demo = isDemoUser(employeeId);
+   const shiftOptions = useMemo(() => normalizedShiftOptions(shiftType), [shiftType]);
+   const shiftKey = useMemo(() => shiftOptions.join('_'), [shiftOptions]);
+   const currentEmployeeId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
+   const [candidates, setCandidates] = useState<SwapCandidate[]>([]);
+   const [loading, setLoading] = useState(false);
+   const [fromCache, setFromCache] = useState(false);
+ 
+   const loadSuggestions = useCallback(async () => {
+     if (!date) {
+       setCandidates([]);
+       return;
+     }
++    if (demo) {
++      setCandidates(getDemoEmployees()
++        .filter((employee) => employee.employeeId !== employeeId)
++        .map((employee) => ({
++          employeeId: employee.employeeId,
++          employeeIdNormalized: employee.employeeId,
++          employeeName: employee.fullName,
++          fullName: employee.fullName,
++          shift: shiftOptions[0] || 'day',
++          shiftCode: shiftOptions[0] === 'night' ? 'N14' : 'D14',
++          date,
++        })));
++      setFromCache(false);
++      setLoading(false);
++      return;
++    }
+ 
+     const key = cacheKey(date, shiftKey, receiverDate, currentEmployeeId);
+     let cachedRows: SwapCandidate[] = [];
+ 
+     try {
+       setLoading(true);
+       const cached = await AsyncStorage.getItem(key);
+       if (cached) {
+         cachedRows = JSON.parse(cached).map(normalizeCandidate);
+         setCandidates(cachedRows);
+         setFromCache(true);
+         setLoading(false);
+       }
+ 
+       const ids = ROSTER_TYPES.flatMap((type) => shiftOptions.map((option) => `${date}_${type}_${option}`));
+       const dates = validationDates([date, receiverDate]);
+       const contextIds = receiverDate
+         ? dates.flatMap((day) => ROSTER_TYPES.map((type) => `${day}_${type}_context`))
+         : [];
+       const [snaps, contextSnaps] = await Promise.all([
+         Promise.all(ids.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
+         Promise.all(contextIds.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
+       ]);
+ 
+       const contextByEmployee: EmployeeContextMap = new Map();
+       contextSnaps
+         .filter((snap) => snap.exists())
+         .forEach((snap) => {
+           const data: any = snap.data() || {};
+           const contextDate = String(data.date || '');
+           const employees = Array.isArray(data.employees) ? data.employees : [];
+           employees.map(normalizeContextEmployee).forEach((employee: any) => {
+             setEmployeeContext(contextByEmployee, contextDate, employee);
+           });
+         });
+ 
+       const fresh = snaps
+         .filter((snap) => snap.exists())
+         .flatMap((snap) => {
+           const data: any = snap.data() || {};
+           return Array.isArray(data.candidates) ? data.candidates.map(normalizeCandidate) : [];
+         })
+         .sort((a, b) => String(a.employeeName || '').localeCompare(String(b.employeeName || ''), 'en'));
+ 
+       const filtered = filterCandidates(fresh, currentEmployeeId, receiverDate, date, dates, contextByEmployee);
+       await AsyncStorage.setItem(key, JSON.stringify(filtered));
+       setCandidates(filtered);
+       setFromCache(false);
+     } catch (error) {
+       console.log('Swap suggestions error:', error);
+       if (!cachedRows.length) setCandidates([]);
+     } finally {
+       setLoading(false);
+     }
+-  }, [currentEmployeeId, date, receiverDate, shiftKey, shiftOptions]);
++  }, [currentEmployeeId, date, demo, employeeId, receiverDate, shiftKey, shiftOptions]);
+ 
+   useEffect(() => {
+     loadSuggestions();
+   }, [loadSuggestions]);
+ 
+   return { candidates, loading, fromCache, refresh: loadSuggestions };
+ }
+ 
+ function filterCandidates(
+   rows: SwapCandidate[],
+   currentEmployeeId: string,
+   requesterDate: string,
+   candidateDate: string,
+   dates: string[],
+   context: EmployeeContextMap
+ ) {
+   const seen = new Set<string>();
+   return rows.filter((candidate) => {
+     const normalized = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
+     if (!normalized || normalized === currentEmployeeId || seen.has(normalized)) return false;
+     if (!isValidSwapCandidate(candidate, currentEmployeeId, requesterDate, candidateDate, dates, context)) return false;
+     seen.add(normalized);
+     return true;
+   }).slice(0, 50);
+ }
+
+============================================================
+3. JULY 30 -> AUGUST 6 AUTO APPROVAL CHANGE
+============================================================
+diff --git a/app/SwapRequestScreen.tsx b/app/SwapRequestScreen.tsx
+index 1fcf762..7b26e11 100644
+--- a/app/SwapRequestScreen.tsx
++++ b/app/SwapRequestScreen.tsx
+@@ -1,349 +1,318 @@
+ import React, { useMemo, useState } from 'react';
+ import {
+   ActivityIndicator,
+   Alert,
+   KeyboardAvoidingView,
+   Platform,
+   ScrollView,
+   StyleSheet,
+   Text,
+   TextInput,
+   TouchableOpacity,
+   View,
+ } from 'react-native';
+-import DateTimePicker from '@react-native-community/datetimepicker';
++import DateTimePicker from './components/SemanticDateTimePicker';
+ import { SafeAreaView } from 'react-native-safe-area-context';
+-import { Ionicons } from '@expo/vector-icons';
+-import { addDoc, collection, getDocs, limit, query, serverTimestamp, where } from 'firebase/firestore';
++import Ionicons from './icons/DutySyncIonicons';
++import { collection, getDocs, limit, query, where } from 'firebase/firestore';
+ 
+ import { db } from './firebaseConfig';
+ import DutySyncAdBanner from './DutySyncAdBanner';
+ import { colors, shadow } from './theme';
+ import { AppHeader, PremiumCard, FieldRow, formatHumanDate, ui } from './DutySyncUI';
+ import { useEmployees } from './useEmployees';
+ import EmployeeSearchPicker from './components/EmployeeSearchPicker';
+ import type { Employee } from './useEmployees';
+ import { SwapCandidate, useSwapSuggestions } from './useSwapSuggestions';
+-import { makeTimelineEvent } from './requestTimeline';
+ import { normalizeEmployeeId } from './useRoster';
+ import { getDemoEmployees, isDemoUser } from './demoData';
+ import { dispatchDemoAction } from './demo/demoStore';
+ import { checkPersonnelFileRequestAllowed } from './personnelFileService';
+ import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+-import { buildClientNotificationDocument } from './notifications/notificationDocument';
++import { createSwapRequest } from './swapDecisionService';
+ 
+ type ShiftType = 'Day' | 'Night';
+ type SwapMode = 'manual' | 'smart';
+ const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
+ 
+ function formatDate(date: Date): string {
+   const y = date.getFullYear();
+   const m = String(date.getMonth() + 1).padStart(2, '0');
+   const d = String(date.getDate()).padStart(2, '0');
+   return `${y}-${m}-${d}`;
+ }
+ 
+ export default function SwapRequestScreen({ navigation, route }: any) {
+   const user = route?.params?.user || {};
+   const demo = isDemoUser(user);
+   const demoEmployees = useMemo(() => demo ? getDemoEmployees() as Employee[] : undefined, [demo]);
+   const { employees } = useEmployees(true, demoEmployees);
+ 
+   const [colleague, setColleague] = useState<Employee | null>(null);
+   const [yourShiftDate, setYourShiftDate] = useState(new Date());
+   const [colleagueShiftDate, setColleagueShiftDate] = useState(new Date());
+   const [yourShiftType, setYourShiftType] = useState<ShiftType>('Day');
+   const [colleagueShiftType, setColleagueShiftType] = useState<ShiftType>('Day');
+   const [mode, setMode] = useState<SwapMode>('smart');
+   const [showYourPicker, setShowYourPicker] = useState(false);
+   const [showColPicker, setShowColPicker] = useState(false);
+   const [note, setNote] = useState('');
+   const [loading, setLoading] = useState(false);
+   const [initialDates] = useState(() => {
+     const today = formatDate(new Date());
+     return { your: today, colleague: today };
+   });
+ 
+   const yourDateTxt = useMemo(() => formatDate(yourShiftDate), [yourShiftDate]);
+   const colDateTxt = useMemo(() => formatDate(colleagueShiftDate), [colleagueShiftDate]);
+   const swapIsDirty = !!colleague
+     || mode !== 'smart'
+     || yourDateTxt !== initialDates.your
+     || colDateTxt !== initialDates.colleague
+     || yourShiftType !== 'Day'
+     || colleagueShiftType !== 'Day'
+     || !!note.trim();
+   const { allowNextExit } = useUnsavedChangesGuard(navigation, swapIsDirty);
+   const { candidates, loading: loadingSuggestions, fromCache: suggestionsFromCache } = useSwapSuggestions(colDateTxt, colleagueShiftType, user?.employeeId || '', yourDateTxt);
+ 
+   function openSmartMode() {
+     setMode('smart');
+     setColleague(null);
+     setColleagueShiftType(yourShiftType);
+   }
+ 
+   function updateYourShiftType(nextType: ShiftType) {
+     setYourShiftType(nextType);
+     if (mode === 'smart') setColleagueShiftType(nextType);
+   }
+ 
+   function applySuggestion(candidate: SwapCandidate) {
+     const fullName = candidate.employeeName || candidate.fullName || candidate.employeeId;
+     setColleague({
+       id: candidate.employeeId,
+       employeeId: candidate.employeeId,
+       fullName,
+       employeeName: fullName,
+       role: 'employee' as any,
+       isActive: true,
+     });
+     setColleagueShiftType(candidate.shift === 'night' ? 'Night' : 'Day');
+     setMode('smart');
+   }
+ 
+-  async function notifyUser(userId: string, title: string, message: string, relatedId: string, status: string) {
+-    await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
+-      recipientEmployeeId: userId,
+-      type: 'swap',
+-      swapId: relatedId,
+-      title,
+-      body: message,
+-      status,
+-      createdAt: serverTimestamp(),
+-    }));
+-  }
+-
+   function isSupervisorShiftCode(value: any) {
+     return SUPERVISOR_SHIFT_CODES.has(String(value || '').replace(/\s+/g, '').trim().toUpperCase());
+   }
+ 
+   async function loadEmployeeScheduleSnapshot(employeeId: string, date: string) {
+     const normalized = normalizeEmployeeId(employeeId);
+     if (!normalized) return { codeOnDate: '', hasSupervisorShift: false };
+ 
+     const snap = await getDocs(query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', normalized), limit(10)));
+     let codeOnDate = '';
+     let hasSupervisorShift = false;
+ 
+     snap.docs.forEach((docSnap) => {
+       const data: any = docSnap.data() || {};
+       const shifts = data.shifts || {};
+       Object.values(shifts).forEach((shift: any) => {
+         if (isSupervisorShiftCode(shift?.codeKey || shift?.code)) hasSupervisorShift = true;
+       });
+       const dayShift = shifts[date];
+       if (dayShift?.code || dayShift?.codeKey) codeOnDate = String(dayShift.codeKey || dayShift.code || '');
+     });
+ 
+     return { codeOnDate, hasSupervisorShift };
+   }
+ 
+   async function supervisorSwapAllowed() {
+     if (!colleague?.employeeId) return true;
+ 
+     const [mine, theirs] = await Promise.all([
+       loadEmployeeScheduleSnapshot(user.employeeId, yourDateTxt),
+       loadEmployeeScheduleSnapshot(colleague.employeeId, colDateTxt),
+     ]);
+ 
+     const myShiftIsSupervisor = isSupervisorShiftCode(mine.codeOnDate);
+     const theirShiftIsSupervisor = isSupervisorShiftCode(theirs.codeOnDate);
+ 
+     if (myShiftIsSupervisor && !theirs.hasSupervisorShift) {
+       Alert.alert('Supervisor swap only', 'This supervisor shift can only be swapped with an employee who has worked a supervisor shift in the current schedule.');
+       return false;
+     }
+ 
+     if (theirShiftIsSupervisor && !mine.hasSupervisorShift) {
+       Alert.alert('Supervisor swap only', 'You can receive a supervisor shift only if you have worked a supervisor shift in the current schedule.');
+       return false;
+     }
+ 
+     return true;
+   }
+ 
+   async function handleSubmit() {
+     if (!user?.employeeId) {
+       Alert.alert('Missing user', 'User information is missing.');
+       return;
+     }
+     if (!colleague) {
+       Alert.alert(mode === 'smart' ? 'Select a match' : 'Select employee', mode === 'smart' ? 'Please select one of the smart suggestions first.' : 'Please select the employee you want to swap with.');
+       return;
+     }
+     if (demo) {
+       dispatchDemoAction({
+         type: 'create_swap',
+         toUserId: colleague.employeeId,
+         toUserName: colleague.fullName,
+         yourShiftDate: yourDateTxt,
+         yourShiftType,
+         colleagueShiftDate: colDateTxt,
+         colleagueShiftType,
+         note: note.trim(),
+       });
+       Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
+         {
+           text: 'Open Inbox',
+           onPress: () => {
+             allowNextExit();
+             navigation?.replace?.('SwapInbox', { user });
+           },
+         },
+       ]);
+       return;
+     }
+ 
+     setLoading(true);
+     try {
+       const requesterPersonnelAllowed = await checkPersonnelFileRequestAllowed(user, 'swap');
+       if (!requesterPersonnelAllowed.allowed) {
+         Alert.alert('Personnel File', 'This swap request cannot be submitted because one of the involved employees has expired Personnel File requirements.');
+         return;
+       }
+ 
+       const colleaguePersonnelAllowed = await checkPersonnelFileRequestAllowed({
+         ...colleague,
+         id: colleague.employeeId,
+         employeeId: colleague.employeeId,
+         employeeIdNormalized: colleague.employeeId,
+       }, 'swap');
+       if (!colleaguePersonnelAllowed.allowed) {
+         Alert.alert('Personnel File', 'This swap request cannot be submitted because one of the involved employees has expired Personnel File requirements.');
+         return;
+       }
+ 
+       const allowed = await supervisorSwapAllowed();
+       if (!allowed) return;
+ 
+-      const docRef = await addDoc(collection(db, 'swaps'), {
+-        requestType: 'Shift Swap Request',
+-        fromUserId: user.employeeId,
+-        fromUserName: user.fullName || user.name || '',
++      const result = await createSwapRequest({
+         toUserId: colleague.employeeId,
+-        toUserName: colleague.fullName,
+         yourShiftDate: yourDateTxt,
+-        yourShiftType,
+         colleagueShiftDate: colDateTxt,
+-        colleagueShiftType,
++        requestMode: mode,
+         note: note.trim(),
+-        status: 'pending_b',
+-        createdAt: serverTimestamp(),
+-        updatedAt: serverTimestamp(),
+-        respondedByBAt: null,
+-        operationDecisionAt: null,
+-        timeline: [makeTimelineEvent('submitted', 'Submitted', user.fullName || user.employeeId || '')],
+       });
+-
+-      await notifyUser(
+-        colleague.employeeId,
+-        'New Shift Swap Request',
+-        `${user.fullName || 'A colleague'} wants to swap ${yourShiftType} on ${yourDateTxt} with your ${colleagueShiftType} on ${colDateTxt}.`,
+-        docRef.id,
+-        'pending_b'
+-      );
++      const swapId = String(result?.swapId || result?.swap?.id || '').trim();
+ 
+       Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
+         { text: 'Open Inbox', onPress: () => {
+           allowNextExit();
+-          navigation?.replace?.('SwapInbox', { user, swapId: docRef.id });
++          navigation?.replace?.('SwapInbox', { user, swapId });
+         } },
+       ]);
+     } catch (error) {
+       console.log('Submit swap error:', error);
+       Alert.alert('Error', 'Could not submit the shift swap request.');
+     } finally {
+       setLoading(false);
+     }
+   }
+ 
+   return (
+     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
+       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+         <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 54 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+           <View style={s.topRow}>
+             <TouchableOpacity
+               style={s.backBtn}
+               onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+               activeOpacity={0.85}
+               accessibilityRole="button"
+               accessibilityLabel="Go back"
+             >
+               <Ionicons name="arrow-back" size={22} color={colors.text} />
+             </TouchableOpacity>
+             <View style={{ flex: 1 }}>
+               <AppHeader title="Shift Swap" subtitle="" user={user} />
+             </View>
+           </View>
+ 
+           <PremiumCard style={s.infoCard}>
+             <Text style={s.infoTitle}>Workflow</Text>
+             <Text style={s.infoText}>The request goes to the selected employee first. Operation is notified only if the employee accepts.</Text>
+           </PremiumCard>
+ 
+           <View style={s.modeTabs}>
+             <ModeTab label="Manual" icon="person-outline" active={mode === 'manual'} onPress={() => setMode('manual')} />
+             <ModeTab label="Smart Shifter" icon="sparkles-outline" active={mode === 'smart'} onPress={openSmartMode} />
+           </View>
+ 
+           <PremiumCard>
+             <Text style={s.sectionTitle}>My Shift</Text>
+             <DateField label="Date" date={yourShiftDate} onPress={() => setShowYourPicker(true)} />
+             {showYourPicker && (
+               <DateTimePicker
+                 value={yourShiftDate}
+                 mode="date"
+                 display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                 onChange={(_, d) => {
+                   if (Platform.OS !== 'ios') setShowYourPicker(false);
+                   if (d) setYourShiftDate(d);
+                 }}
+               />
+             )}
+             {Platform.OS === 'ios' && showYourPicker && <DoneButton onPress={() => setShowYourPicker(false)} />}
+             <ShiftToggle value={yourShiftType} onChange={updateYourShiftType} />
+           </PremiumCard>
+ 
+           <PremiumCard>
+             <Text style={s.sectionTitle}>{mode === 'manual' ? 'Selected Employee Shift' : 'Target Shift'}</Text>
+             <DateField label="Date" date={colleagueShiftDate} onPress={() => setShowColPicker(true)} />
+             {showColPicker && (
+               <DateTimePicker
+                 value={colleagueShiftDate}
+                 mode="date"
+                 display={Platform.OS === 'ios' ? 'inline' : 'default'}
+                 onChange={(_, d) => {
+                   if (Platform.OS !== 'ios') setShowColPicker(false);
+                   if (d) setColleagueShiftDate(d);
+                 }}
+               />
+             )}
+             {Platform.OS === 'ios' && showColPicker && <DoneButton onPress={() => setShowColPicker(false)} />}
+             <ShiftToggle value={colleagueShiftType} onChange={setColleagueShiftType} />
+           </PremiumCard>
+ 
+           {mode === 'manual' ? (
+             <PremiumCard>
+               <Text style={s.sectionTitle}>Swap With</Text>
+               <EmployeeSearchPicker
+                 employees={employees}
+                 selected={colleague}
+                 onSelect={setColleague}
+                 excludeId={user?.employeeId}
+                 placeholder="Search by employee name"
+               />
+               {!!colleague && (
+                 <View style={s.selectedBox}>
+                   <Ionicons name="checkmark-circle" size={19} color={colors.sage} />
+                   <Text style={s.selectedText}>{colleague.fullName}  {colleague.employeeId}</Text>
+                 </View>
+               )}
+             </PremiumCard>
+           ) : (
+             <PremiumCard>
+               <View style={s.suggestHead}>
+                 <View style={{ flex: 1 }}>
+                   <Text style={s.sectionTitleNoMargin}>Smart Shifter</Text>
+                   <Text style={s.suggestSub}>{suggestionsFromCache ? 'Saved suggestions while updating' : ''}</Text>
+                 </View>
+                 {loadingSuggestions && <ActivityIndicator color={colors.coral} size="small" />}
+diff --git a/app/useSwapSuggestions.ts b/app/useSwapSuggestions.ts
+index a126edc..07cf047 100644
+--- a/app/useSwapSuggestions.ts
++++ b/app/useSwapSuggestions.ts
+@@ -1,132 +1,132 @@
+-import { useCallback, useEffect, useMemo, useState } from 'react';
++import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+ import AsyncStorage from '@react-native-async-storage/async-storage';
+-import { doc, getDoc } from 'firebase/firestore';
++import { doc, getDoc, onSnapshot } from 'firebase/firestore';
+ 
+ import { db } from './firebaseConfig';
+ import { RosterType, normalizeEmployeeId } from './useRoster';
+ import { getDemoEmployees, isDemoUser } from './demoData';
+ 
+ export type SwapCandidate = {
+   employeeId: string;
+   employeeIdNormalized?: string;
+   employeeName: string;
+   fullName?: string;
+   rosterType?: RosterType;
+   sourceRosterType?: RosterType;
+   area?: string;
+   shiftCode?: string;
+   shiftLabel?: string;
+   date?: string;
+   shift?: 'day' | 'night';
+   prevWork?: boolean;
+   nextWork?: boolean;
+   workRunLength?: number;
+   workRunPosition?: number;
+   isMiddleOfWorkRun?: boolean;
+   hasSupervisorShift?: boolean;
+   receiverDateIsWorking?: boolean;
+   createsSingleWorkDay?: boolean;
+ };
+ 
+ const ROSTER_TYPES: RosterType[] = ['cc', 'gc', 'ambulatory', 'admin'];
+-const CACHE_PREFIX = 'dutysync:swap-suggestions:v4';
++const CACHE_PREFIX = 'dutysync:swap-suggestions:v5';
+ const VALIDATION_RADIUS_DAYS = 6;
+ const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
+ 
+ type SwapDailyContext = {
+   employeeIdNormalized: string;
+   isWorking: boolean;
+   shift?: 'day' | 'night' | null;
+   shiftCode?: string;
+   hasSupervisorShift?: boolean;
+ };
+ 
+ type EmployeeContextMap = Map<string, Map<string, SwapDailyContext>>;
+ 
+ function normalizedShiftOptions(value: any): ('day' | 'night')[] {
+   const text = String(value || '').toLowerCase();
+   if (text.includes('any') || text.includes('all') || text.includes('both')) return ['day', 'night'];
+   return text.includes('night') ? ['night'] : ['day'];
+ }
+ 
+ function cacheKey(date: string, shiftKey: string, receiverDate: string, employeeId: string) {
+   return `${CACHE_PREFIX}:${employeeId || 'unknown'}:${date}:${shiftKey}:${receiverDate || 'no-receiver-date'}`;
+ }
+ 
+ function normalizeCandidate(raw: any): SwapCandidate {
+   return {
+     employeeId: String(raw?.employeeId || ''),
+     employeeIdNormalized: String(raw?.employeeIdNormalized || ''),
+     employeeName: String(raw?.employeeName || raw?.fullName || ''),
+     fullName: String(raw?.fullName || raw?.employeeName || ''),
+     rosterType: raw?.rosterType,
+     sourceRosterType: raw?.sourceRosterType,
+     area: String(raw?.area || raw?.rosterType || ''),
+     shiftCode: String(raw?.shiftCode || ''),
+     shiftLabel: String(raw?.shiftLabel || ''),
+     date: String(raw?.date || ''),
+     shift: raw?.shift === 'night' ? 'night' : 'day',
+     prevWork: Boolean(raw?.prevWork),
+     nextWork: Boolean(raw?.nextWork),
+     workRunLength: Number(raw?.workRunLength || 0),
+     workRunPosition: Number(raw?.workRunPosition || 0),
+     isMiddleOfWorkRun: Boolean(raw?.isMiddleOfWorkRun),
+     hasSupervisorShift: Boolean(raw?.hasSupervisorShift),
+     receiverDateIsWorking: Boolean(raw?.receiverDateIsWorking),
+     createsSingleWorkDay: Boolean(raw?.createsSingleWorkDay),
+   };
+ }
+ 
+ function normalizeShiftCode(value: any) {
+   return String(value || '').replace(/\s+/g, '').trim().toUpperCase();
+ }
+ 
+ function isSupervisorShiftCode(value: any) {
+   return SUPERVISOR_SHIFT_CODES.has(normalizeShiftCode(value));
+ }
+ 
+ function startsWithLetterCode(value: any) {
+   return /^[A-Z]/.test(normalizeShiftCode(value));
+ }
+ 
+ function normalizeContextEmployee(raw: any) {
+   return {
+     employeeIdNormalized: String(raw?.employeeIdNormalized || raw?.employeeId || ''),
+     isWorking: Boolean(raw?.isWorking),
+     shift: raw?.shift === 'night' || raw?.shift === 'day' ? raw.shift : null,
+     shiftCode: normalizeShiftCode(raw?.shiftCode),
+     prevWork: Boolean(raw?.prevWork),
+     nextWork: Boolean(raw?.nextWork),
+     hasSupervisorShift: Boolean(raw?.hasSupervisorShift),
+   };
+ }
+ 
+ function parseIsoDate(date: string) {
+   return new Date(`${date}T00:00:00`);
+ }
+ 
+ function addDaysIso(date: string, days: number) {
+   const value = parseIsoDate(date);
+   value.setDate(value.getDate() + days);
+   const y = value.getFullYear();
+   const m = String(value.getMonth() + 1).padStart(2, '0');
+   const d = String(value.getDate()).padStart(2, '0');
+   return `${y}-${m}-${d}`;
+ }
+ 
+ function validationDates(dates: string[]) {
+   const set = new Set<string>();
+   dates.filter(Boolean).forEach((date) => {
+     for (let offset = -VALIDATION_RADIUS_DAYS; offset <= VALIDATION_RADIUS_DAYS; offset += 1) {
+       set.add(addDaysIso(date, offset));
+     }
+   });
+   return Array.from(set).sort();
+ }
+ 
+ function setEmployeeContext(context: EmployeeContextMap, date: string, raw: any) {
+   const normalized = normalizeEmployeeId(raw.employeeIdNormalized);
+   if (!normalized) return;
+ 
+   if (!context.has(normalized)) context.set(normalized, new Map());
+   const employeeMap = context.get(normalized)!;
+@@ -152,202 +152,230 @@ function employeeHasSupervisorShift(employeeMap: Map<string, SwapDailyContext> |
+   if (!employeeMap) return false;
+   return Array.from(employeeMap.values()).some((row) => row.hasSupervisorShift || isSupervisorShiftCode(row.shiftCode));
+ }
+ 
+ function simulatedFlag(employeeMap: Map<string, SwapDailyContext> | undefined, date: string, onDate: string, offDate: string) {
+   if (date === onDate) return true;
+   if (date === offDate) return false;
+   return isWorkingOn(employeeMap, date, false);
+ }
+ 
+ function runLengthAt(flags: { date: string; isWorking: boolean }[], date: string) {
+   const index = flags.findIndex((row) => row.date === date);
+   if (index < 0) return { isWorking: false, length: 0 };
+ 
+   const target = flags[index].isWorking;
+   let start = index;
+   let end = index;
+   while (start > 0 && flags[start - 1].isWorking === target) start -= 1;
+   while (end < flags.length - 1 && flags[end + 1].isWorking === target) end += 1;
+ 
+   return { isWorking: target, length: end - start + 1 };
+ }
+ 
+ function validRun(run: { isWorking: boolean; length: number }) {
+   if (!run.length) return false;
+   if (run.isWorking) return run.length >= 2 && run.length <= 4;
+   return run.length >= 2 && run.length <= 5;
+ }
+ 
+ function employeePassesSwapRules(
+   employeeMap: Map<string, SwapDailyContext> | undefined,
+   dates: string[],
+   onDate: string,
+   offDate: string
+ ) {
+   if (!employeeMap || !onDate || !offDate) return false;
+ 
+   const flags = dates
+     .filter((date) => employeeMap.has(date) || date === onDate || date === offDate)
+     .map((date) => ({ date, isWorking: simulatedFlag(employeeMap, date, onDate, offDate) }))
+     .sort((a, b) => a.date.localeCompare(b.date));
+ 
+   const touchedDates = Array.from(new Set([
+     onDate,
+     offDate,
+     addDaysIso(onDate, -1),
+     addDaysIso(onDate, 1),
+     addDaysIso(offDate, -1),
+     addDaysIso(offDate, 1),
+   ]));
+ 
+   return touchedDates.every((date) => {
+     if (!flags.some((row) => row.date === date)) return true;
+     return validRun(runLengthAt(flags, date));
+   });
+ }
+ 
+ function isValidSwapCandidate(
+   candidate: SwapCandidate,
+   requesterId: string,
+   requesterDate: string,
+   candidateDate: string,
+   dates: string[],
+   context: EmployeeContextMap
+ ) {
+   if (!requesterDate || !candidateDate) return false;
+ 
+   const candidateId = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
+   if (!candidateId || candidateId === requesterId) return false;
+ 
+   const requesterMap = context.get(requesterId);
+   const candidateMap = context.get(candidateId);
+   const requesterDay = requesterMap?.get(requesterDate);
+   const candidateDay = candidateMap?.get(candidateDate);
+   const requesterCode = requesterDay?.shiftCode || '';
+   const candidateCode = candidate.shiftCode || candidateDay?.shiftCode || '';
+ 
+   if (!isWorkingOn(requesterMap, requesterDate)) return false;
+   if (!startsWithLetterCode(requesterCode)) return false;
+   if (!startsWithLetterCode(candidateCode)) return false;
+   if (isWorkingOn(requesterMap, candidateDate)) return false;
+   if (!isWorkingOn(candidateMap, candidateDate, true)) return false;
+   if (isWorkingOn(candidateMap, requesterDate)) return false;
+   if (isSupervisorShiftCode(requesterDay?.shiftCode) && !employeeHasSupervisorShift(candidateMap, candidate)) return false;
+   if (isSupervisorShiftCode(candidate.shiftCode || candidateDay?.shiftCode) && !employeeHasSupervisorShift(requesterMap)) return false;
+ 
+   return (
+     employeePassesSwapRules(requesterMap, dates, candidateDate, requesterDate) &&
+     employeePassesSwapRules(candidateMap, dates, requesterDate, candidateDate)
+   );
+ }
+ 
+ export function useSwapSuggestions(date: string, shiftType: string, employeeId: string, receiverDate = '') {
+   const demo = isDemoUser(employeeId);
+   const shiftOptions = useMemo(() => normalizedShiftOptions(shiftType), [shiftType]);
+   const shiftKey = useMemo(() => shiftOptions.join('_'), [shiftOptions]);
+   const currentEmployeeId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
+   const [candidates, setCandidates] = useState<SwapCandidate[]>([]);
+   const [loading, setLoading] = useState(false);
+   const [fromCache, setFromCache] = useState(false);
++  const lastScheduleChangeSignalRef = useRef('');
++  const scheduleChangeSignalInitializedRef = useRef(false);
+ 
+   const loadSuggestions = useCallback(async () => {
+     if (!date) {
+       setCandidates([]);
+       return;
+     }
+     if (demo) {
+       setCandidates(getDemoEmployees()
+         .filter((employee) => employee.employeeId !== employeeId)
+         .map((employee) => ({
+           employeeId: employee.employeeId,
+           employeeIdNormalized: employee.employeeId,
+           employeeName: employee.fullName,
+           fullName: employee.fullName,
+           shift: shiftOptions[0] || 'day',
+           shiftCode: shiftOptions[0] === 'night' ? 'N14' : 'D14',
+           date,
+         })));
+       setFromCache(false);
+       setLoading(false);
+       return;
+     }
+ 
+     const key = cacheKey(date, shiftKey, receiverDate, currentEmployeeId);
+     let cachedRows: SwapCandidate[] = [];
+ 
+     try {
+       setLoading(true);
+       const cached = await AsyncStorage.getItem(key);
+       if (cached) {
+         cachedRows = JSON.parse(cached).map(normalizeCandidate);
+         setCandidates(cachedRows);
+         setFromCache(true);
+         setLoading(false);
+       }
+ 
+       const ids = ROSTER_TYPES.flatMap((type) => shiftOptions.map((option) => `${date}_${type}_${option}`));
+       const dates = validationDates([date, receiverDate]);
+       const contextIds = receiverDate
+         ? dates.flatMap((day) => ROSTER_TYPES.map((type) => `${day}_${type}_context`))
+         : [];
+       const [snaps, contextSnaps] = await Promise.all([
+         Promise.all(ids.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
+         Promise.all(contextIds.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
+       ]);
+ 
+       const contextByEmployee: EmployeeContextMap = new Map();
+       contextSnaps
+         .filter((snap) => snap.exists())
+         .forEach((snap) => {
+           const data: any = snap.data() || {};
+           const contextDate = String(data.date || '');
+           const employees = Array.isArray(data.employees) ? data.employees : [];
+           employees.map(normalizeContextEmployee).forEach((employee: any) => {
+             setEmployeeContext(contextByEmployee, contextDate, employee);
+           });
+         });
+ 
+       const fresh = snaps
+         .filter((snap) => snap.exists())
+         .flatMap((snap) => {
+           const data: any = snap.data() || {};
+           return Array.isArray(data.candidates) ? data.candidates.map(normalizeCandidate) : [];
+         })
+         .sort((a, b) => String(a.employeeName || '').localeCompare(String(b.employeeName || ''), 'en'));
+ 
+       const filtered = filterCandidates(fresh, currentEmployeeId, receiverDate, date, dates, contextByEmployee);
+       await AsyncStorage.setItem(key, JSON.stringify(filtered));
+       setCandidates(filtered);
+       setFromCache(false);
+     } catch (error) {
+       console.log('Swap suggestions error:', error);
+       if (!cachedRows.length) setCandidates([]);
+     } finally {
+       setLoading(false);
+     }
+   }, [currentEmployeeId, date, demo, employeeId, receiverDate, shiftKey, shiftOptions]);
+ 
+   useEffect(() => {
+     loadSuggestions();
+   }, [loadSuggestions]);
+ 
++  useEffect(() => {
++    if (demo) return undefined;
++    return onSnapshot(
++      doc(db, 'systemSignals', 'scheduleChanges'),
++      snapshot => {
++        const isInitialSnapshot = !scheduleChangeSignalInitializedRef.current;
++        scheduleChangeSignalInitializedRef.current = true;
++        if (!snapshot.exists()) return;
++        const data: any = snapshot.data() || {};
++        const timestamp = data.updatedAt?.toMillis?.()
++          || Number(data.updatedAt?.seconds || 0) * 1000
++          || String(data.updatedAtIso || '');
++        const signalKey = `${String(data.swapId || '')}:${String(timestamp || '')}`;
++        if (!signalKey || signalKey === ':') return;
++        if (isInitialSnapshot) {
++          lastScheduleChangeSignalRef.current = signalKey;
++          return;
++        }
++        if (lastScheduleChangeSignalRef.current === signalKey) return;
++        lastScheduleChangeSignalRef.current = signalKey;
++        void loadSuggestions();
++      },
++      error => console.log('Swap suggestions schedule change listener error:', error),
++    );
++  }, [demo, loadSuggestions]);
++
+   return { candidates, loading, fromCache, refresh: loadSuggestions };
+ }
+ 
+ function filterCandidates(
+   rows: SwapCandidate[],
+   currentEmployeeId: string,
+   requesterDate: string,
+   candidateDate: string,
+   dates: string[],
+   context: EmployeeContextMap
+ ) {
+   const seen = new Set<string>();
+   return rows.filter((candidate) => {
+     const normalized = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
+     if (!normalized || normalized === currentEmployeeId || seen.has(normalized)) return false;
+     if (!isValidSwapCandidate(candidate, currentEmployeeId, requesterDate, candidateDate, dates, context)) return false;
+     seen.add(normalized);
+     return true;
+   }).slice(0, 50);
+ }
+
+============================================================
+4. AUGUST 6 -> CURRENT HEAD
+============================================================
+
+============================================================
+5. CURRENT DAY/NIGHT RELATED CODE
+============================================================
+
+  app\SwapRequestScreen.tsx:21:import { colors, shadow } from './theme';
+  app\SwapRequestScreen.tsx:22:import { AppHeader, PremiumCard, FieldRow, formatHumanDate, ui } from './DutySyncUI';
+  app\SwapRequestScreen.tsx:23:import { useEmployees } from './useEmployees';
+  app\SwapRequestScreen.tsx:24:import EmployeeSearchPicker from './components/EmployeeSearchPicker';
+  app\SwapRequestScreen.tsx:25:import type { Employee } from './useEmployees';
+> app\SwapRequestScreen.tsx:26:import { SwapCandidate, useSwapSuggestions } from './useSwapSuggestions';
+  app\SwapRequestScreen.tsx:27:import { normalizeEmployeeId } from './useRoster';
+  app\SwapRequestScreen.tsx:28:import { getDemoEmployees, isDemoUser } from './demoData';
+  app\SwapRequestScreen.tsx:29:import { dispatchDemoAction } from './demo/demoStore';
+  app\SwapRequestScreen.tsx:30:import { checkPersonnelFileRequestAllowed } from './personnelFileService';
+  app\SwapRequestScreen.tsx:31:import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+  app\SwapRequestScreen.tsx:32:import { createSwapRequest } from './swapDecisionService';
+  app\SwapRequestScreen.tsx:33:import { useAppSession } from './session/AppSessionContext';
+  app\SwapRequestScreen.tsx:34:
+> app\SwapRequestScreen.tsx:35:type ShiftType = 'Day' | 'Night';
+  app\SwapRequestScreen.tsx:36:type SwapMode = 'manual' | 'smart';
+  app\SwapRequestScreen.tsx:37:const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
+  app\SwapRequestScreen.tsx:38:
+  app\SwapRequestScreen.tsx:39:function formatDate(date: Date): string {
+  app\SwapRequestScreen.tsx:40:  const y = date.getFullYear();
+  app\SwapRequestScreen.tsx:41:  const m = String(date.getMonth() + 1).padStart(2, '0');
+  app\SwapRequestScreen.tsx:42:  const d = String(date.getDate()).padStart(2, '0');
+  app\SwapRequestScreen.tsx:43:  return `${y}-${m}-${d}`;
+  app\SwapRequestScreen.tsx:44:}
+  app\SwapRequestScreen.tsx:45:
+  app\SwapRequestScreen.tsx:51:  const { employees } = useEmployees(true, demoEmployees);
+  app\SwapRequestScreen.tsx:52:
+  app\SwapRequestScreen.tsx:53:  const [colleague, setColleague] = useState<Employee | null>(null);
+  app\SwapRequestScreen.tsx:54:  const [yourShiftDate, setYourShiftDate] = useState(new Date());
+  app\SwapRequestScreen.tsx:55:  const [colleagueShiftDate, setColleagueShiftDate] = useState(new Date());
+> app\SwapRequestScreen.tsx:56:  const [yourShiftType, setYourShiftType] = useState<ShiftType>('Day');
+> app\SwapRequestScreen.tsx:57:  const [colleagueShiftType, setColleagueShiftType] = useState<ShiftType>('Day');
+  app\SwapRequestScreen.tsx:58:  const [mode, setMode] = useState<SwapMode>('smart');
+  app\SwapRequestScreen.tsx:59:  const [showYourPicker, setShowYourPicker] = useState(false);
+  app\SwapRequestScreen.tsx:60:  const [showColPicker, setShowColPicker] = useState(false);
+  app\SwapRequestScreen.tsx:61:  const [note, setNote] = useState('');
+  app\SwapRequestScreen.tsx:62:  const [loading, setLoading] = useState(false);
+  app\SwapRequestScreen.tsx:63:  const [initialDates] = useState(() => {
+> app\SwapRequestScreen.tsx:64:    const today = formatDate(new Date());
+> app\SwapRequestScreen.tsx:65:    return { your: today, colleague: today };
+  app\SwapRequestScreen.tsx:66:  });
+  app\SwapRequestScreen.tsx:67:
+  app\SwapRequestScreen.tsx:68:  const yourDateTxt = useMemo(() => formatDate(yourShiftDate), [yourShiftDate]);
+  app\SwapRequestScreen.tsx:69:  const colDateTxt = useMemo(() => formatDate(colleagueShiftDate), [colleagueShiftDate]);
+  app\SwapRequestScreen.tsx:70:  const swapIsDirty = !!colleague
+  app\SwapRequestScreen.tsx:71:    || mode !== 'smart'
+  app\SwapRequestScreen.tsx:72:    || yourDateTxt !== initialDates.your
+  app\SwapRequestScreen.tsx:73:    || colDateTxt !== initialDates.colleague
+> app\SwapRequestScreen.tsx:74:    || yourShiftType !== 'Day'
+> app\SwapRequestScreen.tsx:75:    || colleagueShiftType !== 'Day'
+  app\SwapRequestScreen.tsx:76:    || !!note.trim();
+  app\SwapRequestScreen.tsx:77:  const { allowNextExit } = useUnsavedChangesGuard(navigation, swapIsDirty);
+> app\SwapRequestScreen.tsx:78:  const { candidates, loading: loadingSuggestions, fromCache: suggestionsFromCache } = useSwapSuggestions(colDateTxt, 
+colleagueShiftType, user?.employeeId || '', yourDateTxt);
+  app\SwapRequestScreen.tsx:79:
+  app\SwapRequestScreen.tsx:80:  function openSmartMode() {
+  app\SwapRequestScreen.tsx:81:    setMode('smart');
+  app\SwapRequestScreen.tsx:82:    setColleague(null);
+> app\SwapRequestScreen.tsx:83:    setColleagueShiftType(yourShiftType);
+  app\SwapRequestScreen.tsx:84:  }
+  app\SwapRequestScreen.tsx:85:
+> app\SwapRequestScreen.tsx:86:  function updateYourShiftType(nextType: ShiftType) {
+> app\SwapRequestScreen.tsx:87:    setYourShiftType(nextType);
+> app\SwapRequestScreen.tsx:88:    if (mode === 'smart') setColleagueShiftType(nextType);
+  app\SwapRequestScreen.tsx:89:  }
+  app\SwapRequestScreen.tsx:90:
+  app\SwapRequestScreen.tsx:91:  function applySuggestion(candidate: SwapCandidate) {
+  app\SwapRequestScreen.tsx:92:    const fullName = candidate.employeeName || candidate.fullName || candidate.employeeId;
+  app\SwapRequestScreen.tsx:93:    setColleague({
+  app\SwapRequestScreen.tsx:94:      id: candidate.employeeId,
+  app\SwapRequestScreen.tsx:95:      employeeId: candidate.employeeId,
+  app\SwapRequestScreen.tsx:96:      fullName,
+  app\SwapRequestScreen.tsx:97:      employeeName: fullName,
+  app\SwapRequestScreen.tsx:98:      role: 'employee' as any,
+  app\SwapRequestScreen.tsx:99:      isActive: true,
+  app\SwapRequestScreen.tsx:100:    });
+> app\SwapRequestScreen.tsx:101:    setColleagueShiftType(candidate.shift === 'night' ? 'Night' : 'Day');
+  app\SwapRequestScreen.tsx:102:    setMode('smart');
+  app\SwapRequestScreen.tsx:103:  }
+  app\SwapRequestScreen.tsx:104:
+  app\SwapRequestScreen.tsx:105:  function isSupervisorShiftCode(value: any) {
+  app\SwapRequestScreen.tsx:106:    return SUPERVISOR_SHIFT_CODES.has(String(value || '').replace(/\s+/g, '').trim().toUpperCase());
+  app\SwapRequestScreen.tsx:107:  }
+  app\SwapRequestScreen.tsx:108:
+  app\SwapRequestScreen.tsx:109:  async function loadEmployeeScheduleSnapshot(employeeId: string, date: string) {
+  app\SwapRequestScreen.tsx:110:    const normalized = normalizeEmployeeId(employeeId);
+  app\SwapRequestScreen.tsx:111:    if (!normalized) return { codeOnDate: '', hasSupervisorShift: false };
+  app\SwapRequestScreen.tsx:118:      const data: any = docSnap.data() || {};
+  app\SwapRequestScreen.tsx:119:      const shifts = data.shifts || {};
+  app\SwapRequestScreen.tsx:120:      Object.values(shifts).forEach((shift: any) => {
+  app\SwapRequestScreen.tsx:121:        if (isSupervisorShiftCode(shift?.codeKey || shift?.code)) hasSupervisorShift = true;
+  app\SwapRequestScreen.tsx:122:      });
+> app\SwapRequestScreen.tsx:123:      const dayShift = shifts[date];
+> app\SwapRequestScreen.tsx:124:      if (dayShift?.code || dayShift?.codeKey) codeOnDate = String(dayShift.codeKey || dayShift.code || '');
+  app\SwapRequestScreen.tsx:125:    });
+  app\SwapRequestScreen.tsx:126:
+  app\SwapRequestScreen.tsx:127:    return { codeOnDate, hasSupervisorShift };
+  app\SwapRequestScreen.tsx:128:  }
+  app\SwapRequestScreen.tsx:129:
+  app\SwapRequestScreen.tsx:130:  async function supervisorSwapAllowed() {
+  app\SwapRequestScreen.tsx:131:    if (!colleague?.employeeId) return true;
+  app\SwapRequestScreen.tsx:132:
+  app\SwapRequestScreen.tsx:133:    const [mine, theirs] = await Promise.all([
+  app\SwapRequestScreen.tsx:134:      loadEmployeeScheduleSnapshot(user.employeeId, yourDateTxt),
+  app\SwapRequestScreen.tsx:164:      dispatchDemoAction({
+  app\SwapRequestScreen.tsx:165:        type: 'create_swap',
+  app\SwapRequestScreen.tsx:166:        toUserId: colleague.employeeId,
+  app\SwapRequestScreen.tsx:167:        toUserName: colleague.fullName,
+  app\SwapRequestScreen.tsx:168:        yourShiftDate: yourDateTxt,
+> app\SwapRequestScreen.tsx:169:        yourShiftType,
+  app\SwapRequestScreen.tsx:170:        colleagueShiftDate: colDateTxt,
+> app\SwapRequestScreen.tsx:171:        colleagueShiftType,
+  app\SwapRequestScreen.tsx:172:        note: note.trim(),
+  app\SwapRequestScreen.tsx:173:      });
+  app\SwapRequestScreen.tsx:174:      Alert.alert('Request sent', 'The employee will be notified first. You can track this request from Shift Swap Inbox.', [
+  app\SwapRequestScreen.tsx:175:        {
+  app\SwapRequestScreen.tsx:176:          text: 'Open Inbox',
+  app\SwapRequestScreen.tsx:177:          onPress: () => {
+  app\SwapRequestScreen.tsx:178:            allowNextExit();
+  app\SwapRequestScreen.tsx:179:            navigation?.replace?.('SwapInbox', { user });
+  app\SwapRequestScreen.tsx:180:          },
+  app\SwapRequestScreen.tsx:181:        },
+  app\SwapRequestScreen.tsx:270:                  if (d) setYourShiftDate(d);
+  app\SwapRequestScreen.tsx:271:                }}
+  app\SwapRequestScreen.tsx:272:              />
+  app\SwapRequestScreen.tsx:273:            )}
+  app\SwapRequestScreen.tsx:274:            {Platform.OS === 'ios' && showYourPicker && <DoneButton onPress={() => setShowYourPicker(false)} />}
+> app\SwapRequestScreen.tsx:275:            <ShiftToggle value={yourShiftType} onChange={updateYourShiftType} />
+  app\SwapRequestScreen.tsx:276:          </PremiumCard>
+  app\SwapRequestScreen.tsx:277:
+  app\SwapRequestScreen.tsx:278:          <PremiumCard>
+  app\SwapRequestScreen.tsx:279:            <Text style={s.sectionTitle}>{mode === 'manual' ? 'Selected Employee Shift' : 'Target Shift'}</Text>
+  app\SwapRequestScreen.tsx:280:            <DateField label="Date" date={colleagueShiftDate} onPress={() => setShowColPicker(true)} />
+  app\SwapRequestScreen.tsx:281:            {showColPicker && (
+  app\SwapRequestScreen.tsx:282:              <DateTimePicker
+  app\SwapRequestScreen.tsx:283:                value={colleagueShiftDate}
+  app\SwapRequestScreen.tsx:284:                mode="date"
+  app\SwapRequestScreen.tsx:285:                display={Platform.OS === 'ios' ? 'inline' : 'default'}
+  app\SwapRequestScreen.tsx:288:                  if (d) setColleagueShiftDate(d);
+  app\SwapRequestScreen.tsx:289:                }}
+  app\SwapRequestScreen.tsx:290:              />
+  app\SwapRequestScreen.tsx:291:            )}
+  app\SwapRequestScreen.tsx:292:            {Platform.OS === 'ios' && showColPicker && <DoneButton onPress={() => setShowColPicker(false)} />}
+> app\SwapRequestScreen.tsx:293:            <ShiftToggle value={colleagueShiftType} onChange={setColleagueShiftType} />
+  app\SwapRequestScreen.tsx:294:          </PremiumCard>
+  app\SwapRequestScreen.tsx:295:
+  app\SwapRequestScreen.tsx:296:          {mode === 'manual' ? (
+  app\SwapRequestScreen.tsx:297:            <PremiumCard>
+  app\SwapRequestScreen.tsx:298:              <Text style={s.sectionTitle}>Swap With</Text>
+  app\SwapRequestScreen.tsx:299:              <EmployeeSearchPicker
+  app\SwapRequestScreen.tsx:300:                employees={employees}
+  app\SwapRequestScreen.tsx:301:                selected={colleague}
+  app\SwapRequestScreen.tsx:302:                onSelect={setColleague}
+  app\SwapRequestScreen.tsx:303:                excludeId={user?.employeeId}
+  app\SwapRequestScreen.tsx:333:                        <View style={{ flex: 1, minWidth: 0 }}>
+  app\SwapRequestScreen.tsx:334:                          <Text style={s.suggestName}>{candidate.employeeName || candidate.employeeId}</Text>
+  app\SwapRequestScreen.tsx:335:                          <Text style={s.suggestMeta}>{candidate.employeeId}</Text>
+  app\SwapRequestScreen.tsx:336:                        </View>
+  app\SwapRequestScreen.tsx:337:                        <View style={s.smartShiftPill}>
+> app\SwapRequestScreen.tsx:338:                          <Text style={s.suggestShift}>{candidate.shiftCode || candidate.shiftLabel || 
+colleagueShiftType}</Text>
+  app\SwapRequestScreen.tsx:339:                        </View>
+  app\SwapRequestScreen.tsx:340:                        {selected && <Ionicons name="checkmark-circle" size={20} color={colors.sage} />}
+  app\SwapRequestScreen.tsx:341:                      </TouchableOpacity>
+  app\SwapRequestScreen.tsx:342:                    );
+  app\SwapRequestScreen.tsx:343:                  })}
+  app\SwapRequestScreen.tsx:344:                </View>
+  app\SwapRequestScreen.tsx:345:              ) : (
+  app\SwapRequestScreen.tsx:346:                <View style={s.noSuggestBox}>
+  app\SwapRequestScreen.tsx:347:                  <Ionicons name="information-circle-outline" size={18} color={colors.mutedText} />
+  app\SwapRequestScreen.tsx:348:                  <Text style={s.noSuggestText}>No smart matches for this date and shift yet.</Text>
+  app\SwapRequestScreen.tsx:364:            />
+  app\SwapRequestScreen.tsx:365:          </PremiumCard>
+  app\SwapRequestScreen.tsx:366:
+  app\SwapRequestScreen.tsx:367:          <PremiumCard>
+  app\SwapRequestScreen.tsx:368:            <Text style={s.sectionTitle}>Summary</Text>
+> app\SwapRequestScreen.tsx:369:            <FieldRow label="My Shift" value={`${yourShiftType}  ${formatHumanDate(yourDateTxt)}`} />
+> app\SwapRequestScreen.tsx:370:            <FieldRow label="Their Shift" value={`${colleagueShiftType}  ${formatHumanDate(colDateTxt)}`} />
+  app\SwapRequestScreen.tsx:371:            <FieldRow label="Swap With" value={colleague?.fullName || (mode === 'smart' ? 'Select a smart match' : 'Not 
+selected')} />
+  app\SwapRequestScreen.tsx:372:            <FieldRow label="Next Step" value="Employee response" />
+  app\SwapRequestScreen.tsx:373:          </PremiumCard>
+  app\SwapRequestScreen.tsx:374:
+  app\SwapRequestScreen.tsx:375:          <TouchableOpacity style={[s.submitBtn, loading && { opacity: 0.65 }]} onPress={handleSubmit} disabled={loading} 
+activeOpacity={0.85}>
+  app\SwapRequestScreen.tsx:376:            {loading ? <ActivityIndicator color="#fff" /> : <Text style={s.submitText}>Submit Shift Swap</Text>}
+  app\SwapRequestScreen.tsx:377:          </TouchableOpacity>
+  app\SwapRequestScreen.tsx:378:
+  app\SwapRequestScreen.tsx:379:          <DutySyncAdBanner placement="default" />
+  app\SwapRequestScreen.tsx:380:        </ScrollView>
+  app\SwapRequestScreen.tsx:395:function DateField({ label, date, onPress }: { label: string; date: Date; onPress: () => void }) {
+  app\SwapRequestScreen.tsx:396:  return (
+  app\SwapRequestScreen.tsx:397:    <TouchableOpacity style={s.dateBtn} onPress={onPress} activeOpacity={0.85}>
+  app\SwapRequestScreen.tsx:398:      <View>
+  app\SwapRequestScreen.tsx:399:        <Text style={s.dateLabel}>{label}</Text>
+> app\SwapRequestScreen.tsx:400:        <Text style={s.dateValue}>{formatHumanDate(formatDate(date), { weekday: 'short', month: 'short', day: 'numeric', year: 
+'numeric' })}</Text>
+  app\SwapRequestScreen.tsx:401:      </View>
+  app\SwapRequestScreen.tsx:402:      <Ionicons name="calendar-outline" size={22} color={colors.coral} />
+  app\SwapRequestScreen.tsx:403:    </TouchableOpacity>
+  app\SwapRequestScreen.tsx:404:  );
+  app\SwapRequestScreen.tsx:405:}
+  app\SwapRequestScreen.tsx:406:
+  app\SwapRequestScreen.tsx:407:function ShiftToggle({ value, onChange }: { value: ShiftType; onChange: (v: ShiftType) => void }) {
+  app\SwapRequestScreen.tsx:408:  return (
+  app\SwapRequestScreen.tsx:409:    <View style={s.toggleRow}>
+> app\SwapRequestScreen.tsx:410:      {(['Day', 'Night'] as ShiftType[]).map((type) => (
+  app\SwapRequestScreen.tsx:411:        <TouchableOpacity key={type} style={[s.toggleBtn, value === type && s.toggleOn]} onPress={() => onChange(type)} 
+activeOpacity={0.85}>
+> app\SwapRequestScreen.tsx:412:          <Ionicons name={type === 'Day' ? 'sunny-outline' : 'moon-outline'} size={17} color={value === type ? '#fff' : 
+colors.mutedText} />
+  app\SwapRequestScreen.tsx:413:          <Text style={[s.toggleText, value === type && s.toggleTextOn]}>{type} Shift</Text>
+  app\SwapRequestScreen.tsx:414:        </TouchableOpacity>
+  app\SwapRequestScreen.tsx:415:      ))}
+  app\SwapRequestScreen.tsx:416:    </View>
+  app\SwapRequestScreen.tsx:417:  );
+  app\SwapRequestScreen.tsx:418:}
+  app\SwapRequestScreen.tsx:419:
+  app\SwapRequestScreen.tsx:420:function DoneButton({ onPress }: { onPress: () => void }) {
+  app\SwapRequestScreen.tsx:421:  return (
+  app\SwapRequestScreen.tsx:422:    <TouchableOpacity style={s.doneBtn} onPress={onPress}>
+  app\useSwapSuggestions.ts:15:  sourceRosterType?: RosterType;
+  app\useSwapSuggestions.ts:16:  area?: string;
+  app\useSwapSuggestions.ts:17:  shiftCode?: string;
+  app\useSwapSuggestions.ts:18:  shiftLabel?: string;
+  app\useSwapSuggestions.ts:19:  date?: string;
+> app\useSwapSuggestions.ts:20:  shift?: 'day' | 'night';
+  app\useSwapSuggestions.ts:21:  prevWork?: boolean;
+  app\useSwapSuggestions.ts:22:  nextWork?: boolean;
+  app\useSwapSuggestions.ts:23:  workRunLength?: number;
+  app\useSwapSuggestions.ts:24:  workRunPosition?: number;
+  app\useSwapSuggestions.ts:25:  isMiddleOfWorkRun?: boolean;
+  app\useSwapSuggestions.ts:26:  hasSupervisorShift?: boolean;
+  app\useSwapSuggestions.ts:27:  receiverDateIsWorking?: boolean;
+> app\useSwapSuggestions.ts:28:  createsSingleWorkDay?: boolean;
+  app\useSwapSuggestions.ts:29:};
+  app\useSwapSuggestions.ts:30:
+  app\useSwapSuggestions.ts:31:const ROSTER_TYPES: RosterType[] = ['cc', 'gc', 'ambulatory', 'admin'];
+  app\useSwapSuggestions.ts:32:const CACHE_PREFIX = 'dutysync:swap-suggestions:v5';
+> app\useSwapSuggestions.ts:33:const VALIDATION_RADIUS_DAYS = 6;
+  app\useSwapSuggestions.ts:34:const SUPERVISOR_SHIFT_CODES = new Set(['NS', 'PN', 'AN', 'DS', 'AD', 'PD']);
+  app\useSwapSuggestions.ts:35:
+  app\useSwapSuggestions.ts:36:type SwapDailyContext = {
+  app\useSwapSuggestions.ts:37:  employeeIdNormalized: string;
+  app\useSwapSuggestions.ts:38:  isWorking: boolean;
+> app\useSwapSuggestions.ts:39:  shift?: 'day' | 'night' | null;
+  app\useSwapSuggestions.ts:40:  shiftCode?: string;
+  app\useSwapSuggestions.ts:41:  hasSupervisorShift?: boolean;
+  app\useSwapSuggestions.ts:42:};
+  app\useSwapSuggestions.ts:43:
+  app\useSwapSuggestions.ts:44:type EmployeeContextMap = Map<string, Map<string, SwapDailyContext>>;
+  app\useSwapSuggestions.ts:45:
+> app\useSwapSuggestions.ts:46:function normalizedShiftOptions(value: any): ('day' | 'night')[] {
+  app\useSwapSuggestions.ts:47:  const text = String(value || '').toLowerCase();
+> app\useSwapSuggestions.ts:48:  if (text.includes('any') || text.includes('all') || text.includes('both')) return ['day', 'night'];
+> app\useSwapSuggestions.ts:49:  return text.includes('night') ? ['night'] : ['day'];
+  app\useSwapSuggestions.ts:50:}
+  app\useSwapSuggestions.ts:51:
+  app\useSwapSuggestions.ts:52:function cacheKey(date: string, shiftKey: string, receiverDate: string, employeeId: string) {
+  app\useSwapSuggestions.ts:53:  return `${CACHE_PREFIX}:${employeeId || 'unknown'}:${date}:${shiftKey}:${receiverDate || 'no-receiver-date'}`;
+  app\useSwapSuggestions.ts:54:}
+  app\useSwapSuggestions.ts:55:
+  app\useSwapSuggestions.ts:56:function normalizeCandidate(raw: any): SwapCandidate {
+  app\useSwapSuggestions.ts:57:  return {
+  app\useSwapSuggestions.ts:58:    employeeId: String(raw?.employeeId || ''),
+  app\useSwapSuggestions.ts:59:    employeeIdNormalized: String(raw?.employeeIdNormalized || ''),
+  app\useSwapSuggestions.ts:63:    sourceRosterType: raw?.sourceRosterType,
+  app\useSwapSuggestions.ts:64:    area: String(raw?.area || raw?.rosterType || ''),
+  app\useSwapSuggestions.ts:65:    shiftCode: String(raw?.shiftCode || ''),
+  app\useSwapSuggestions.ts:66:    shiftLabel: String(raw?.shiftLabel || ''),
+  app\useSwapSuggestions.ts:67:    date: String(raw?.date || ''),
+> app\useSwapSuggestions.ts:68:    shift: raw?.shift === 'night' ? 'night' : 'day',
+  app\useSwapSuggestions.ts:69:    prevWork: Boolean(raw?.prevWork),
+  app\useSwapSuggestions.ts:70:    nextWork: Boolean(raw?.nextWork),
+  app\useSwapSuggestions.ts:71:    workRunLength: Number(raw?.workRunLength || 0),
+  app\useSwapSuggestions.ts:72:    workRunPosition: Number(raw?.workRunPosition || 0),
+  app\useSwapSuggestions.ts:73:    isMiddleOfWorkRun: Boolean(raw?.isMiddleOfWorkRun),
+  app\useSwapSuggestions.ts:74:    hasSupervisorShift: Boolean(raw?.hasSupervisorShift),
+  app\useSwapSuggestions.ts:75:    receiverDateIsWorking: Boolean(raw?.receiverDateIsWorking),
+> app\useSwapSuggestions.ts:76:    createsSingleWorkDay: Boolean(raw?.createsSingleWorkDay),
+  app\useSwapSuggestions.ts:77:  };
+  app\useSwapSuggestions.ts:78:}
+  app\useSwapSuggestions.ts:79:
+  app\useSwapSuggestions.ts:80:function normalizeShiftCode(value: any) {
+  app\useSwapSuggestions.ts:81:  return String(value || '').replace(/\s+/g, '').trim().toUpperCase();
+  app\useSwapSuggestions.ts:82:}
+  app\useSwapSuggestions.ts:83:
+  app\useSwapSuggestions.ts:84:function isSupervisorShiftCode(value: any) {
+  app\useSwapSuggestions.ts:85:  return SUPERVISOR_SHIFT_CODES.has(normalizeShiftCode(value));
+  app\useSwapSuggestions.ts:86:}
+  app\useSwapSuggestions.ts:91:
+  app\useSwapSuggestions.ts:92:function normalizeContextEmployee(raw: any) {
+  app\useSwapSuggestions.ts:93:  return {
+  app\useSwapSuggestions.ts:94:    employeeIdNormalized: String(raw?.employeeIdNormalized || raw?.employeeId || ''),
+  app\useSwapSuggestions.ts:95:    isWorking: Boolean(raw?.isWorking),
+> app\useSwapSuggestions.ts:96:    shift: raw?.shift === 'night' || raw?.shift === 'day' ? raw.shift : null,
+  app\useSwapSuggestions.ts:97:    shiftCode: normalizeShiftCode(raw?.shiftCode),
+  app\useSwapSuggestions.ts:98:    prevWork: Boolean(raw?.prevWork),
+  app\useSwapSuggestions.ts:99:    nextWork: Boolean(raw?.nextWork),
+  app\useSwapSuggestions.ts:100:    hasSupervisorShift: Boolean(raw?.hasSupervisorShift),
+  app\useSwapSuggestions.ts:101:  };
+  app\useSwapSuggestions.ts:102:}
+  app\useSwapSuggestions.ts:103:
+  app\useSwapSuggestions.ts:104:function parseIsoDate(date: string) {
+  app\useSwapSuggestions.ts:105:  return new Date(`${date}T00:00:00`);
+  app\useSwapSuggestions.ts:106:}
+  app\useSwapSuggestions.ts:107:
+> app\useSwapSuggestions.ts:108:function addDaysIso(date: string, days: number) {
+  app\useSwapSuggestions.ts:109:  const value = parseIsoDate(date);
+> app\useSwapSuggestions.ts:110:  value.setDate(value.getDate() + days);
+  app\useSwapSuggestions.ts:111:  const y = value.getFullYear();
+  app\useSwapSuggestions.ts:112:  const m = String(value.getMonth() + 1).padStart(2, '0');
+  app\useSwapSuggestions.ts:113:  const d = String(value.getDate()).padStart(2, '0');
+  app\useSwapSuggestions.ts:114:  return `${y}-${m}-${d}`;
+  app\useSwapSuggestions.ts:115:}
+  app\useSwapSuggestions.ts:116:
+  app\useSwapSuggestions.ts:117:function validationDates(dates: string[]) {
+  app\useSwapSuggestions.ts:118:  const set = new Set<string>();
+  app\useSwapSuggestions.ts:119:  dates.filter(Boolean).forEach((date) => {
+> app\useSwapSuggestions.ts:120:    for (let offset = -VALIDATION_RADIUS_DAYS; offset <= VALIDATION_RADIUS_DAYS; offset += 1) {
+> app\useSwapSuggestions.ts:121:      set.add(addDaysIso(date, offset));
+  app\useSwapSuggestions.ts:122:    }
+  app\useSwapSuggestions.ts:123:  });
+  app\useSwapSuggestions.ts:124:  return Array.from(set).sort();
+  app\useSwapSuggestions.ts:125:}
+  app\useSwapSuggestions.ts:126:
+  app\useSwapSuggestions.ts:127:function setEmployeeContext(context: EmployeeContextMap, date: string, raw: any) {
+  app\useSwapSuggestions.ts:128:  const normalized = normalizeEmployeeId(raw.employeeIdNormalized);
+  app\useSwapSuggestions.ts:129:  if (!normalized) return;
+  app\useSwapSuggestions.ts:130:
+  app\useSwapSuggestions.ts:131:  if (!context.has(normalized)) context.set(normalized, new Map());
+  app\useSwapSuggestions.ts:192:    .sort((a, b) => a.date.localeCompare(b.date));
+  app\useSwapSuggestions.ts:193:
+  app\useSwapSuggestions.ts:194:  const touchedDates = Array.from(new Set([
+  app\useSwapSuggestions.ts:195:    onDate,
+  app\useSwapSuggestions.ts:196:    offDate,
+> app\useSwapSuggestions.ts:197:    addDaysIso(onDate, -1),
+> app\useSwapSuggestions.ts:198:    addDaysIso(onDate, 1),
+> app\useSwapSuggestions.ts:199:    addDaysIso(offDate, -1),
+> app\useSwapSuggestions.ts:200:    addDaysIso(offDate, 1),
+  app\useSwapSuggestions.ts:201:  ]));
+  app\useSwapSuggestions.ts:202:
+  app\useSwapSuggestions.ts:203:  return touchedDates.every((date) => {
+  app\useSwapSuggestions.ts:204:    if (!flags.some((row) => row.date === date)) return true;
+  app\useSwapSuggestions.ts:205:    return validRun(runLengthAt(flags, date));
+  app\useSwapSuggestions.ts:206:  });
+  app\useSwapSuggestions.ts:207:}
+  app\useSwapSuggestions.ts:208:
+> app\useSwapSuggestions.ts:209:function isValidSwapCandidate(
+  app\useSwapSuggestions.ts:210:  candidate: SwapCandidate,
+  app\useSwapSuggestions.ts:211:  requesterId: string,
+  app\useSwapSuggestions.ts:212:  requesterDate: string,
+  app\useSwapSuggestions.ts:213:  candidateDate: string,
+  app\useSwapSuggestions.ts:214:  dates: string[],
+  app\useSwapSuggestions.ts:215:  context: EmployeeContextMap
+  app\useSwapSuggestions.ts:216:) {
+  app\useSwapSuggestions.ts:217:  if (!requesterDate || !candidateDate) return false;
+  app\useSwapSuggestions.ts:218:
+  app\useSwapSuggestions.ts:219:  const candidateId = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
+  app\useSwapSuggestions.ts:220:  if (!candidateId || candidateId === requesterId) return false;
+  app\useSwapSuggestions.ts:221:
+  app\useSwapSuggestions.ts:222:  const requesterMap = context.get(requesterId);
+  app\useSwapSuggestions.ts:223:  const candidateMap = context.get(candidateId);
+> app\useSwapSuggestions.ts:224:  const requesterDay = requesterMap?.get(requesterDate);
+> app\useSwapSuggestions.ts:225:  const candidateDay = candidateMap?.get(candidateDate);
+> app\useSwapSuggestions.ts:226:  const requesterCode = requesterDay?.shiftCode || '';
+> app\useSwapSuggestions.ts:227:  const candidateCode = candidate.shiftCode || candidateDay?.shiftCode || '';
+  app\useSwapSuggestions.ts:228:
+  app\useSwapSuggestions.ts:229:  if (!isWorkingOn(requesterMap, requesterDate)) return false;
+  app\useSwapSuggestions.ts:230:  if (!startsWithLetterCode(requesterCode)) return false;
+  app\useSwapSuggestions.ts:231:  if (!startsWithLetterCode(candidateCode)) return false;
+  app\useSwapSuggestions.ts:232:  if (isWorkingOn(requesterMap, candidateDate)) return false;
+  app\useSwapSuggestions.ts:233:  if (!isWorkingOn(candidateMap, candidateDate, true)) return false;
+  app\useSwapSuggestions.ts:234:  if (isWorkingOn(candidateMap, requesterDate)) return false;
+> app\useSwapSuggestions.ts:235:  if (isSupervisorShiftCode(requesterDay?.shiftCode) && !employeeHasSupervisorShift(candidateMap, candidate)) return false;
+> app\useSwapSuggestions.ts:236:  if (isSupervisorShiftCode(candidate.shiftCode || candidateDay?.shiftCode) && !employeeHasSupervisorShift(requesterMap)) 
+return false;
+  app\useSwapSuggestions.ts:237:
+  app\useSwapSuggestions.ts:238:  return (
+  app\useSwapSuggestions.ts:239:    employeePassesSwapRules(requesterMap, dates, candidateDate, requesterDate) &&
+  app\useSwapSuggestions.ts:240:    employeePassesSwapRules(candidateMap, dates, requesterDate, candidateDate)
+  app\useSwapSuggestions.ts:241:  );
+  app\useSwapSuggestions.ts:242:}
+  app\useSwapSuggestions.ts:243:
+> app\useSwapSuggestions.ts:244:export function useSwapSuggestions(date: string, shiftType: string, employeeId: string, receiverDate = '') {
+  app\useSwapSuggestions.ts:245:  const demo = isDemoUser(employeeId);
+  app\useSwapSuggestions.ts:246:  const shiftOptions = useMemo(() => normalizedShiftOptions(shiftType), [shiftType]);
+  app\useSwapSuggestions.ts:247:  const shiftKey = useMemo(() => shiftOptions.join('_'), [shiftOptions]);
+  app\useSwapSuggestions.ts:248:  const currentEmployeeId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
+  app\useSwapSuggestions.ts:249:  const [candidates, setCandidates] = useState<SwapCandidate[]>([]);
+  app\useSwapSuggestions.ts:250:  const [loading, setLoading] = useState(false);
+  app\useSwapSuggestions.ts:251:  const [fromCache, setFromCache] = useState(false);
+  app\useSwapSuggestions.ts:252:  const lastScheduleChangeSignalRef = useRef('');
+  app\useSwapSuggestions.ts:253:  const scheduleChangeSignalInitializedRef = useRef(false);
+  app\useSwapSuggestions.ts:254:
+  app\useSwapSuggestions.ts:263:        .map((employee) => ({
+  app\useSwapSuggestions.ts:264:          employeeId: employee.employeeId,
+  app\useSwapSuggestions.ts:265:          employeeIdNormalized: employee.employeeId,
+  app\useSwapSuggestions.ts:266:          employeeName: employee.fullName,
+  app\useSwapSuggestions.ts:267:          fullName: employee.fullName,
+> app\useSwapSuggestions.ts:268:          shift: shiftOptions[0] || 'day',
+> app\useSwapSuggestions.ts:269:          shiftCode: shiftOptions[0] === 'night' ? 'N14' : 'D14',
+  app\useSwapSuggestions.ts:270:          date,
+  app\useSwapSuggestions.ts:271:        })));
+  app\useSwapSuggestions.ts:272:      setFromCache(false);
+  app\useSwapSuggestions.ts:273:      setLoading(false);
+  app\useSwapSuggestions.ts:274:      return;
+  app\useSwapSuggestions.ts:275:    }
+  app\useSwapSuggestions.ts:276:
+  app\useSwapSuggestions.ts:277:    const key = cacheKey(date, shiftKey, receiverDate, currentEmployeeId);
+  app\useSwapSuggestions.ts:278:    let cachedRows: SwapCandidate[] = [];
+  app\useSwapSuggestions.ts:279:
+  app\useSwapSuggestions.ts:288:      }
+  app\useSwapSuggestions.ts:289:
+  app\useSwapSuggestions.ts:290:      const ids = ROSTER_TYPES.flatMap((type) => shiftOptions.map((option) => `${date}_${type}_${option}`));
+  app\useSwapSuggestions.ts:291:      const dates = validationDates([date, receiverDate]);
+  app\useSwapSuggestions.ts:292:      const contextIds = receiverDate
+> app\useSwapSuggestions.ts:293:        ? dates.flatMap((day) => ROSTER_TYPES.map((type) => `${day}_${type}_context`))
+  app\useSwapSuggestions.ts:294:        : [];
+  app\useSwapSuggestions.ts:295:      const [snaps, contextSnaps] = await Promise.all([
+  app\useSwapSuggestions.ts:296:        Promise.all(ids.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
+  app\useSwapSuggestions.ts:297:        Promise.all(contextIds.map((id) => getDoc(doc(db, 'swapAvailabilityIndex', id)))),
+  app\useSwapSuggestions.ts:298:      ]);
+  app\useSwapSuggestions.ts:299:
+  app\useSwapSuggestions.ts:300:      const contextByEmployee: EmployeeContextMap = new Map();
+  app\useSwapSuggestions.ts:301:      contextSnaps
+  app\useSwapSuggestions.ts:302:        .filter((snap) => snap.exists())
+  app\useSwapSuggestions.ts:303:        .forEach((snap) => {
+  app\useSwapSuggestions.ts:372:) {
+  app\useSwapSuggestions.ts:373:  const seen = new Set<string>();
+  app\useSwapSuggestions.ts:374:  return rows.filter((candidate) => {
+  app\useSwapSuggestions.ts:375:    const normalized = normalizeEmployeeId(candidate.employeeIdNormalized || candidate.employeeId);
+  app\useSwapSuggestions.ts:376:    if (!normalized || normalized === currentEmployeeId || seen.has(normalized)) return false;
+> app\useSwapSuggestions.ts:377:    if (!isValidSwapCandidate(candidate, currentEmployeeId, requesterDate, candidateDate, dates, context)) return false;
+  app\useSwapSuggestions.ts:378:    seen.add(normalized);
+  app\useSwapSuggestions.ts:379:    return true;
+  app\useSwapSuggestions.ts:380:  }).slice(0, 50);
+  app\useSwapSuggestions.ts:381:}
+
+

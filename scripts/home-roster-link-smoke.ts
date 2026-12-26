@@ -287,8 +287,18 @@ check(
   'Rendered Home card uses the tested production resolver path.',
 );
 check(
-  homeSource.includes('orienteeTrainer={homeRosterLink?.trainer}'),
-  'Rendered Home card receives the tested trainer result.',
+  homeSource.includes('const activeHomeRosterLink = linkedDisplaySlot')
+    && homeSource.includes('linkedDisplaySlot.date === homeTodaySnapshot.rosterSlot.date')
+    && homeSource.includes('linkedDisplaySlot.shift === homeTodaySnapshot.rosterSlot.shift'),
+  'Rendered Home link is gated to the live Home-visible date and Day/Night slot.',
+);
+check(
+  homeSource.includes('orienteeTrainer={activeHomeRosterLink?.trainer}'),
+  'Rendered Home card receives the tested trainer result only from the active live-slot link.',
+);
+check(
+  homeSource.includes('const displayedTodayShift = activeHomeRosterLink?.displayShift || homeTodayShift;'),
+  'Rendered Home shift and trainer link share the same live-slot gate.',
 );
 check(
   rosterSource.includes('return normalizeRosterEmployeeId(value);'),

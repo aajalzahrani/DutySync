@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { httpsCallable } from 'firebase/functions';
+import { httpsCallable } from './viewAs/guardedFunctions';
 
 import { auth, cloudFunctions } from './firebaseConfig';
 

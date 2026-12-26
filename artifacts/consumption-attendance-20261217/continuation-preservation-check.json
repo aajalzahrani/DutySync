@@ -1,0 +1,73 @@
+{
+  "verifiedUtc": "2026-12-17T11:33:55.207437+00:00",
+  "sixScheduledTasksExactlyUnchanged": true,
+  "tasks": [
+    {
+      "TaskName": "DutySync-Consumption-2026121710-168h",
+      "State": 3,
+      "Starts": "2026-12-24T15:00:00+03:00",
+      "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121710-168h.ps1\""
+    },
+    {
+      "TaskName": "DutySync-Consumption-2026121710-24h",
+      "State": 3,
+      "Starts": "2026-12-18T15:00:00+03:00",
+      "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121710-24h.ps1\""
+    },
+    {
+      "TaskName": "DutySync-Consumption-2026121710-72h",
+      "State": 3,
+      "Starts": "2026-12-20T15:00:00+03:00",
+      "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121710-72h.ps1\""
+    },
+    {
+      "TaskName": "DutySync-Consumption-2026121711-168h",
+      "State": 3,
+      "Starts": "2026-12-24T16:00:00+03:00",
+      "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121711-168h.ps1\""
+    },
+    {
+      "TaskName": "DutySync-Consumption-2026121711-24h",
+      "State": 3,
+      "Starts": "2026-12-18T16:00:00+03:00",
+      "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121711-24h.ps1\""
+    },
+    {
+      "TaskName": "DutySync-Consumption-2026121711-72h",
+      "State": 3,
+      "Starts": "2026-12-20T16:00:00+03:00",
+      "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121711-72h.ps1\""
+    }
+  ],
+  "services": {
+    "educatorhubapi": {
+      "latestReadyRevisionName": "educatorhubapi-con-reuse-71e16684",
+      "traffic": [
+        {
+          "percent": 100,
+          "revisionName": "educatorhubapi-con-reuse-71e16684",
+          "tag": "consumption-reuse-candidate",
+          "url": "https://consumption-reuse-candidate---educatorhubapi-7g3bsunxka-uc.a.run.app"
+        }
+      ]
+    },
+    "traineeattendanceapi": {
+      "latestReadyRevisionName": "traineeattendanceapi-con-report-18fac15b",
+      "traffic": [
+        {
+          "percent": 100,
+          "revisionName": "traineeattendanceapi-con-report-18fac15b",
+          "tag": "con-report",
+          "url": "https://con-report---traineeattendanceapi-7g3bsunxka-uc.a.run.app"
+        }
+      ]
+    }
+  },
+  "preservedFileSHA256": {
+    "PROTECTED-COMPONENTS.json": "3093942ae0c1843f10987e37fc264cd35b0b0151cc4778b0e4ceaf52f6bfb33f",
+    "resume/RELEASE-MEASUREMENT-LEDGER.json": "9a1a1124443baf153adfee855555bf6fcc72a6bf04b3f6a20eacdc32d1e56313",
+    "resume/measure-consumption.cjs": "741d63132d455bf5457158cd942c997d7174cbe3e2c8c9b065db5c0b77e1842d",
+    "resume/Install-Verified-Release-Measurements.ps1": "ef7b0de8865396f94e0dc11f54d525391934470170748da2aa15486aaad6db1b"
+  },
+  "operations": "Read-only metadata; no auth smoke, deployment, traffic update, task installation or completed regression suite repeated"
+}

@@ -7,11 +7,13 @@ import {
   getEventDetailsRouteSnapshot,
   registerEventDetailsRoute,
   runEventDetailsRouteDecision,
+  runEventDetailsRouteFollowUp,
   subscribeEventDetailsRoute,
   updateEventDetailsRoute,
 } from '../app/events/eventDetailsRouteStore';
 import {
   canCancelEvent,
+  createEventActionGuard,
   isActionableEvent,
   nextDecisionStatus,
 } from '../app/events/eventWorkflow';
@@ -51,14 +53,15 @@ function event(overrides: Partial<ShiftEvent> = {}): ShiftEvent {
 
 async function main() {
   await test('iOS opens the dedicated full-screen Event Details route with only Event ID', () => {
-    assert.match(app, /import IosEventDetailsScreen\s+from '\.\/app\/events\/components\/IosEventDetailsScreen';/);
+    assert.match(app, /import IosEventDetailsScreenBase\s+from '\.\/app\/events\/components\/IosEventDetailsScreen';/);
+    assert.match(app, /const IosEventDetailsScreen = withExecutiveShowcaseFeature\(IosEventDetailsScreenBase, 'events', 'Shift Events'\);/);
     assert.match(app, /<Stack\.Screen name="IosEventDetails" component=\{IosEventDetailsScreen\} \/>/);
     assert.match(events, /if \(Platform\.OS === 'ios'\)[\s\S]*?navigation\?\.navigate\?\.\('IosEventDetails', \{ eventId: item\.id \}\)/);
     assert.doesNotMatch(events, /navigate\?\.\('IosEventDetails', \{[^}]*\bitem\b\s*:/);
   });
 
   await test('Android retains the existing Event Details modal', () => {
-    assert.match(events, /\{Platform\.OS === 'android' && <EventDetailsModal/);
+    assert.match(events, /\{Platform\.OS !== 'ios' && <EventDetailsModal/);
     assert.match(androidDetails, /<Modal visible=\{visible\} transparent animationType="slide" onRequestClose=\{onClose\}>/);
     assert.match(androidDetails, /onApprove\(item\)/);
     assert.match(androidDetails, /onReject\(item\)/);
@@ -67,7 +70,7 @@ async function main() {
 
   await test('iOS never mounts the Android Event Details modal', () => {
     assert.match(events, /if \(Platform\.OS === 'ios'\) \{\s*setSelectedEvent\(null\);/);
-    assert.match(events, /\{Platform\.OS === 'android' && <EventDetailsModal/);
+    assert.match(events, /\{Platform\.OS !== 'ios' && <EventDetailsModal/);
     assert.doesNotMatch(iosDetails, /\bModal\b|EventDetailsModal|presentationStyle|pageSheet|formSheet|Portal/);
   });
 
@@ -95,6 +98,7 @@ async function main() {
       'ios-event-action-approve',
       'ios-event-action-reject',
       'ios-event-action-cancel',
+      'ios-event-action-follow-up',
       'ios-event-action-back',
     ]) {
       assert.match(iosDetails, new RegExp(`testID="${testId}"`));
@@ -109,7 +113,7 @@ async function main() {
     assert.match(iosDetails, /setPendingAction\(action\)/);
     assert.match(iosDetails, /testID="ios-event-details-inline-confirmation"/);
     assert.match(iosDetails, /async function confirmAction\(\)/);
-    assert.match(iosDetails, /setPendingAction\(null\);\s*await runEventDetailsRouteDecision\(eventId, action\);/);
+    assert.match(iosDetails, /setPendingAction\(null\);[\s\S]*action === 'follow_up'[\s\S]*runEventDetailsRouteFollowUp\(eventId\)[\s\S]*runEventDetailsRouteDecision\(eventId, action\)[\s\S]*if \(succeeded\) goBackOrFallback\(navigation, EVENTS_FALLBACK\);/);
     assert.doesNotMatch(iosDetails, /Alert\.alert|\bAlert\b/);
   });
 
@@ -124,8 +128,13 @@ async function main() {
     );
     assert.match(confirmation, /runEventDetailsRouteDecision\(eventId, action\)/);
     assert.doesNotMatch(confirmation, /actionGuard|acquire/);
-    assert.match(decision, /if \(!actionGuard\.acquire\(item\.id\)\)/);
+    assert.match(decision, /!actionGuard\.acquire\(item\.id\)/);
     assert.ok(events.indexOf('actionGuard.acquire(item.id)') < events.indexOf('setActionInProgress(item.id)'));
+    const guard = createEventActionGuard();
+    assert.equal(guard.acquire('same-event'), true);
+    assert.equal(guard.acquire('same-event'), false, 'concurrent tap cannot acquire the same Event');
+    guard.release('same-event');
+    assert.equal(guard.acquire('same-event'), true, 'a completed or failed action can be retried');
   });
 
   await test('guard and loading reset on both success and failure through finally', () => {
@@ -157,6 +166,7 @@ async function main() {
           actionMessage: 'Event updated.',
           actionOutcome: 'success',
         });
+        return true;
       },
     });
     assert.equal(await runEventDetailsRouteDecision(item.id, 'approve'), true);
@@ -166,10 +176,60 @@ async function main() {
     clearEventDetailsRoute(item.id);
   });
 
+  await test('route store invokes the Wave 2 follow-up action once and publishes success state', async () => {
+    const item = event({
+      id: 'follow-up-route',
+      eventType: 'sick_leave',
+      status: 'schedule_updated_pending_line_manager_followup',
+    });
+    let calls = 0;
+    registerEventDetailsRoute({
+      event: item,
+      canReview: false,
+      canCancel: false,
+      canCompleteFollowUp: true,
+      reviewMode: 'line_manager',
+      openedFromNotification: true,
+      runDecision: async () => false,
+      runFollowUp: async (current) => {
+        calls += 1;
+        assert.equal(current.id, item.id);
+        updateEventDetailsRoute(item.id, {
+          event: { ...current, status: 'line_manager_followup_completed' },
+          canCompleteFollowUp: false,
+          actionMessage: 'Follow-up complete.',
+          actionOutcome: 'success',
+        });
+        return true;
+      },
+    });
+    assert.equal(await runEventDetailsRouteFollowUp(item.id), true);
+    assert.equal(calls, 1);
+    assert.equal(getEventDetailsRouteSnapshot(item.id)?.canCompleteFollowUp, false);
+    assert.equal(getEventDetailsRouteSnapshot(item.id)?.event.status, 'line_manager_followup_completed');
+    clearEventDetailsRoute(item.id);
+  });
+
+  await test('failed decisions stay open while successful iOS decisions navigate back', async () => {
+    const item = event({ id: 'decision-result' });
+    registerEventDetailsRoute({
+      event: item,
+      canReview: true,
+      canCancel: true,
+      reviewMode: 'operation',
+      openedFromNotification: false,
+      runDecision: async () => false,
+    });
+    assert.equal(await runEventDetailsRouteDecision(item.id, 'approve'), false);
+    assert.match(iosDetails, /if \(succeeded\) goBackOrFallback\(navigation, EVENTS_FALLBACK\);/);
+    assert.doesNotMatch(iosDetails, /finally\s*\{[^}]*goBackOrFallback/s);
+    clearEventDetailsRoute(item.id);
+  });
+
   await test('opening another Event clears stale confirmation and action feedback state', () => {
     const first = event({ id: 'first' });
     const second = event({ id: 'second' });
-    const noOp = async () => {};
+    const noOp = async () => true;
     registerEventDetailsRoute({
       event: first,
       canReview: true,
@@ -204,7 +264,7 @@ async function main() {
       canCancel: true,
       reviewMode: 'operation',
       openedFromNotification: false,
-      runDecision: async () => {},
+      runDecision: async () => true,
     });
     const unsubscribe = subscribeEventDetailsRoute(item.id, () => { notifications += 1; });
     updateEventDetailsRoute(item.id, { actionInProgress: true });

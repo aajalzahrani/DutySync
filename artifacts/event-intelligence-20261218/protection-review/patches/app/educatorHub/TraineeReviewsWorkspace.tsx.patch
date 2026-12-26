@@ -1,0 +1,34 @@
+--- historical/app/educatorHub/TraineeReviewsWorkspace.tsx
++++ active-b138/app/educatorHub/TraineeReviewsWorkspace.tsx
+@@ -14,6 +14,7 @@
+ import { isViewAsEmployeePreview } from '../viewAs/viewAsRuntime';
+ import { loadTraineeReviewHistory, loadTraineeReviews } from './educatorHubService';
+ import type { TraineeReviewHistoryItem, TraineeReviewListItem } from './educatorHubTypes';
++import DailyPreceptorMonitoringWorkspace from './DailyPreceptorMonitoringWorkspace';
+ import { TraineeEventBadge } from './TraineeEventBadge';
+ 
+ type WorkspaceTab = 'reviews' | 'history';
+@@ -29,6 +30,7 @@
+   const viewAsPreview = session.isViewAsActive && isViewAsEmployeePreview();
+   const blocked = (session.isViewAsActive && !viewAsPreview) || session.isShowcaseActive;
+ 
++  const [monitoringOpen, setMonitoringOpen] = useState(false);
+   const [activeTab, setActiveTab] = useState<WorkspaceTab>('reviews');
+   const [items, setItems] = useState<TraineeReviewListItem[]>([]);
+   const [historyItems, setHistoryItems] = useState<TraineeReviewHistoryItem[]>([]);
+@@ -92,6 +94,7 @@
+     );
+   }
+ 
++  if (monitoringOpen && !blocked && !viewAsPreview) return <DailyPreceptorMonitoringWorkspace navigation={navigation} ownOnly onClose={() => setMonitoringOpen(false)} />;
+   const refreshActiveTab = () => activeTab === 'history' ? loadHistory(true) : loadReviews(true);
+ 
+   return (
+@@ -115,6 +118,7 @@
+             </View>
+             <Text style={s.kicker}>CLINICAL DEVELOPMENT</Text>
+             <Text style={s.title}>Orientee Reviews</Text>
++            {!viewAsPreview ? <TouchableOpacity onPress={() => setMonitoringOpen(true)} accessibilityRole="button" style={{ minHeight: 44, justifyContent: 'center' }}><Text style={{ color: '#DCE7F8', fontWeight: '800' }}>My Monthly Monitoring ›</Text></TouchableOpacity> : null}
+             <Text style={s.subtitle}>Daily Statistics and Evaluation · Spot Checks · Summative Evaluations</Text>
+             <View style={s.metrics}>
+               <Metric value={unread} label="NEW" accent />

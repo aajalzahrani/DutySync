@@ -1,5 +1,4 @@
 import {
-  addDoc,
   collection,
   doc,
   documentId,
@@ -9,11 +8,8 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  setDoc,
   startAfter,
-  updateDoc,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
@@ -37,6 +33,7 @@ import { assertSchedulingLifecycleTransition, buildImmutableApprovedExportRecord
 import { isSchedulingPointerActive, schedulingEmployeeProjectionId } from './schedulingEngine/production/schedulingCalendarProjection';
 import { chunkSchedulingJsonPayload, schedulingUtf8ByteLength } from './schedulingEngine/production/schedulingChunking';
 import { buildEmployeeProjectionManifest, validateEmployeeProjectionCompleteness } from './schedulingEngine/production/schedulingProjectionIntegrity';
+import { addDoc, setDoc, updateDoc, writeBatch } from './viewAs/guardedFirestore';
 
 export type SchedulingWorkflowMode =
   | 'availability'

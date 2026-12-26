@@ -3,7 +3,7 @@ export const NOTIFICATION_HANDLED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export function notificationEntityBelongsToUser(entity: any, employeeId: string, role: string, collectionName: string) {
   const canonicalRole = String(role || '').trim().toLowerCase();
   if (collectionName === 'accessRequests') {
-    return ['owner', 'operation'].includes(canonicalRole);
+    return canonicalRole === 'owner';
   }
   if (collectionName === 'shiftEvents' || collectionName === 'educationalActivities') {
     return true;

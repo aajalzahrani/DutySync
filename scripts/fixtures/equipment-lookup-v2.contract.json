@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 2,
+  "lookupSha256": "9372353CE9FF536929246C503A03CB962B2D41151B85162CDF61461611085961",
+  "loadDeviceSha256": "D3CEC93B12ABD12C5F83773FD89334B134189EE1DDD1776B3CA79EB128C00B43",
+  "supersededLookupSha256": "1B50DF4005DC8DF224B1A81C3F1BB1FD71BC34C3CC08FFEEFD5F5F44EA800D6A",
+  "supersededLoadDeviceSha256": "541BE94A51DAA999887F0EAB1254DB94C034D9BC4F1E06883A76E9EA34264356",
+  "historicalSourceCommit": "8d7793c0d7bdf560e414273e49d6a7e9097cf076",
+  "reason": "Current v2.4 workflow intentionally lazy-loads options only in Update, opens canonical loaded document identities and uses bounded paginated report rows instead of misleading full-dataset status aggregates. Thirteen actual production-function cases enforce role/demo isolation, deduplicated lookup, stale results, explicit errors, recovery and ambiguity. New red-baseline proof reproduced a stale rejected lookup overwriting newer feedback; request generation now guards the catch as well as success/finally. Original fingerprint is retained as historical evidence, not accepted as current behavior.",
+  "requiredBehaviorSuite": "scripts/equipment-lookup-behavior-smoke.cjs",
+  "productionApproved": false
+}

@@ -1,0 +1,3337 @@
+{
+  "checkedUtc": "2026-12-20T11:04:17.701263+00:00",
+  "project": "staff-request-app",
+  "readOnly": true,
+  "count": 174,
+  "errors": [],
+  "rows": [
+    {
+      "name": "activateEmployeeAccount",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "activateemployeeaccount",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZR6xWJMrM=",
+        "version": 1
+      }
+    },
+    {
+      "name": "activatePlanBaselineDraft",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "activateplanbaselinedraft",
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZYmGjemQg=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiI5YgqWQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "adjustTimeBalance",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "adjusttimebalance",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvxFD8c=",
+        "version": 1
+      }
+    },
+    {
+      "name": "archiveAdvertisement",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "archiveadvertisement",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8bjPX0=",
+        "version": 1
+      }
+    },
+    {
+      "name": "assignEducationalParticipants",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "assigneducationalparticipants",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYZhzY6Ck=",
+        "version": 1
+      }
+    },
+    {
+      "name": "backfillEmployeeAccessPrincipals",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "backfillemployeeaccessprincipals",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8bUF6Y=",
+        "version": 1
+      }
+    },
+    {
+      "name": "bookEducationalSession",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "bookeducationalsession",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHSs7yg=",
+        "version": 1
+      }
+    },
+    {
+      "name": "cancelEducationalBooking",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "canceleducationalbooking",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHS6h70=",
+        "version": 1
+      }
+    },
+    {
+      "name": "cancelEducationalEnrollment",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "canceleducationalenrollment",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYZh18KY0=",
+        "version": 1
+      }
+    },
+    {
+      "name": "cancelEducationalSession",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "canceleducationalsession",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHS8LQM=",
+        "version": 1
+      }
+    },
+    {
+      "name": "cancelScheduledBroadcast",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "cancelscheduledbroadcast",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZaUSgasRs=",
+        "version": 1
+      }
+    },
+    {
+      "name": "cancelTimeBackRequest",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "canceltimebackrequest",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvsYciY=",
+        "version": 1
+      }
+    },
+    {
+      "name": "capturePlanBaselineOnCoverageCreate",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "certifyNewEventEmployeeSearchIndex",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "certifyneweventemployeesearchindex",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:dutysync-event-certifier@staff-request-app.iam.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZfu__pads=",
+        "version": 1
+      }
+    },
+    {
+      "name": "checkInEducationalSession",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "checkineducationalsession",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHS9wIc=",
+        "version": 1
+      }
+    },
+    {
+      "name": "claimCurrentDeviceAccountBinding",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "claimcurrentdeviceaccountbinding",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZbvCFNcUg=",
+        "version": 1
+      }
+    },
+    {
+      "name": "clearScheduleSyncFailureAlerts",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "clearschedulesyncfailurealerts",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZS0VFMQ_U=",
+        "version": 1
+      }
+    },
+    {
+      "name": "clearScheduleSyncFailureAlertsHttp",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "clearschedulesyncfailurealertshttp",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZS0VFEi74=",
+        "version": 1
+      }
+    },
+    {
+      "name": "closeStartedSwapRequests",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "closestartedswaprequests",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiI84hvuo=",
+        "version": 1
+      }
+    },
+    {
+      "name": "commitLegacyTimeBalanceMigration",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "commitlegacytimebalancemigration",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvue4OA=",
+        "version": 1
+      }
+    },
+    {
+      "name": "completeCoverageClaim",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "completecoverageclaim",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvxFBps=",
+        "version": 1
+      }
+    },
+    {
+      "name": "completeTimeBackRequest",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "completetimebackrequest",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvxLTUw=",
+        "version": 1
+      }
+    },
+    {
+      "name": "confirmCoverageSchedulePlacement",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "confirmcoveragescheduleplacement",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvufO4g=",
+        "version": 1
+      }
+    },
+    {
+      "name": "confirmPlanBaselineOnRosterUploadWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "createCoverageOpportunity",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "createcoverageopportunity",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvudOac=",
+        "version": 1
+      }
+    },
+    {
+      "name": "createSwapRequest",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "createswaprequest",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYU8FQpdc=",
+        "version": 1
+      }
+    },
+    {
+      "name": "dailyEventFollowUpReminders",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "dailyeventfollowupreminders",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJID4IGw=",
+        "version": 1
+      }
+    },
+    {
+      "name": "dailyOrienteeEducationMatchingReminder",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "dailyorienteeeducationmatchingreminder",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJGTik_U=",
+        "version": 1
+      }
+    },
+    {
+      "name": "dailyPersonnelWorkflowNotifications",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "dailypersonnelworkflownotifications",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJJCIgN0=",
+        "version": 1
+      }
+    },
+    {
+      "name": "dashboardCoverageOnBookingWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "dashboardCoverageOnEmployeeWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "dashboardCoverageOnEventWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "dashboardCoverageOnPrincipalWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "dashboardCoverageOnRosterAssignmentWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "dashboardCoverageOnRosterWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "dashboardCoverageOnScopeWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "decideCoverageClaim",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "decidecoverageclaim",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvxIQ9A=",
+        "version": 1
+      }
+    },
+    {
+      "name": "decideEducationalAttendanceRequest",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "decideeducationalattendancerequest",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHTD0XA=",
+        "version": 1
+      }
+    },
+    {
+      "name": "decideTimeBackRequest",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "decidetimebackrequest",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvxE8ds=",
+        "version": 1
+      }
+    },
+    {
+      "name": "deleteEducationalActivityDraft",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "deleteeducationalactivitydraft",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYwYtPtyc=",
+        "version": 1
+      }
+    },
+    {
+      "name": "deleteEmployeeAccount",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "deleteemployeeaccount",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZR6l0aGYE=",
+        "version": 1
+      }
+    },
+    {
+      "name": "deleteMyAccount",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "deletemyaccount",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZW3mR2dNY=",
+        "version": 1
+      }
+    },
+    {
+      "name": "disableCurrentNotificationDevice",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "disablecurrentnotificationdevice",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZWj8_mTYI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "dutysyncWorkbookPortalB138",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZiW9xZTHo=",
+        "version": 1
+      },
+      "runIam": null
+    },
+    {
+      "name": "educationalAutoEnrollmentTask",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "educationalautoenrollmenttask",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiI6Eqkdc=",
+        "version": 1
+      }
+    },
+    {
+      "name": "educationalMandatoryAnnouncementTask",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "educationalmandatoryannouncementtask",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiJOKYrLQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "educationalSessionReminderTask",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "educationalsessionremindertask",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiJO1d_5I=",
+        "version": 1
+      }
+    },
+    {
+      "name": "educatorHubApi",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "educatorhubapi",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZaV5l04FY=",
+        "version": 1
+      }
+    },
+    {
+      "name": "educatorSummativeApi",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "educatorsummativeapi",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZaebfZahU=",
+        "version": 1
+      }
+    },
+    {
+      "name": "endEducationalSession",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "endeducationalsession",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXljCzzfs=",
+        "version": 1
+      }
+    },
+    {
+      "name": "finalizeSwapDecision",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "finalizeswapdecision",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZWj8_GGDY=",
+        "version": 1
+      }
+    },
+    {
+      "name": "getEducationalSessionQr",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "geteducationalsessionqr",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHTCONo=",
+        "version": 1
+      }
+    },
+    {
+      "name": "getManpowerFeatureAvailability",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "getmanpowerfeatureavailability",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZeSeOBUoQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "getMyNotificationHistory",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "getmynotificationhistory",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZeKs45kw4=",
+        "version": 1
+      }
+    },
+    {
+      "name": "getNotificationHealth",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "getnotificationhealth",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZY1wH7oNU=",
+        "version": 1
+      }
+    },
+    {
+      "name": "getSwapAutoApprovalSettings",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "getswapautoapprovalsettings",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYU8E_TZE=",
+        "version": 1
+      }
+    },
+    {
+      "name": "googleDriveScheduleSyncApi",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "googledriveschedulesyncapi",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiK60z5go=",
+        "version": 1
+      }
+    },
+    {
+      "name": "importScheduleManually",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "importschedulemanually",
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZUcVJmZ8o=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiI7IHRzQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "issueManpowerNeededAt1300",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "issuemanpowerneededat1300",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJK8XWXc=",
+        "version": 1
+      }
+    },
+    {
+      "name": "listScheduledBroadcasts",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "listscheduledbroadcasts",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZaUSf5jPA=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadAppControl",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadappcontrol",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8YnkRE=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadAvailableEducationalSessions",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadavailableeducationalsessions",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHTCKj4=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadEducationTimeBalanceSettings",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadeducationtimebalancesettings",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvxID_s=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadEducationalActivityBundle",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadeducationalactivitybundle",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHTAusM=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadEducationalActivityReport",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadeducationalactivityreport",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXljFYXgQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadEducationalNotRegisteredEmployees",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadeducationalnotregisteredemployees",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYZ-S48_k=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadEducationalOperationalOverview",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadeducationaloperationaloverview",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYZ-QJM_s=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadEducationalSessionOperations",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadeducationalsessionoperations",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHU8ZEs=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadManagedEducationalActivities",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadmanagededucationalactivities",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHS9m9k=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadMyEducationalBookings",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadmyeducationalbookings",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHS_QGk=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadMyTimeBalance",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadmytimebalance",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvr6me0=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadOperationsPulseReadModel",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadoperationspulsereadmodel",
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZYkI7gI1o=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJPg6G5A=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadPlanBaselineControl",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadplanbaselinecontrol",
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZYmGe7EX0=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiHwMA_hI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadSpeakerEducationalActivities",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadspeakereducationalactivities",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHTCQB4=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadStatsReminder0400",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadstatsreminder0400",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJE9NEUA=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadStatsReminder0645",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadstatsreminder0645",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJHKrhvQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadStatsReminder1600",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadstatsreminder1600",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJMGnPoI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadStatsReminder1845",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadstatsreminder1845",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJNK98Nw=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadTimeBackOptions",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadtimebackoptions",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvxLXys=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadTimeBalanceHomeSummary",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadtimebalancehomesummary",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvuaMsA=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadTimeBalanceManagement",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "loadtimebalancemanagement",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvuh-0c=",
+        "version": 1
+      }
+    },
+    {
+      "name": "manpowerOfficialCalendarApi",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "manpowerofficialcalendarapi",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZeSeQZ3Og=",
+        "version": 1
+      }
+    },
+    {
+      "name": "markNotificationRead",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "marknotificationread",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZTPaAIEbk=",
+        "version": 1
+      }
+    },
+    {
+      "name": "markTimeBackScheduled",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "marktimebackscheduled",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvxDyjo=",
+        "version": 1
+      }
+    },
+    {
+      "name": "mutateEmployeeDirectory",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "mutateemployeedirectory",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZauxyZWzw=",
+        "version": 1
+      }
+    },
+    {
+      "name": "mutateLoadStatsShift",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "mutateloadstatsshift",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZeU8T1UB0=",
+        "version": 1
+      }
+    },
+    {
+      "name": "mutateManpowerVacationBooking",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "mutatemanpowervacationbooking",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZeSeNinEE=",
+        "version": 1
+      }
+    },
+    {
+      "name": "mutateShiftEventOperational",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "mutateshifteventoperational",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZPWJzVGI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "notifyOrienteeTrainerAssignmentChanged",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "oneDriveScheduleWebhook",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "onedriveschedulewebhook",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZSkemeb2k=",
+        "version": 1
+      }
+    },
+    {
+      "name": "pauseAdvertisement",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "pauseadvertisement",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8be6fI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "personnelFileControlApi",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "personnelfilecontrolapi",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZbbnop8rY=",
+        "version": 1
+      }
+    },
+    {
+      "name": "previewAppControlImpact",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "previewappcontrolimpact",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8bYn-4=",
+        "version": 1
+      }
+    },
+    {
+      "name": "previewBroadcastRecipients",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "previewbroadcastrecipients",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZWj8_ktGo=",
+        "version": 1
+      }
+    },
+    {
+      "name": "previewLegacyTimeBalanceMigration",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "previewlegacytimebalancemigration",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvuk64Q=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processDailyClinicalProgressTimeoutTask",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "processdailyclinicalprogresstimeouttask",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiJQR558Y=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processGoogleDrivePortalReceiptB138",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "processGoogleDriveScheduleSync",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "processgoogledriveschedulesync",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:440521834388-compute@developer.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiK4uffkI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processOneDriveScheduleSyncQueue",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "processonedriveschedulesyncqueue",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJJ-zqTo=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processPushDeliveryReceipts",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "processpushdeliveryreceipts",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJClBc1M=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processScheduledBroadcastTask",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "processscheduledbroadcasttask",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiJQ_8KfI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processTraineeAttendanceAutoCheckoutTask",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "processtraineeattendanceautocheckouttask",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiJRqCsOQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "publishAdvertisement",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "publishadvertisement",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8bkyds=",
+        "version": 1
+      }
+    },
+    {
+      "name": "publishAppControlPolicy",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "publishappcontrolpolicy",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8bdIYU=",
+        "version": 1
+      }
+    },
+    {
+      "name": "publishEducationalActivity",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "publisheducationalactivity",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHSzH0U=",
+        "version": 1
+      }
+    },
+    {
+      "name": "purgeInactivePersonnelFileOnEmployeeInactive",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "r3MutateClientWorkflow",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "r3mutateclientworkflow",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZeRJ-8TYY=",
+        "version": 1
+      }
+    },
+    {
+      "name": "rcaChallengesApi",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "rcachallengesapi",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZcNsvQM6Y=",
+        "version": 1
+      }
+    },
+    {
+      "name": "readDashboardEventCoverage",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "readdashboardeventcoverage",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZeiGG_c3k=",
+        "version": 1
+      }
+    },
+    {
+      "name": "readEducation9DCoverage",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "readeducation9dcoverage",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZeZ_AeqP4=",
+        "version": 1
+      }
+    },
+    {
+      "name": "readEmployeeDirectory",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "reademployeedirectory",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZa8gtTpBE=",
+        "version": 1
+      }
+    },
+    {
+      "name": "readShiftEventAdministrativeClosures",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "readshifteventadministrativeclosures",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZe-cNO0ko=",
+        "version": 1
+      }
+    },
+    {
+      "name": "reconcileDailyClinicalProgressTimeouts",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "reconciledailyclinicalprogresstimeouts",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJBj9fCQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "reconcileEducationAttendanceCorrection",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "reconcileEducationSessionCredits",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "reconcileLegacySwapAcceptance",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "reconcileManpowerBookingOnWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "regenerateEducationalSessionQr",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "regenerateeducationalsessionqr",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHU67-c=",
+        "version": 1
+      }
+    },
+    {
+      "name": "registerEducationalCourse",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "registereducationalcourse",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYZhzUSMw=",
+        "version": 1
+      }
+    },
+    {
+      "name": "registerKnownAppRelease",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "registerknownapprelease",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8ZPgO0=",
+        "version": 1
+      }
+    },
+    {
+      "name": "registerNotificationDevice",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "registernotificationdevice",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZWj8_gQU0=",
+        "version": 1
+      }
+    },
+    {
+      "name": "requestCoverageClaim",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "requestcoverageclaim",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvw-2is=",
+        "version": 1
+      }
+    },
+    {
+      "name": "requestOneDriveScheduleSync",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "requestonedriveschedulesync",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZSkeobIrg=",
+        "version": 1
+      }
+    },
+    {
+      "name": "requestTimeBack",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "requesttimeback",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvuUMFI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "resetEmployeeTemporaryPassword",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "resetemployeetemporarypassword",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZR6lxzyCs=",
+        "version": 1
+      }
+    },
+    {
+      "name": "respondToSwap",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "respondtoswap",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYU8Fc-4g=",
+        "version": 1
+      }
+    },
+    {
+      "name": "resumeAdvertisement",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "resumeadvertisement",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8bbp2w=",
+        "version": 1
+      }
+    },
+    {
+      "name": "reviewAccessRequest",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "reviewaccessrequest",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZTUU0I8uc=",
+        "version": 1
+      }
+    },
+    {
+      "name": "rollbackAdvertisement",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "rollbackadvertisement",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8ZBjjo=",
+        "version": 1
+      }
+    },
+    {
+      "name": "rollbackAppControlPolicy",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "rollbackappcontrolpolicy",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8bSfQ0=",
+        "version": 1
+      }
+    },
+    {
+      "name": "saveAdvertisementDraft",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "saveadvertisementdraft",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8bMoKk=",
+        "version": 1
+      }
+    },
+    {
+      "name": "saveAppControlDraft",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "saveappcontroldraft",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8ZSaAI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "saveEducationTimeBalanceSettings",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "saveeducationtimebalancesettings",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvxDnas=",
+        "version": 1
+      }
+    },
+    {
+      "name": "saveEducationalActivityDraft",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "saveeducationalactivitydraft",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHSrVSg=",
+        "version": 1
+      }
+    },
+    {
+      "name": "saveOperationsCapacityPeriod",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "saveoperationscapacityperiod",
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZYmGjh-eg=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJTndMwY=",
+        "version": 1
+      }
+    },
+    {
+      "name": "saveTimeBalancePolicy",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "savetimebalancepolicy",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvxFDlI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "scheduleBroadcastNotification",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "schedulebroadcastnotification",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZaUSgOcaE=",
+        "version": 1
+      }
+    },
+    {
+      "name": "searchNewEventEmployees",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "searchneweventemployees",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZfvMDxUOE=",
+        "version": 1
+      }
+    },
+    {
+      "name": "searchTimeBalanceEmployees",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "searchtimebalanceemployees",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvw92I0=",
+        "version": 1
+      }
+    },
+    {
+      "name": "sendBroadcastNotification",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "sendbroadcastnotification",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZSux8b460=",
+        "version": 1
+      }
+    },
+    {
+      "name": "sendEducationalMandatoryAnnouncement",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "sendeducationalmandatoryannouncement",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHU6oPY=",
+        "version": 1
+      }
+    },
+    {
+      "name": "sendPushOnNotificationCreated",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "setEducationalAttendanceOpen",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "seteducationalattendanceopen",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHTCOe4=",
+        "version": 1
+      }
+    },
+    {
+      "name": "setNotificationDeviceEnabled",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "setnotificationdeviceenabled",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZWj8_mShg=",
+        "version": 1
+      }
+    },
+    {
+      "name": "setSwapAutoApprovalEnabled",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "setswapautoapprovalenabled",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYU8FU6Mg=",
+        "version": 1
+      }
+    },
+    {
+      "name": "stageEducationalSessionReminders",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "stageeducationalsessionreminders",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJDiOU3s=",
+        "version": 1
+      }
+    },
+    {
+      "name": "stagePlanBaselineOverride",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "stageplanbaselineoverride",
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZYmGg84kc=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJUTrYFA=",
+        "version": 1
+      }
+    },
+    {
+      "name": "startEducationalSession",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "starteducationalsession",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXljCyIPM=",
+        "version": 1
+      }
+    },
+    {
+      "name": "submitAccessRequest",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "submitaccessrequest",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZTUUzl0Fo=",
+        "version": 1
+      }
+    },
+    {
+      "name": "submitEducationalAttendanceRequest",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "submiteducationalattendancerequest",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHVIfjg=",
+        "version": 1
+      }
+    },
+    {
+      "name": "submitManpowerNeededResponse",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "submitmanpowerneededresponse",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZeuXC20Os=",
+        "version": 1
+      }
+    },
+    {
+      "name": "syncEmployeeAccessPrincipalOnWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncEventNotificationsOnWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncNotificationDevicesOnEmployeeAccessChange",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncOperationsPulseOnBookingWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncOperationsPulseOnCapacityWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncOperationsPulseOnCoverageSettingsWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncOperationsPulseOnEducationalActivityWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncOperationsPulseOnLoadStatsWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncOperationsPulseOnPlanBaselineWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncOperationsPulseOnRequestWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncOperationsPulseOnRosterUploadWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncOperationsPulseOnShiftEventWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "syncOperationsPulseOnSwapWrite",
+      "generation": "v1",
+      "region": "us-central1",
+      "runService": null,
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": null
+    },
+    {
+      "name": "technicalSupportApi",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "technicalsupportapi",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZb0mINBO4=",
+        "version": 1
+      }
+    },
+    {
+      "name": "traineeAttendanceApi",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "traineeattendanceapi",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZblydMpvc=",
+        "version": 1
+      }
+    },
+    {
+      "name": "updateAdsSettings",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "updateadssettings",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYTKHfJ5I=",
+        "version": 1
+      }
+    },
+    {
+      "name": "updateCoverageOpportunity",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "updatecoverageopportunity",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZdvulbrA=",
+        "version": 1
+      }
+    },
+    {
+      "name": "updateEducationalActivityStatus",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "updateeducationalactivitystatus",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHS3gaM=",
+        "version": 1
+      }
+    },
+    {
+      "name": "updateEducationalManualAttendance",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "updateeducationalmanualattendance",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXhHS3f5U=",
+        "version": 1
+      }
+    },
+    {
+      "name": "updatePublishedEducationalActivity",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "updatepublishededucationalactivity",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXh1UJcMQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "validateActingSupervisorAccess",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "validateactingsupervisoraccess",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZZO9IoFHQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "validateAppControlDraft",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "validateappcontroldraft",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZYI8bdGik=",
+        "version": 1
+      }
+    },
+    {
+      "name": "withdrawEducationalAttendanceRequest",
+      "generation": "v2",
+      "region": "us-central1",
+      "runService": "withdraweducationalattendancerequest",
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZXljCyIPE=",
+        "version": 1
+      }
+    }
+  ]
+}

@@ -1,4 +1,6 @@
 const crypto = require("crypto");
+const {readDirectorySnapshot}=require("./newEventDirectoryFreshness");
+const {optionalSearchCertificationReadback}=require("./newEventOptionalSourceAudit");
 const XLSX = require("xlsx");
 const {
   IDENTITY_SYNC_VERSION,
@@ -437,6 +439,45 @@ function effectiveIdentityPayload(previousValue, input) {
   };
 }
 
+// Import source-to-DB readback for the server-only New Event certificate.
+// Never return raw IDs in the public import result; preserve leading zero IDs
+// in employee data and use canonical IDs for one-to-one duplicate detection.
+async function verifyImportedDirectoryIdentityReadback(db, parsedRecords, kind) {
+  const isStaff = kind === STAFF_DATA_ROSTER_TYPE;
+  const ids = parsedRecords.map(record => isStaff ? record.employeeIdNormalized : record.orienteeId);
+  const canonical = ids.map(normalizeEmployeeId).filter(Boolean);
+  const sourceDuplicateCount = canonical.length - new Set(canonical).size;
+  const sorted = [...canonical].sort();
+  const sourceIdentityDigest = makeHash(sorted);
+  const lookedUp = Array.from(new Set(parsedRecords.flatMap(record => isStaff
+    ? [record.employeeIdNormalized, String(record.employeeIdRaw || "").trim()]
+    : [record.orienteeId, record.orienteeIdRaw]).filter(Boolean)));
+  const existing = await getExistingDocs(db, "employees", lookedUp);
+  const observed = [];
+  let mismatched = 0;
+  for (const record of parsedRecords) {
+    const id = isStaff ? record.employeeIdNormalized : record.orienteeId;
+    const raw = isStaff ? record.employeeIdRaw : record.orienteeIdRaw;
+    const located = selectExistingIdentityDocument(existing, id, raw, "employees");
+    const person = located.data || {};
+    const actual = normalizeEmployeeId(person.employeeIdNormalized || person.employeeId);
+    const expectedOrienteeHash = isStaff ? '' : makeHash({
+      email:record.kfmcEmail, staffActive:record.orienteeActive,
+      summary:{displayName:record.displayName,phoneNumber:record.phoneNumber,
+        kfmcEmail:record.kfmcEmail,startDate:record.startDate,finishDate:record.finishDate,level:record.level},
+    });
+    if (!actual || actual !== normalizeEmployeeId(id)
+      || (isStaff ? !person.staffDataHash || person.staffDataHash !== record.staffDataHash
+        : !person.orienteeDataHash || person.orienteeDataHash !== expectedOrienteeHash)) {
+      mismatched++; continue;
+    }
+    observed.push(actual);
+  }
+  const readbackIdentityDigest = makeHash(observed.sort());
+  return {sourceIdentityDigest,readbackIdentityDigest,sourceDuplicateCount,
+    sourceReadbackVerified:mismatched===0&&sourceDuplicateCount===0&&sourceIdentityDigest===readbackIdentityDigest};
+}
+
 async function importStaffDataFromBase64({ admin, db }, { fileName, fileContentBase64, source = "manual_upload" }) {
   const parsed = parseStaffRows(fileName, fileContentBase64);
   const ids = Array.from(new Set(parsed.records.map((r) => r.employeeIdNormalized)));
@@ -483,7 +524,17 @@ async function importStaffDataFromBase64({ admin, db }, { fileName, fileContentB
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
 
+  // Search-index certification is optional and runs AFTER the original import
+  // commits. Its failure must not recast persisted Staff Data as a failed import.
+  const {identityReadback,sourceDirectory} = await optionalSearchCertificationReadback({
+    db,rows:parsed.records,kind:STAFF_DATA_ROSTER_TYPE,
+    verifyIdentity:verifyImportedDirectoryIdentityReadback,
+    readDirectory:readDirectorySnapshot,
+  });
   return {
+    ...identityReadback,
+    directorySnapshotDigest: sourceDirectory?.digest || '',
+    directorySnapshotCount: sourceDirectory?.rows || 0,
     ok: true,
     importKind: STAFF_DATA_ROSTER_TYPE,
     rosterType: STAFF_DATA_ROSTER_TYPE,
@@ -500,6 +551,15 @@ async function importStaffDataFromBase64({ admin, db }, { fileName, fileContentB
 }
 
 async function importOrienteeDataFromBase64({ admin, db }, { fileName, fileContentBase64, source = "manual_upload" }) {
+  const retirementSnap = await db.collection("settings").doc("orienteeDataDirectory").get();
+  const retirement = retirementSnap.exists ? retirementSnap.data() || {} : {};
+  if (retirement.appAuthorityCutoverComplete === true) {
+    const error = new Error("Orientee Data import has been retired. Manage Orientees from Orientee Directory.");
+    error.code = "ORIENTEE_DATA_RETIRED";
+    error.publicMessage = "Orientee Data import is no longer available. Add or edit Orientees from Orientee Directory.";
+    throw error;
+  }
+
   const parsed = parseOrienteeRows(fileName, fileContentBase64);
   const ids = Array.from(new Set(parsed.records.map((r) => r.orienteeId)));
   const lookupIds = Array.from(new Set(parsed.records.flatMap((record) => [record.orienteeId, record.orienteeIdRaw]).filter(Boolean)));
@@ -509,11 +569,21 @@ async function importOrienteeDataFromBase64({ admin, db }, { fileName, fileConte
   let skippedDirectory = 0;
   let skippedEmployee = 0;
   let protectedRoleSkips = 0;
+  let appOwnedSkips = 0;
   const todayIso = todayIsoRiyadh();
 
   parsed.records.forEach((record) => {
     const locatedDirectory = selectExistingIdentityDocument(existingDirectory, record.orienteeId, record.orienteeIdRaw, "orienteeDirectory");
     const previousDirectory = locatedDirectory.data;
+    if (String(previousDirectory?.profileAuthority || '').trim().toLowerCase() === 'dutysync_app') {
+      // App-managed profiles are authoritative during the Excel retirement transition.
+      // Keep the legacy importer available for untouched records, but never let it
+      // overwrite a profile that has been created or adopted by DutySync.
+      appOwnedSkips += 1;
+      skippedDirectory += 1;
+      skippedEmployee += 1;
+      return;
+    }
     const directoryCurrent = previousDirectory
       && Number(previousDirectory.identitySyncVersion || 0) >= IDENTITY_SYNC_VERSION
       && previousDirectory.orienteeId === record.orienteeId
@@ -584,10 +654,19 @@ async function importOrienteeDataFromBase64({ admin, db }, { fileName, fileConte
     lastSelectedSheet: parsed.selectedSheet,
     lastSource: source,
     protectedRoleSkips,
+    appOwnedSkips,
     updatedAt: admin.firestore.FieldValue.serverTimestamp(),
   }, { merge: true });
 
+  const {identityReadback,sourceDirectory} = await optionalSearchCertificationReadback({
+    db,rows:parsed.records,kind:ORIENTEE_DATA_ROSTER_TYPE,
+    verifyIdentity:verifyImportedDirectoryIdentityReadback,
+    readDirectory:readDirectorySnapshot,
+  });
   return {
+    ...identityReadback,
+    directorySnapshotDigest: sourceDirectory?.digest || '',
+    directorySnapshotCount: sourceDirectory?.rows || 0,
     ok: true,
     importKind: ORIENTEE_DATA_ROSTER_TYPE,
     rosterType: ORIENTEE_DATA_ROSTER_TYPE,
@@ -598,9 +677,10 @@ async function importOrienteeDataFromBase64({ admin, db }, { fileName, fileConte
     written,
     skipped: skippedDirectory + skippedEmployee,
     protectedRoleSkips,
+    appOwnedSkips,
     errorsCount: 0,
     warningsCount: protectedRoleSkips,
-    message: `Orientee Data imported: ${written} updates, ${ids.length} orientees indexed${protectedRoleSkips ? `, ${protectedRoleSkips} protected app roles preserved` : ""}.`,
+    message: `Orientee Data imported: ${written} updates, ${ids.length} orientees indexed${appOwnedSkips ? `, ${appOwnedSkips} DutySync-managed profiles preserved` : ""}${protectedRoleSkips ? `, ${protectedRoleSkips} protected app roles preserved` : ""}.`,
   };
 }
 

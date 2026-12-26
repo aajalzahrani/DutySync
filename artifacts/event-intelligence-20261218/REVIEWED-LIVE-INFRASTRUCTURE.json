@@ -1,0 +1,4591 @@
+{
+  "createdUtc": "2026-12-20T03:46:24.248661+00:00",
+  "project": "staff-request-app",
+  "readOnly": true,
+  "sourceContract": "scripts/b138-protection/firebase-production-release-gate.b138.contract.json",
+  "productionCount": 174,
+  "runtimeCounts": {
+    "nodejs24": 143,
+    "nodejs22": 31
+  },
+  "generationCounts": {
+    "v2": 143,
+    "v1": 31
+  },
+  "extraFunctions": [
+    "dutysyncWorkbookPortalB138",
+    "googleDriveScheduleSyncApi",
+    "processGoogleDrivePortalReceiptB138",
+    "processGoogleDriveScheduleSync"
+  ],
+  "runtimeDriftCount": 141,
+  "runtimeDriftNames": [
+    "activateEmployeeAccount",
+    "activatePlanBaselineDraft",
+    "adjustTimeBalance",
+    "archiveAdvertisement",
+    "assignEducationalParticipants",
+    "backfillEmployeeAccessPrincipals",
+    "bookEducationalSession",
+    "cancelEducationalBooking",
+    "cancelEducationalEnrollment",
+    "cancelEducationalSession",
+    "cancelScheduledBroadcast",
+    "cancelTimeBackRequest",
+    "certifyNewEventEmployeeSearchIndex",
+    "checkInEducationalSession",
+    "claimCurrentDeviceAccountBinding",
+    "clearScheduleSyncFailureAlerts",
+    "clearScheduleSyncFailureAlertsHttp",
+    "closeStartedSwapRequests",
+    "commitLegacyTimeBalanceMigration",
+    "completeCoverageClaim",
+    "completeTimeBackRequest",
+    "confirmCoverageSchedulePlacement",
+    "createCoverageOpportunity",
+    "createSwapRequest",
+    "dailyEventFollowUpReminders",
+    "dailyOrienteeEducationMatchingReminder",
+    "dailyPersonnelWorkflowNotifications",
+    "decideCoverageClaim",
+    "decideEducationalAttendanceRequest",
+    "decideTimeBackRequest",
+    "deleteEducationalActivityDraft",
+    "deleteEmployeeAccount",
+    "deleteMyAccount",
+    "disableCurrentNotificationDevice",
+    "educationalAutoEnrollmentTask",
+    "educationalMandatoryAnnouncementTask",
+    "educationalSessionReminderTask",
+    "educatorHubApi",
+    "educatorSummativeApi",
+    "endEducationalSession",
+    "finalizeSwapDecision",
+    "getEducationalSessionQr",
+    "getManpowerFeatureAvailability",
+    "getMyNotificationHistory",
+    "getNotificationHealth",
+    "getSwapAutoApprovalSettings",
+    "importScheduleManually",
+    "issueManpowerNeededAt1300",
+    "listScheduledBroadcasts",
+    "loadAppControl",
+    "loadAvailableEducationalSessions",
+    "loadEducationTimeBalanceSettings",
+    "loadEducationalActivityBundle",
+    "loadEducationalActivityReport",
+    "loadEducationalNotRegisteredEmployees",
+    "loadEducationalOperationalOverview",
+    "loadEducationalSessionOperations",
+    "loadManagedEducationalActivities",
+    "loadMyEducationalBookings",
+    "loadMyTimeBalance",
+    "loadOperationsPulseReadModel",
+    "loadPlanBaselineControl",
+    "loadSpeakerEducationalActivities",
+    "loadStatsReminder0400",
+    "loadStatsReminder0645",
+    "loadStatsReminder1600",
+    "loadStatsReminder1845",
+    "loadTimeBackOptions",
+    "loadTimeBalanceHomeSummary",
+    "loadTimeBalanceManagement",
+    "manpowerOfficialCalendarApi",
+    "markNotificationRead",
+    "markTimeBackScheduled",
+    "mutateEmployeeDirectory",
+    "mutateLoadStatsShift",
+    "mutateManpowerVacationBooking",
+    "mutateShiftEventOperational",
+    "oneDriveScheduleWebhook",
+    "pauseAdvertisement",
+    "personnelFileControlApi",
+    "previewAppControlImpact",
+    "previewBroadcastRecipients",
+    "previewLegacyTimeBalanceMigration",
+    "processDailyClinicalProgressTimeoutTask",
+    "processOneDriveScheduleSyncQueue",
+    "processPushDeliveryReceipts",
+    "processScheduledBroadcastTask",
+    "processTraineeAttendanceAutoCheckoutTask",
+    "publishAdvertisement",
+    "publishAppControlPolicy",
+    "publishEducationalActivity",
+    "r3MutateClientWorkflow",
+    "rcaChallengesApi",
+    "readDashboardEventCoverage",
+    "readEducation9DCoverage",
+    "readEmployeeDirectory",
+    "readShiftEventAdministrativeClosures",
+    "reconcileDailyClinicalProgressTimeouts",
+    "regenerateEducationalSessionQr",
+    "registerEducationalCourse",
+    "registerKnownAppRelease",
+    "registerNotificationDevice",
+    "requestCoverageClaim",
+    "requestOneDriveScheduleSync",
+    "requestTimeBack",
+    "resetEmployeeTemporaryPassword",
+    "respondToSwap",
+    "resumeAdvertisement",
+    "reviewAccessRequest",
+    "rollbackAdvertisement",
+    "rollbackAppControlPolicy",
+    "saveAdvertisementDraft",
+    "saveAppControlDraft",
+    "saveEducationTimeBalanceSettings",
+    "saveEducationalActivityDraft",
+    "saveOperationsCapacityPeriod",
+    "saveTimeBalancePolicy",
+    "scheduleBroadcastNotification",
+    "searchNewEventEmployees",
+    "searchTimeBalanceEmployees",
+    "sendBroadcastNotification",
+    "sendEducationalMandatoryAnnouncement",
+    "setEducationalAttendanceOpen",
+    "setNotificationDeviceEnabled",
+    "setSwapAutoApprovalEnabled",
+    "stageEducationalSessionReminders",
+    "stagePlanBaselineOverride",
+    "startEducationalSession",
+    "submitAccessRequest",
+    "submitEducationalAttendanceRequest",
+    "submitManpowerNeededResponse",
+    "technicalSupportApi",
+    "traineeAttendanceApi",
+    "updateAdsSettings",
+    "updateCoverageOpportunity",
+    "updateEducationalActivityStatus",
+    "updateEducationalManualAttendance",
+    "updatePublishedEducationalActivity",
+    "validateActingSupervisorAccess",
+    "validateAppControlDraft",
+    "withdrawEducationalAttendanceRequest"
+  ],
+  "generationDriftCount": 25,
+  "generationDriftNames": [
+    "activatePlanBaselineDraft",
+    "closeStartedSwapRequests",
+    "dailyEventFollowUpReminders",
+    "dailyOrienteeEducationMatchingReminder",
+    "dailyPersonnelWorkflowNotifications",
+    "educationalAutoEnrollmentTask",
+    "educationalMandatoryAnnouncementTask",
+    "educationalSessionReminderTask",
+    "importScheduleManually",
+    "issueManpowerNeededAt1300",
+    "loadOperationsPulseReadModel",
+    "loadPlanBaselineControl",
+    "loadStatsReminder0400",
+    "loadStatsReminder0645",
+    "loadStatsReminder1600",
+    "loadStatsReminder1845",
+    "processDailyClinicalProgressTimeoutTask",
+    "processOneDriveScheduleSyncQueue",
+    "processPushDeliveryReceipts",
+    "processScheduledBroadcastTask",
+    "processTraineeAttendanceAutoCheckoutTask",
+    "reconcileDailyClinicalProgressTimeouts",
+    "saveOperationsCapacityPeriod",
+    "stageEducationalSessionReminders",
+    "stagePlanBaselineOverride"
+  ],
+  "attribution": {
+    "gen2Drive": "DUTYSYNC-B138-CODEX-RELEASE-RESULT.json; two current Cloud Build records and generation-pinned source archives",
+    "gen1Portal": "DUTYSYNC-B138-PORTAL-GEN1-FALLBACK-RESULT.json; current Cloud Build record and generation-pinned source archive",
+    "gen1Receipt": "DutySync-B138-PortalReceipt-04f51eae9d30/RESULT.json; current Cloud Build record and generation-pinned source archive",
+    "runtimeMigration": "DUTYSYNC-B138-CODEX-RELEASE-RESULT.json records 143 gen2 Node24 and 25 migrated functions as of 2026-12-09; current 143 gen2 Node24 and 31 gen1 Node22"
+  },
+  "qualification": "SOURCE_PROVENANCE_RECOVERED_LIVE_CONTRACT_REVIEW_PENDING",
+  "limitation": "Current source archives are linked to live builds. Later Gen1 versions 17/18 and exact policy equivalence require item-specific review before updating strict contract. Original gate remains authoritative.",
+  "functions": [
+    {
+      "name": "activateEmployeeAccount",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "activateEmployeeAccount",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "activateemployeeaccount-00041-yap",
+      "updatedUtc": "2026-12-09T03:13:37.707358983Z",
+      "build": "projects/440521834388/locations/us-central1/builds/df1eff9c-4e46-4654-9f50-a2abab6d582c",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796785962891613",
+        "object": "activateEmployeeAccount/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "activateEmployeeAccount",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "activatePlanBaselineDraft",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "activatePlanBaselineDraft",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T18:35:39.852923017Z",
+      "build": "projects/440521834388/locations/us-central1/builds/6e809a6e-3896-44a8-81c2-ed282354bd3b",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796754881477808",
+        "object": "services/activateplanbaselinedraft/1796754880.482919-7d629f1660654dcbb4e8601071b962f7.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "activatePlanBaselineDraft",
+        "version": "v1",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "512",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "adjustTimeBalance",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "adjustTimeBalance",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "adjusttimebalance-00010-cux",
+      "updatedUtc": "2026-12-09T02:41:47.507107670Z",
+      "build": "projects/440521834388/locations/us-central1/builds/ab525e03-aac2-4cec-9170-f196e0da2402",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796784066511274",
+        "object": "adjustTimeBalance/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "adjustTimeBalance",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "archiveAdvertisement",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "archiveAdvertisement",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "archiveadvertisement-00008-ker",
+      "updatedUtc": "2026-12-09T00:32:20.295738188Z",
+      "build": "projects/440521834388/locations/us-central1/builds/145d6924-e9de-4fdc-84a4-7292f7cf702a",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796776245583330",
+        "object": "archiveAdvertisement/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "archiveAdvertisement",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "assignEducationalParticipants",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "assignEducationalParticipants",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "assigneducationalparticipants-00008-vuq",
+      "updatedUtc": "2026-12-09T03:35:03.000477659Z",
+      "build": "projects/440521834388/locations/us-central1/builds/09cf8892-4866-4672-a312-1fa8a89fd87b",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796787259095791",
+        "object": "assignEducationalParticipants/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "assignEducationalParticipants",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "backfillEmployeeAccessPrincipals",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "backfillEmployeeAccessPrincipals",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "backfillemployeeaccessprincipals-00007-tek",
+      "updatedUtc": "2026-12-09T02:07:53.797685956Z",
+      "build": "projects/440521834388/locations/us-central1/builds/b63735d2-e1c2-42d2-8028-5d1c43e699dd",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796782011994751",
+        "object": "backfillEmployeeAccessPrincipals/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "backfillEmployeeAccessPrincipals",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "bookEducationalSession",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "bookEducationalSession",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "bookeducationalsession-00014-xiy",
+      "updatedUtc": "2026-12-09T00:43:16.253657859Z",
+      "build": "projects/440521834388/locations/us-central1/builds/a69c9f1a-e268-438a-9666-2715cfc8bd70",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796776942001857",
+        "object": "bookEducationalSession/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "bookEducationalSession",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "cancelEducationalBooking",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "cancelEducationalBooking",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "canceleducationalbooking-00013-gol",
+      "updatedUtc": "2026-12-09T03:01:01.437273867Z",
+      "build": "projects/440521834388/locations/us-central1/builds/889101ce-a92c-4396-8a80-2cd44fdf7cf2",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796785199935998",
+        "object": "cancelEducationalBooking/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "cancelEducationalBooking",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "cancelEducationalEnrollment",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "cancelEducationalEnrollment",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "canceleducationalenrollment-00007-zet",
+      "updatedUtc": "2026-12-09T03:33:42.744958848Z",
+      "build": "projects/440521834388/locations/us-central1/builds/0f6fd0e3-80b0-487a-8dda-43dc68dbceb0",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796787165765544",
+        "object": "cancelEducationalEnrollment/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "cancelEducationalEnrollment",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "cancelEducationalSession",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "cancelEducationalSession",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "canceleducationalsession-00015-qil",
+      "updatedUtc": "2026-12-09T01:40:15.100250243Z",
+      "build": "projects/440521834388/locations/us-central1/builds/e1a88ce4-2820-46be-af62-8850aadfde2e",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796780354487361",
+        "object": "cancelEducationalSession/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "cancelEducationalSession",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "cancelScheduledBroadcast",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "cancelScheduledBroadcast",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "cancelscheduledbroadcast-00004-hix",
+      "updatedUtc": "2026-12-09T01:22:02.127084783Z",
+      "build": "projects/440521834388/locations/us-central1/builds/d338acbe-218c-40fe-8c31-eb4962dccae3",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796779267595674",
+        "object": "cancelScheduledBroadcast/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "cancelScheduledBroadcast",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "cancelTimeBackRequest",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "cancelTimeBackRequest",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "canceltimebackrequest-00010-fiv",
+      "updatedUtc": "2026-12-09T03:02:43.786361342Z",
+      "build": "projects/440521834388/locations/us-central1/builds/2405f829-d8a0-4d88-a7d2-5e8bea12eb7b",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796785302199887",
+        "object": "cancelTimeBackRequest/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "cancelTimeBackRequest",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "capturePlanBaselineOnCoverageCreate",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "capturePlanBaselineOnCoverageCreate",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "7",
+      "updatedUtc": "2026-12-08T20:39:38.281Z",
+      "build": "projects/440521834388/locations/us-central1/builds/ed8d3665-e264-4a73-8caf-a3f8153df48f",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "capturePlanBaselineOnCoverageCreate",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.create",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "certifyNewEventEmployeeSearchIndex",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "certifyNewEventEmployeeSearchIndex",
+      "serviceAccount": "dutysync-event-certifier@staff-request-app.iam.gserviceaccount.com",
+      "revision": "certifyneweventemployeesearchindex-eg-auto-5b20138871c2",
+      "updatedUtc": "2026-12-09T00:35:33.181600054Z",
+      "build": "projects/440521834388/locations/us-central1/builds/c663b63c-d7f5-43fb-ba12-e5d214a626b7",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796811400871672",
+        "object": "services/certifyneweventemployeesearchindex/1796811398.589765-89b43f408753446aa4dfc1fcd99e1ff1.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "certifyNewEventEmployeeSearchIndex",
+        "version": "v2",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "1024",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "checkInEducationalSession",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "checkInEducationalSession",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "checkineducationalsession-00014-bip",
+      "updatedUtc": "2026-12-09T03:27:54.876520106Z",
+      "build": "projects/440521834388/locations/us-central1/builds/32e12b15-3976-4445-84ac-00b2c4dbe7b5",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796786825522237",
+        "object": "checkInEducationalSession/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "checkInEducationalSession",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "claimCurrentDeviceAccountBinding",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "claimCurrentDeviceAccountBinding",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "claimcurrentdeviceaccountbinding-00003-goq",
+      "updatedUtc": "2026-12-09T01:51:20.016653591Z",
+      "build": "projects/440521834388/locations/us-central1/builds/2c7feacc-89ce-4470-abde-f9cb031efec3",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796781026793869",
+        "object": "claimCurrentDeviceAccountBinding/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "claimCurrentDeviceAccountBinding",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "clearScheduleSyncFailureAlerts",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "clearScheduleSyncFailureAlerts",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "clearschedulesyncfailurealerts-00020-yil",
+      "updatedUtc": "2026-12-09T00:54:31.938709343Z",
+      "build": "projects/440521834388/locations/us-central1/builds/0f456707-bdab-4724-bf5c-2ba5ac9a1f62",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796777619133909",
+        "object": "clearScheduleSyncFailureAlerts/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "clearScheduleSyncFailureAlerts",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "clearScheduleSyncFailureAlertsHttp",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "clearScheduleSyncFailureAlertsHttp",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "clearschedulesyncfailurealertshttp-00019-mod",
+      "updatedUtc": "2026-12-09T03:37:58.826395568Z",
+      "build": "projects/440521834388/locations/us-central1/builds/0a45362c-c64f-4ec9-95ed-fc096ed5093b",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796787419409335",
+        "object": "clearScheduleSyncFailureAlertsHttp/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "clearScheduleSyncFailureAlertsHttp",
+        "version": "v2",
+        "trigger": "https",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "closeStartedSwapRequests",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "closeStartedSwapRequests",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T18:52:19.099189968Z",
+      "build": "projects/440521834388/locations/us-central1/builds/d7c02b19-bd7d-45bf-b6dd-d8b4bdbccef0",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796755842942022",
+        "object": "services/closestartedswaprequests/1796755841.867443-4960a38c4ede4feeac26a0400f8da876.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "closeStartedSwapRequests",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "commitLegacyTimeBalanceMigration",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "commitLegacyTimeBalanceMigration",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "commitlegacytimebalancemigration-00010-nup",
+      "updatedUtc": "2026-12-09T03:29:39.507901605Z",
+      "build": "projects/440521834388/locations/us-central1/builds/cbcf104f-ca2e-4972-bc53-caee87770613",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796786915432806",
+        "object": "commitLegacyTimeBalanceMigration/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "commitLegacyTimeBalanceMigration",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "completeCoverageClaim",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "completeCoverageClaim",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "completecoverageclaim-00012-fin",
+      "updatedUtc": "2026-12-09T00:25:18.795313611Z",
+      "build": "projects/440521834388/locations/us-central1/builds/054fc98e-c8db-405c-95c6-0cb39d56cab2",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796775868944528",
+        "object": "completeCoverageClaim/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "completeCoverageClaim",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "completeTimeBackRequest",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "completeTimeBackRequest",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "completetimebackrequest-00010-riy",
+      "updatedUtc": "2026-12-09T02:14:00.739182108Z",
+      "build": "projects/440521834388/locations/us-central1/builds/d9d6a9d1-ca58-4149-80eb-df69486245ea",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796782384181464",
+        "object": "completeTimeBackRequest/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "completeTimeBackRequest",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "confirmCoverageSchedulePlacement",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "confirmCoverageSchedulePlacement",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "confirmcoveragescheduleplacement-00010-kib",
+      "updatedUtc": "2026-12-09T01:26:27.452441768Z",
+      "build": "projects/440521834388/locations/us-central1/builds/5b7c9193-92b2-47f5-96a4-7a012f4463dd",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796779531075066",
+        "object": "confirmCoverageSchedulePlacement/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "confirmCoverageSchedulePlacement",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "confirmPlanBaselineOnRosterUploadWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "confirmPlanBaselineOnRosterUploadWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "7",
+      "updatedUtc": "2026-12-08T20:41:15.363Z",
+      "build": "projects/440521834388/locations/us-central1/builds/253a507b-3f24-4a74-8c8d-4b592ee452a3",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "confirmPlanBaselineOnRosterUploadWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "512",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "createCoverageOpportunity",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "createCoverageOpportunity",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "createcoverageopportunity-00010-huc",
+      "updatedUtc": "2026-12-09T02:27:16.041941983Z",
+      "build": "projects/440521834388/locations/us-central1/builds/ffcd6c28-2309-499c-b491-214e111c4cbf",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796783194206689",
+        "object": "createCoverageOpportunity/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "createCoverageOpportunity",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "createSwapRequest",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "createSwapRequest",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "createswaprequest-00023-xan",
+      "updatedUtc": "2026-12-18T05:19:37.489633596Z",
+      "build": "projects/440521834388/locations/us-central1/builds/38ed1447-2aea-42a5-9f8e-d0cf4d9885f6",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1797571140694808",
+        "object": "createSwapRequest/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "createSwapRequest",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dailyEventFollowUpReminders",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "dailyEventFollowUpReminders",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T19:41:45.617917663Z",
+      "build": "projects/440521834388/locations/us-central1/builds/105f7483-fac6-4f3b-a700-cfb0884d3d06",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796758828117922",
+        "object": "services/dailyeventfollowupreminders/1796758827.072884-f317f6f76cee40af999e4b6d78b05340.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "dailyEventFollowUpReminders",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dailyOrienteeEducationMatchingReminder",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "dailyOrienteeEducationMatchingReminder",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T19:33:48.423883098Z",
+      "build": "projects/440521834388/locations/us-central1/builds/f597e48d-4022-4584-8fcc-72bd95cd80b3",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796758358181578",
+        "object": "services/dailyorienteeeducationmatchingreminder/1796758357.162894-342a34aa11014c1daf2a6592f798945e.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "dailyOrienteeEducationMatchingReminder",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dailyPersonnelWorkflowNotifications",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "dailyPersonnelWorkflowNotifications",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T19:46:13.476271889Z",
+      "build": "projects/440521834388/locations/us-central1/builds/44f40e9a-51ce-4176-8465-14b280cb1b32",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796759098359261",
+        "object": "services/dailypersonnelworkflownotifications/1796759097.167731-ae157ee6fa8f4550a1b9d7cdc303e171.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "dailyPersonnelWorkflowNotifications",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dashboardCoverageOnBookingWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "dashboardCoverageOnBookingWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "2",
+      "updatedUtc": "2026-12-08T20:42:40.126Z",
+      "build": "projects/440521834388/locations/us-central1/builds/33de8e0a-fcdd-44f3-a91c-7152130d85f8",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "dashboardCoverageOnBookingWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dashboardCoverageOnEmployeeWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "dashboardCoverageOnEmployeeWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "2",
+      "updatedUtc": "2026-12-08T20:44:04.255Z",
+      "build": "projects/440521834388/locations/us-central1/builds/f13077d0-d94a-4d8f-87e0-30c997a7f31e",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "dashboardCoverageOnEmployeeWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dashboardCoverageOnEventWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "dashboardCoverageOnEventWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "2",
+      "updatedUtc": "2026-12-08T20:45:55.918Z",
+      "build": "projects/440521834388/locations/us-central1/builds/6fa961ba-eafc-4da3-8ddd-39431f222e15",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "dashboardCoverageOnEventWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dashboardCoverageOnPrincipalWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "dashboardCoverageOnPrincipalWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "2",
+      "updatedUtc": "2026-12-08T20:47:27.161Z",
+      "build": "projects/440521834388/locations/us-central1/builds/308e320f-88b8-461d-b257-39dbcb6be139",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "dashboardCoverageOnPrincipalWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dashboardCoverageOnRosterAssignmentWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "dashboardCoverageOnRosterAssignmentWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "2",
+      "updatedUtc": "2026-12-08T20:48:56.914Z",
+      "build": "projects/440521834388/locations/us-central1/builds/01bcf2c0-b1f4-40c6-878f-009de442785f",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "dashboardCoverageOnRosterAssignmentWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dashboardCoverageOnRosterWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "dashboardCoverageOnRosterWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "2",
+      "updatedUtc": "2026-12-08T20:50:16.818Z",
+      "build": "projects/440521834388/locations/us-central1/builds/19421e7f-ea43-454d-8222-e8244015a3e9",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "dashboardCoverageOnRosterWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dashboardCoverageOnScopeWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "dashboardCoverageOnScopeWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "2",
+      "updatedUtc": "2026-12-08T20:51:45.808Z",
+      "build": "projects/440521834388/locations/us-central1/builds/0a559dbb-427e-46b8-84ed-4c206f226f0f",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "dashboardCoverageOnScopeWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "decideCoverageClaim",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "decideCoverageClaim",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "decidecoverageclaim-00010-tac",
+      "updatedUtc": "2026-12-09T02:25:57.149427497Z",
+      "build": "projects/440521834388/locations/us-central1/builds/ddbcf694-710a-4177-80a8-f72acb9acdde",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796783104967664",
+        "object": "decideCoverageClaim/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "decideCoverageClaim",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "decideEducationalAttendanceRequest",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "decideEducationalAttendanceRequest",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "decideeducationalattendancerequest-00016-zux",
+      "updatedUtc": "2026-12-09T03:26:23.580550949Z",
+      "build": "projects/440521834388/locations/us-central1/builds/a5ccc783-de31-4815-8a2b-d8d6d86d69b8",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796786729942130",
+        "object": "decideEducationalAttendanceRequest/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "decideEducationalAttendanceRequest",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "decideTimeBackRequest",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "decideTimeBackRequest",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "decidetimebackrequest-00010-tuh",
+      "updatedUtc": "2026-12-09T02:30:12.608859451Z",
+      "build": "projects/440521834388/locations/us-central1/builds/191e82dc-ad85-4b05-b82f-03687eeb9a5d",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796783353289682",
+        "object": "decideTimeBackRequest/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "decideTimeBackRequest",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "deleteEducationalActivityDraft",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "deleteEducationalActivityDraft",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "deleteeducationalactivitydraft-edw-d07b1ee48d",
+      "updatedUtc": "2026-12-09T00:28:38.884455668Z",
+      "build": "projects/440521834388/locations/us-central1/builds/e55c9a55-acc2-472b-b018-1c4706bdb15d",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796776055750600",
+        "object": "deleteEducationalActivityDraft/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "deleteEducationalActivityDraft",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "deleteEmployeeAccount",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "deleteEmployeeAccount",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "deleteemployeeaccount-00043-fud",
+      "updatedUtc": "2026-12-09T02:20:00.413699532Z",
+      "build": "projects/440521834388/locations/us-central1/builds/437b753a-abb9-4a53-87e6-2860c8ae5671",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796782746471609",
+        "object": "deleteEmployeeAccount/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "deleteEmployeeAccount",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "deleteMyAccount",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "deleteMyAccount",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "deletemyaccount-00011-qow",
+      "updatedUtc": "2026-12-09T02:52:35.082393355Z",
+      "build": "projects/440521834388/locations/us-central1/builds/3758a081-f7b4-4c37-b4a6-be6dfbf93f16",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796784715633116",
+        "object": "deleteMyAccount/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "deleteMyAccount",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "disableCurrentNotificationDevice",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "disableCurrentNotificationDevice",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "disablecurrentnotificationdevice-00007-viw",
+      "updatedUtc": "2026-12-09T00:44:46.715575855Z",
+      "build": "projects/440521834388/locations/us-central1/builds/333cf7bf-0009-487c-a253-55dc3e486a7f",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796777044521516",
+        "object": "disableCurrentNotificationDevice/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "disableCurrentNotificationDevice",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "dutysyncWorkbookPortalB138",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "portalGen1",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "17",
+      "updatedUtc": "2026-12-17T04:53:45.079Z",
+      "build": "projects/440521834388/locations/us-central1/builds/807b3e44-21db-48df-88a9-06dedf235561",
+      "sourceObject": "gs://gcf-sources-440521834388-us-central1/dutysyncWorkbookPortalB138-a8381b5c-6a47-47b5-88cf-1a3329cf79e4/version-17/function-source.zip#0",
+      "sourceArchiveSha256": "59487e52cad3cccdda5fe01bd6be16aba4eb1de25d7f89f345fb12bdca94ce4f",
+      "localExpected": null
+    },
+    {
+      "name": "educationalAutoEnrollmentTask",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "educationalAutoEnrollmentTask",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T18:38:49.286376813Z",
+      "build": "projects/440521834388/locations/us-central1/builds/2fe582cc-010b-4bbf-8aec-eb2baec960d0",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796755066235567",
+        "object": "services/educationalautoenrollmenttask/1796755065.237455-aabc2870368a4a7ba526b5c02f9a3a1b.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "educationalAutoEnrollmentTask",
+        "version": "v1",
+        "trigger": "taskQueue",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "educationalMandatoryAnnouncementTask",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "educationalMandatoryAnnouncementTask",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T20:08:49.536177995Z",
+      "build": "projects/440521834388/locations/us-central1/builds/e213ab00-49e3-417b-b883-35f854dd4120",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796760457290558",
+        "object": "services/educationalmandatoryannouncementtask/1796760456.141806-fb1841b50801498782679a64c6f3c5b8.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "educationalMandatoryAnnouncementTask",
+        "version": "v1",
+        "trigger": "taskQueue",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "educationalSessionReminderTask",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "educationalSessionReminderTask",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T20:11:44.983295258Z",
+      "build": "projects/440521834388/locations/us-central1/builds/fbbfe327-f216-494a-a7a0-70f272a4091e",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796760637754802",
+        "object": "services/educationalsessionremindertask/1796760636.61089-00f0e663437c4153b36e19c96094b270.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "educationalSessionReminderTask",
+        "version": "v1",
+        "trigger": "taskQueue",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "educatorHubApi",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "educatorHubApi",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "educatorhubapi-con-reuse-71e16684",
+      "updatedUtc": "2026-12-09T01:10:08.372999796Z",
+      "build": "projects/440521834388/locations/us-central1/builds/6f3e9ea7-a646-4a42-a4a0-48fb17ec64c8",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1797395711731813",
+        "object": "services/educatorhubapi/1797395711.36966-63fb862b15dd42158b0545138c25cb72.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "educatorHubApi",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "educatorSummativeApi",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "educatorSummativeApi",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "educatorsummativeapi-ed138-45c74c66",
+      "updatedUtc": "2026-12-09T01:34:06.973380488Z",
+      "build": "projects/440521834388/locations/us-central1/builds/485d24e7-a034-49d3-b3db-b9465b634392",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1797346402891628",
+        "object": "services/educatorsummativeapi/1797346402.497751-0d68336ed88e435bbccc2fb56516821c.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "educatorSummativeApi",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "endEducationalSession",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "endEducationalSession",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "endeducationalsession-00011-cek",
+      "updatedUtc": "2026-12-09T01:20:32.018001694Z",
+      "build": "projects/440521834388/locations/us-central1/builds/c96c54ea-f615-4210-931c-f8af01d6a246",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796779187338666",
+        "object": "endEducationalSession/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "endEducationalSession",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "finalizeSwapDecision",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "finalizeSwapDecision",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "finalizeswapdecision-ver-7fef4fdfe827",
+      "updatedUtc": "2026-12-09T03:04:36.867611877Z",
+      "build": "projects/440521834388/locations/us-central1/builds/38d6708a-c622-4fde-85d7-d91fadc6fcec",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796811538635680",
+        "object": "services/finalizeswapdecision/1796811536.404469-8d11270b5fce4a8d931cea22925c3ed8.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "finalizeSwapDecision",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "getEducationalSessionQr",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "getEducationalSessionQr",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "geteducationalsessionqr-eso-a5267b9a3e",
+      "updatedUtc": "2026-12-09T00:57:31.339496738Z",
+      "build": "projects/440521834388/locations/us-central1/builds/ad3c657a-4223-4df1-b0a9-595eeff9966b",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796777799069575",
+        "object": "getEducationalSessionQr/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "getEducationalSessionQr",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "getManpowerFeatureAvailability",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "getManpowerFeatureAvailability",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "getmanpowerfeatureavailability-00003-bof",
+      "updatedUtc": "2026-12-09T02:12:22.860675812Z",
+      "build": "projects/440521834388/locations/us-central1/builds/a30f21d2-21a0-4a12-976a-3f7aa56a84b9",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796782286932834",
+        "object": "getManpowerFeatureAvailability/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "getManpowerFeatureAvailability",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "getMyNotificationHistory",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "getMyNotificationHistory",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "getmynotificationhistory-00003-miw",
+      "updatedUtc": "2026-12-09T02:49:19.206022703Z",
+      "build": "projects/440521834388/locations/us-central1/builds/2f3097b1-f77f-4330-8877-d0d40b1be1ab",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796784516409803",
+        "object": "getMyNotificationHistory/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "getMyNotificationHistory",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "getNotificationHealth",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "getNotificationHealth",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "getnotificationhealth-00007-jat",
+      "updatedUtc": "2026-12-09T00:26:58.107816063Z",
+      "build": "projects/440521834388/locations/us-central1/builds/cb4da1b7-0e71-4234-b5fd-e1b62e57f05c",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796775958651180",
+        "object": "getNotificationHealth/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "getNotificationHealth",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "getSwapAutoApprovalSettings",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "getSwapAutoApprovalSettings",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "getswapautoapprovalsettings-00010-qig",
+      "updatedUtc": "2026-12-09T01:13:14.245039772Z",
+      "build": "projects/440521834388/locations/us-central1/builds/e2abe183-dfec-47bb-a577-81cd6e763c9b",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796778736974912",
+        "object": "getSwapAutoApprovalSettings/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "getSwapAutoApprovalSettings",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "googleDriveScheduleSyncApi",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "googleDriveScheduleSyncApi",
+      "serviceAccount": "dutysync-drive-b138-runtime@staff-request-app.iam.gserviceaccount.com",
+      "revision": "googledriveschedulesyncapi-cap-8f48c2b499",
+      "updatedUtc": "2026-12-12T06:13:25.544960661Z",
+      "build": "projects/440521834388/locations/us-central1/builds/c7f2448a-6f51-42e8-9cda-6f6ade0e1a9b",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1797094804171672",
+        "object": "services/googledriveschedulesyncapi/1797094802.684077-a115e9d6ffa44a2980d3ad580eb71672.zip"
+      },
+      "sourceArchiveSha256": "c481503157e752379554d54a4234459640e1b1fba0a63680645bfe6b9920e022",
+      "localExpected": null
+    },
+    {
+      "name": "importScheduleManually",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "importScheduleManually",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "importschedulemanually-b138-cf-e43a56a0",
+      "updatedUtc": "2026-12-08T18:43:51.711843984Z",
+      "build": "projects/440521834388/locations/us-central1/builds/354b2cce-cdc7-42b2-b3fb-2d07d6460c3f",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1797082301929978",
+        "object": "services/importschedulemanually/1797082300.768395-9c54851ac6254deb90ab1fc66c5ee8a3.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "importScheduleManually",
+        "version": "v1",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "1024",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "issueManpowerNeededAt1300",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "issueManpowerNeededAt1300",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "issuemanpowerneededat1300-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-08T19:55:52.059574804Z",
+      "build": "projects/440521834388/locations/us-central1/builds/1fbd070d-0a8e-4a51-ab7b-d56ee95bf1b0",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796759602835922",
+        "object": "services/issuemanpowerneededat1300/1796759601.725055-b79ccafb4b7c41369e64cf5fb87936d7.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "issueManpowerNeededAt1300",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "listScheduledBroadcasts",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "listScheduledBroadcasts",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "listscheduledbroadcasts-00004-pow",
+      "updatedUtc": "2026-12-09T02:01:57.407153564Z",
+      "build": "projects/440521834388/locations/us-central1/builds/3af625af-b021-496a-a800-5e072ebbf7d6",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796781663093318",
+        "object": "listScheduledBroadcasts/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "listScheduledBroadcasts",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadAppControl",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadAppControl",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadappcontrol-00011-ter",
+      "updatedUtc": "2026-12-09T03:24:57.672601272Z",
+      "build": "projects/440521834388/locations/us-central1/builds/06090974-a335-4c23-8c56-b58194983d84",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796786650749627",
+        "object": "loadAppControl/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadAppControl",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadAvailableEducationalSessions",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadAvailableEducationalSessions",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadavailableeducationalsessions-00016-daq",
+      "updatedUtc": "2026-12-09T00:51:02.734930775Z",
+      "build": "projects/440521834388/locations/us-central1/builds/24ca09a9-fcad-4e7a-b3e9-23ed12f043b2",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796777411560583",
+        "object": "loadAvailableEducationalSessions/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadAvailableEducationalSessions",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadEducationTimeBalanceSettings",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadEducationTimeBalanceSettings",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadeducationtimebalancesettings-00010-wom",
+      "updatedUtc": "2026-12-09T01:46:30.598944005Z",
+      "build": "projects/440521834388/locations/us-central1/builds/1ccae137-390d-48da-8ec0-9fc198a194be",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796780746587994",
+        "object": "loadEducationTimeBalanceSettings/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadEducationTimeBalanceSettings",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadEducationalActivityBundle",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadEducationalActivityBundle",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadeducationalactivitybundle-edr-ee3738f166",
+      "updatedUtc": "2026-12-09T02:15:28.569830642Z",
+      "build": "projects/440521834388/locations/us-central1/builds/d84d65e4-bc1f-442c-8974-dcc85552c9d8",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796782478136033",
+        "object": "loadEducationalActivityBundle/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadEducationalActivityBundle",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadEducationalActivityReport",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadEducationalActivityReport",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadeducationalactivityreport-edr-ee3738f166",
+      "updatedUtc": "2026-12-09T03:17:52.326192172Z",
+      "build": "projects/440521834388/locations/us-central1/builds/cbfd2263-a2db-487e-84af-8f6c49c2dc15",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796786229211771",
+        "object": "loadEducationalActivityReport/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadEducationalActivityReport",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadEducationalNotRegisteredEmployees",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadEducationalNotRegisteredEmployees",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadeducationalnotregisteredemployees-edr-ee3738f166",
+      "updatedUtc": "2026-12-09T01:17:33.803830866Z",
+      "build": "projects/440521834388/locations/us-central1/builds/5541f1a5-c053-40b4-82d0-0159fe38b16a",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796778991176276",
+        "object": "loadEducationalNotRegisteredEmployees/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadEducationalNotRegisteredEmployees",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadEducationalOperationalOverview",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadEducationalOperationalOverview",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadeducationaloperationaloverview-edr-ee3738f166",
+      "updatedUtc": "2026-12-09T01:49:50.214613415Z",
+      "build": "projects/440521834388/locations/us-central1/builds/c39194ed-a05e-43a7-9dc2-6d3149811e43",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796780942979482",
+        "object": "loadEducationalOperationalOverview/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadEducationalOperationalOverview",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadEducationalSessionOperations",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadEducationalSessionOperations",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadeducationalsessionoperations-edr-ee3738f166",
+      "updatedUtc": "2026-12-09T00:37:05.206414445Z",
+      "build": "projects/440521834388/locations/us-central1/builds/de65c936-b271-4b03-933a-8f4980d5ab73",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796776571156724",
+        "object": "loadEducationalSessionOperations/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadEducationalSessionOperations",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadManagedEducationalActivities",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadManagedEducationalActivities",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadmanagededucationalactivities-edr-ee3738f166",
+      "updatedUtc": "2026-12-09T01:08:25.392917270Z",
+      "build": "projects/440521834388/locations/us-central1/builds/1e658baa-7f2d-464e-b32f-d19f9210cdfd",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796778448825425",
+        "object": "loadManagedEducationalActivities/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadManagedEducationalActivities",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadMyEducationalBookings",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadMyEducationalBookings",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadmyeducationalbookings-00015-maz",
+      "updatedUtc": "2026-12-09T02:40:26.495419122Z",
+      "build": "projects/440521834388/locations/us-central1/builds/f4c74572-aecb-4d4a-b890-304291fc1a29",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796783964347667",
+        "object": "loadMyEducationalBookings/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadMyEducationalBookings",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadMyTimeBalance",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadMyTimeBalance",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadmytimebalance-00010-lap",
+      "updatedUtc": "2026-12-09T01:04:01.277741752Z",
+      "build": "projects/440521834388/locations/us-central1/builds/b2595be5-0f74-48e6-889a-4a4537773d31",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796778189319546",
+        "object": "loadMyTimeBalance/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadMyTimeBalance",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadOperationsPulseReadModel",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadOperationsPulseReadModel",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T20:14:57.018657288Z",
+      "build": "projects/440521834388/locations/us-central1/builds/69c88dd7-c201-4b09-965b-a3ff3bb5a3b9",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796811653718524",
+        "object": "services/loadoperationspulsereadmodel/1796811651.507709-3211088675864039aadf8def1f57d780.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadOperationsPulseReadModel",
+        "version": "v1",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "512",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadPlanBaselineControl",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadPlanBaselineControl",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T13:08:11.683641413Z",
+      "build": "projects/440521834388/locations/us-central1/builds/710c5772-53da-4bb1-a7e5-58894da723bc",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796735227325226",
+        "object": "services/loadplanbaselinecontrol/1796735226.765288-e22b8d054145422a81787464f6da64ef.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadPlanBaselineControl",
+        "version": "v1",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "512",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadSpeakerEducationalActivities",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadSpeakerEducationalActivities",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadspeakereducationalactivities-00014-lev",
+      "updatedUtc": "2026-12-09T00:48:00.498318064Z",
+      "build": "projects/440521834388/locations/us-central1/builds/90bf98a5-697b-46d1-9fce-ac86c7f362d7",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796777222951881",
+        "object": "loadSpeakerEducationalActivities/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadSpeakerEducationalActivities",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadStatsReminder0400",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "loadStatsReminder0400",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "loadstatsreminder0400-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-08T19:27:54.854601588Z",
+      "build": "projects/440521834388/locations/us-central1/builds/e67463d7-273a-44a9-aa6c-e624d2a20012",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796757994707848",
+        "object": "services/loadstatsreminder0400/1796757993.633864-f1783688355e4b25bbb735f6659bd6b6.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadStatsReminder0400",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadStatsReminder0645",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "loadStatsReminder0645",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "loadstatsreminder0645-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-08T19:37:47.636011928Z",
+      "build": "projects/440521834388/locations/us-central1/builds/9969e379-df04-4a1c-b135-9b5822801e41",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796758591701032",
+        "object": "services/loadstatsreminder0645/1796758590.592724-89ff7fb814a64d9fa8cd7a0d280c0052.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadStatsReminder0645",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadStatsReminder1600",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "loadStatsReminder1600",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "loadstatsreminder1600-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-08T20:00:13.960822405Z",
+      "build": "projects/440521834388/locations/us-central1/builds/18ada2bd-2239-4c00-8b94-7f2ed2a82da6",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796759913825146",
+        "object": "services/loadstatsreminder1600/1796759912.681463-6f938abc92b24cc68e4103b27f8246a1.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadStatsReminder1600",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadStatsReminder1845",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "loadStatsReminder1845",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "loadstatsreminder1845-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-08T20:04:38.497098194Z",
+      "build": "projects/440521834388/locations/us-central1/builds/055836b3-e5bf-44c1-8d99-1d2dc559339e",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796760205674629",
+        "object": "services/loadstatsreminder1845/1796760204.540352-cad053093a224e0da8d379d101c20554.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadStatsReminder1845",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadTimeBackOptions",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadTimeBackOptions",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadtimebackoptions-00010-kin",
+      "updatedUtc": "2026-12-09T02:54:09.716308767Z",
+      "build": "projects/440521834388/locations/us-central1/builds/0d4f034a-3332-48f3-b2ef-f9612a60c49b",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796784796774343",
+        "object": "loadTimeBackOptions/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadTimeBackOptions",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadTimeBalanceHomeSummary",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadTimeBalanceHomeSummary",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadtimebalancehomesummary-00010-quq",
+      "updatedUtc": "2026-12-09T02:47:51.269087216Z",
+      "build": "projects/440521834388/locations/us-central1/builds/f1a6ed7c-f440-407d-8fda-003059b922f4",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796784424682930",
+        "object": "loadTimeBalanceHomeSummary/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadTimeBalanceHomeSummary",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "loadTimeBalanceManagement",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "loadTimeBalanceManagement",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "loadtimebalancemanagement-00011-yiy",
+      "updatedUtc": "2026-12-09T02:06:14.602527413Z",
+      "build": "projects/440521834388/locations/us-central1/builds/cde0731d-cb85-402a-bea9-6f29e3cb83e4",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796781911671433",
+        "object": "loadTimeBalanceManagement/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "loadTimeBalanceManagement",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "manpowerOfficialCalendarApi",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "manpowerOfficialCalendarApi",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "manpowerofficialcalendarapi-00002-vem",
+      "updatedUtc": "2026-12-09T03:39:25.660884084Z",
+      "build": "projects/440521834388/locations/us-central1/builds/4d63be1b-4e28-4c37-976b-b4e4330a5e60",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796787514732527",
+        "object": "manpowerOfficialCalendarApi/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "manpowerOfficialCalendarApi",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "markNotificationRead",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "markNotificationRead",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "marknotificationread-00018-pov",
+      "updatedUtc": "2026-12-09T03:15:10.457410049Z",
+      "build": "projects/440521834388/locations/us-central1/builds/b2d8826f-5d7e-4d0d-abbe-b8dc7b056d13",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796786050407654",
+        "object": "markNotificationRead/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "markNotificationRead",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "markTimeBackScheduled",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "markTimeBackScheduled",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "marktimebackscheduled-00010-rej",
+      "updatedUtc": "2026-12-09T02:10:51.857180507Z",
+      "build": "projects/440521834388/locations/us-central1/builds/009d9242-8ea6-439a-afab-8a0635cfb05c",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796782198825025",
+        "object": "markTimeBackScheduled/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "markTimeBackScheduled",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "mutateEmployeeDirectory",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "mutateEmployeeDirectory",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "mutateemployeedirectory-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-09T01:35:37.216946960Z",
+      "build": "projects/440521834388/locations/us-central1/builds/61a9495c-2f95-4a4e-b281-7d6395081b37",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796780080481650",
+        "object": "mutateEmployeeDirectory/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "mutateEmployeeDirectory",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "mutateLoadStatsShift",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "mutateLoadStatsShift",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "mutateloadstatsshift-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-09T02:04:34.707162288Z",
+      "build": "projects/440521834388/locations/us-central1/builds/8417fb28-5149-4f1e-831c-954390598582",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796781830188588",
+        "object": "mutateLoadStatsShift/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "mutateLoadStatsShift",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "mutateManpowerVacationBooking",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "mutateManpowerVacationBooking",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "mutatemanpowervacationbooking-00002-doy",
+      "updatedUtc": "2026-12-09T02:28:35.652894573Z",
+      "build": "projects/440521834388/locations/us-central1/builds/b0948654-6c2b-4b4d-9854-53d5f22945dd",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796783274426713",
+        "object": "mutateManpowerVacationBooking/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "mutateManpowerVacationBooking",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "mutateShiftEventOperational",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "mutateShiftEventOperational",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "mutateshifteventoperational-eg-d6ddcfa17b40",
+      "updatedUtc": "2026-12-09T01:54:30.869737197Z",
+      "build": "projects/440521834388/locations/us-central1/builds/edfbccb7-edaf-4515-a7e1-be147e3279f2",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796811600539460",
+        "object": "services/mutateshifteventoperational/1796811598.091545-5546efceda634b848e98220fcb7a4b83.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "mutateShiftEventOperational",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "notifyOrienteeTrainerAssignmentChanged",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "notifyOrienteeTrainerAssignmentChanged",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "14",
+      "updatedUtc": "2026-12-15T15:07:14.140Z",
+      "build": "projects/440521834388/locations/us-central1/builds/a4b94869-e266-4943-875d-188fdef994b6",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "notifyOrienteeTrainerAssignmentChanged",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "oneDriveScheduleWebhook",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "oneDriveScheduleWebhook",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "onedriveschedulewebhook-b138-cf-e43a56a0",
+      "updatedUtc": "2026-12-09T03:19:23.227754880Z",
+      "build": "projects/440521834388/locations/us-central1/builds/2dc18590-8ce6-4d90-89c2-6d844b694d6c",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1797081804065316",
+        "object": "services/onedriveschedulewebhook/1797081802.905373-ea76e3977a10407d9a01c1f66c889f48.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "oneDriveScheduleWebhook",
+        "version": "v2",
+        "trigger": "https",
+        "location": "us-central1",
+        "memory": "512",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "pauseAdvertisement",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "pauseAdvertisement",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "pauseadvertisement-00008-xit",
+      "updatedUtc": "2026-12-09T03:32:06.740162809Z",
+      "build": "projects/440521834388/locations/us-central1/builds/cc2fbbd8-6d27-422b-91a0-d8be7e7301c3",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796787013170357",
+        "object": "pauseAdvertisement/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "pauseAdvertisement",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "personnelFileControlApi",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "personnelFileControlApi",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "personnelfilecontrolapi-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-09T01:06:55.362785246Z",
+      "build": "projects/440521834388/locations/us-central1/builds/4e779fde-e37d-4e52-90bf-a1afb21fd668",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796778277833552",
+        "object": "personnelFileControlApi/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "personnelFileControlApi",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "1024",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "previewAppControlImpact",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "previewAppControlImpact",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "previewappcontrolimpact-00009-sis",
+      "updatedUtc": "2026-12-09T02:18:31.317248400Z",
+      "build": "projects/440521834388/locations/us-central1/builds/1d2766ee-09da-4007-bd65-f01de486472d",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796782657397623",
+        "object": "previewAppControlImpact/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "previewAppControlImpact",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "previewBroadcastRecipients",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "previewBroadcastRecipients",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "previewbroadcastrecipients-00012-zed",
+      "updatedUtc": "2026-12-09T01:19:13.427861976Z",
+      "build": "projects/440521834388/locations/us-central1/builds/28564b2f-e2eb-4d27-9270-d3362abe82f4",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796779092790316",
+        "object": "previewBroadcastRecipients/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "previewBroadcastRecipients",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "previewLegacyTimeBalanceMigration",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "previewLegacyTimeBalanceMigration",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "previewlegacytimebalancemigration-00010-kuq",
+      "updatedUtc": "2026-12-09T02:16:57.793330867Z",
+      "build": "projects/440521834388/locations/us-central1/builds/b4d97371-30d5-400e-a58b-f1f74ab9a169",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796782567852792",
+        "object": "previewLegacyTimeBalanceMigration/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "previewLegacyTimeBalanceMigration",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "processDailyClinicalProgressTimeoutTask",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "processDailyClinicalProgressTimeoutTask",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "processdailyclinicalprogresstimeouttask-ed48-1f9454d0",
+      "updatedUtc": "2026-12-08T20:18:16.277746637Z",
+      "build": "projects/440521834388/locations/us-central1/builds/9f1e3019-8982-40af-8817-236e3babf9fc",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1797393830455517",
+        "object": "services/processdailyclinicalprogresstimeouttask/1797393830.067704-58699f60629b4021b1ee54296f2bacbd.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "processDailyClinicalProgressTimeoutTask",
+        "version": "v1",
+        "trigger": "taskQueue",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "processGoogleDrivePortalReceiptB138",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "processGoogleDrivePortalReceiptB138",
+      "serviceAccount": "dutysync-drive-b138-runtime@staff-request-app.iam.gserviceaccount.com",
+      "revision": "18",
+      "updatedUtc": "2026-12-17T04:52:39.682Z",
+      "build": "projects/440521834388/locations/us-central1/builds/524d723b-1ecc-4cad-bceb-0efad080fe1f",
+      "sourceObject": "gs://gcf-sources-440521834388-us-central1/processGoogleDrivePortalReceiptB138-51f9fa3f-7bc0-45e7-8c0a-5dc826ec1a0f/version-18/function-source.zip#0",
+      "sourceArchiveSha256": "c99cf28a1430ed9d635ade92031676b76fc55ee25f1e614a2ead28bce64be3a4",
+      "localExpected": null
+    },
+    {
+      "name": "processGoogleDriveScheduleSync",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "processGoogleDriveScheduleSync",
+      "serviceAccount": "dutysync-drive-b138-runtime@staff-request-app.iam.gserviceaccount.com",
+      "revision": "processgoogledriveschedulesync-cap-8f48c2b499",
+      "updatedUtc": "2026-12-12T06:14:32.190028069Z",
+      "build": "projects/440521834388/locations/us-central1/builds/e99fd769-64b7-4853-9bec-ebc33de19ea6",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1797094901840196",
+        "object": "services/processgoogledriveschedulesync/1797094900.368316-c741b264aa7a4f33aa8da064d3ce7d33.zip"
+      },
+      "sourceArchiveSha256": "61226443c04bd7c39196182d6f1069d732b5a9c117a11ec2de513547c9d9d5a0",
+      "localExpected": null
+    },
+    {
+      "name": "processOneDriveScheduleSyncQueue",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "processOneDriveScheduleSyncQueue",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "processonedriveschedulesyncqueue-b138-cf-e43a56a0",
+      "updatedUtc": "2026-12-08T19:50:28.826822789Z",
+      "build": "projects/440521834388/locations/us-central1/builds/d16aec9b-a4a7-4873-8560-a8030a675b38",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1797066242006158",
+        "object": "services/processonedriveschedulesyncqueue/1797066241.177474-2a0f365d46d4426393b2af1fc4c2db60.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "processOneDriveScheduleSyncQueue",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "1024",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "processPushDeliveryReceipts",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "processPushDeliveryReceipts",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T19:17:34.729809501Z",
+      "build": "projects/440521834388/locations/us-central1/builds/2b515c2e-b89e-44c6-9a68-a88319d3ae71",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796757376704196",
+        "object": "services/processpushdeliveryreceipts/1796757375.609683-84459a0116d440ff9faec88547b04cc5.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "processPushDeliveryReceipts",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "processScheduledBroadcastTask",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "processScheduledBroadcastTask",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T20:21:27.943473495Z",
+      "build": "projects/440521834388/locations/us-central1/builds/6820e158-43bd-46bf-afae-9ca26896d955",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796761225594603",
+        "object": "services/processscheduledbroadcasttask/1796761224.38552-b9621042f61148eb95055f52cf411ba3.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "processScheduledBroadcastTask",
+        "version": "v1",
+        "trigger": "taskQueue",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "processTraineeAttendanceAutoCheckoutTask",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "processTraineeAttendanceAutoCheckoutTask",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "processtraineeattendanceautocheckouttask-ed138-45c74c66",
+      "updatedUtc": "2026-12-08T20:25:37.293796724Z",
+      "build": "projects/440521834388/locations/us-central1/builds/55b8646c-9052-4d71-8c85-11787addba98",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1797346614395350",
+        "object": "services/processtraineeattendanceautocheckouttask/1797346613.976715-4e668d7eb15a44b6a98386658488571c.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "processTraineeAttendanceAutoCheckoutTask",
+        "version": "v1",
+        "trigger": "taskQueue",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "publishAdvertisement",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "publishAdvertisement",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "publishadvertisement-00008-poq",
+      "updatedUtc": "2026-12-09T01:02:34.367260701Z",
+      "build": "projects/440521834388/locations/us-central1/builds/361d9d79-e9a0-4582-aa3e-f7f2c7587170",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796778099065834",
+        "object": "publishAdvertisement/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "publishAdvertisement",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "publishAppControlPolicy",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "publishAppControlPolicy",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "publishappcontrolpolicy-00010-qic",
+      "updatedUtc": "2026-12-09T01:30:56.992816230Z",
+      "build": "projects/440521834388/locations/us-central1/builds/08e5e509-99e5-4bbc-bc44-855c667aed45",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796779801795196",
+        "object": "publishAppControlPolicy/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "publishAppControlPolicy",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "publishEducationalActivity",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "publishEducationalActivity",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "publisheducationalactivity-00015-fij",
+      "updatedUtc": "2026-12-09T00:30:04.824843592Z",
+      "build": "projects/440521834388/locations/us-central1/builds/49be0907-541c-424b-a84a-ae08e89fc49d",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796776154640901",
+        "object": "publishEducationalActivity/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "publishEducationalActivity",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "purgeInactivePersonnelFileOnEmployeeInactive",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "purgeInactivePersonnelFileOnEmployeeInactive",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "7",
+      "updatedUtc": "2026-12-08T20:54:59.370Z",
+      "build": "projects/440521834388/locations/us-central1/builds/a1e3ef88-caf8-4e62-882c-d012bd890d61",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "purgeInactivePersonnelFileOnEmployeeInactive",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.update",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "r3MutateClientWorkflow",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "r3MutateClientWorkflow",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "r3mutateclientworkflow-00003-xid",
+      "updatedUtc": "2026-12-09T03:12:07.171207661Z",
+      "build": "projects/440521834388/locations/us-central1/builds/1124d6f5-9bb6-4f2e-afa0-ae99fbf6d226",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796785871022400",
+        "object": "r3MutateClientWorkflow/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "r3MutateClientWorkflow",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "rcaChallengesApi",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "rcaChallengesApi",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "rcachallengesapi-00003-nux",
+      "updatedUtc": "2026-12-09T01:45:11.422198132Z",
+      "build": "projects/440521834388/locations/us-central1/builds/efd8c7c9-be00-4445-9008-11b6089bfbce",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796780663936709",
+        "object": "rcaChallengesApi/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "rcaChallengesApi",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "readDashboardEventCoverage",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "readDashboardEventCoverage",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "readdashboardeventcoverage-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-09T00:40:15.814208331Z",
+      "build": "projects/440521834388/locations/us-central1/builds/e2fda6e4-dd01-4e64-a623-65951c823884",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796811119484344",
+        "object": "services/readdashboardeventcoverage/1796811117.268657-f0ed5e04ecff41f1b9f2c429739281f7.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "readDashboardEventCoverage",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "readEducation9DCoverage",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "readEducation9DCoverage",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "readeducation9dcoverage-ed138-45c74c66",
+      "updatedUtc": "2026-12-09T03:16:37.616641975Z",
+      "build": "projects/440521834388/locations/us-central1/builds/8d72b8c1-6303-466a-8224-345df0d623a4",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1797346667456884",
+        "object": "services/readeducation9dcoverage/1797346667.067613-c7d862dfd6434a5d8580560834ae9e4d.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "readEducation9DCoverage",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "readEmployeeDirectory",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "readEmployeeDirectory",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "reademployeedirectory-00006-yey",
+      "updatedUtc": "2026-12-09T01:32:25.679561813Z",
+      "build": "projects/440521834388/locations/us-central1/builds/769e62d6-a2e6-4236-8a43-bd14f501cfa0",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796779897920274",
+        "object": "readEmployeeDirectory/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "readEmployeeDirectory",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "readShiftEventAdministrativeClosures",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "readShiftEventAdministrativeClosures",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "readshifteventadministrativeclosures-00002-xew",
+      "updatedUtc": "2026-12-09T03:23:35.731549449Z",
+      "build": "projects/440521834388/locations/us-central1/builds/f8822fa5-0c6d-4315-b289-9065ebf85d7e",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796786553256433",
+        "object": "readShiftEventAdministrativeClosures/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "readShiftEventAdministrativeClosures",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "reconcileDailyClinicalProgressTimeouts",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "reconcileDailyClinicalProgressTimeouts",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "reconciledailyclinicalprogresstimeouts-ed48-1f9454d0",
+      "updatedUtc": "2026-12-08T19:13:06.558877934Z",
+      "build": "projects/440521834388/locations/us-central1/builds/09b43763-054d-429e-b8fd-6686ea427a30",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1797393884429932",
+        "object": "services/reconciledailyclinicalprogresstimeouts/1797393884.112522-3d9419bcd34d4b03bb5ce6e3b0f26117.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "reconcileDailyClinicalProgressTimeouts",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "reconcileEducationAttendanceCorrection",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "reconcileEducationAttendanceCorrection",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "10",
+      "updatedUtc": "2026-12-08T20:56:31.420Z",
+      "build": "projects/440521834388/locations/us-central1/builds/ebfad99f-ea54-45b3-b62c-93fecaa691e2",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "reconcileEducationAttendanceCorrection",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.create",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "reconcileEducationSessionCredits",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "reconcileEducationSessionCredits",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "10",
+      "updatedUtc": "2026-12-08T20:57:54.396Z",
+      "build": "projects/440521834388/locations/us-central1/builds/3fcc1433-f824-4e49-9251-3ac869bb660f",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "reconcileEducationSessionCredits",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.update",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "reconcileLegacySwapAcceptance",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "reconcileLegacySwapAcceptance",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "9",
+      "updatedUtc": "2026-12-09T10:13:24.506Z",
+      "build": "projects/440521834388/locations/us-central1/builds/093ce5d3-2436-4c1e-bd40-d7f5c3441ae8",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "reconcileLegacySwapAcceptance",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "reconcileManpowerBookingOnWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "reconcileManpowerBookingOnWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "3",
+      "updatedUtc": "2026-12-08T21:00:59.936Z",
+      "build": "projects/440521834388/locations/us-central1/builds/d3d067cd-c708-4e9e-862e-25264badaeca",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "reconcileManpowerBookingOnWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "regenerateEducationalSessionQr",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "regenerateEducationalSessionQr",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "regenerateeducationalsessionqr-eso-a5267b9a3e",
+      "updatedUtc": "2026-12-09T00:33:55.185642470Z",
+      "build": "projects/440521834388/locations/us-central1/builds/447158c0-9d8d-4fab-b673-b3234bfd5b62",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796776381029548",
+        "object": "regenerateEducationalSessionQr/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "regenerateEducationalSessionQr",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "registerEducationalCourse",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "registerEducationalCourse",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "registereducationalcourse-00007-wew",
+      "updatedUtc": "2026-12-09T02:38:49.377337787Z",
+      "build": "projects/440521834388/locations/us-central1/builds/c26b3f19-9fbf-4c8b-8d2b-355fc68ba6b7",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796783870296845",
+        "object": "registerEducationalCourse/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "registerEducationalCourse",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "registerKnownAppRelease",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "registerKnownAppRelease",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "registerknownapprelease-00008-new",
+      "updatedUtc": "2026-12-09T02:24:28.038988938Z",
+      "build": "projects/440521834388/locations/us-central1/builds/9b005261-f8b2-4ee9-9f73-73a62af27a28",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796783015184139",
+        "object": "registerKnownAppRelease/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "registerKnownAppRelease",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "registerNotificationDevice",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "registerNotificationDevice",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "registernotificationdevice-00010-buk",
+      "updatedUtc": "2026-12-09T01:57:35.747979225Z",
+      "build": "projects/440521834388/locations/us-central1/builds/5b7d6df9-3d3c-49df-887c-c7e8d08c0a49",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796781412618870",
+        "object": "registerNotificationDevice/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "registerNotificationDevice",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "requestCoverageClaim",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "requestCoverageClaim",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "requestcoverageclaim-00010-nup",
+      "updatedUtc": "2026-12-09T01:56:14.311215710Z",
+      "build": "projects/440521834388/locations/us-central1/builds/4ce18a6e-31d0-4446-8cbe-e78d54980d47",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796781314600639",
+        "object": "requestCoverageClaim/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "requestCoverageClaim",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "requestOneDriveScheduleSync",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "requestOneDriveScheduleSync",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "requestonedriveschedulesync-b138-cf-e43a56a0",
+      "updatedUtc": "2026-12-09T01:43:17.582865403Z",
+      "build": "projects/440521834388/locations/us-central1/builds/a733a032-56d3-4ed6-a863-5765c0780cd0",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1797082424376736",
+        "object": "services/requestonedriveschedulesync/1797082423.208344-acf5d4afa98b47c4812104567f0d29e3.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "requestOneDriveScheduleSync",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "requestTimeBack",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "requestTimeBack",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "requesttimeback-00010-qel",
+      "updatedUtc": "2026-12-09T03:36:26.483380875Z",
+      "build": "projects/440521834388/locations/us-central1/builds/e1902de0-632c-4ff4-ace3-3c902cb495a1",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796787338943840",
+        "object": "requestTimeBack/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "requestTimeBack",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "resetEmployeeTemporaryPassword",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "resetEmployeeTemporaryPassword",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "resetemployeetemporarypassword-00043-xed",
+      "updatedUtc": "2026-12-09T03:10:37.664844734Z",
+      "build": "projects/440521834388/locations/us-central1/builds/8cd204bf-a0c2-4d7c-bca8-01dd773a36b6",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796785775746902",
+        "object": "resetEmployeeTemporaryPassword/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "resetEmployeeTemporaryPassword",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "respondToSwap",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "respondToSwap",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "respondtoswap-ver-7fef4fdfe827",
+      "updatedUtc": "2026-12-09T02:21:28.160879993Z",
+      "build": "projects/440521834388/locations/us-central1/builds/61c83a36-4577-4a8a-a379-142f2578e649",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796811438658499",
+        "object": "services/respondtoswap/1796811436.323253-783d615eedfa4fc88bc5fe3e88ad1152.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "respondToSwap",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "resumeAdvertisement",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "resumeAdvertisement",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "resumeadvertisement-00008-luk",
+      "updatedUtc": "2026-12-09T01:38:30.524255156Z",
+      "build": "projects/440521834388/locations/us-central1/builds/1d6139c8-4021-43cb-886e-800b2df2ff1f",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796780179437871",
+        "object": "resumeAdvertisement/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "resumeAdvertisement",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "reviewAccessRequest",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "reviewAccessRequest",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "reviewaccessrequest-00015-buj",
+      "updatedUtc": "2026-12-09T03:20:38.361879033Z",
+      "build": "projects/440521834388/locations/us-central1/builds/eb7a7db3-3413-4fd5-8b99-7b4daa44a969",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796786395845703",
+        "object": "reviewAccessRequest/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "reviewAccessRequest",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "rollbackAdvertisement",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "rollbackAdvertisement",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "rollbackadvertisement-00008-get",
+      "updatedUtc": "2026-12-09T02:59:27.962201645Z",
+      "build": "projects/440521834388/locations/us-central1/builds/d331ce5e-1b15-4e0b-a8ba-9e1c5bf0f3a2",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796785121047037",
+        "object": "rollbackAdvertisement/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "rollbackAdvertisement",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "rollbackAppControlPolicy",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "rollbackAppControlPolicy",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "rollbackappcontrolpolicy-00010-hug",
+      "updatedUtc": "2026-12-09T01:52:53.529083003Z",
+      "build": "projects/440521834388/locations/us-central1/builds/cb068a5a-a046-40dc-b13c-8c492343c8af",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796781118224278",
+        "object": "rollbackAppControlPolicy/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "rollbackAppControlPolicy",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "saveAdvertisementDraft",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "saveAdvertisementDraft",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "saveadvertisementdraft-00008-zer",
+      "updatedUtc": "2026-12-09T02:09:23.573102696Z",
+      "build": "projects/440521834388/locations/us-central1/builds/05752487-6cdf-46a8-a585-bb540c570efd",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796782113530151",
+        "object": "saveAdvertisementDraft/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "saveAdvertisementDraft",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "saveAppControlDraft",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "saveAppControlDraft",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "saveappcontroldraft-00009-moh",
+      "updatedUtc": "2026-12-09T02:43:27.344207296Z",
+      "build": "projects/440521834388/locations/us-central1/builds/618e048d-84e5-48cf-9be4-722c6bffe42a",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796784156616626",
+        "object": "saveAppControlDraft/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "saveAppControlDraft",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "saveEducationTimeBalanceSettings",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "saveEducationTimeBalanceSettings",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "saveeducationtimebalancesettings-00010-buk",
+      "updatedUtc": "2026-12-09T01:41:39.064965327Z",
+      "build": "projects/440521834388/locations/us-central1/builds/8def71eb-98a0-4819-a2ad-d1c296fa499b",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796780457126141",
+        "object": "saveEducationTimeBalanceSettings/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "saveEducationTimeBalanceSettings",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "saveEducationalActivityDraft",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "saveEducationalActivityDraft",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "saveeducationalactivitydraft-edw-d07b1ee48d",
+      "updatedUtc": "2026-12-09T01:24:51.147000163Z",
+      "build": "projects/440521834388/locations/us-central1/builds/3e576f6a-544e-4076-9d4c-2b74b9fd4575",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796779446916272",
+        "object": "saveEducationalActivityDraft/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "saveEducationalActivityDraft",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "saveOperationsCapacityPeriod",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "saveOperationsCapacityPeriod",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T20:33:03.550132978Z",
+      "build": "projects/440521834388/locations/us-central1/builds/a70817e5-6c34-4089-bdcb-654487a42135",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796761916726224",
+        "object": "services/saveoperationscapacityperiod/1796761915.60741-823f24d9ea9f4d92ad2a9a3871dc28ce.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "saveOperationsCapacityPeriod",
+        "version": "v1",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "512",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "saveTimeBalancePolicy",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "saveTimeBalancePolicy",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "savetimebalancepolicy-00010-dig",
+      "updatedUtc": "2026-12-09T01:27:54.197843001Z",
+      "build": "projects/440521834388/locations/us-central1/builds/ea6dc8a2-b9da-4ae7-8f11-6358f6eb5a4d",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796779624424585",
+        "object": "saveTimeBalancePolicy/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "saveTimeBalancePolicy",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "scheduleBroadcastNotification",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "scheduleBroadcastNotification",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "schedulebroadcastnotification-00004-bel",
+      "updatedUtc": "2026-12-09T03:22:00.751401542Z",
+      "build": "projects/440521834388/locations/us-central1/builds/cf6a1af8-cb82-4b20-b083-b9668f2da9f9",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796786474464078",
+        "object": "scheduleBroadcastNotification/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "scheduleBroadcastNotification",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "searchNewEventEmployees",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "searchNewEventEmployees",
+      "serviceAccount": "dutysync-event-search@staff-request-app.iam.gserviceaccount.com",
+      "revision": "searchneweventemployees-eg-62f2360e49a5",
+      "updatedUtc": "2026-12-09T02:51:03.175538509Z",
+      "build": "projects/440521834388/locations/us-central1/builds/27861260-f8ae-48d7-bc12-0be945dbbf9b",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796811501532626",
+        "object": "services/searchneweventemployees/1796811499.327697-8ac922b4482e4efa95dcca964b9f143f.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "searchNewEventEmployees",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "512",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "searchTimeBalanceEmployees",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "searchTimeBalanceEmployees",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "searchtimebalanceemployees-00010-soh",
+      "updatedUtc": "2026-12-09T03:08:57.377672904Z",
+      "build": "projects/440521834388/locations/us-central1/builds/cf8eb544-1385-4eef-8c60-33761dcb7ea2",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796785693960506",
+        "object": "searchTimeBalanceEmployees/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "searchTimeBalanceEmployees",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "sendBroadcastNotification",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "sendBroadcastNotification",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "sendbroadcastnotification-00030-yoz",
+      "updatedUtc": "2026-12-09T00:38:37.427050924Z",
+      "build": "projects/440521834388/locations/us-central1/builds/3225eb46-384e-4d23-b7e6-d9b20507940b",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796776664037267",
+        "object": "sendBroadcastNotification/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "sendBroadcastNotification",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "sendEducationalMandatoryAnnouncement",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "sendEducationalMandatoryAnnouncement",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "sendeducationalmandatoryannouncement-00016-puj",
+      "updatedUtc": "2026-12-09T00:52:49.863978739Z",
+      "build": "projects/440521834388/locations/us-central1/builds/6a34d7ce-8248-4946-94ba-75eac6372615",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796777509499471",
+        "object": "sendEducationalMandatoryAnnouncement/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "sendEducationalMandatoryAnnouncement",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "sendPushOnNotificationCreated",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "sendPushOnNotificationCreated",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "52",
+      "updatedUtc": "2026-12-15T15:08:36.456Z",
+      "build": "projects/440521834388/locations/us-central1/builds/4c1152e9-9d4a-488d-bdf9-f2f81766121f",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "sendPushOnNotificationCreated",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.create",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "setEducationalAttendanceOpen",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "setEducationalAttendanceOpen",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "seteducationalattendanceopen-eso-a5267b9a3e",
+      "updatedUtc": "2026-12-09T00:41:47.412491984Z",
+      "build": "projects/440521834388/locations/us-central1/builds/5d4e2d68-447c-4d7b-bf0f-b37021f897d2",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796776853322701",
+        "object": "setEducationalAttendanceOpen/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "setEducationalAttendanceOpen",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "setNotificationDeviceEnabled",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "setNotificationDeviceEnabled",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "setnotificationdeviceenabled-00007-keh",
+      "updatedUtc": "2026-12-09T01:59:07.748224702Z",
+      "build": "projects/440521834388/locations/us-central1/builds/0e9645b3-d00c-4d71-b649-9251938f819f",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796781489092081",
+        "object": "setNotificationDeviceEnabled/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "setNotificationDeviceEnabled",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "setSwapAutoApprovalEnabled",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "setSwapAutoApprovalEnabled",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "setswapautoapprovalenabled-00010-luw",
+      "updatedUtc": "2026-12-09T00:49:27.976154421Z",
+      "build": "projects/440521834388/locations/us-central1/builds/3bbdc5d0-e4ac-4d6e-98bd-2027ab361385",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796777318709918",
+        "object": "setSwapAutoApprovalEnabled/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "setSwapAutoApprovalEnabled",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "stageEducationalSessionReminders",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "https",
+      "entryPoint": "stageEducationalSessionReminders",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T19:21:38.772618168Z",
+      "build": "projects/440521834388/locations/us-central1/builds/0e90994a-f2f3-4940-869a-9595aa7e7533",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796757619310733",
+        "object": "services/stageeducationalsessionreminders/1796757618.259472-5dd2f21825fd48ccbaacbbc241e16f0d.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "stageEducationalSessionReminders",
+        "version": "v1",
+        "trigger": "scheduled",
+        "location": "us-central1",
+        "memory": "512",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "stagePlanBaselineOverride",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "stagePlanBaselineOverride",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": null,
+      "updatedUtc": "2026-12-08T20:36:18.782285144Z",
+      "build": "projects/440521834388/locations/us-central1/builds/3f13b4fb-54ca-48bc-8a96-75f12992ac7b",
+      "sourceObject": {
+        "bucket": "run-sources-staff-request-app-us-central1",
+        "generation": "1796762112263971",
+        "object": "services/stageplanbaselineoverride/1796762111.144821-b1f6024228374dc9a26962e6866de89d.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "stagePlanBaselineOverride",
+        "version": "v1",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "512",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "startEducationalSession",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "startEducationalSession",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "starteducationalsession-eso-a5267b9a3e",
+      "updatedUtc": "2026-12-09T02:00:29.647336084Z",
+      "build": "projects/440521834388/locations/us-central1/builds/3180598a-f68a-49a3-b8de-21a3ad8f7445",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796781586322735",
+        "object": "startEducationalSession/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "startEducationalSession",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "submitAccessRequest",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "submitAccessRequest",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "submitaccessrequest-00015-taj",
+      "updatedUtc": "2026-12-09T01:23:25.587280357Z",
+      "build": "projects/440521834388/locations/us-central1/builds/f9ec4fe6-b02a-4512-bc04-fe4ec0fc3488",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796779358655618",
+        "object": "submitAccessRequest/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "submitAccessRequest",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "submitEducationalAttendanceRequest",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "submitEducationalAttendanceRequest",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "submiteducationalattendancerequest-00014-van",
+      "updatedUtc": "2026-12-09T01:15:54.015630930Z",
+      "build": "projects/440521834388/locations/us-central1/builds/b5ce2164-7e6a-4bc2-904c-59b074861d50",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796778835148676",
+        "object": "submitEducationalAttendanceRequest/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "submitEducationalAttendanceRequest",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "submitManpowerNeededResponse",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "submitManpowerNeededResponse",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "submitmanpowerneededresponse-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-09T02:56:28.527150508Z",
+      "build": "projects/440521834388/locations/us-central1/builds/c956318f-5ffd-4121-a32b-fc97d7ea1b48",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796784894845165",
+        "object": "submitManpowerNeededResponse/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "submitManpowerNeededResponse",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncEmployeeAccessPrincipalOnWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncEmployeeAccessPrincipalOnWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "7",
+      "updatedUtc": "2026-12-08T21:03:43.439Z",
+      "build": "projects/440521834388/locations/us-central1/builds/47ff8237-c983-47fc-9c50-032d38d0371d",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncEmployeeAccessPrincipalOnWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncEventNotificationsOnWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncEventNotificationsOnWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "17",
+      "updatedUtc": "2026-12-08T21:05:20.681Z",
+      "build": "projects/440521834388/locations/us-central1/builds/37f8d0ad-d150-4416-8fae-ca5d24a8ac6a",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncEventNotificationsOnWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncNotificationDevicesOnEmployeeAccessChange",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncNotificationDevicesOnEmployeeAccessChange",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "7",
+      "updatedUtc": "2026-12-08T21:06:52.927Z",
+      "build": "projects/440521834388/locations/us-central1/builds/d9244f28-e5b4-43b9-875c-3c720a80f3db",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncNotificationDevicesOnEmployeeAccessChange",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncOperationsPulseOnBookingWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncOperationsPulseOnBookingWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "11",
+      "updatedUtc": "2026-12-08T21:11:37.591Z",
+      "build": "projects/440521834388/locations/us-central1/builds/818ac337-f8e9-4c05-8309-eb75f6fb6f3e",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncOperationsPulseOnBookingWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncOperationsPulseOnCapacityWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncOperationsPulseOnCapacityWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "10",
+      "updatedUtc": "2026-12-08T21:13:00.875Z",
+      "build": "projects/440521834388/locations/us-central1/builds/510785d8-8d49-4ede-830f-0baeca020e33",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncOperationsPulseOnCapacityWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncOperationsPulseOnCoverageSettingsWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncOperationsPulseOnCoverageSettingsWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "11",
+      "updatedUtc": "2026-12-08T21:14:19.138Z",
+      "build": "projects/440521834388/locations/us-central1/builds/1fbc0b2c-5f18-404f-ad81-7d60819cfb1d",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncOperationsPulseOnCoverageSettingsWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncOperationsPulseOnEducationalActivityWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncOperationsPulseOnEducationalActivityWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "11",
+      "updatedUtc": "2026-12-08T21:15:35.978Z",
+      "build": "projects/440521834388/locations/us-central1/builds/72b32fa2-b105-449e-801a-03e399250f5b",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncOperationsPulseOnEducationalActivityWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncOperationsPulseOnLoadStatsWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncOperationsPulseOnLoadStatsWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "11",
+      "updatedUtc": "2026-12-08T21:17:01.760Z",
+      "build": "projects/440521834388/locations/us-central1/builds/50912761-694b-4173-a4ad-a2230c487b38",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncOperationsPulseOnLoadStatsWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncOperationsPulseOnPlanBaselineWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncOperationsPulseOnPlanBaselineWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "10",
+      "updatedUtc": "2026-12-08T21:18:31.434Z",
+      "build": "projects/440521834388/locations/us-central1/builds/6de293e7-1062-406a-9d64-a377d2c30566",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncOperationsPulseOnPlanBaselineWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncOperationsPulseOnRequestWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncOperationsPulseOnRequestWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "11",
+      "updatedUtc": "2026-12-08T21:20:05.343Z",
+      "build": "projects/440521834388/locations/us-central1/builds/4f335985-b999-4ead-846b-42ae0d25b69f",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncOperationsPulseOnRequestWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncOperationsPulseOnRosterUploadWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncOperationsPulseOnRosterUploadWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "12",
+      "updatedUtc": "2026-12-08T21:21:08.728Z",
+      "build": "projects/440521834388/locations/us-central1/builds/1dd808a1-5455-4663-8813-14c7a7b6ea26",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncOperationsPulseOnRosterUploadWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncOperationsPulseOnShiftEventWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncOperationsPulseOnShiftEventWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "13",
+      "updatedUtc": "2026-12-08T21:22:45.009Z",
+      "build": "projects/440521834388/locations/us-central1/builds/ec21163d-57f6-4cb2-8330-57084750ad82",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncOperationsPulseOnShiftEventWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "syncOperationsPulseOnSwapWrite",
+      "generation": "v1",
+      "runtime": "nodejs22",
+      "region": "us-central1",
+      "triggerObserved": "firestore:write",
+      "entryPoint": "syncOperationsPulseOnSwapWrite",
+      "serviceAccount": "staff-request-app@appspot.gserviceaccount.com",
+      "revision": "11",
+      "updatedUtc": "2026-12-08T21:24:08.184Z",
+      "build": "projects/440521834388/locations/us-central1/builds/984d8c88-1ec5-4f95-b36c-ec9b766ab5b3",
+      "sourceObject": null,
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "syncOperationsPulseOnSwapWrite",
+        "version": "v1",
+        "trigger": "providers/cloud.firestore/eventTypes/document.write",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "technicalSupportApi",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "technicalSupportApi",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "technicalsupportapi-00003-hoc",
+      "updatedUtc": "2026-12-09T00:55:57.135707422Z",
+      "build": "projects/440521834388/locations/us-central1/builds/a18dacc7-c525-49e2-8960-552144a7bbb2",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796777712997847",
+        "object": "technicalSupportApi/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "technicalSupportApi",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "traineeAttendanceApi",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "traineeAttendanceApi",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "traineeattendanceapi-con-report-18fac15b",
+      "updatedUtc": "2026-12-09T01:29:26.276332836Z",
+      "build": "projects/440521834388/locations/us-central1/builds/746d9380-9c66-4ba7-ad74-d505ed90e38f",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1797346350907914",
+        "object": "services/traineeattendanceapi/1797346350.507923-09e9eb39880340648b10268cb417b52b.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "traineeAttendanceApi",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "updateAdsSettings",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "updateAdsSettings",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "updateadssettings-00007-xiz",
+      "updatedUtc": "2026-12-09T01:11:41.683851621Z",
+      "build": "projects/440521834388/locations/us-central1/builds/72672d39-55d0-4085-b26f-2d1ed8ad35f9",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796778644488617",
+        "object": "updateAdsSettings/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "updateAdsSettings",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "updateCoverageOpportunity",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "updateCoverageOpportunity",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "updatecoverageopportunity-00010-wow",
+      "updatedUtc": "2026-12-09T02:44:47.145026435Z",
+      "build": "projects/440521834388/locations/us-central1/builds/e4618264-0ff3-49d5-b770-f34f486132ad",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796784247627522",
+        "object": "updateCoverageOpportunity/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "updateCoverageOpportunity",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "updateEducationalActivityStatus",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "updateEducationalActivityStatus",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "updateeducationalactivitystatus-00015-vix",
+      "updatedUtc": "2026-12-09T02:46:26.362146891Z",
+      "build": "projects/440521834388/locations/us-central1/builds/b8ad98ed-60dc-4874-91db-e150cfc51fa8",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796784328795777",
+        "object": "updateEducationalActivityStatus/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "updateEducationalActivityStatus",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "updateEducationalManualAttendance",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "updateEducationalManualAttendance",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "updateeducationalmanualattendance-eso-a5267b9a3e",
+      "updatedUtc": "2026-12-09T01:48:19.736788539Z",
+      "build": "projects/440521834388/locations/us-central1/builds/4d0b2292-79d4-41d6-b839-2170dfbac31e",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796780831254705",
+        "object": "updateEducationalManualAttendance/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "updateEducationalManualAttendance",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "updatePublishedEducationalActivity",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "updatePublishedEducationalActivity",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "updatepublishededucationalactivity-00014-kog",
+      "updatedUtc": "2026-12-09T00:46:26.684190181Z",
+      "build": "projects/440521834388/locations/us-central1/builds/25a0a4b8-66ef-4bf4-807d-b00ad1d27ead",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796777128827751",
+        "object": "updatePublishedEducationalActivity/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "updatePublishedEducationalActivity",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "validateActingSupervisorAccess",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "validateActingSupervisorAccess",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "validateactingsupervisoraccess-safe-9251af3f56e0",
+      "updatedUtc": "2026-12-09T02:03:12.018316061Z",
+      "build": "projects/440521834388/locations/us-central1/builds/20483850-420d-41a6-b6de-eb0ca5ae1145",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796781751216059",
+        "object": "validateActingSupervisorAccess/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "validateActingSupervisorAccess",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "validateAppControlDraft",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "validateAppControlDraft",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "validateappcontroldraft-00009-jaq",
+      "updatedUtc": "2026-12-09T02:57:50.283137828Z",
+      "build": "projects/440521834388/locations/us-central1/builds/2f55d1a4-42fb-4c68-8795-2cfdc88d1f83",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796785029153959",
+        "object": "validateAppControlDraft/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "validateAppControlDraft",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    },
+    {
+      "name": "withdrawEducationalAttendanceRequest",
+      "generation": "v2",
+      "runtime": "nodejs24",
+      "region": "us-central1",
+      "triggerObserved": "callable",
+      "entryPoint": "withdrawEducationalAttendanceRequest",
+      "serviceAccount": "440521834388-compute@developer.gserviceaccount.com",
+      "revision": "withdraweducationalattendancerequest-00010-mop",
+      "updatedUtc": "2026-12-09T02:22:57.570220455Z",
+      "build": "projects/440521834388/locations/us-central1/builds/a92f2c59-cbd8-4747-899e-de1d8e050381",
+      "sourceObject": {
+        "bucket": "gcf-v2-sources-440521834388-us-central1",
+        "generation": "1796782924416475",
+        "object": "withdrawEducationalAttendanceRequest/function-source.zip"
+      },
+      "sourceArchiveSha256": null,
+      "localExpected": {
+        "name": "withdrawEducationalAttendanceRequest",
+        "version": "v2",
+        "trigger": "callable",
+        "location": "us-central1",
+        "memory": "256",
+        "runtime": "nodejs22"
+      }
+    }
+  ],
+  "gen1CurrentVersusApprovedV4Source": {
+    "dutysyncWorkbookPortalB138": {
+      "changed": 15,
+      "added": 8,
+      "removed": 0,
+      "baseline": "DutySync-B138-PortalReceipt-04f51eae9d30/test-portal-v4",
+      "currentVersion": "17"
+    },
+    "processGoogleDrivePortalReceiptB138": {
+      "changed": 33,
+      "added": 81,
+      "removed": 0,
+      "baseline": "DutySync-B138-PortalReceipt-04f51eae9d30/test-receipt-v4",
+      "currentVersion": "18"
+    }
+  }
+}

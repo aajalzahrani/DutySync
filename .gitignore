@@ -41,6 +41,11 @@ DutySync-*.zip
 
 
 # Sensitive local credentials
+# Emulator/runtime overrides can contain real secrets. Never stage them.
+.env
+.env.*
+.secret.local
+.secret.*.local
 serviceAccountKey.json
 credentials.json
 credentials/
@@ -75,3 +80,33 @@ functions/scripts/
 audit-input-*/
 audit-output/
 *.backup-*
+.portal-web-dist/
+
+# Local signed release binaries and generated release audit reports
+/release-artifacts/
+
+# Local generated output, archives, and preservation copies
+/DutySync-Backups/
+/DutySync-patch-backups/
+/_patch-backups/
+/coverage/
+/build/
+/out/
+/temp/
+/tmp/
+/.cache/
+/.turbo/
+*.log
+*.tmp
+*.bak
+*.old
+*.orig
+*.rej
+*.7z
+*.rar
+*.tar
+*.tgz
+*.gz
+
+# Local real-world regression fixture; never commit personal data
+/scripts/fixtures/personnel-life-support/013747_2_7.pdf

@@ -1,0 +1,393 @@
+[
+  {
+    "name": "release-verify",
+    "command": [
+      "npm.cmd",
+      "run",
+      "release:verify"
+    ],
+    "startedUtc": "2026-12-20T03:36:58.940339+00:00",
+    "endedUtc": "2026-12-20T03:38:13.985990+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/00-release-verify.log",
+    "last": [
+      "PASS: Firestore production mutations remain hard blocked while Showcase runtime is active",
+      "PASS: Cloud Functions remain hard blocked while Showcase runtime is active",
+      "PASS: Employee Management explains preview isolation without implementation copy",
+      "PASS: Primary Owner protection is visibly explained in Employee Management",
+      "executive-showcase-user-assignment-smoke: 32 assertions passed"
+    ]
+  },
+  {
+    "name": "scheduling",
+    "command": [
+      "npm.cmd",
+      "run",
+      "scheduling:smoke"
+    ],
+    "startedUtc": "2026-12-20T03:38:13.986160+00:00",
+    "endedUtc": "2026-12-20T03:40:08.830757+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/01-scheduling.log",
+    "last": [
+      "PASS scheduling smoke: isolatedEmulatorDraftAdapter",
+      "PASS scheduling smoke: emulatorIoProductionDesign",
+      "PASS scheduling smoke: realisticOwnerTrialMode",
+      "PASS scheduling smoke: schedulingOwnerWorkflowContract",
+      "Executed 113 scheduling smoke tests."
+    ]
+  },
+  {
+    "name": "firebase-migration",
+    "command": [
+      "npm.cmd",
+      "run",
+      "firebase:release-gate:smoke"
+    ],
+    "startedUtc": "2026-12-20T03:40:08.831086+00:00",
+    "endedUtc": "2026-12-20T03:40:12.014508+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/02-firebase-migration.log",
+    "last": [
+      "",
+      "> dutysync@1.18.0 firebase:release-gate:smoke",
+      "> node scripts/firebase-production-release-gate-b138-smoke.js",
+      "",
+      "B138 PROTECTION MIGRATION: 280 pinned files, 13 reviewed query changes, 5 negative tamper checks PASS; original B137 contract preserved"
+    ]
+  },
+  {
+    "name": "notification-lifecycle",
+    "command": [
+      "npx.cmd",
+      "tsx",
+      "scripts/notification-lifecycle-smoke.ts"
+    ],
+    "startedUtc": "2026-12-20T03:40:12.014606+00:00",
+    "endedUtc": "2026-12-20T03:40:15.258160+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/03-notification-lifecycle.log",
+    "last": [
+      "PASS: entity authorization is role-aware and does not grant all management roles globally",
+      "PASS: handled response TTL is bounded to seven days",
+      "PASS: production coordinator covers cold start, pending session, dedupe, stale offline, account switch, and missing entity",
+      "PASS: in-app mark-read keeps optimistic rollback and uses the same service",
+      "Notification lifecycle smoke passed: 8/8"
+    ]
+  },
+  {
+    "name": "notification-budget",
+    "command": [
+      "npx.cmd",
+      "tsx",
+      "scripts/notification-read-write-budget-smoke.ts"
+    ],
+    "startedUtc": "2026-12-20T03:40:15.258285+00:00",
+    "endedUtc": "2026-12-20T03:40:18.644368+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/04-notification-budget.log",
+    "last": [
+      "PASS: client workflows add zero direct notification document writes",
+      "PASS: swap workflow adds no client-side notification write budget",
+      "PASS: device registration single-flight and cooldown implementation is unchanged",
+      "PASS: no notification correction introduces client Firestore writes beyond mark-read callable",
+      "Notification read/write budget smoke passed: 9/9"
+    ]
+  },
+  {
+    "name": "notification-ownership",
+    "command": [
+      "node",
+      "scripts/notification-ownership-closure-smoke.cjs"
+    ],
+    "startedUtc": "2026-12-20T03:40:18.644549+00:00",
+    "endedUtc": "2026-12-20T03:40:19.466522+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/05-notification-ownership.log",
+    "last": [
+      "PASS Blocked or switched sessions cannot read notification history",
+      "PASS Scoped cache policy retains only its own UID-bound row",
+      "PASS Foreign UID is rejected even inside a matching envelope",
+      "PASS Orphan cached rows are never presented as historical proof",
+      "PASS UID-less history rows never become offline ownership proof"
+    ]
+  },
+  {
+    "name": "events-workflow-smoke.ts",
+    "command": [
+      "npx.cmd",
+      "tsx",
+      "scripts/events-workflow-smoke.ts"
+    ],
+    "startedUtc": "2026-12-20T03:40:19.466645+00:00",
+    "endedUtc": "2026-12-20T03:40:22.735298+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/06-events-workflow-smoke-ts.log",
+    "last": [
+      "PASS two rapid actions execute one write through the production guard and transaction helper",
+      "PASS deep links open loaded and unloaded Events with at most one direct read",
+      "PASS immediate schedule impact status set remains unchanged",
+      "PASS production screen uses centralized data, filters, transaction, and deep-link helpers",
+      "EVENTS WORKFLOW SMOKE PASSED: 22"
+    ]
+  },
+  {
+    "name": "events-data-source-pagination-smoke.ts",
+    "command": [
+      "npx.cmd",
+      "tsx",
+      "scripts/events-data-source-pagination-smoke.ts"
+    ],
+    "startedUtc": "2026-12-20T03:40:22.735434+00:00",
+    "endedUtc": "2026-12-20T03:40:26.298679+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/07-events-data-source-pagination-smoke-ts.log",
+    "last": [
+      "Events data-source pagination smoke passed: 199 assertions"
+    ]
+  },
+  {
+    "name": "events-firestore-operation-budget-smoke.ts",
+    "command": [
+      "npx.cmd",
+      "tsx",
+      "scripts/events-firestore-operation-budget-smoke.ts"
+    ],
+    "startedUtc": "2026-12-20T03:40:26.298744+00:00",
+    "endedUtc": "2026-12-20T03:40:28.270079+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/08-events-firestore-operation-budget-smoke-ts.log",
+    "last": [
+      "        \"maximumConcurrency\": 6",
+      "      }",
+      "    }",
+      "  ]",
+      "}"
+    ]
+  },
+  {
+    "name": "events-operational-mutation-smoke.ts",
+    "command": [
+      "npx.cmd",
+      "tsx",
+      "scripts/events-operational-mutation-smoke.ts"
+    ],
+    "startedUtc": "2026-12-20T03:40:28.270156+00:00",
+    "endedUtc": "2026-12-20T03:40:30.029883+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/09-events-operational-mutation-smoke-ts.log",
+    "last": [
+      "events-operational-mutation-smoke: 66 assertions passed"
+    ]
+  },
+  {
+    "name": "dashboard-live-event-refresh-phase4-smoke.ts",
+    "command": [
+      "npx.cmd",
+      "tsx",
+      "scripts/dashboard-live-event-refresh-phase4-smoke.ts"
+    ],
+    "startedUtc": "2026-12-20T03:40:30.029976+00:00",
+    "endedUtc": "2026-12-20T03:40:31.493765+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/10-dashboard-live-event-refresh-phase4-smoke-ts.log",
+    "last": [
+      "PASS: Phase 4 pure helper has no runtime/Firebase dependency",
+      "PASS: Supervisor visible labels are generated from canonical operational group data",
+      "PASS: Shift-code option source introduces no textual emoji",
+      "",
+      "Dashboard live Event refresh Phase 4 smoke passed: 63 assertions"
+    ]
+  },
+  {
+    "name": "events-premium-r4-cross-page-smoke.cjs",
+    "command": [
+      "node",
+      "scripts/events-premium-r4-cross-page-smoke.cjs"
+    ],
+    "startedUtc": "2026-12-20T03:40:31.493869+00:00",
+    "endedUtc": "2026-12-20T03:40:31.613998+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/11-events-premium-r4-cross-page-smoke-cjs.log",
+    "last": [
+      "EVENTS PREMIUM R4 CROSS-PAGE CONTRACT: 43 static checks PASS (Emulator and functional parity still mandatory)"
+    ]
+  },
+  {
+    "name": "educator-hub-trainee-events-v170-smoke.js",
+    "command": [
+      "node",
+      "scripts/educator-hub-trainee-events-v170-smoke.js"
+    ],
+    "startedUtc": "2026-12-20T03:40:31.614047+00:00",
+    "endedUtc": "2026-12-20T03:40:31.988419+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/12-educator-hub-trainee-events-v170-smoke-js.log",
+    "last": [
+      "PASS trainer Home receives active events for assigned trainees",
+      "PASS trainee Home receives own active event",
+      "PASS day status returns active events for educator surfaces",
+      "PASS form context auto-loads roster code and smart code suggestions",
+      "EDUCATOR HUB TRAINEE EVENTS v1.7.0 SMOKE: 29 checks passed"
+    ]
+  },
+  {
+    "name": "home-preceptor-transition-closure-smoke.js",
+    "command": [
+      "node",
+      "scripts/home-preceptor-transition-closure-smoke.js"
+    ],
+    "startedUtc": "2026-12-20T03:40:31.988521+00:00",
+    "endedUtc": "2026-12-20T03:40:32.584656+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/13-home-preceptor-transition-closure-smoke-js.log",
+    "last": [
+      "PASS legacy conflicting manual/Event data fails closed on all Homes",
+      "PASS canceling active Event restores A and permits manual reassignment",
+      "PASS import activation refreshes all three parties without new listener",
+      "PASS Home already uses one subscribed signal listener and forced server refresh",
+      "HOME_PRECEPTOR_TRANSITION_CLOSURE=10_PASS"
+    ]
+  },
+  {
+    "name": "events-role-scope-ux-smoke.ts",
+    "command": [
+      "npx.cmd",
+      "tsx",
+      "scripts/events-role-scope-ux-smoke.ts"
+    ],
+    "startedUtc": "2026-12-20T03:40:32.584838+00:00",
+    "endedUtc": "2026-12-20T03:40:34.008174+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/14-events-role-scope-ux-smoke-ts.log",
+    "last": [
+      "Events GlobalRead + scoped decision authority + Premium role/scope UX smoke: PASS"
+    ]
+  },
+  {
+    "name": "events-automation-wave1-smoke.js",
+    "command": [
+      "node",
+      "scripts/events-automation-wave1-smoke.js"
+    ],
+    "startedUtc": "2026-12-20T03:40:34.008225+00:00",
+    "endedUtc": "2026-12-20T03:40:34.101010+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/15-events-automation-wave1-smoke-js.log",
+    "last": [
+      "events-automation-wave1-smoke: 117 assertions passed"
+    ]
+  },
+  {
+    "name": "events-automation-wave2-smoke.js",
+    "command": [
+      "node",
+      "scripts/events-automation-wave2-smoke.js"
+    ],
+    "startedUtc": "2026-12-20T03:40:34.101059+00:00",
+    "endedUtc": "2026-12-20T03:40:34.326138+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/16-events-automation-wave2-smoke-js.log",
+    "last": [
+      "events-automation-wave2-smoke: 34 assertions passed"
+    ]
+  },
+  {
+    "name": "events-automation-wave3-smoke.js",
+    "command": [
+      "node",
+      "scripts/events-automation-wave3-smoke.js"
+    ],
+    "startedUtc": "2026-12-20T03:40:34.326194+00:00",
+    "endedUtc": "2026-12-20T03:40:34.578043+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/17-events-automation-wave3-smoke-js.log",
+    "last": [
+      "events-automation-wave3-smoke: 42 assertions passed"
+    ]
+  },
+  {
+    "name": "events-code-change-direct-impact-smoke.ts",
+    "command": [
+      "npx.cmd",
+      "tsx",
+      "scripts/events-code-change-direct-impact-smoke.ts"
+    ],
+    "startedUtc": "2026-12-20T03:40:34.578138+00:00",
+    "endedUtc": "2026-12-20T03:40:36.352614+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/18-events-code-change-direct-impact-smoke-ts.log",
+    "last": [
+      "Events Code Change direct-impact smoke: PASS"
+    ]
+  },
+  {
+    "name": "events-ambulatory-code-change-e2e-smoke.js",
+    "command": [
+      "node",
+      "scripts/events-ambulatory-code-change-e2e-smoke.js"
+    ],
+    "startedUtc": "2026-12-20T03:40:36.352674+00:00",
+    "endedUtc": "2026-12-20T03:40:37.571503+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/19-events-ambulatory-code-change-e2e-smoke-js.log",
+    "last": [
+      "PASS 17 Official Schedule projection preserves canonical clinic category",
+      "PASS 18 Roster Calendar derives timing from canonical schedule contract",
+      "PASS 19 shiftEvents global operational read preserves self-read and denies direct writes",
+      "PASS 20 published B138 composite indexes preserve the Ambulatory query surface",
+      "AMBULATORY CODE CHANGE END-TO-END SMOKE: 20 PASS, 0 FAIL"
+    ]
+  },
+  {
+    "name": "events-education-hub-event-coverage-scope-smoke.js",
+    "command": [
+      "node",
+      "scripts/events-education-hub-event-coverage-scope-smoke.js"
+    ],
+    "startedUtc": "2026-12-20T03:40:37.571759+00:00",
+    "endedUtc": "2026-12-20T03:40:40.356321+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/20-events-education-hub-event-coverage-scope-smoke-js.log",
+    "last": [
+      "PASS access failures no longer masquerade as Training Coverage and no-trainee success renders no coverage card",
+      "PASS Education Hub Event shortcut identifies its real source",
+      "PASS original read budget plus one explicit indexed 12-result name search; no listeners/polling/new callable",
+      "PASS Events global create/preview and signed owner-operation-only decisions with author-restricted edits",
+      "EDUCATION HUB EVENT + TRAINEE COVERAGE SCOPE v1.1.0: PASS"
+    ]
+  },
+  {
+    "name": "events-ios-interaction-smoke.ts",
+    "command": [
+      "npx.cmd",
+      "tsx",
+      "scripts/events-ios-interaction-smoke.ts"
+    ],
+    "startedUtc": "2026-12-20T03:40:40.356443+00:00",
+    "endedUtc": "2026-12-20T03:40:44.549157+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/21-events-ios-interaction-smoke-ts.log",
+    "last": [
+      "PASS no duplicate Firestore listener or Event read was added",
+      "PASS existing Event permissions and status transitions remain canonical",
+      "PASS keyboard behavior keeps taps handled without a whole-screen touch wrapper",
+      "PASS temporary touch control is development-only and has no side effect",
+      "Events iOS interaction smoke: 19/19 passed"
+    ]
+  },
+  {
+    "name": "events-premium-r2-bulk-smoke.cjs",
+    "command": [
+      "node",
+      "scripts/events-premium-r2-bulk-smoke.cjs"
+    ],
+    "startedUtc": "2026-12-20T03:40:44.549339+00:00",
+    "endedUtc": "2026-12-20T03:40:45.771149+00:00",
+    "exit": 0,
+    "log": "frozen-candidate-logs/22-events-premium-r2-bulk-smoke-cjs.log",
+    "last": [
+      "EVENTS PREMIUM R2 BULK SERVER: 55 synthetic assertions PASS (not emulator)"
+    ]
+  }
+]

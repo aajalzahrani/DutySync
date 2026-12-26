@@ -1,7 +1,8 @@
-import { Ionicons } from '@expo/vector-icons';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import Ionicons from './icons/DutySyncIonicons';
+import DateTimePicker from './components/SemanticDateTimePicker';
 import { useFocusEffect } from '@react-navigation/native';
 import React, { useCallback, useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -11,13 +12,14 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { AppHeader, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
+import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
+import { pickUserFacingErrorCopy } from './ui/userFacingError';
 import {
   buildBulkActionPreview,
   buildPrepareStaffRepairPlan,
@@ -29,6 +31,7 @@ import {
 import {
   SCHEDULING_HOME_GROUP_OPTIONS,
   SCHEDULING_CATEGORY_OPTIONS,
+  schedulingCategoryDisplayLabel,
   SCHEDULING_CROSS_COVERAGE_OPTIONS,
   SCHEDULING_RELIGION_OPTIONS,
   autoFillMissingSchedulingProfiles,
@@ -76,7 +79,7 @@ const FILTERS: Array<{ key: ProfileFilter; label: string }> = [
   { key: 'suggestedCC', label: 'Suggested CC' },
   { key: 'suggestedGC', label: 'Suggested GC' },
   { key: 'nineHour', label: '9-Hour Staff' },
-  { key: 'trainee', label: 'Trainee / Student' },
+  { key: 'trainee', label: 'Orientee / Student' },
   { key: 'specialRole', label: 'Special Role' },
   { key: 'notScheduled', label: 'Not Scheduled' },
   { key: 'ready', label: 'Ready for Scheduling' },
@@ -144,6 +147,7 @@ function ReadinessDateField({ label, value, onChange }: { label: string; value: 
 }
 
 export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, route }: any) {
+  const ui = useDutySyncUI();
   const user = route?.params?.user || {};
   const insets = useSafeAreaInsets();
   const userRole = roleKey(user?.role);
@@ -205,7 +209,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     try {
       setSnapshot(await loadSchedulingProfileReadinessSnapshot(readinessContext));
     } catch (error: any) {
-      Alert.alert('Load failed', error?.message || 'Could not load Scheduling Profiles.');
+      Alert.alert('Load failed', pickUserFacingErrorCopy(error, 'Could not load Scheduling Profiles.'));
     } finally {
       setLoading(false);
     }
@@ -229,7 +233,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
             await refreshSnapshot();
             Alert.alert(result.writeResult.totalFailed ? 'Completed with failures' : 'Done', `${result.written} staff profile(s) synced from Staff Directory.${result.writeResult.totalFailed ? ` ${result.writeResult.totalFailed} profile(s) remain unchanged and can be retried.` : ''}`);
           } catch (error: any) {
-            Alert.alert('Action failed', error?.message || 'Could not save staff profiles. Check Firestore access and try again.');
+            Alert.alert('Action failed', pickUserFacingErrorCopy(error, 'Could not save staff profiles. Check your access and try again.'));
           } finally {
             setActionLoading(null);
           }
@@ -276,7 +280,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
       await refreshSnapshot();
       Alert.alert(writeResult.totalFailed ? 'Completed with failures' : 'Done', `${writeResult.totalSucceeded} staff profile(s) updated.${writeResult.totalFailed ? ` ${writeResult.totalFailed} profile(s) remain unchanged and can be retried.` : ''}`);
     } catch (error: any) {
-      Alert.alert('Action failed', error?.message || 'Could not save staff profiles. Check Firestore access and try again.');
+      Alert.alert('Action failed', pickUserFacingErrorCopy(error, 'Could not save staff profiles. Check your access and try again.'));
     } finally {
       setActionLoading(null);
     }
@@ -286,7 +290,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
     if (!affectedCount) { Alert.alert('Nothing to update', 'No visible employee matches this action.'); return; }
     Alert.alert(label, `${affectedCount} selected or filtered employee profile(s) will be updated. ${effect} The change can be reversed from this screen or the Profile Editor.`, [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Confirm', onPress: async () => { setActionLoading(label); try { const result = await run(); await refreshSnapshot(); Alert.alert(result.totalFailed ? 'Completed with failures' : 'Done', `${result.totalSucceeded} profile(s) updated.${result.totalFailed ? ` ${result.totalFailed} profile(s) remain unchanged and can be retried.` : ''}`); } catch (error: any) { Alert.alert('Action failed', error?.message || 'Could not update profiles.'); } finally { setActionLoading(null); } } },
+      { text: 'Confirm', onPress: async () => { setActionLoading(label); try { const result = await run(); await refreshSnapshot(); Alert.alert(result.totalFailed ? 'Completed with failures' : 'Done', `${result.totalSucceeded} profile(s) updated.${result.totalFailed ? ` ${result.totalFailed} profile(s) remain unchanged and can be retried.` : ''}`); } catch (error: any) { Alert.alert('Action failed', pickUserFacingErrorCopy(error, 'Could not update profiles.')); } finally { setActionLoading(null); } } },
     ]);
   }
 
@@ -411,7 +415,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
         <View style={s.profileMetaGrid}>
           <Text style={s.profileMeta}>Assigned Team: {homeGroupLabel(row.profile.homeGroup)}</Text>
           <Text style={s.profileMeta}>Home Area: {schedulingProfileHomeArea(row.profile)}</Text>
-          <Text style={s.profileMeta}>Category: {schedulingProfileCategory(row.profile)}</Text>
+          <Text style={s.profileMeta}>Category: {schedulingCategoryDisplayLabel(schedulingProfileCategory(row.profile))}</Text>
           <Text style={s.profileMeta}>Cross Coverage: {schedulingProfileCrossCoverage(row.profile)}</Text>
           <Text style={s.profileMeta}>Schedule Type: {row.profile.scheduleType || 'Missing'}</Text>
           <Text style={s.profileMeta}>Religion / Ramadan: {row.religionGroup}</Text>
@@ -526,6 +530,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
         </View>
       </Modal>
       <ScrollView
+        {...keyboardAwareScrollProps}
         contentContainerStyle={[s.scrollContent, { paddingBottom: Math.max(insets.bottom + 120, 152) }]}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
@@ -610,7 +615,7 @@ export default function SchedulingEmployeeProfilesReadinessScreen({ navigation, 
             {renderPill('Confirm suggested GC', false, () => confirmStructuredBulk('Confirm suggested GC', () => bulkConfirmSuggestedSchedulingProfileHomeArea(suggestedGcIds, 'GC', actorFromUser(user)), 'Only visible employees whose Directory department suggests GC will receive GC as Home Schedule Area.', suggestedGcIds.length))}
           </View>
           <Text style={[s.workflowTitle, s.bulkSubTitle]}>Bulk Set Scheduling Category</Text>
-          <View style={s.pillWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((category) => renderPill(category, false, () => confirmStructuredBulk(`Set ${category}`, () => bulkSetSchedulingProfileCategory(targetIds, category as SchedulingCategory, actorFromUser(user)))))}</View>
+          <View style={s.pillWrap}>{SCHEDULING_CATEGORY_OPTIONS.map((category) => renderPill(schedulingCategoryDisplayLabel(category), false, () => confirmStructuredBulk(`Set ${schedulingCategoryDisplayLabel(category)}`, () => bulkSetSchedulingProfileCategory(targetIds, category as SchedulingCategory, actorFromUser(user)))))}</View>
           <Text style={[s.workflowTitle, s.bulkSubTitle]}>Bulk Set Cross Coverage</Text>
           <View style={s.pillWrap}>{SCHEDULING_CROSS_COVERAGE_OPTIONS.map((value) => renderPill(value, false, () => confirmStructuredBulk(`Set Cross Coverage ${value}`, () => bulkSetSchedulingProfileCrossCoverage(targetIds, value as CrossCoverageEligibility, actorFromUser(user)))))}</View>
           <Text style={[s.workflowTitle, s.bulkSubTitle]}>Period Participation</Text>

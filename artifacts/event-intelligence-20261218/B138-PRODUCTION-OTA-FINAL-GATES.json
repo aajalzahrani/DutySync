@@ -1,0 +1,188 @@
+[
+  {
+    "name": "typecheck",
+    "command": [
+      "npm.cmd",
+      "run",
+      "typecheck"
+    ],
+    "startedUtc": "2026-12-20T11:11:20.402311+00:00",
+    "endedUtc": "2026-12-20T11:12:46.911530+00:00",
+    "exit": 0,
+    "log": "artifacts/event-intelligence-20261218/production-ota-final-gates/typecheck.log",
+    "lastLines": [
+      "",
+      "> dutysync@1.18.0 typecheck",
+      "> tsc --noEmit",
+      ""
+    ]
+  },
+  {
+    "name": "user-facing-errors",
+    "command": [
+      "node",
+      "scripts/user-facing-error-copy-behavior-smoke.cjs"
+    ],
+    "startedUtc": "2026-12-20T11:12:46.913444+00:00",
+    "endedUtc": "2026-12-20T11:12:47.095212+00:00",
+    "exit": 0,
+    "log": "artifacts/event-intelligence-20261218/production-ota-final-gates/user-facing-errors.log",
+    "lastLines": [
+      "PASS: undefined input",
+      "PASS: no message no code",
+      "PASS: code wins over message when both present",
+      "PASS: unknown code with plain message",
+      "PASS: unknown sensitive text",
+      "PASS: unknown internal URL",
+      "PASS: unknown plain technical text",
+      "USER_FACING_ERROR_COPY_BEHAVIOR_SMOKE=PASS 27 cases"
+    ]
+  },
+  {
+    "name": "b138-master-regression",
+    "command": [
+      "node",
+      "scripts/b138-master-regression-runner.cjs"
+    ],
+    "startedUtc": "2026-12-20T11:12:47.097225+00:00",
+    "endedUtc": "2026-12-20T11:15:27.554032+00:00",
+    "exit": 0,
+    "log": "artifacts/event-intelligence-20261218/production-ota-final-gates/b138-master-regression.log",
+    "lastLines": [
+      "PASS events-workflow-smoke.ts exit=0",
+      "PASS events-operational-mutation-transaction-smoke.js exit=0",
+      "PASS events-role-scope-ux-smoke.ts exit=0",
+      "PASS events-data-source-pagination-smoke.ts exit=0",
+      "PASS events-review-visibility-b138-smoke.ts exit=0",
+      "PASS events-firestore-operation-budget-smoke.ts exit=0",
+      "PASS events-operational-assignment-smoke.ts exit=0",
+      "B138_MASTER_REGRESSION PASS 23 suites; failed=0"
+    ]
+  },
+  {
+    "name": "event-notification-contract",
+    "command": [
+      "node",
+      "scripts/event-notification-contract-smoke.js"
+    ],
+    "startedUtc": "2026-12-20T11:15:27.556389+00:00",
+    "endedUtc": "2026-12-20T11:15:27.781329+00:00",
+    "exit": 0,
+    "log": "artifacts/event-intelligence-20261218/production-ota-final-gates/event-notification-contract.log",
+    "lastLines": [
+      "PASS Operation, Owner, and Supervisor are not recipient classifications",
+      "PASS specialized Event document title and body are used for valid push",
+      "PASS invalid Event notification may use fallback outside valid Event contract",
+      "PASS production push integration selects specialized Event document content",
+      "PASS deterministic event recipient reason dedupe remains SHA1 based",
+      "PASS production Function keeps creation plus explicit follow-up notification behavior and payload compatibility",
+      "PASS generic Event notifications remain creation-only; training coverage may change on amendment/cancellation",
+      "EVENT NOTIFICATION CONTRACT SMOKE PASSED: 21"
+    ]
+  },
+  {
+    "name": "firebase-offline",
+    "command": [
+      "npm.cmd",
+      "run",
+      "firebase:release-gate:offline"
+    ],
+    "startedUtc": "2026-12-20T11:15:27.785168+00:00",
+    "endedUtc": "2026-12-20T11:17:13.594274+00:00",
+    "exit": 0,
+    "log": "artifacts/event-intelligence-20261218/production-ota-final-gates/firebase-offline.log",
+    "lastLines": [
+      "",
+      "============================================================",
+      "DUTYSYNC FIREBASE PRODUCTION RELEASE GATE: PASS",
+      "Functions contract: 170",
+      "Firestore composite indexes: 53",
+      "Reviewed query-bearing files: 76",
+      "Production blockers: 0",
+      "============================================================"
+    ]
+  },
+  {
+    "name": "firebase-smoke",
+    "command": [
+      "npm.cmd",
+      "run",
+      "firebase:release-gate:smoke"
+    ],
+    "startedUtc": "2026-12-20T11:17:13.598705+00:00",
+    "endedUtc": "2026-12-20T11:17:16.210480+00:00",
+    "exit": 0,
+    "log": "artifacts/event-intelligence-20261218/production-ota-final-gates/firebase-smoke.log",
+    "lastLines": [
+      "",
+      "> dutysync@1.18.0 firebase:release-gate:smoke",
+      "> node scripts/firebase-production-release-gate-b138-smoke.js",
+      "",
+      "B138 PROTECTION MIGRATION: 280 pinned files, 13 reviewed query changes, 5 negative tamper checks PASS; original B137 contract preserved"
+    ]
+  },
+  {
+    "name": "production-baseline-negatives",
+    "command": [
+      "python",
+      "scripts/b138-production-infrastructure-negative-smoke.py"
+    ],
+    "startedUtc": "2026-12-20T11:17:16.214614+00:00",
+    "endedUtc": "2026-12-20T11:17:16.787526+00:00",
+    "exit": 0,
+    "log": "artifacts/event-intelligence-20261218/production-ota-final-gates/production-baseline-negatives.log",
+    "lastLines": [
+      "B138 production baseline negatives: 9/9 PASS"
+    ]
+  },
+  {
+    "name": "release-verify",
+    "command": [
+      "npm.cmd",
+      "run",
+      "release:verify"
+    ],
+    "startedUtc": "2026-12-20T11:17:16.790828+00:00",
+    "endedUtc": "2026-12-20T11:18:17.880198+00:00",
+    "exit": 0,
+    "log": "artifacts/event-intelligence-20261218/production-ota-final-gates/release-verify.log",
+    "lastLines": [
+      "PASS: Assigned user can sign out cleanly from Profile",
+      "PASS: Owner control now directs assignment through Employee Management",
+      "PASS: Owner control no longer starts a self Showcase session",
+      "PASS: Firestore production mutations remain hard blocked while Showcase runtime is active",
+      "PASS: Cloud Functions remain hard blocked while Showcase runtime is active",
+      "PASS: Employee Management explains preview isolation without implementation copy",
+      "PASS: Primary Owner protection is visibly explained in Employee Management",
+      "executive-showcase-user-assignment-smoke: 32 assertions passed"
+    ]
+  },
+  {
+    "name": "firebase-strict",
+    "command": [
+      "npm.cmd",
+      "run",
+      "firebase:release-gate"
+    ],
+    "startedUtc": "2026-12-20T11:18:17.883682+00:00",
+    "endedUtc": "2026-12-20T11:20:43.680981+00:00",
+    "exit": 1,
+    "log": "artifacts/event-intelligence-20261218/production-ota-final-gates/firebase-strict.log",
+    "lastLines": [
+      "- Cloud Tasks IAM: daily-clinical-progress-timeout-enqueuer: gcloud tasks queues get-iam-policy processDailyClinicalProgressTimeoutTask --location us-central1 --project staff-request-app --format=json failed: ERROR: gcloud crashed (ConnectionError): HTTPSConnectionPool(host='cloudtasks.googleapis.com', port=443): Max retries exceeded with url: /v2/projects/staff-request-app/locations/us-central1/queues/processDailyClinicalProgressTimeoutTask:getIamPolicy?alt=json (Caused by NameResolutionError(\"HTTPSConnection(host='cloudtasks.googleapis.com', port=443): Failed to resolve 'cloudtasks.googleapis.com' ([Errno 11001] getaddrinfo failed)\"))",
+      "",
+      "If you would like to report this issue, please run the following command:",
+      "  gcloud feedback",
+      "",
+      "To check gcloud for common problems, please run the following command:",
+      "  gcloud info --run-diagnostics",
+      "============================================================"
+    ]
+  },
+  {
+    "name": "firebase-strict-final",
+    "exit": 0,
+    "log": "artifacts/event-intelligence-20261218/production-ota-final-gates/firebase-strict-final.log",
+    "supersedes": "firebase-strict (DNS failure)"
+  }
+]

@@ -148,20 +148,41 @@ test('schedule synchronization contract is hidden and cannot request push', () =
   assert.equal(fields.shouldPush, false);
 });
 
-test('all direct client notification producers use the production builder', () => {
+test('client workflows delegate notification creation to the trusted server writer', () => {
   const files = [
     'app/BookingsScreen.tsx',
     'app/OperationsPortalScreen.tsx',
     'app/RequestsScreen.tsx',
-    'app/SwapInboxScreen.tsx',
-    'app/SwapRequestScreen.tsx',
   ];
   files.forEach((file) => {
     const body = source(file);
-    assert(body.includes('buildClientNotificationDocument'), `${file} does not import the canonical builder`);
-    assert(body.includes("collection(db, 'notifications')"), `${file} notification producer was not found`);
-    assert(!body.includes("collection(db, 'notifications'), {\n"), `${file} still has a raw notification object`);
+    assert(body.includes('mutateTrustedWorkflow'), `${file} does not use the trusted workflow service`);
+    assert(!body.includes("collection(db, 'notifications')"), `${file} must not write notification documents directly`);
+    assert(!body.includes('buildClientNotificationDocument'), `${file} must not mint trusted notification identity on the client`);
   });
+});
+
+test('swap screens delegate notification ownership to the callable backend', () => {
+  const files = [
+    'app/SwapInboxScreen.tsx',
+    'app/SwapRequestScreen.tsx',
+    'app/SwapApprovalsScreen.tsx',
+  ];
+  files.forEach((file) => {
+    const body = source(file);
+    assert(body.includes('swapDecisionService'), `${file} must use the production swap callable service`);
+    assert(!body.includes('buildClientNotificationDocument'), `${file} must not build final swap notifications on the client`);
+    assert(!body.includes("collection(db, 'notifications')"), `${file} must not write final swap notifications on the client`);
+  });
+
+  const service = source('app/swapDecisionService.ts');
+  assert(service.includes("httpsCallable(cloudFunctions, 'createSwapRequest')"));
+  assert(service.includes("httpsCallable(cloudFunctions, 'respondToSwap')"));
+  assert(service.includes("httpsCallable(cloudFunctions, 'finalizeSwapDecision')"));
+
+  const backend = source('functions/swapDecision.js');
+  assert(backend.includes('buildNotificationDocument'));
+  assert(backend.includes('writeNotificationPlan'));
 });
 
 test('backend producers use the backend contract or deterministic builder', () => {

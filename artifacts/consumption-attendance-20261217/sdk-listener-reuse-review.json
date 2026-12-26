@@ -1,0 +1,10 @@
+{
+  "scope": "Installed RN Firebase SDK4.14.1, not proof of active OTA SDK bytes",
+  "source": "../src/core/event_manager.ts",
+  "note": "Do not add a second multiplexing layer without measuring additional benefit and session-isolation impact.",
+  "sourceExcerptSHA256": "0ef1346a31ff6db9438e1b34f761195c89da96a1243bd95aec977551d948a651",
+  "canonicalQueryMapConfirmed": true,
+  "verifiedBehavior": "Existing query information is keyed canonically; duplicate equivalent remote listeners share the SDK remote-watch target. Extra application multiplexing has no demonstrated additional benefit.",
+  "limitation": "Installed SDK behavior only; active OTA source bytes remain unproven. No application listener code changed.",
+  "factoryEvidence": "function newQueriesObjectMap(): ObjectMap<Query, QueryListenersInfo> {\n  return new ObjectMap<Query, QueryListenersInfo>(\n    q => canonifyQuery(q),\n    queryEquals\n  );\n}\n\nfunction validateEventManager(eventManagerImpl: EventManagerImpl): void {\n  debugAssert(!!eventManagerImpl.onListen, 'onListen "
+}

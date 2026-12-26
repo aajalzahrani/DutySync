@@ -1,0 +1,103 @@
+"use strict";
+/**
+ * Bounded, single-request Manpower Needed projection for the Operations
+ * Dashboard. NEVER uses Ideal Coverage or the client-normalized zeros.
+ * Feature remains HOLD: not fetched by the Dashboard until coordinated release.
+ */
+const {principalHasCurrentAccess} = require("./employeeDirectoryRead");
+const policy = require("./shared/domain/manpowerNeededPolicy");
+const cycle = require("./shared/domain/manpowerOperationalCycle");
+const statsAuthority = require('./loadStatsMutation');
+const AREA_SERVICE = Object.freeze({cc:"critical_care",gc:"general_care",er:"ambulatory_er"});
+const MAX_READ_DOCUMENTS = 11; // principal + calendar + 3 Load Stats + 3 protected attestations + up to 3 requests.
+
+function cleanDateShift(payload) {
+  const dateKey = payload?.dateKey;
+  const shift = payload?.shift;
+  try {
+    policy.createTarget({service:"critical_care",dateKey,shift});
+    if (!Object.prototype.hasOwnProperty.call({DAY:true,NIGHT:true},shift)) return null;
+  } catch { return null; }
+  return {dateKey,shift};
+}
+
+/** Pure read plan. A DAY target has no 13:00-issued request of its own. */
+function readPlan({dateKey,shift,calendar}) {
+  const workday = cycle.workdayForDate(calendar,dateKey);
+  const requestDate = shift === "NIGHT" && workday === true ? dateKey : null;
+  return Object.freeze({
+    dateKey,shift,workday,requestDate,
+    needsRequests:requestDate !== null,
+    loadStatsIds:Object.freeze(Object.entries(AREA_SERVICE).map(([area]) => `${dateKey}_${shift}_${area.toUpperCase()}`)),
+    requestIds:Object.freeze(requestDate ? Object.values(AREA_SERVICE).map((service) =>
+      policy.createTarget({service,dateKey,shift}).id) : []),
+  });
+}
+
+function projectedDayWithoutReply(target, raw, calendar, dateKey) {
+  if (cycle.workdayForDate(calendar,dateKey) === null) return Object.freeze({state:"unresolved",source:"none",reason:"calendar_unknown"});
+  const result = policy.validateLoadStats(target,raw);
+  return result.valid ? Object.freeze({state:"ready",source:"load_stats",value:result.staff})
+    : Object.freeze({state:"incomplete",source:"load_stats",reason:result.reason});
+}
+
+async function runRead({db,payload,context,now = new Date()}) {
+  const slot = cleanDateShift(payload);
+  if (!slot || payload?.viewAsPreview || payload?.showcase || payload?.simulated || payload?.actorEmployeeId) {
+    const err = new Error("invalid_request");err.code="invalid_request";throw err;
+  }
+  const uid = String(context?.auth?.uid || "").trim();
+  if (!uid || uid.includes("/")) { const err=new Error("unauthenticated");err.code="unauthenticated";throw err; }
+  // Principals below belong to the default Auth namespace, never a tenant UID.
+  if (context?.auth?.token?.firebase?.tenant) {
+    const err = new Error("permission_denied");err.code="permission_denied";throw err;
+  }
+  const principalSnap = await db.collection("employeeAccessPrincipals").doc(uid).get();
+  const principal = principalSnap.exists ? principalSnap.data() || {} : null;
+  if (!principalHasCurrentAccess(principal,uid)
+    || !["owner","operation"].includes(String(principal.role || "").toLowerCase())) {
+    const err = new Error("permission_denied");err.code="permission_denied";throw err;
+  }
+  const calSnap = await db.collection(cycle.calendarCollection).doc(cycle.calendarDocument).get();
+  const calendar = calSnap.exists ? calSnap.data() || {} : null;
+  const plan = readPlan({...slot,now,calendar});
+  // No direct query over entire collections; immutable exact doc identities.
+  const loadStatsDocs = await Promise.all(plan.loadStatsIds.map((id) => db.collection("loadStatsShifts").doc(id).get()));
+  const attestations = await Promise.all(plan.loadStatsIds.map(id => db.collection(statsAuthority.ATTESTATIONS).doc(id).get()));
+  const requestDocs = plan.needsRequests
+    ? await Promise.all(plan.requestIds.map((id) => db.collection(cycle.requestsCollection).doc(id).get()))
+    : [];
+  const areas = {};
+  for (const [i, [area,service]] of Object.entries(AREA_SERVICE).entries()) {
+    const target = policy.createTarget({service,dateKey:slot.dateKey,shift:slot.shift});
+    const rawStats = loadStatsDocs[i].exists ? loadStatsDocs[i].data() || {} : null;
+    const loadStats = statsAuthority.verifiedStats(rawStats,attestations[i]?.exists?attestations[i].data():null,plan.loadStatsIds[i]) ? rawStats : null;
+    const request = requestDocs[i]?.exists ? requestDocs[i].data() || {} : null;
+    const projected = plan.requestDate
+      ? cycle.projectNeed({target,requestDate:plan.requestDate,calendar,request,loadStats,now})
+      : projectedDayWithoutReply(target,loadStats,calendar,slot.dateKey);
+    const hours = policy.validateLoadStats(target,loadStats);
+    // An attested workload can be shown provisionally without inventing an
+    // official calendar or accepting an uncertified Chairperson response.
+    areas[area] = {...projected,...(hours.valid?{hoursValue:hours.staff}:{})};
+  }
+  return Object.freeze({dateKey:slot.dateKey,shift:slot.shift,
+    calendarStatus:plan.workday === null ? "unknown" : plan.workday ? "workday" : "non_workday",
+    areas});
+}
+
+function createManpowerOperationalReadModelHandler({db,functions}) {
+  const HttpsError = functions.https.HttpsError;
+  return async function manpowerOperationalReadModel(payload,context) {
+    try { return await runRead({db,payload,context}); }
+    catch(error) {
+      if (error instanceof HttpsError) throw error;
+      const code = String(error?.code || "read_unavailable");
+      throw new HttpsError(code === "unauthenticated" ? "unauthenticated"
+        : code === "permission_denied" ? "permission-denied"
+        : code === "invalid_request" ? "invalid-argument" : "failed-precondition",
+      "The requested Manpower Needed data is unavailable.",{reason:code});
+    }
+  };
+}
+module.exports = {AREA_SERVICE,MAX_READ_DOCUMENTS,cleanDateShift,readPlan,projectedDayWithoutReply,runRead,createManpowerOperationalReadModelHandler};

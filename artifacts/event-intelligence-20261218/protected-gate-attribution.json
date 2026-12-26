@@ -1,0 +1,568 @@
+{
+  "createdUtc": "2026-12-19T03:32:51.602793+00:00",
+  "activeB138Commit": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "protectedFileCount": 275,
+  "mismatchCount": 53,
+  "candidateChanges": [
+    "app/EventsScreen.tsx",
+    "scripts/dashboard-live-event-refresh-phase4-smoke.ts",
+    "scripts/educator-hub-trainee-events-v170-smoke.js",
+    "scripts/events-education-hub-event-coverage-scope-smoke.js",
+    "scripts/events-role-scope-ux-smoke.ts",
+    "scripts/events-ambulatory-code-change-e2e-smoke.js"
+  ],
+  "rows": [
+    {
+      "file": "app/EventsScreen.tsx",
+      "protectedSha256": "4FD5C90F11C010A89CFBE7FE0CB9EE7C1581C0A07A3E1838B8468E9E2689E57E",
+      "activeB138Sha256": "59F683F6009000EC2F3EA0D7CB8C159B96A4C965861B4BFF214223CC2136A511",
+      "candidateSha256": "EDDE6AB5C21271291AE5DE21A4CCAE494F8835BEE09AA2C026FC13B42FA638C7",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": null,
+      "classification": "candidate_change",
+      "candidateRelation": "semantic_or_other_change"
+    },
+    {
+      "file": "app/HomeScreen.tsx",
+      "protectedSha256": "7FA6C945440A0DDD4BCB9E76B65A76D8F1AED161C2E33D17A01231690815A707",
+      "activeB138Sha256": "5A1140BAC72C81A08B0FC896DCDB190787C3D451195721FFD4BCDE9D4974139C",
+      "candidateSha256": "FC5C445142A73088B5CAB2FC1DE09FA21DBF449AEC71CF095A7D867E35809124",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": null,
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "app/OperationsDashboardScreen.tsx",
+      "protectedSha256": "563C77A2DA92FCE7A4622A18B1402A92657D646C828AD79753E368DF19A1179E",
+      "activeB138Sha256": "5005C552043DF23301EDCC6032C2A42BB26AD95D76CD76023AD0A1AA1948279F",
+      "candidateSha256": "9A7905AFB76F107A907A8F0C3AA7B34511CFD3F8A0CBA3C14E553273F2D5D626",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": null,
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "app/SwapApprovalsScreen.tsx",
+      "protectedSha256": "4DBDFA780A28A22A8BB7AB48C92022251ADE5ADCD4DAF82DF65B20423AA27DCF",
+      "activeB138Sha256": "34D1765CCE8515014A387A250C270361E65BC22BBB32167609DABE8EED06502B",
+      "candidateSha256": "ABB5B0AD498C51E659882AA03DFE0ED4927724C3E1A074C4E363493CEBC2614D",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "app/SwapRequestScreen.tsx",
+      "protectedSha256": "C2EC32571AEFCF45AFE21F03A03934A360A6478B517EE27CA3C8F80CB1449909",
+      "activeB138Sha256": "B115E15A574AD2F19AC9B9676F283525494D0B7A0232A2FC90E42617B63CFC17",
+      "candidateSha256": "86E9A42333109F27FBDC4C4AEC96C521E2A88E16A47BAD1A48CAF728D335FDE9",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "app/TraineeAttendanceScreen.tsx",
+      "protectedSha256": "D073F15C15CA1D441A35C44607C265CFB95935FEB9F377A88FB706CBB9B8C1A6",
+      "activeB138Sha256": "904FCE6E908197A2C8743043BC83244C0F29231DE5C592195841B250460562E0",
+      "candidateSha256": "904FCE6E908197A2C8743043BC83244C0F29231DE5C592195841B250460562E0",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/components/RosterImport.tsx",
+      "protectedSha256": "244B548B02D49BD9571B8411B365B1EF5F631AA735E5C50DD7EE0494FC85F2CD",
+      "activeB138Sha256": "AB986DF2968AA14B6F89CAE98A9A52F1AC1B3877A99CC68A8AA205BF61702D85",
+      "candidateSha256": "AB986DF2968AA14B6F89CAE98A9A52F1AC1B3877A99CC68A8AA205BF61702D85",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/dailyClinicalProgress/ClinicalProgressWorkspace.tsx",
+      "protectedSha256": "F41FFC291CECFD037FF4DA2E4E5C1B5F1003AA2C89EA3558C200B940107FDF83",
+      "activeB138Sha256": "BEA8AA11360B471FA707F6EF03682719621240C198F9537F65216F0DA6529F86",
+      "candidateSha256": "BEA8AA11360B471FA707F6EF03682719621240C198F9537F65216F0DA6529F86",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/dailyClinicalProgress/DailyClinicalIdentityStrip.tsx",
+      "protectedSha256": "3F14F0BE64E85CFAE252527603949ACE07BA6A7BE17FE99B47CF455A6E3503D4",
+      "activeB138Sha256": "20A7F62F00DD068593A1AFEE837F7F401ABCDC5E29D751075C764DDBA0A00F44",
+      "candidateSha256": "20A7F62F00DD068593A1AFEE837F7F401ABCDC5E29D751075C764DDBA0A00F44",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/dailyClinicalProgress/DailyClinicalProgressScreen.tsx",
+      "protectedSha256": "22DE84B236585BCA4A6E57E75E19D6E74E8E5051ADC75A9DFBA1F0BE3D0DDD81",
+      "activeB138Sha256": "81D0E4F55DC34C4B0C6894809DD43387CDCC58BF9EB576AB29FBD2DF40DFCCCD",
+      "candidateSha256": "81D0E4F55DC34C4B0C6894809DD43387CDCC58BF9EB576AB29FBD2DF40DFCCCD",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/dailyClinicalProgress/dailyClinicalProgressTypes.ts",
+      "protectedSha256": "B3D2BF4DB26739B78150805BF3DB2A854DCD9B877553680F73E57637F838115D",
+      "activeB138Sha256": "55C71C5FC57D146CFFBC377E9A116B09094F9AD992903F3866FFFC3198BA60AB",
+      "candidateSha256": "55C71C5FC57D146CFFBC377E9A116B09094F9AD992903F3866FFFC3198BA60AB",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/educatorHub/EducationQualityReportsWorkspace.tsx",
+      "protectedSha256": "8BBBF9A7EA4C2783EFE44E0D62B07A82494A39D500B99AB258B500A9E2D0B5B4",
+      "activeB138Sha256": "A932F7E1F7059FCB7C36614C1226EC133DE8D20BEC670AE3400C3397789A1940",
+      "candidateSha256": "A932F7E1F7059FCB7C36614C1226EC133DE8D20BEC670AE3400C3397789A1940",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/educatorHub/EducationTrainerWorkspace.tsx",
+      "protectedSha256": "48C8EF90254D25F6DAC86E6353FDB1050B4A80FFFF4321585BE56E396BDA7430",
+      "activeB138Sha256": "87A5E4227E908B12B11DF7C84D17E2AB62148B30D9BC0CF0FCB721932B381E27",
+      "candidateSha256": "87A5E4227E908B12B11DF7C84D17E2AB62148B30D9BC0CF0FCB721932B381E27",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/educatorHub/TraineeReviewsWorkspace.tsx",
+      "protectedSha256": "F0FF1A06BD3A070C301D4A134B0729BEB96B257E89498BC84A7166418172EAC2",
+      "activeB138Sha256": "0D15FE01BE541ED24163616EFD8E390F67FDBA4F2DAAED0C719E0C3A55A1276B",
+      "candidateSha256": "0D15FE01BE541ED24163616EFD8E390F67FDBA4F2DAAED0C719E0C3A55A1276B",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/educatorHub/educationQualityTypes.ts",
+      "protectedSha256": "C32004AF1D62157A6EF786D705A5FBDE412B559AC2A21F58486B7F5363B69EFA",
+      "activeB138Sha256": "10FE6B4C5DC7818BE2E6BB96C0A3C95B7B08F834286F513A37CB3D3F2FC2E39A",
+      "candidateSha256": "10FE6B4C5DC7818BE2E6BB96C0A3C95B7B08F834286F513A37CB3D3F2FC2E39A",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "0ddbab0fdc6a57f353a9c9186e5076253938bdfd",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/educatorHub/educatorHubService.ts",
+      "protectedSha256": "4699515B4C6F50F9627028952D42F2C626C6AE345CB8B6CCC9EF70E7408FEE4D",
+      "activeB138Sha256": "EE6664BEB8A167164473CAD462CFB37ADD5C19A376F223BC16A3F6ADBF31F407",
+      "candidateSha256": "EE6664BEB8A167164473CAD462CFB37ADD5C19A376F223BC16A3F6ADBF31F407",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/educatorHub/educatorHubTypes.ts",
+      "protectedSha256": "1F289E05F7FBEF6B54627EB79C9C730A3E750EADAAC8F94BB05151E03CA47A79",
+      "activeB138Sha256": "22C4BB44B2ABECEDFF957191E433065557FD61C15EE14EA7B01DB41102163FD4",
+      "candidateSha256": "22C4BB44B2ABECEDFF957191E433065557FD61C15EE14EA7B01DB41102163FD4",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/notifications/NotificationProvider.tsx",
+      "protectedSha256": "8F542595BDB8F0E3AF985B45FD0AB1DAC97EE1A910F8BDACF5938696E70E1782",
+      "activeB138Sha256": "DBBFED1C45D0D118E55D021697DEC43D10ADBDD747984D9BF1D980ED0C4785CB",
+      "candidateSha256": "DBBFED1C45D0D118E55D021697DEC43D10ADBDD747984D9BF1D980ED0C4785CB",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "5dcb4c6f91393eac26a9dc2800e3f6248a4ea25e",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/notifications/alertPresentation.ts",
+      "protectedSha256": "72F103B1580F560244814007435E06DE286A5843B1D1D38D1222D6C3A3ECD251",
+      "activeB138Sha256": "A37E252D6E242CDA4B106C19DADE1EF49AFB68125F5879A9BDF1C0AB27519EC3",
+      "candidateSha256": "A37E252D6E242CDA4B106C19DADE1EF49AFB68125F5879A9BDF1C0AB27519EC3",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/notifications/notificationRouting.ts",
+      "protectedSha256": "4677915694DAC9AABC69B2E9C5F20A34F7143F227E52039D45588ACB22129B8B",
+      "activeB138Sha256": "03559EE02B05CE9F2DE05B7F6E9E35FC830FCD5CEDFB887537CEAEABAE123FFF",
+      "candidateSha256": "03559EE02B05CE9F2DE05B7F6E9E35FC830FCD5CEDFB887537CEAEABAE123FFF",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/swapDecisionService.ts",
+      "protectedSha256": "7C8E4EB816C9EFED285B5DB63425F5EC1DFCD506A620D1D744DA4C00746B997A",
+      "activeB138Sha256": "FA17DD06FF28564D3405535FB875418020049F9C9AE7E82EE872E52A4A264114",
+      "candidateSha256": "FA17DD06FF28564D3405535FB875418020049F9C9AE7E82EE872E52A4A264114",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "5e6c78e7fe7d5828c13cc27e8a4ba584af43e9e0",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/traineeAttendance/traineeAttendanceService.ts",
+      "protectedSha256": "346D259DD8CA00743F2615A75951E903C117FD189497CB8D8ED1F9876049FCF8",
+      "activeB138Sha256": "EF4137091B6D9D44484D89EC5F4A8E631EFCC40ABA0B8227F7B52B794CDEECA1",
+      "candidateSha256": "EF4137091B6D9D44484D89EC5F4A8E631EFCC40ABA0B8227F7B52B794CDEECA1",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "5e6c78e7fe7d5828c13cc27e8a4ba584af43e9e0",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/traineeAttendance/traineeAttendanceTypes.ts",
+      "protectedSha256": "DFDC87E41938D695DEFF18A8EC6D7E9398E36F27C1ABB8A0882BAE01D65B7D81",
+      "activeB138Sha256": "BC14B6167A7DB9207FB0074025B8E428780672E379AD2AC30CBC3866549F78C0",
+      "candidateSha256": "BC14B6167A7DB9207FB0074025B8E428780672E379AD2AC30CBC3866549F78C0",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "5e6c78e7fe7d5828c13cc27e8a4ba584af43e9e0",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "app/useSwapSuggestions.ts",
+      "protectedSha256": "47D8971AEC26BD5263A323107402A701A2F5FC7A2F827D108D1E0EED5BF206EE",
+      "activeB138Sha256": "573A1CC67FE67755C1931E86BF7E4D7A10DE61938C841DD78982C0FAE3460741",
+      "candidateSha256": "4628869A3F1950C86724091035DE4C2E2C952896AF8B23ACF59C55654D1F66C8",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": "5e6c78e7fe7d5828c13cc27e8a4ba584af43e9e0",
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "firestore.rules",
+      "protectedSha256": "92B15811A572BFAEE94EAC8321A938225100512229B9C107BF34CA8730CF7ED6",
+      "activeB138Sha256": "FC0BCE9E7045E24898BA01F4986ED4F50CE36A518DDE5F074944EB46B572CEB2",
+      "candidateSha256": "BE7E6D792068B24EBD3C1C9C063D00FD9BF4E570ADBDBBBBD21521E636A636A6",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": null,
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "functions/dashboardCoverageRead.js",
+      "protectedSha256": "936E3DC6325A88A1CC8CCD5BE60CD3FCA3653FAB7C23728209B5FE750A8171B1",
+      "activeB138Sha256": "A7E556904A70FCAECDC3EA5AADA224BB778AA2471F9CD55BC923AD9F4D8FABBB",
+      "candidateSha256": "A7E556904A70FCAECDC3EA5AADA224BB778AA2471F9CD55BC923AD9F4D8FABBB",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/educationCoverageCallable.js",
+      "protectedSha256": "86DAF7C6DC8EF1FB5C21B80175CCA981B3CDF1920702529C6272E56445EA6F05",
+      "activeB138Sha256": "F50643CFFCD83A57637AB3BB1A37DE1F2FBD878C532F001F4CF8CE6E55A49747",
+      "candidateSha256": "F50643CFFCD83A57637AB3BB1A37DE1F2FBD878C532F001F4CF8CE6E55A49747",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/educationCoverageRead.js",
+      "protectedSha256": "A248D4ED84F9A2E568117348C250F83A8118C65718AA1FAA7A775DDCD3C877F5",
+      "activeB138Sha256": "CE989CCE12D69F99548EEEF490F11A7DD761917377DDBC3DAD2D671CE7684191",
+      "candidateSha256": "CE989CCE12D69F99548EEEF490F11A7DD761917377DDBC3DAD2D671CE7684191",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/educatorHub.js",
+      "protectedSha256": "59F28A73D3820EF2CFD45249C4561B46A4F2B84128EC9F56013F980C2F8DC860",
+      "activeB138Sha256": "5776BB93CB9B2DE287F7EAF178B89C6E4ECDF1E9ED1948AF1F423DA0C60E29AD",
+      "candidateSha256": "5776BB93CB9B2DE287F7EAF178B89C6E4ECDF1E9ED1948AF1F423DA0C60E29AD",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/educatorSummative.js",
+      "protectedSha256": "E46FF82907BB0A87AF24BD0D4DD0905A336156C8EC3F4E3BDB05574535172BA1",
+      "activeB138Sha256": "A9812DA6B5D3752AEE81D97A47F81CDA487D06B67BAB917CA66364B38459434D",
+      "candidateSha256": "A9812DA6B5D3752AEE81D97A47F81CDA487D06B67BAB917CA66364B38459434D",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/employeeAuthorityMutation.js",
+      "protectedSha256": "2AD8B62CC5A1CB6DD332F7DF37B6C13D39122200B91974C6006050E853D25767",
+      "activeB138Sha256": "59B47C2D5C6E06E9C28E154F5B1EEC5DD0974C8D66A928CD63BBA8ECB75605AD",
+      "candidateSha256": "59B47C2D5C6E06E9C28E154F5B1EEC5DD0974C8D66A928CD63BBA8ECB75605AD",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/eventTraineeCoverage.js",
+      "protectedSha256": "CB2B9AD5468C780172B922C267C79B30D398BC413BC0F59E7526BCDBAA2A71F2",
+      "activeB138Sha256": "EAA1B6C79A7D197DBC455FFC36ADA1E0904A66308E88C771FC23D8ED1EE3F8B0",
+      "candidateSha256": "EAA1B6C79A7D197DBC455FFC36ADA1E0904A66308E88C771FC23D8ED1EE3F8B0",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "d3cb1504644e5e7b63a73a3627be4a1919e75f7d",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/index.js",
+      "protectedSha256": "5E1AA065FE56700E3C25A5E0F056FA5F6C9CCC19838B04B9FB5E7F2804AB213C",
+      "activeB138Sha256": "A12D545C70CEBF4DCC1EAEDBF51F38025F6FC7C69E0A108CCB032005C6AF258A",
+      "candidateSha256": "A12D545C70CEBF4DCC1EAEDBF51F38025F6FC7C69E0A108CCB032005C6AF258A",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/manpowerOperationalDispatcher.js",
+      "protectedSha256": "AEF7582098B963C2DCD17023DAC44A9968586FAF253A42452319F9CF5CE1ECEE",
+      "activeB138Sha256": "5AB65A1BB7A751334D0C1C7C8961C38F84105CBC72683686335FA133AF61DCAA",
+      "candidateSha256": "5AB65A1BB7A751334D0C1C7C8961C38F84105CBC72683686335FA133AF61DCAA",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/notificationContract.js",
+      "protectedSha256": "11B7E16D0230F0F97F05603A46517DDBE8F9FCB5F80C5A2AB2B4BF9AB657D817",
+      "activeB138Sha256": "52B1D023E4369BC5EB1BBE271C5BB214EDDBFF2832BF4270F9C72E1E2888E07C",
+      "candidateSha256": "52B1D023E4369BC5EB1BBE271C5BB214EDDBFF2832BF4270F9C72E1E2888E07C",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/orienteeMatching.js",
+      "protectedSha256": "8F2CA1A95249438D84295E44D4EAE13FA6C0640253AB26F5AA3DE2F6DA5C4B40",
+      "activeB138Sha256": "3BE0963D1411859BFC68AB82842AB34B4E3626E16BA2957FC76FBEAEAF0FF488",
+      "candidateSha256": "3BE0963D1411859BFC68AB82842AB34B4E3626E16BA2957FC76FBEAEAF0FF488",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "5e6c78e7fe7d5828c13cc27e8a4ba584af43e9e0",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/personnelFilePlatform.js",
+      "protectedSha256": "7E58CB0F7700B589A42B99D1541957CFB0621667BB8D7B99FA1401CB0B9B0ECA",
+      "activeB138Sha256": "A413CB2295154C91B512BA5DAE16778BF53AA2D9F9B4E871799BF434FDAF884B",
+      "candidateSha256": "A413CB2295154C91B512BA5DAE16778BF53AA2D9F9B4E871799BF434FDAF884B",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "5e6c78e7fe7d5828c13cc27e8a4ba584af43e9e0",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/shared/domain/scheduleCodes.d.ts",
+      "protectedSha256": "7B47647368550C469B2CD0F528680D949007D2800BBA16ABB96FAE5C5AE2A4AD",
+      "activeB138Sha256": "A8938C6EE858ED02B9B153D3E639B59AA86517D118C9EBD7CF1B6D4DB976493A",
+      "candidateSha256": "A8938C6EE858ED02B9B153D3E639B59AA86517D118C9EBD7CF1B6D4DB976493A",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "c5395c8530ee6dd215846634a386356457fcec51",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/shared/domain/scheduleCodes.js",
+      "protectedSha256": "E91458196B5233B170CE5D0B4EB594F298C30B797B478305D027714C4E645699",
+      "activeB138Sha256": "DCD3264BF8C5FFDB8605824221E0B4776CF8643047E3EE61DEE5A251E028A1B1",
+      "candidateSha256": "DCD3264BF8C5FFDB8605824221E0B4776CF8643047E3EE61DEE5A251E028A1B1",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "c5395c8530ee6dd215846634a386356457fcec51",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/shiftEventMutation.js",
+      "protectedSha256": "8C017D687795C04830F1A7EDD4BB25F991647C21FE296A3F99150FBD9B703390",
+      "activeB138Sha256": "E8E4BAEEA6C5527A23D26E839A8CC424C17FF8D48A121AE7A4AD866F13F059A9",
+      "candidateSha256": "A5E0F724149B6A164ED8BA02EDC78CC445C0DFC7FA8CF5512BC00AABB2DE9AEE",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": null,
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "functions/swapDecision.js",
+      "protectedSha256": "0547F1EB3D9186B2C9B8E2E3C8146C7CC95CC3F0E75652F3B26C124225C32D70",
+      "activeB138Sha256": "DB981D04DDC3D58F1668D6489ED6929BC1C6ABE3AC8418CAC05B887D23B6A666",
+      "candidateSha256": "DB981D04DDC3D58F1668D6489ED6929BC1C6ABE3AC8418CAC05B887D23B6A666",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "functions/traineeAttendance.js",
+      "protectedSha256": "CAE52D32F8C048AE63029917FC59BE59571847C0771B298553D3B966D2FCF7FE",
+      "activeB138Sha256": "18FAC15BE30E19100F44374679D1DAC9550ECB259401C78AAD53402983AB491F",
+      "candidateSha256": "B66EE4F4D197C22A54D7F3C60805A3670666F2EC2987D70CB3EF463F9375BF58",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": null,
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "scripts/dashboard-live-event-refresh-phase4-smoke.ts",
+      "protectedSha256": "879D7AE09031414B180AD5509D95F19C0D37DECCD3CAB10160DF0542D4C3AD3B",
+      "activeB138Sha256": "879D7AE09031414B180AD5509D95F19C0D37DECCD3CAB10160DF0542D4C3AD3B",
+      "candidateSha256": "957F15B9481053C374DD4D2C27F20A617C5B72EE3664B23FF57D6D9A63E4FBA0",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "candidate_change",
+      "candidateRelation": "semantic_or_other_change"
+    },
+    {
+      "file": "scripts/educator-hub-trainee-events-v170-smoke.js",
+      "protectedSha256": "673E69DE6A128AC4F5A6E4BB705056DD2889ACD1A280822A2042F2626441270B",
+      "activeB138Sha256": "673E69DE6A128AC4F5A6E4BB705056DD2889ACD1A280822A2042F2626441270B",
+      "candidateSha256": "E7808B50AC2498B2DFF2F409B7C1B27C1BDEE54B1FCEB590309C5CA880E93C6B",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": "5e6c78e7fe7d5828c13cc27e8a4ba584af43e9e0",
+      "classification": "candidate_change",
+      "candidateRelation": "semantic_or_other_change"
+    },
+    {
+      "file": "scripts/events-education-hub-event-coverage-scope-smoke.js",
+      "protectedSha256": "B956F9D66BA96C7D0D3441527AF2C4B8BEFEC8D74BB30DA6965D0AB945F020B8",
+      "activeB138Sha256": "BD0659DA3F9848B2C844AB93AFEB2FBFEF9ADBE90A8FA669E9389C6CA715A973",
+      "candidateSha256": "551BED76BCAAE04AE8C26332A2C08DD42705CBA25C76A517BEF0AEDCF3EE0B2A",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": null,
+      "classification": "candidate_change",
+      "candidateRelation": "semantic_or_other_change"
+    },
+    {
+      "file": "scripts/events-operational-mutation-transaction-smoke.js",
+      "protectedSha256": "FF8B6005E68113078D89EB9048705CC5CA9BF60960370146047BFE37A90A77C4",
+      "activeB138Sha256": "421AF05F6D34722EF1DA9A7F97F15CE9F5B7D94799E8BF2C5E9617DDAB85B872",
+      "candidateSha256": "421AF05F6D34722EF1DA9A7F97F15CE9F5B7D94799E8BF2C5E9617DDAB85B872",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "scripts/events-role-scope-ux-smoke.ts",
+      "protectedSha256": "5D11FF8855A625F1E0D0CC0A0269FD6B78A8A641081568C51E084859B8611F6D",
+      "activeB138Sha256": "5D11FF8855A625F1E0D0CC0A0269FD6B78A8A641081568C51E084859B8611F6D",
+      "candidateSha256": "45212F04695D44797619C94679A9E9DB3857E8C3D050050DA76C5B3E091FB6BC",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": "95e2654e644314f26afb0393482ab2115a75ce68",
+      "classification": "candidate_change",
+      "candidateRelation": "semantic_or_other_change"
+    },
+    {
+      "file": "scripts/notification-release-inapp-reply-smoke.cjs",
+      "protectedSha256": "38F8057A9D2AFFC9078E7024A163BE274DB37F52844DE7A9364C8A7BEA4E8586",
+      "activeB138Sha256": "C988837DCF5457D9799911BCFA3255878BC76D460E36954F45CF8F3B673DFD92",
+      "candidateSha256": "111BF23339043E6C2DCAAD535BD376A0000F946DBCD3F6D3B53E942504506251",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": "b42990349e256642cf1ea98e9ccd55120fe169f7",
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "scripts/preceptor-daily-monitoring-v110-smoke.js",
+      "protectedSha256": "41D55A49BCC7B5A7541D61EBE8661B824A8836B4EF5150608B6A8B0372711CD8",
+      "activeB138Sha256": "2E841EA505F4F962BC9197D8A0ED82C66F04C0FC00910433617651FFB80F8456",
+      "candidateSha256": "2E841EA505F4F962BC9197D8A0ED82C66F04C0FC00910433617651FFB80F8456",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": null,
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "scripts/swap-auto-approval-platform-smoke.js",
+      "protectedSha256": "C1F32D2802BF00E5CA7271B79A9031DEF943E9E7738C7E09AFDCC90DABECA87F",
+      "activeB138Sha256": "7C9FE630361E4A9D6B8AA79A1AA1D4D9F9323D02DF0D0028BDECE761E0DC2E14",
+      "candidateSha256": "7C9FE630361E4A9D6B8AA79A1AA1D4D9F9323D02DF0D0028BDECE761E0DC2E14",
+      "candidateEqualsActiveB138": true,
+      "protectedSourceCommit": "5e6c78e7fe7d5828c13cc27e8a4ba584af43e9e0",
+      "classification": "active_B138_preexisting",
+      "candidateRelation": "byte_identical"
+    },
+    {
+      "file": "scripts/swap-smart-consumption-contract-smoke.js",
+      "protectedSha256": "BAFF2476190AB98225F7F6F533E6CA86133591C539B35B22603C282A040776BB",
+      "activeB138Sha256": "06CCB232819D53768FF21427CDD55C578C6F08279FFCB7A3903BE9B3187C9D62",
+      "candidateSha256": "1382402F4B232D299593B2B449B289F0722E007AE6765E47744E81A7495EADBE",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": "5e6c78e7fe7d5828c13cc27e8a4ba584af43e9e0",
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "scripts/trainee-attendance-control-weekend-smoke.js",
+      "protectedSha256": "241F3C574CA0680C3D7D4C505CF413CF7AEF2DB138F7CB423513CC6954BCEF1B",
+      "activeB138Sha256": "1A0E2FA3A3BB263A0700C35142D58493FDBD65665EA3E6E57BD38DB1735DD4AB",
+      "candidateSha256": "89E87FF2EC74E57BFEEEB1DF12830B6180BE7CB95D8159118F8FF61B839B88EB",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": "5dcb4c6f91393eac26a9dc2800e3f6248a4ea25e",
+      "classification": "candidate_change",
+      "candidateRelation": "line_endings_only"
+    },
+    {
+      "file": "scripts/events-ambulatory-code-change-e2e-smoke.js",
+      "protectedSha256": "29A88E7109508F7803DAC583F8C2C889196F3D5A4917669A1ED7FE63A71B0BDF",
+      "activeB138Sha256": "29A88E7109508F7803DAC583F8C2C889196F3D5A4917669A1ED7FE63A71B0BDF",
+      "candidateSha256": "1D8BCF0DE48B419D78F3B0CF6231ADB20E9C6FF26502F270D1CD4AA9B3C25FD0",
+      "candidateEqualsActiveB138": false,
+      "protectedSourceCommit": null,
+      "classification": "candidate_change",
+      "candidateRelation": "semantic_or_other_change"
+    }
+  ],
+  "candidateSemanticChanges": [
+    "app/EventsScreen.tsx",
+    "scripts/dashboard-live-event-refresh-phase4-smoke.ts",
+    "scripts/educator-hub-trainee-events-v170-smoke.js",
+    "scripts/events-education-hub-event-coverage-scope-smoke.js",
+    "scripts/events-role-scope-ux-smoke.ts",
+    "scripts/events-ambulatory-code-change-e2e-smoke.js"
+  ],
+  "candidateLineEndingDifferences": [
+    "app/HomeScreen.tsx",
+    "app/OperationsDashboardScreen.tsx",
+    "app/SwapApprovalsScreen.tsx",
+    "app/SwapRequestScreen.tsx",
+    "app/useSwapSuggestions.ts",
+    "firestore.rules",
+    "functions/shiftEventMutation.js",
+    "functions/traineeAttendance.js",
+    "scripts/notification-release-inapp-reply-smoke.cjs",
+    "scripts/swap-smart-consumption-contract-smoke.js",
+    "scripts/trainee-attendance-control-weekend-smoke.js"
+  ],
+  "updatedUtc": "2026-12-19T03:45:20.185Z"
+}

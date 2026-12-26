@@ -1,0 +1,43 @@
+★ eas-cli@28.5.0 is now available.
+To upgrade, run:
+npm install -g eas-cli
+Proceeding with outdated version.
+
+{
+  "name": "premium-store-candidate",
+  "id": "01a253e2-8594-73f9-9fec-55594eef3a09",
+  "currentPage": [
+    {
+      "branch": "premium-store-candidate",
+      "message": "\"DutySync B138 Notification Activation and Premium Recovery 1bb6a31\" (2 days ago by aajalzahrani7)",
+      "runtimeVersion": "1.28.88",
+      "isRollBackToEmbedded": false,
+      "group": "f71a0463-5aee-43e8-97bb-b1f48ddd3050",
+      "platforms": "android, ios"
+    },
+    {
+      "branch": "premium-store-candidate",
+      "message": "\"DutySync B138 Smart Swap Intelligent Eligibility and Premium UX\" (2 days ago by aajalzahrani7)",
+      "runtimeVersion": "1.28.88",
+      "isRollBackToEmbedded": false,
+      "group": "8cc96bbb-f3b1-4c76-8a0e-7502a4324b9a",
+      "platforms": "android, ios"
+    },
+    {
+      "branch": "premium-store-candidate",
+      "message": "\"DutySync B138 View As Search and Keyboard\" (4 days ago by aajalzahrani7)",
+      "runtimeVersion": "1.28.88",
+      "isRollBackToEmbedded": false,
+      "group": "a2294ea3-2a07-4408-a018-1ceee4ac7c55",
+      "platforms": "android, ios"
+    },
+    {
+      "branch": "premium-store-candidate",
+      "message": "\"DutySync B138 roster identity and View As isolation c077fff9\" (4 days ago by aajalzahrani7)",
+      "runtimeVersion": "1.28.88",
+      "isRollBackToEmbedded": false,
+      "group": "f8efcc5a-e8d7-4793-b309-c063690a69b2",
+      "platforms": "android, ios"
+    }
+  ]
+}

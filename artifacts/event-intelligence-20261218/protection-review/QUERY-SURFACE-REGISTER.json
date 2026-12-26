@@ -1,0 +1,151 @@
+{
+  "kind": "B138_THREE_WAY_QUERY_REVIEW",
+  "activeCommit": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "count": 13,
+  "candidateQueryChanges": 0,
+  "rows": [
+    {
+      "file": "app/SwapRequestScreen.tsx",
+      "historicalQueryFingerprint": "834B86C3F316E093DA6FF93FF8E6CAC0A457F69230F4398983F3FE181A0E9F49",
+      "activeB138QueryFingerprint": "4294E0A6A188C56C40515DD3794C44A3A29409BF7852A90A69A469C14C668E45",
+      "historicalSourceSha256": "047C1A2A7AA20B861D945F136961B0568852C70D27F17CD604D807FE58AC1807",
+      "activeB138SourceSha256": "B115E15A574AD2F19AC9B9676F283525494D0B7A0232A2FC90E42617B63CFC17",
+      "candidateSourceSha256": "86E9A42333109F27FBDC4C4AEC96C521E2A88E16A47BAD1A48CAF728D335FDE9",
+      "candidateVsActive": "line_endings_only",
+      "sourcePatch": "protection-review/query-patches/app/SwapRequestScreen.tsx.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "app/components/RosterImport.tsx",
+      "historicalQueryFingerprint": "E7B51AE6AD33613BE4ABFF97F9D4A3D824DD3C4B9A958D9DA548C6D06503C44B",
+      "activeB138QueryFingerprint": "205CD3C86910C8518B948295C95846D1898D0E0AB758BA93C5AA12D52AFFA3DA",
+      "historicalSourceSha256": "99AE57CCF223FACF3EE8DE1E9D89A73898188459C200611C4C1880376A71DF9C",
+      "activeB138SourceSha256": "AB986DF2968AA14B6F89CAE98A9A52F1AC1B3877A99CC68A8AA205BF61702D85",
+      "candidateSourceSha256": "AB986DF2968AA14B6F89CAE98A9A52F1AC1B3877A99CC68A8AA205BF61702D85",
+      "candidateVsActive": "byte_identical",
+      "sourcePatch": "protection-review/query-patches/app/components/RosterImport.tsx.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "app/events/eventScheduleContext.ts",
+      "historicalQueryFingerprint": "61ED95CA74EC8E5625F7B80C2EA69E631FDB447B57CB12722788FBC861DFB33F",
+      "activeB138QueryFingerprint": "E58144391A4BFEB12A78E4B93F949505108625CC42B960DC11A7AFF8D24DB193",
+      "historicalSourceSha256": "16BC0C0D40E44FF0A116D312176F5F9178DBFF2A99E251083BE035F7D65AEF10",
+      "activeB138SourceSha256": "8BCB5FBFD74E5AACA477490B1998F5C1D9A0456D5BA95C9EDCBD294270F5189B",
+      "candidateSourceSha256": "177838FA9CE2E648F98408592FE75D82D15AAA384C0BF1E63F26E4AF650433FD",
+      "candidateVsActive": "line_endings_only",
+      "sourcePatch": "protection-review/query-patches/app/events/eventScheduleContext.ts.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "app/personnelFileService.ts",
+      "historicalQueryFingerprint": "38AC1A6793E1A8B59E42E6F8B40FE8EC54FAC81200D67AFFB19F356B274CA060",
+      "activeB138QueryFingerprint": "91456FE83F39077F692DDD68FB326276E40237699D821F8FBB5A7549ACE9A522",
+      "historicalSourceSha256": "154888ED097A9829B0B73033B18F9395CF378A4B13AE5D36E00AC0EEA4A8E916",
+      "activeB138SourceSha256": "ED04736F5D9AEC15A7AA2F4CA7EAC1EC4AB53FCA4C4236A73DB4375567332F56",
+      "candidateSourceSha256": "27F4EB5B04DBD89EE5E69DA92E9806D3102830F9DD815BD44C03BD3C70BB2213",
+      "candidateVsActive": "line_endings_only",
+      "sourcePatch": "protection-review/query-patches/app/personnelFileService.ts.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "app/schedulingRepository.ts",
+      "historicalQueryFingerprint": "09EE754FD47BD8987B2CC443049B0EC1C4DEED6B415FAF61C0C015B3B6120855",
+      "activeB138QueryFingerprint": "D41939BB028D841C9FAD4B8E8619756323D8B09F13622F7CBD4AA2F0D9B63DF6",
+      "historicalSourceSha256": "75D0FAF944EEA1C9BBDF50F106372A966CFD7063E56FE112653E005D018B8789",
+      "activeB138SourceSha256": "0A8F62962C8BD402FC60CCDA456A634E64E2B78D1E432C91EA154F13B6BE3D22",
+      "candidateSourceSha256": "AA6514E943E2CDE3AD601AD754F35F2F4915405FD9CE477C9DB6912F1B7E3832",
+      "candidateVsActive": "line_endings_only",
+      "sourcePatch": "protection-review/query-patches/app/schedulingRepository.ts.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "app/useEmployees.ts",
+      "historicalQueryFingerprint": "08D3DF4C8F6C2835D7ECA1431AB96DF82619C2A781F328C23D42AD2F8B32C9AB",
+      "activeB138QueryFingerprint": "2DF385295741C186191E76CAE42227AE1D7628D441D4EEC97291A4A09CF0B9E5",
+      "historicalSourceSha256": "13A4B96A8F37DDED37AC7768AC9434A8CC9D286210D579DC1FBADB2F9B4EF0C4",
+      "activeB138SourceSha256": "AAA93E950834C012D351F7C46CC27770F9C7DC5ADED5C65C596E8043D304D36D",
+      "candidateSourceSha256": "24B79E160A62D86338D20D2113D02AFC5CA9783991BD7374938CE8242F6409B3",
+      "candidateVsActive": "line_endings_only",
+      "sourcePatch": "protection-review/query-patches/app/useEmployees.ts.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "app/useRoster.ts",
+      "historicalQueryFingerprint": "DEC15179E91E288ED4F2F63414A24D2C8C312C546D1BD984AF0321C1FD3F6EDC",
+      "activeB138QueryFingerprint": "A1F9F38784CF31A0CAB7CADA1E700C78C76442ED669ED6555D8B5F37F8BA6B27",
+      "historicalSourceSha256": "589ECD07E3C78DEF05BE49CDC2E7195D1057A20C3FB9490C3145AFEED825A459",
+      "activeB138SourceSha256": "A9C81A351550F47805DF0883E6582F7221049CA5FF44E8B05D30394545EDB165",
+      "candidateSourceSha256": "57B107132CB511312DF18F576CBE38207D978056B2AD7BB40A4004BEB2885570",
+      "candidateVsActive": "line_endings_only",
+      "sourcePatch": "protection-review/query-patches/app/useRoster.ts.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "functions/dashboardCoverageRead.js",
+      "historicalQueryFingerprint": "6B7015BC5DD75F1E1AEE0E5F99901C2412A1F73213E0B6354B81219352437121",
+      "activeB138QueryFingerprint": "81030064FA1CDBD64A9A1FCBD2F3BFF5C77CC4FE905085D728B7DC049044BB7B",
+      "historicalSourceSha256": "936E3DC6325A88A1CC8CCD5BE60CD3FCA3653FAB7C23728209B5FE750A8171B1",
+      "activeB138SourceSha256": "A7E556904A70FCAECDC3EA5AADA224BB778AA2471F9CD55BC923AD9F4D8FABBB",
+      "candidateSourceSha256": "A7E556904A70FCAECDC3EA5AADA224BB778AA2471F9CD55BC923AD9F4D8FABBB",
+      "candidateVsActive": "byte_identical",
+      "sourcePatch": "protection-review/query-patches/functions/dashboardCoverageRead.js.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "functions/educationCoverageRead.js",
+      "historicalQueryFingerprint": "40D1472928D71861BC12E8232211267FBEEF285C5C223F5FC2E7D9416D37A487",
+      "activeB138QueryFingerprint": "19968DB8D01BCC19338DCC45FEB168B6716A51E0F34BA7431D399745698F4DD3",
+      "historicalSourceSha256": "A248D4ED84F9A2E568117348C250F83A8118C65718AA1FAA7A775DDCD3C877F5",
+      "activeB138SourceSha256": "CE989CCE12D69F99548EEEF490F11A7DD761917377DDBC3DAD2D671CE7684191",
+      "candidateSourceSha256": "CE989CCE12D69F99548EEEF490F11A7DD761917377DDBC3DAD2D671CE7684191",
+      "candidateVsActive": "byte_identical",
+      "sourcePatch": "protection-review/query-patches/functions/educationCoverageRead.js.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "functions/educatorHub.js",
+      "historicalQueryFingerprint": "34F1C356FC5DF36FA44E8EE601BD1F5BDE763839679431088D58209986FB9DBB",
+      "activeB138QueryFingerprint": "DD0EFAE30D45E08E1D572879645A295B65FC044E6D85FCE5BD4A7090264C40BD",
+      "historicalSourceSha256": "59F28A73D3820EF2CFD45249C4561B46A4F2B84128EC9F56013F980C2F8DC860",
+      "activeB138SourceSha256": "5776BB93CB9B2DE287F7EAF178B89C6E4ECDF1E9ED1948AF1F423DA0C60E29AD",
+      "candidateSourceSha256": "5776BB93CB9B2DE287F7EAF178B89C6E4ECDF1E9ED1948AF1F423DA0C60E29AD",
+      "candidateVsActive": "byte_identical",
+      "sourcePatch": "protection-review/query-patches/functions/educatorHub.js.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "functions/educatorSummative.js",
+      "historicalQueryFingerprint": "B5659B5F0C83AAD05E8B83BD12AC1103D62EF2C2D1E6B1206E9B39C53904CE11",
+      "activeB138QueryFingerprint": "E2023F9AC1B49BC49C70C7AD52BCB134BBFFCE4610B3BAD13A41F8D728B5D299",
+      "historicalSourceSha256": "7B8DF70B8F7B2CBDBCEB380090387B17CE636C26F0A7CD07C54D5908A2D4B831",
+      "activeB138SourceSha256": "A9812DA6B5D3752AEE81D97A47F81CDA487D06B67BAB917CA66364B38459434D",
+      "candidateSourceSha256": "A9812DA6B5D3752AEE81D97A47F81CDA487D06B67BAB917CA66364B38459434D",
+      "candidateVsActive": "byte_identical",
+      "sourcePatch": "protection-review/query-patches/functions/educatorSummative.js.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "functions/personnelFilePlatform.js",
+      "historicalQueryFingerprint": "0DA6AFB4A993FC67D7C717B3B9AAFB23D65024C1077D26740E37E5231DE446F5",
+      "activeB138QueryFingerprint": "FF5042D760D6787BCA0824C4CB23ABC47E30527DEF85D3672BEEED8107A35187",
+      "historicalSourceSha256": "7E58CB0F7700B589A42B99D1541957CFB0621667BB8D7B99FA1401CB0B9B0ECA",
+      "activeB138SourceSha256": "A413CB2295154C91B512BA5DAE16778BF53AA2D9F9B4E871799BF434FDAF884B",
+      "candidateSourceSha256": "A413CB2295154C91B512BA5DAE16778BF53AA2D9F9B4E871799BF434FDAF884B",
+      "candidateVsActive": "byte_identical",
+      "sourcePatch": "protection-review/query-patches/functions/personnelFilePlatform.js.patch",
+      "candidateQueryChanged": false
+    },
+    {
+      "file": "functions/traineeAttendance.js",
+      "historicalQueryFingerprint": "F04AC85D0E04290DB1EE71CC8642926942DB0AC73B0442BD581E2F520BA2C4FE",
+      "activeB138QueryFingerprint": "A4CA001B2E84E250A58FFF329EBBA120F7C227A0829B3FA59159543B77CB2891",
+      "historicalSourceSha256": "864188FD401FDAAFCA89B7CF5385D6EF3A39C6C8E8C233FA7B6D442963C44F9A",
+      "activeB138SourceSha256": "18FAC15BE30E19100F44374679D1DAC9550ECB259401C78AAD53402983AB491F",
+      "candidateSourceSha256": "B66EE4F4D197C22A54D7F3C60805A3670666F2EC2987D70CB3EF463F9375BF58",
+      "candidateVsActive": "line_endings_only",
+      "sourcePatch": "protection-review/query-patches/functions/traineeAttendance.js.patch",
+      "candidateQueryChanged": false
+    }
+  ]
+}

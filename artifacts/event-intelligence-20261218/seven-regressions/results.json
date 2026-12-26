@@ -1,0 +1,114 @@
+[
+  {
+    "revision": "bbf1ba3",
+    "test": "events-premium-r1-contract-smoke.cjs",
+    "command": "node scripts/events-premium-r1-contract-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\bbf1ba3-events-premium-r1-contract-smoke.cjs.log",
+    "firstAssertion": "AssertionError [ERR_ASSERTION]: manager actionable scope"
+  },
+  {
+    "revision": "bbf1ba3",
+    "test": "events-premium-r1-operation-close-smoke.cjs",
+    "command": "node scripts/events-premium-r1-operation-close-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\bbf1ba3-events-premium-r1-operation-close-smoke.cjs.log",
+    "firstAssertion": "AssertionError [ERR_ASSERTION]: Missing expected exception."
+  },
+  {
+    "revision": "bbf1ba3",
+    "test": "events-premium-r2-client-contract-smoke.cjs",
+    "command": "node scripts/events-premium-r2-client-contract-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\bbf1ba3-events-premium-r2-client-contract-smoke.cjs.log",
+    "firstAssertion": "throw new AssertionError(obj);"
+  },
+  {
+    "revision": "bbf1ba3",
+    "test": "events-premium-r3-search-closure-smoke.cjs",
+    "command": "node scripts/events-premium-r3-search-closure-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\bbf1ba3-events-premium-r3-search-closure-smoke.cjs.log",
+    "firstAssertion": "throw new AssertionError(obj);"
+  },
+  {
+    "revision": "bbf1ba3",
+    "test": "events-premium-r4-name-search-smoke.cjs",
+    "command": "node scripts/events-premium-r4-name-search-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\bbf1ba3-events-premium-r4-name-search-smoke.cjs.log",
+    "firstAssertion": "throw new AssertionError(obj);"
+  },
+  {
+    "revision": "bbf1ba3",
+    "test": "events-globalread-release-compat-smoke.cjs",
+    "command": "node scripts/events-globalread-release-compat-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\bbf1ba3-events-globalread-release-compat-smoke.cjs.log",
+    "firstAssertion": "throw new AssertionError(obj);"
+  },
+  {
+    "revision": "bbf1ba3",
+    "test": "events-r1-r2-shift-mutation-lineage-smoke.cjs",
+    "command": "node scripts/events-r1-r2-shift-mutation-lineage-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\bbf1ba3-events-r1-r2-shift-mutation-lineage-smoke.cjs.log",
+    "firstAssertion": "throw new AssertionError(obj);"
+  },
+  {
+    "revision": "HEAD",
+    "test": "events-premium-r1-contract-smoke.cjs",
+    "command": "node scripts/events-premium-r1-contract-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\HEAD-events-premium-r1-contract-smoke.cjs.log",
+    "firstAssertion": "AssertionError [ERR_ASSERTION]: manager actionable scope"
+  },
+  {
+    "revision": "HEAD",
+    "test": "events-premium-r1-operation-close-smoke.cjs",
+    "command": "node scripts/events-premium-r1-operation-close-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\HEAD-events-premium-r1-operation-close-smoke.cjs.log",
+    "firstAssertion": "AssertionError [ERR_ASSERTION]: Missing expected exception."
+  },
+  {
+    "revision": "HEAD",
+    "test": "events-premium-r2-client-contract-smoke.cjs",
+    "command": "node scripts/events-premium-r2-client-contract-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\HEAD-events-premium-r2-client-contract-smoke.cjs.log",
+    "firstAssertion": "throw new AssertionError(obj);"
+  },
+  {
+    "revision": "HEAD",
+    "test": "events-premium-r3-search-closure-smoke.cjs",
+    "command": "node scripts/events-premium-r3-search-closure-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\HEAD-events-premium-r3-search-closure-smoke.cjs.log",
+    "firstAssertion": "throw new AssertionError(obj);"
+  },
+  {
+    "revision": "HEAD",
+    "test": "events-premium-r4-name-search-smoke.cjs",
+    "command": "node scripts/events-premium-r4-name-search-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\HEAD-events-premium-r4-name-search-smoke.cjs.log",
+    "firstAssertion": "throw new AssertionError(obj);"
+  },
+  {
+    "revision": "HEAD",
+    "test": "events-globalread-release-compat-smoke.cjs",
+    "command": "node scripts/events-globalread-release-compat-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\HEAD-events-globalread-release-compat-smoke.cjs.log",
+    "firstAssertion": "throw new AssertionError(obj);"
+  },
+  {
+    "revision": "HEAD",
+    "test": "events-r1-r2-shift-mutation-lineage-smoke.cjs",
+    "command": "node scripts/events-r1-r2-shift-mutation-lineage-smoke.cjs",
+    "exitCode": 1,
+    "log": "C:\\projects\\DutySync\\artifacts\\event-intelligence-20261218\\seven-regressions\\HEAD-events-r1-r2-shift-mutation-lineage-smoke.cjs.log",
+    "firstAssertion": "throw new AssertionError(obj);"
+  }
+]

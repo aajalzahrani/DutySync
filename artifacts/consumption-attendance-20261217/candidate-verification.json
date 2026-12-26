@@ -1,0 +1,11 @@
+{
+  "status": "PASS",
+  "revision": "traineeattendanceapi-con-report-18fac15b",
+  "trafficPercent": 0,
+  "specAndAnnotationsParity": true,
+  "iamUnchanged": true,
+  "authSmoke": {
+    "status": 401,
+    "body": "{\"error\":{\"message\":\"Authentication is required.\",\"status\":\"UNAUTHENTICATED\"}}"
+  }
+}

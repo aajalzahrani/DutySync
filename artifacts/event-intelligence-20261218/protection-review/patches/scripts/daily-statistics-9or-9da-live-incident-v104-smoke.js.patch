@@ -1,0 +1,16 @@
+--- active-b138/scripts/daily-statistics-9or-9da-live-incident-v104-smoke.js
++++ candidate/scripts/daily-statistics-9or-9da-live-incident-v104-smoke.js
+@@ -53,7 +53,12 @@
+   resolveOwnTrainee:async()=>({trainee:{directoryId:'DIRECTORY',finishDate:'2026-12-30',displayName:'Synthetic Orientee'}}),
+   dailyProgressRecordRef:()=>recordRef,
+   dailyProgressRecordDto:(_id,raw)=>({...raw}),
+-  resolveOwnDailyProgressContext:async()=>{state.contextCalls++;if(state.contextFailure)throw new FakeHttpsError('unavailable','Synthetic unavailable');return {context:state.context};},
++  resolveOwnDailyProgressContext:async()=>{state.contextCalls++;if(state.contextFailure)throw new FakeHttpsError('unavailable','Synthetic unavailable');return {context:state.context,
++    effectiveRelationship:state.context?.trainerMatchStatus==='matched'
++      ? {trainerEmployeeId:state.context.trainerEmployeeId} : null};},
++  assertEffectivePreceptorAuthority:async(_transaction,relationship)=>{
++    assert.equal(relationship.trainerEmployeeId,state.context.trainerEmployeeId);
++  },
+   db:{runTransaction:async(fn)=>fn({
+     get:async()=>({exists:true,id:'REC',data:()=>({...state.record})}),
+     set:(ref,data)=>{state.mutations.push({kind:'set',ref,data});if(ref===recordRef)state.record={...state.record,...data};},

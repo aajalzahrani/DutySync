@@ -1,0 +1,38 @@
+[
+  {
+    "TaskName": "DutySync-Consumption-2026121710-168h",
+    "State": 3,
+    "Starts": "2026-12-24T15:00:00+03:00",
+    "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121710-168h.ps1\""
+  },
+  {
+    "TaskName": "DutySync-Consumption-2026121710-24h",
+    "State": 3,
+    "Starts": "2026-12-18T15:00:00+03:00",
+    "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121710-24h.ps1\""
+  },
+  {
+    "TaskName": "DutySync-Consumption-2026121710-72h",
+    "State": 3,
+    "Starts": "2026-12-20T15:00:00+03:00",
+    "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121710-72h.ps1\""
+  },
+  {
+    "TaskName": "DutySync-Consumption-2026121711-168h",
+    "State": 3,
+    "Starts": "2026-12-24T16:00:00+03:00",
+    "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121711-168h.ps1\""
+  },
+  {
+    "TaskName": "DutySync-Consumption-2026121711-24h",
+    "State": 3,
+    "Starts": "2026-12-18T16:00:00+03:00",
+    "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121711-24h.ps1\""
+  },
+  {
+    "TaskName": "DutySync-Consumption-2026121711-72h",
+    "State": 3,
+    "Starts": "2026-12-20T16:00:00+03:00",
+    "ActionArguments": "-NoProfile -NonInteractive -WindowStyle Hidden -File \"C:\\Users\\abdul\\Downloads\\DutySync-Consumption-Final-Closure-20261217-105842\\resume\\DutySync-Consumption-2026121711-72h.ps1\""
+  }
+]

@@ -1,0 +1,36 @@
+'use strict';
+// A deliberately narrow registration adapter for the existing 54 Gen1 handlers.
+// Business handlers continue to receive their original (data,context) signature.
+// Every returned function is registered by the Firebase Gen2 SDK.
+// The production gate must verify each live identity before deployment.
+const IDENTITY='staff-request-app@appspot.gserviceaccount.com';
+const MEMORY=Object.freeze({'128MB':'128MiB','256MB':'256MiB','512MB':'512MiB','1GB':'1GiB','2GB':'2GiB'});
+const TYPES=Object.freeze({onWrite:'google.cloud.firestore.document.v1.written',onCreate:'google.cloud.firestore.document.v1.created',onUpdate:'google.cloud.firestore.document.v1.updated'});
+const need=(v,c)=>{if(!v)throw new Error(c);};
+function options(region,old){need(region==='us-central1','UNREVIEWED_LEGACY_REGION');need(old&&typeof old==='object'&&!Array.isArray(old),'LEGACY_OPTIONS');for(const k of Object.keys(old))need(['timeoutSeconds','memory','failurePolicy'].includes(k),'UNREVIEWED_LEGACY_OPTION:'+k);const memory=MEMORY[old.memory||'256MB'];need(memory,'UNREVIEWED_LEGACY_MEMORY');const timeoutSeconds=old.timeoutSeconds??60;need(Number.isInteger(timeoutSeconds)&&timeoutSeconds>=1&&timeoutSeconds<=540,'LEGACY_TIMEOUT');need(old.failurePolicy===undefined||typeof old.failurePolicy==='boolean','UNREVIEWED_RETRY');return {region,memory,timeoutSeconds,concurrency:1,cpu:'gcf_gen1',serviceAccount:IDENTITY};}
+function callableContext(request){need(request&&typeof request==='object'&&Object.hasOwn(request,'data')&&request.rawRequest,'CALLABLE_ENVELOPE');return {rawRequest:request.rawRequest,auth:request.auth,app:request.app,instanceIdToken:request.instanceIdToken};}
+function eventContext(e,kind){need(e&&typeof e.id==='string'&&e.id&&typeof e.time==='string'&&e.time&&e.type===TYPES[kind]&&e.params&&typeof e.params==='object','INVALID_FIRESTORE_EVENT');need(e.data,'MISSING_FIRESTORE_EVENT_DATA');const context={eventId:e.id,timestamp:e.time,eventType:kind==='onCreate'?'providers/cloud.firestore/eventTypes/document.create':kind==='onUpdate'?'providers/cloud.firestore/eventTypes/document.update':'providers/cloud.firestore/eventTypes/document.write',params:e.params};return context;}
+function taskContext(r){need(r&&typeof r==='object'&&Object.hasOwn(r,'data'),'TASK_ENVELOPE');const {data,...context}=r;return context;}
+const LEGACY_SCHEDULE_TOPICS=Object.freeze({"every 5 minutes":"firebase-schedule-closeStartedSwapRequests-us-central1","10 7,10,19 * * *":"firebase-schedule-dailyEventFollowUpReminders-us-central1","30 7,8,11,13,14 * * *":"firebase-schedule-dailyPersonnelWorkflowNotifications-us-central1","0 6,18 * * *":"firebase-schedule-dailyOrienteeEducationMatchingReminder-us-central1","0 13 * * 0-4":"firebase-schedule-issueManpowerNeededAt1300-us-central1","0 4 * * *":"firebase-schedule-loadStatsReminder0400-us-central1","0 16 * * *":"firebase-schedule-loadStatsReminder1600-us-central1","45 6 * * *":"firebase-schedule-loadStatsReminder0645-us-central1","45 18 * * *":"firebase-schedule-loadStatsReminder1845-us-central1","0 8-16/2 * * *":"firebase-schedule-processOneDriveScheduleSyncQueue-us-central1","*/30 * * * *":"firebase-schedule-processPushDeliveryReceipts-us-central1","every 30 minutes":"firebase-schedule-reconcileDailyClinicalProgressTimeouts-us-central1","every day 01:10":"firebase-schedule-stageEducationalSessionReminders-us-central1"});
+function legacyPubSubContext(e,topic){
+ need(e&&typeof e.id==='string'&&e.id&&e.type==='google.cloud.pubsub.topic.v1.messagePublished'&&typeof e.time==='string'&&Number.isFinite(Date.parse(e.time)),'INVALID_LEGACY_SCHEDULE_EVENT');
+ const project=process.env.GCLOUD_PROJECT||process.env.GOOGLE_CLOUD_PROJECT;
+ need(typeof project==='string'&&/^[a-z][a-z0-9-]{4,62}$/.test(project),'INVALID_LEGACY_SCHEDULE_PROJECT');
+ const resource='projects/'+project+'/topics/'+topic;
+ need(e.source==='//pubsub.googleapis.com/'+resource,'LEGACY_SCHEDULE_TOPIC_MISMATCH');
+ need(e.data&&e.data.message&&typeof e.data.message==='object','LEGACY_SCHEDULE_MESSAGE_REQUIRED');
+ return {eventId:e.id,timestamp:e.time,eventType:'google.pubsub.topic.publish',params:{},resource:{service:'pubsub.googleapis.com',name:resource,type:'type.googleapis.com/google.pubsub.v1.PubsubMessage'}};
+}
+function create(api){const registrations=new WeakMap();const record=(fn,details)=>{need(typeof fn==='function','SDK_FUNCTION');registrations.set(fn,Object.freeze(details));return fn;};
+ function builder(region='us-central1',old={}){const config=()=>options(region,old);const b={region:r=>builder(r,old),runWith:o=>{options(region,{...old,...o});return builder(region,{...old,...o});}};
+ b.https={HttpsError:api.https.HttpsError,onCall:handler=>{need(typeof handler==='function','LEGACY_HANDLER');const opts=config();need(old.failurePolicy!==true,'CALLABLE_RETRY_UNSUPPORTED');return record(api.https.onCall(opts,r=>handler(r.data,callableContext(r))),{kind:'callable',opts});}};
+ b.firestore={document:document=>{need(typeof document==='string'&&document.length&&document.split('/').length%2===0,'INVALID_DOCUMENT_PATTERN');const make=kind=>handler=>{need(typeof handler==='function','LEGACY_HANDLER');const opts={...config(),document,retry:old.failurePolicy===true};const name={onWrite:'onDocumentWritten',onCreate:'onDocumentCreated',onUpdate:'onDocumentUpdated'}[kind];return record(api.firestore[name](opts,e=>handler(e.data,eventContext(e,kind))),{kind,opts});};return {onWrite:make('onWrite'),onCreate:make('onCreate'),onUpdate:make('onUpdate')};}};
+ b.pubsub={schedule:schedule=>{need(typeof schedule==='string'&&schedule.length,'INVALID_SCHEDULE');return {timeZone:timeZone=>({onRun:handler=>{need(typeof handler==='function'&&timeZone==='Asia/Riyadh'&&old.failurePolicy!==true,'UNREVIEWED_SCHEDULE');need(Object.hasOwn(LEGACY_SCHEDULE_TOPICS,schedule),'UNPINNED_LEGACY_SCHEDULE');const topic=LEGACY_SCHEDULE_TOPICS[schedule];const opts={...config(),topic,retry:false};return record(api.pubsub.onMessagePublished(opts,async e=>{await handler(legacyPubSubContext(e,topic));}),{kind:'legacySchedulePubSub',opts,schedule,timeZone});}})};}};
+ b.tasks={taskQueue:q=>{need(q&&typeof q==='object'&&Object.keys(q).every(k=>['retryConfig','rateLimits'].includes(k))&&old.failurePolicy!==true,'UNREVIEWED_TASK_OPTIONS');need(q.retryConfig&&q.rateLimits,'TASK_CONFIG_REQUIRED');return {onDispatch:handler=>{need(typeof handler==='function','LEGACY_HANDLER');const opts={...config(),retryConfig:{...q.retryConfig},rateLimits:{...q.rateLimits}};return record(api.tasks.onTaskDispatched(opts,async r=>{await handler(r.data,taskContext(r));}),{kind:'taskQueue',opts});}};}};
+ return b;}
+ return {builder:builder(),registrations};}
+let live;
+function instance(){if(!live)live=create({https:require('firebase-functions/v2/https'),firestore:require('firebase-functions/v2/firestore'),scheduler:require('firebase-functions/v2/scheduler'),pubsub:require('firebase-functions/v2/pubsub'),tasks:require('firebase-functions/v2/tasks')});return live;}
+// Getters keep unit tests independent of the user's SDK installation.
+for(const k of ['region','runWith','https','firestore','pubsub','tasks'])Object.defineProperty(exports,k,{enumerable:true,get:()=>instance().builder[k]});
+exports.createForTest=create;exports.registrationFor=fn=>instance().registrations.get(fn);exports.IDENTITY=IDENTITY;

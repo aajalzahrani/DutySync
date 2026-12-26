@@ -1,4 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -6,41 +10,41 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import DateTimePicker from '@react-native-community/datetimepicker';
+import Ionicons from './icons/DutySyncIonicons';
+import DateTimePicker from './components/SemanticDateTimePicker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system/legacy';
 import * as MailComposer from 'expo-mail-composer';
 import * as Sharing from 'expo-sharing';
 import * as XLSX from 'xlsx';
-import { httpsCallable } from 'firebase/functions';
-import {
-  collection,
-  doc,
-  endAt,
-  getDoc,
-  getDocs,
-  limit,
-  orderBy,
-  query,
-  serverTimestamp,
-  setDoc,
-  startAt,
-  updateDoc,
-  where,
-  writeBatch,
-} from 'firebase/firestore';
-
-import { auth, cloudFunctions, db } from './firebaseConfig';
+import { httpsCallable } from './viewAs/guardedFunctions';
+import { auth, cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { FieldRow, PremiumCard, roleKey, ui } from './DutySyncUI';
+import ManpowerCalendarCard from './manpower/ManpowerCalendarCard';
+import {useManpowerRuntimeRelease} from './manpower/manpowerRuntimeRelease';
+import { FieldRow, PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
+import {
+  loadActiveEmployeeAuthorityExportRecords,
+  loadManpowerChairpersons,
+  saveManpowerChairperson,
+  type ManpowerChairpersonConfiguration,
+  type ManpowerChairpersonDepartment,
+  lookupEmployeeAuthorityRecords,
+  resolveEmployeeAuthorityManagerName,
+  releaseEmployeeDeviceBindings,
+  searchEmployeeAuthorityRecords,
+  setEmployeeShowcaseAuthority,
+  upsertEmployeeAuthorityRecords,
+} from './employeeAuthorityService';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 import {
   canonicalEmployeeId,
   employeeNameKey,
@@ -52,11 +56,35 @@ import {
   resolveEffectiveEmployeeFields,
   riyadhTodayIso,
 } from './employeeAccess';
+import {
+  EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE,
+  EXECUTIVE_SHOWCASE_DURATION_MINUTES,
+  EXECUTIVE_SHOWCASE_FEATURE_META,
+  executiveShowcaseAssignmentFromConfig,
+  normalizeExecutiveShowcaseConfig,
+  type ExecutiveShowcaseConfig,
+  type ExecutiveShowcaseEmployeeAssignment,
+  type ExecutiveShowcaseFeatureKey,
+} from './showcase/executiveShowcaseTypes';
+import {
+  EXECUTIVE_SHOWCASE_PROTECTED_PRIMARY_OWNER_EMPLOYEE_ID as PRIMARY_OWNER_EMPLOYEE_ID,
+  getExecutiveShowcaseConfigFromEmployee,
+  isExecutiveShowcaseAccountReady,
+  isExecutiveShowcaseProtectedPrimaryOwner,
+  isSameExecutiveShowcaseAccount,
+} from './showcase/executiveShowcaseAssignment';
 
 const REQUIRED_HEADERS = ['Employee ID', 'Employee Name', 'Line Manager Employee ID', 'Role', 'Email'];
 const VALID_ROLES = ['employee', 'orientee', 'supervisor', 'owner', 'line_manager', 'operation'];
 const DEFAULT_EMAIL_DOMAIN = 'kfmc.med.sa';
-const PRIMARY_OWNER_EMPLOYEE_ID = '7838';
+// Disabled until the guarded backend and Firestore rules ship together.
+const MANPOWER_CHAIRPERSON_SETTINGS_ENABLED: boolean = true;
+const MANPOWER_CHAIRPERSON_DEPARTMENTS: Array<{ key: ManpowerChairpersonDepartment; label: string }> = [
+  {key:'critical_care', label:'Critical Care'},
+  {key:'general_care', label:'General Care'},
+  {key:'ambulatory', label:'Ambulatory'},
+];
+
 const ROLE_LABELS: Record<string, string> = {
   employee: 'Employee',
   orientee: 'Orientee',
@@ -103,6 +131,9 @@ type EmployeeRecord = {
   staffProfile?: any;
   orienteeProfileSummary?: any;
   manualOverrides?: Record<string, any>;
+  accessExperience?: string;
+  executiveShowcase?: ExecutiveShowcaseEmployeeAssignment | null;
+  executiveShowcaseUpdatedBy?: string;
 };
 
 type Summary = {
@@ -129,10 +160,16 @@ type OverrideField = 'fullName' | 'email' | 'lastWorkingDate' | 'startDate' | 'f
 type DateField = 'lastWorkingDate' | 'startDate' | 'finishDate';
 
 export default function EmployeeManagementScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.employeeManagement);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const isOwner = currentRole === 'owner';
   const isPrimaryOwner = normalizeEmployeeIdForSafety(user?.employeeId || user?.id) === PRIMARY_OWNER_EMPLOYEE_ID;
+  const manpowerRuntime = useManpowerRuntimeRelease(isPrimaryOwner);
   const canManage = isOwner || currentRole === 'operation';
 
   const [busy, setBusy] = useState(false);
@@ -143,9 +180,53 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   const [selected, setSelected] = useState<EmployeeRecord | null>(null);
   const [edit, setEdit] = useState<EditForm | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savingShowcase, setSavingShowcase] = useState(false);
+  const [releasingDevices, setReleasingDevices] = useState(false);
+  const [showcaseEnabled, setShowcaseEnabled] = useState(false);
+  const [showcaseConfig, setShowcaseConfig] = useState<ExecutiveShowcaseConfig>(() => normalizeExecutiveShowcaseConfig(null));
   const [deleting, setDeleting] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [datePicker, setDatePicker] = useState<{ field: DateField; value: Date } | null>(null);
+  const [chairpersonConfig, setChairpersonConfig] = useState<ManpowerChairpersonConfiguration | null>(null);
+  const [chairpersonLoading, setChairpersonLoading] = useState(false);
+  const [chairpersonSaving, setChairpersonSaving] = useState(false);
+  const [chairpersonError, setChairpersonError] = useState('');
+
+  async function refreshChairpersons() {
+    if (!isOwner || !manpowerRuntime.configurationAvailable || !MANPOWER_CHAIRPERSON_SETTINGS_ENABLED) return;
+    setChairpersonLoading(true);
+    setChairpersonError('');
+    try { setChairpersonConfig(await loadManpowerChairpersons()); }
+    catch { setChairpersonConfig(null); setChairpersonError('Could not load department assignments.'); }
+    finally { setChairpersonLoading(false); }
+  }
+
+  async function updateChairperson(department: ManpowerChairpersonDepartment) {
+    if (!isOwner || !MANPOWER_CHAIRPERSON_SETTINGS_ENABLED || !selected || !chairpersonConfig || chairpersonSaving) return;
+    const alreadyAssigned = chairpersonConfig.assignments[department]?.employeeDocumentId === selected._docId;
+    const targetDocumentId = alreadyAssigned ? '' : selected._docId;
+    const departmentLabel = MANPOWER_CHAIRPERSON_DEPARTMENTS.find((item) => item.key === department)?.label || 'Department';
+    Alert.alert(
+      alreadyAssigned ? 'Remove Department Chairperson?' : 'Assign Department Chairperson?',
+      alreadyAssigned
+        ? `Remove the current ${departmentLabel} Chairperson assignment?`
+        : `Assign ${selected.fullName || selected.employeeName} as ${departmentLabel} Chairperson?`,
+      [{text:'Cancel', style:'cancel'}, {text:alreadyAssigned ? 'Remove' : 'Confirm', onPress:async () => {
+        try {
+          setChairpersonSaving(true);
+          setChairpersonError('');
+          const result = await saveManpowerChairperson({department, targetDocumentId, expectedRevision:chairpersonConfig.revision});
+          setChairpersonConfig(result);
+        } catch {
+          await refreshChairpersons();
+          setChairpersonError('Assignment changed or could not be saved. Review the current names.');
+        } finally { setChairpersonSaving(false); }
+      }}],
+    );
+  }
+
+
+  React.useEffect(() => { if (isOwner && manpowerRuntime.configurationAvailable && MANPOWER_CHAIRPERSON_SETTINGS_ENABLED) void refreshChairpersons(); }, [isOwner,manpowerRuntime.configurationAvailable]);
 
   const roleNote = useMemo(() => {
     if (isOwner && !isPrimaryOwner) return 'Only the primary Owner can change Owner or Operation roles.';
@@ -155,6 +236,10 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   }, [currentRole, isOwner, isPrimaryOwner]);
 
   const selectedSourceView = useMemo(() => selected ? getEmployeeSourceView(selected) : null, [selected]);
+  const selectedIsPrimaryOwner = useMemo(() => Boolean(selected && isExecutiveShowcaseProtectedPrimaryOwner(selected)), [selected]);
+  const selectedIsCurrentAccount = useMemo(() => Boolean(selected && isSameExecutiveShowcaseAccount(user, selected)), [selected, user]);
+  const selectedShowcaseAccountReady = useMemo(() => Boolean(selected && isExecutiveShowcaseAccountReady(selected)), [selected]);
+  const canManageSelectedShowcase = Boolean(isPrimaryOwner && selected && !selectedIsPrimaryOwner && !selectedIsCurrentAccount);
 
   function makeEditForm(record: EmployeeRecord): EditForm {
     const view = getEmployeeSourceView(record);
@@ -173,6 +258,11 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   function openEmployee(record: EmployeeRecord) {
     setSelected(record);
     setEdit(makeEditForm(record));
+    setShowcaseEnabled(
+      String(record.accessExperience || '').trim().toLowerCase() === EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE
+        && record.executiveShowcase?.enabled === true,
+    );
+    setShowcaseConfig(getExecutiveShowcaseConfigFromEmployee(record));
     setDatePicker(null);
   }
 
@@ -188,21 +278,17 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       startDate: '',
       finishDate: '',
     });
+    setShowcaseEnabled(false);
+    setShowcaseConfig(normalizeExecutiveShowcaseConfig(null));
     setDatePicker(null);
   }
 
   async function downloadTemplate() {
     try {
       setBusy(true);
-      const rows = [
-        {
-          'Employee ID': '007838',
-          'Employee Name': 'Yasmin Lagua',
-          'Line Manager Employee ID': '001234',
-          Role: 'employee',
-          Email: 'yasmin@email.com',
-        },
-      ];
+      // Do not seed an importable employee or Owner-like ID in a template.
+      // The existing import guard rejects an unfilled header-only workbook.
+      const rows: Record<string, string>[] = [];
       const ws = XLSX.utils.json_to_sheet(rows, { header: REQUIRED_HEADERS });
       ws['!cols'] = REQUIRED_HEADERS.map((header) => ({ wch: Math.max(20, header.length + 4) }));
       const wb = XLSX.utils.book_new();
@@ -282,7 +368,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       const existingByEmployeeId = await loadExistingEmployees([...employeeIds, ...managerIds]);
       const incomingNameById = new Map(rows.map((row) => [row.employeeId, row.fullName]));
       const resultSummary: Summary = { total: rows.length, added: 0, updated: 0, skipped: 0, roleIgnored: 0, deleted: 0 };
-      const writes: { ref: any; data: any; merge: boolean }[] = [];
+      const writes: { documentId: string; data: any; create: boolean }[] = [];
 
       rows.forEach((row) => {
         const existing = existingByEmployeeId.get(row.employeeId);
@@ -311,15 +397,14 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
           lineManagerEmployeeId: row.lineManagerEmployeeId,
           lineManagerName: managerName,
           role: nextRole,
-          updatedBy: user?.employeeId || user?.id || 'system',
           setInitialActive: !existing,
         });
 
         if (!existing) {
           writes.push({
-            ref: doc(db, 'employees', row.employeeId),
-            data: { ...nextData, accountStatus: 'not_activated', mustChangePassword: false, createdAt: serverTimestamp(), createdBy: user?.employeeId || user?.id || 'system' },
-            merge: true,
+            documentId: row.employeeId,
+            data: nextData,
+            create: true,
           });
           resultSummary.added += 1;
           return;
@@ -331,14 +416,16 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
           return;
         }
 
-        writes.push({ ref: doc(db, 'employees', existing._docId || row.employeeId), data: nextData, merge: true });
+        writes.push({ documentId: existing._docId || row.employeeId, data: nextData, create: false });
         resultSummary.updated += 1;
       });
 
-      for (let i = 0; i < writes.length; i += 450) {
-        const batch = writeBatch(db);
-        writes.slice(i, i + 450).forEach((write) => batch.set(write.ref, write.data, { merge: write.merge }));
-        await batch.commit();
+      if (writes.length) {
+        await upsertEmployeeAuthorityRecords(writes.map((write) => ({
+          documentId: write.documentId,
+          create: write.create,
+          fields: write.data,
+        })));
       }
 
       setSummary(resultSummary);
@@ -363,23 +450,8 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
       setSearching(true);
       setSelected(null);
       setEdit(null);
-      const found = new Map<string, EmployeeRecord>();
-      const lower = term.toLowerCase();
-      const exactId = term;
-
-      const direct = await getDoc(doc(db, 'employees', exactId));
-      if (direct.exists()) addResult(found, direct.id, direct.data());
-
-      const idSnap = await getDocs(query(collection(db, 'employees'), where('employeeId', '==', exactId), limit(10)));
-      idSnap.docs.forEach((d) => addResult(found, d.id, d.data()));
-
-      const emailSnap = await getDocs(query(collection(db, 'employees'), where('email', '==', lower), limit(10)));
-      emailSnap.docs.forEach((d) => addResult(found, d.id, d.data()));
-
-      const nameSnap = await getDocs(query(collection(db, 'employees'), orderBy('fullNameKey'), startAt(lower), endAt(`${lower}\uf8ff`), limit(20)));
-      nameSnap.docs.forEach((d) => addResult(found, d.id, d.data()));
-
-      const rows = Array.from(found.values()).sort((a, b) => String(a.fullName || '').localeCompare(String(b.fullName || ''), 'en'));
+      const rows = (await searchEmployeeAuthorityRecords(term) as EmployeeRecord[])
+        .sort((a, b) => String(a.fullName || '').localeCompare(String(b.fullName || ''), 'en'));
       setResults(rows);
       if (!rows.length) Alert.alert('No employee found', 'No employee matched your search.');
     } catch (error) {
@@ -417,7 +489,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   async function resetOverrideField(field: OverrideField) {
     if (!canManage || !selected || !selectedSourceView) return;
     if (field === 'email' && isAccountEmailLocked(selected)) {
-      Alert.alert('Email is account-linked', 'This activated account email cannot be changed here because it must stay synchronized with Firebase Authentication.');
+      Alert.alert('Email is account-linked', 'This sign-in email cannot be changed here.');
       return;
     }
     const nextOverrides = { ...(selected.manualOverrides || {}) };
@@ -425,13 +497,11 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     const effective = resolveEffectiveEmployeeFields(selected, nextOverrides, riyadhTodayIso());
     const payload = {
       ...effective,
-      updatedAt: serverTimestamp(),
-      updatedBy: user?.employeeId || user?.id || 'system',
     };
 
     try {
       setSaving(true);
-      await updateDoc(doc(db, 'employees', selected._docId), payload);
+      await upsertEmployeeAuthorityRecords([{ documentId: selected._docId, create: false, fields: payload }]);
       const updated = { ...selected, ...effective, manualOverrides: nextOverrides } as EmployeeRecord;
       setSelected(updated);
       setResults((previous) => previous.map((record) => record._docId === updated._docId ? updated : record));
@@ -464,7 +534,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     const role = isOwner ? requestedRole : existingRole;
 
     if (selected && isAccountEmailLocked(selected) && normalizeEmployeeEmail(email) !== normalizeEmployeeEmail(selected.email)) {
-      Alert.alert('Email is account-linked', 'This activated account email cannot be changed here because it must stay synchronized with Firebase Authentication.');
+      Alert.alert('Email is account-linked', 'This sign-in email cannot be changed here.');
       return;
     }
 
@@ -512,7 +582,6 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             lineManagerEmployeeId,
             lineManagerName: managerName,
             role,
-            updatedBy: user?.employeeId || user?.id || 'system',
             setInitialActive: false,
           }),
           ...effective,
@@ -525,26 +594,12 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
           lineManagerEmployeeId,
           lineManagerName: managerName,
           role,
-          updatedBy: user?.employeeId || user?.id || 'system',
           setInitialActive: isNew,
         });
       }
 
       const docId = selected?._docId || employeeId;
-      const employeeRef = doc(db, 'employees', docId);
-      if (isNew) {
-        await setDoc(employeeRef, {
-          ...payload,
-          accountStatus: 'not_activated',
-          mustChangePassword: false,
-          createdAt: serverTimestamp(),
-          createdBy: user?.employeeId || user?.id || 'system',
-        }, { merge: true });
-      } else {
-        // updateDoc replaces the manualOverrides map supplied in payload, so fields
-        // intentionally removed by "Use Imported Value" do not survive a merge write.
-        await updateDoc(employeeRef, payload);
-      }
+      await upsertEmployeeAuthorityRecords([{ documentId: docId, create: isNew, fields: payload }]);
       const updated = { ...(selected || {}), ...payload, _docId: docId } as EmployeeRecord;
       updateEmployeeLocal(updated);
       Alert.alert('Saved', isNew ? 'Employee was added. They can activate their account from Activate Account.' : sourceBacked ? 'Employee overrides and access data were updated.' : 'Employee data updated.');
@@ -554,6 +609,98 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
     } finally {
       setSaving(false);
     }
+  }
+
+  function toggleShowcaseFeature(key: ExecutiveShowcaseFeatureKey, value: boolean) {
+    if (key === 'pulse') return;
+    setShowcaseConfig((current) => ({
+      ...current,
+      features: { ...current.features, [key]: value, pulse: false },
+    }));
+  }
+
+  async function saveExecutiveShowcaseAccess() {
+    if (!selected || !isPrimaryOwner) {
+      Alert.alert('Not allowed', 'Only the Primary Owner can assign Executive Showcase access.');
+      return;
+    }
+    if (selectedIsPrimaryOwner || selectedIsCurrentAccount) {
+      Alert.alert('Protected account', 'Your Owner account cannot be changed to Executive Showcase.');
+      return;
+    }
+    if (showcaseEnabled && !selectedShowcaseAccountReady) {
+      Alert.alert('Activate account first', 'This employee needs an activated login account before Executive Showcase can be enabled.');
+      return;
+    }
+
+    const normalizedConfig = normalizeExecutiveShowcaseConfig(showcaseConfig);
+    const assignment = executiveShowcaseAssignmentFromConfig(showcaseEnabled, normalizedConfig);
+    const payload = {
+      accessExperience: showcaseEnabled ? EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE : 'standard',
+      executiveShowcase: assignment,
+    };
+
+    try {
+      setSavingShowcase(true);
+      await setEmployeeShowcaseAuthority({
+        targetDocumentId: selected._docId,
+        accessExperience: payload.accessExperience,
+        executiveShowcase: payload.executiveShowcase,
+      });
+      const updated = {
+        ...selected,
+        accessExperience: payload.accessExperience,
+        executiveShowcase: assignment,
+        executiveShowcaseUpdatedBy: user?.employeeId || user?.id || 'system',
+      } as EmployeeRecord;
+      updateEmployeeLocal(updated);
+      Alert.alert(
+        showcaseEnabled ? 'Executive Showcase enabled' : 'Standard access restored',
+        showcaseEnabled
+          ? `This account will enter a ${EXECUTIVE_SHOWCASE_DURATION_MINUTES}-minute Executive Showcase preview after sign-in. Changes made in the preview do not affect live data.`
+          : 'The employee will use the normal DutySync experience on their next session.',
+      );
+    } catch (error) {
+      console.log('Save Executive Showcase access error:', error);
+      Alert.alert('Save failed', 'Could not update Executive Showcase access.');
+    } finally {
+      setSavingShowcase(false);
+    }
+  }
+
+  async function releaseSelectedEmployeeDevices() {
+    if (!isPrimaryOwner || !selected || selectedIsPrimaryOwner || selectedIsCurrentAccount) {
+      Alert.alert('Not allowed', 'Only the Primary Owner can release another employee device registration.');
+      return;
+    }
+    Alert.alert(
+      'Release registered devices?',
+      `Use this only when ${selected.fullName || selected.employeeId || 'this employee'} is handing a device to another person. Their DutySync devices will register again automatically the next time they sign in.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Release',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setReleasingDevices(true);
+              const result = await releaseEmployeeDeviceBindings(selected._docId);
+              Alert.alert(
+                'Device registration released',
+                result.released > 0
+                  ? `${result.released} registered device${result.released === 1 ? '' : 's'} released.`
+                  : 'No registered devices were found for this employee.',
+              );
+            } catch (error: any) {
+              console.log('Release employee device registration error:', error);
+              Alert.alert('Release failed', 'Could not release the registered devices. Please try again.');
+            } finally {
+              setReleasingDevices(false);
+            }
+          },
+        },
+      ],
+    );
   }
 
   async function deleteSelectedEmployee() {
@@ -588,7 +735,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             Alert.alert('Employee deleted', 'Employee was deleted successfully.');
           } catch (error: any) {
             console.log('Delete employee error:', error);
-            Alert.alert('Delete failed', error?.message || 'Could not delete employee.');
+            Alert.alert('Delete failed', 'Could not delete this employee. Please try again.');
           } finally {
             setDeleting(false);
           }
@@ -605,9 +752,9 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
 
     try {
       setExporting(true);
-      const snap = await getDocs(query(collection(db, 'employees'), where('isActive', '==', true)));
-      const employees = snap.docs
-        .map((d) => exportEmployeeRow(d.id, d.data()))
+      const exportRecords = await loadActiveEmployeeAuthorityExportRecords();
+      const employees = exportRecords
+        .map((record) => exportEmployeeRow(record._docId || record.employeeDocumentId, record))
         .filter(Boolean)
         .sort((a: any, b: any) => String(a['Full Name'] || '').localeCompare(String(b['Full Name'] || ''), 'en')) as Record<string, any>[];
 
@@ -668,28 +815,28 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <View style={s.header}>
-            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
-            </TouchableOpacity>
-            <View style={{ flex: 1 }}>
-              <Text style={s.title}>Employee Management</Text>
-              <Text style={s.sub}>Search, edit, import, update, and delete employees.</Text>
-            </View>
-          </View>
+        <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <ProfileJourneyHero
+            title="Employee Management"
+            subtitle="Search, edit, import, update, and manage workforce accounts."
+            eyebrow="WORKFORCE ADMINISTRATION"
+            kind="management"
+            tone="blue"
+            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            preview={session.isViewAsActive}
+          />
 
           <PremiumCard>
             <Text style={s.cardTitle}>Search Employee</Text>
             <Text style={s.helper}>Search by employee ID.</Text>
             <TouchableOpacity style={s.secondaryButton} onPress={startAddEmployee} disabled={!canManage} activeOpacity={0.86}>
-              <Ionicons name="person-add-outline" size={18} color={colors.coral} />
+              <Ionicons name="person-add-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
               <Text style={s.secondaryText}>Add Employee Manually</Text>
             </TouchableOpacity>
             <View style={s.searchRow}>
-              <TextInput value={search} onChangeText={setSearch} placeholder="Employee ID" placeholderTextColor={colors.mutedText} style={s.searchInput} autoCapitalize="none" returnKeyType="search" onSubmitEditing={searchEmployees} />
+              <TextInput value={search} onChangeText={setSearch} placeholder="Employee ID" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.searchInput} autoCapitalize="none" returnKeyType="search" onSubmitEditing={searchEmployees} />
               <TouchableOpacity style={s.searchBtn} onPress={searchEmployees} disabled={searching}>
-                {searching ? <ActivityIndicator color="#fff" /> : <Ionicons name="search" size={20} color="#fff" />}
+                {searching ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Ionicons name="search" size={20} color={appearanceColor(colors.navy, 'onFilledAction')} />}
               </TouchableOpacity>
             </View>
             {results.map((item) => (
@@ -698,6 +845,9 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
                   <Text style={s.resultName}>{item.fullName || item.employeeName || 'Employee'}</Text>
                   <Text style={s.resultSub}>{item.employeeId} | {item.email || 'No email'}</Text>
                   <Text style={s.resultSub}>Manager: {item.lineManagerName || item.lineManagerEmployeeId || item.lineManagerId || 'Not assigned'}</Text>
+                  {String(item.accessExperience || '').trim().toLowerCase() === EXECUTIVE_SHOWCASE_ACCESS_EXPERIENCE && item.executiveShowcase?.enabled === true && (
+                    <Text style={s.showcaseResult}>Executive Showcase · {EXECUTIVE_SHOWCASE_DURATION_MINUTES} min preview</Text>
+                  )}
                 </View>
                 <Text style={s.roleBadge}>{ROLE_LABELS[normalizeRole(item.role)] || 'Employee'}</Text>
               </TouchableOpacity>
@@ -823,8 +973,15 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
               {!isOwner && <Text style={s.helper}></Text>}
 
               <TouchableOpacity style={[s.button, saving && { opacity: 0.6 }]} onPress={saveEmployeeEdits} disabled={saving} activeOpacity={0.88}>
-                {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>{selectedSourceView && (selectedSourceView.hasStaffSource || selectedSourceView.hasOrienteeSource) ? 'Save Overrides & Access' : 'Save Employee Changes'}</Text>}
+                {saving ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Text style={s.buttonText}>{selectedSourceView && (selectedSourceView.hasStaffSource || selectedSourceView.hasOrienteeSource) ? 'Save Overrides & Access' : 'Save Employee Changes'}</Text>}
               </TouchableOpacity>
+
+              {isPrimaryOwner && selected && selected.hasAuthUid && !selectedIsPrimaryOwner && !selectedIsCurrentAccount && (
+                <TouchableOpacity style={[s.secondaryButton, releasingDevices && { opacity: 0.6 }]} onPress={releaseSelectedEmployeeDevices} disabled={releasingDevices} activeOpacity={0.88}>
+                  {releasingDevices ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : <Ionicons name="phone-portrait-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />}
+                  <Text style={s.secondaryText}>Release Registered Devices</Text>
+                </TouchableOpacity>
+              )}
 
               {isOwner && selected && (
                 <TouchableOpacity style={[s.deleteButton, deleting && { opacity: 0.6 }]} onPress={deleteSelectedEmployee} disabled={deleting} activeOpacity={0.88}>
@@ -834,11 +991,149 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             </PremiumCard>
           )}
 
+          {isPrimaryOwner && manpowerRuntime.configurationAvailable && MANPOWER_CHAIRPERSON_SETTINGS_ENABLED && (
+            <ManpowerCalendarCard enabled />
+          )}
+
+          {selected && isOwner && manpowerRuntime.configurationAvailable && MANPOWER_CHAIRPERSON_SETTINGS_ENABLED && (
+            <PremiumCard>
+              <View style={s.showcaseHeader}>
+                <View style={s.showcaseIcon}><Ionicons name="people-outline" size={21} color={appearanceColor(colors.coral, 'accent')} /></View>
+                <View style={{flex:1}}>
+                  <Text style={s.cardTitle}>Department Chairperson</Text>
+                  <Text style={s.helper}>Assign the department responsibility to this employee.</Text>
+                </View>
+              </View>
+              {chairpersonLoading ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : null}
+              {!!chairpersonError && <Text style={s.accountEmailNote}>{chairpersonError}</Text>}
+              {chairpersonConfig && !chairpersonLoading ? MANPOWER_CHAIRPERSON_DEPARTMENTS.map(({key,label}) => {
+                const current = chairpersonConfig.assignments[key];
+                const isSelected = current?.employeeDocumentId === selected._docId;
+                return (
+                  <View key={key} style={s.chairpersonRow}>
+                    <View style={{flex:1, minWidth:0}}>
+                      <Text style={s.showcaseFeatureTitle}>{label}</Text>
+                      <Text numberOfLines={1} style={s.showcaseFeatureSub}>{current?.fullName || 'Not assigned'}</Text>
+                    </View>
+                    <TouchableOpacity
+                      style={[s.roleChip, isSelected && s.roleChipOn, chairpersonSaving && {opacity:0.6}]}
+                      disabled={chairpersonSaving}
+                      activeOpacity={0.85}
+                      onPress={() => void updateChairperson(key)}
+                      accessibilityLabel={isSelected ? `Remove ${label} Chairperson` : `Assign ${label} Chairperson`}
+                    >
+                      <Text style={[s.roleChipText, isSelected && s.roleChipTextOn]}>{isSelected ? 'Assigned' : 'Assign'}</Text>
+                    </TouchableOpacity>
+                  </View>
+                );
+              }) : null}
+              {!chairpersonConfig && !chairpersonLoading ? (
+                <TouchableOpacity style={s.secondaryButton} onPress={() => void refreshChairpersons()}>
+                  <Text style={s.secondaryText}>Try Again</Text>
+                </TouchableOpacity>
+              ) : null}
+            </PremiumCard>
+          )}
+
+          {selected && isOwner && (
+            <PremiumCard>
+              <View style={s.showcaseHeader}>
+                <View style={s.showcaseIcon}>
+                  <Ionicons name="sparkles-outline" size={21} color={appearanceColor(colors.coral, 'accent')} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={s.cardTitle}>Executive Showcase</Text>
+                  <Text style={s.helper}>Assign this account an interactive preview. The preview refreshes automatically every 30 minutes.</Text>
+                </View>
+              </View>
+
+              {selectedIsPrimaryOwner || selectedIsCurrentAccount ? (
+                <View style={s.showcaseProtected}>
+                  <Ionicons name="shield-checkmark-outline" size={22} color={appearanceColor(colors.sage, 'success')} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.showcaseProtectedTitle}>Owner account protected</Text>
+                    <Text style={s.showcaseProtectedBody}>This account cannot be assigned Executive Showcase access. Its role, sign-in, and employee details stay unchanged.</Text>
+                  </View>
+                </View>
+              ) : !isPrimaryOwner ? (
+                <View style={s.showcaseProtected}>
+                  <Ionicons name="lock-closed-outline" size={22} color={appearanceColor(colors.mutedText, 'secondary')} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={s.showcaseProtectedTitle}>Primary Owner only</Text>
+                    <Text style={s.showcaseProtectedBody}>Only the Primary Owner can enable, disable, or customize Executive Showcase access.</Text>
+                  </View>
+                </View>
+              ) : (
+                <>
+                  <View style={s.showcaseModeRow}>
+                    <View style={{ flex: 1, paddingRight: 12 }}>
+                      <Text style={s.showcaseModeTitle}>{showcaseEnabled ? 'Executive Showcase' : 'Standard DutySync'}</Text>
+                      <Text style={s.showcaseModeSub}>{showcaseEnabled ? 'The employee signs in normally, then DutySync opens the Executive Showcase preview.' : 'Standard DutySync access for this employee.'}</Text>
+                    </View>
+                    <Switch
+                      value={showcaseEnabled}
+                      onValueChange={setShowcaseEnabled}
+                      trackColor={{ false: '#D7DCE5', true: colors.sage }}
+                      thumbColor="#fff"
+                      disabled={savingShowcase}
+                    />
+                  </View>
+
+                  {showcaseEnabled && !selectedShowcaseAccountReady && (
+                    <View style={s.showcaseWarning}>
+                      <Ionicons name="alert-circle-outline" size={19} color={appearanceColor(colors.coral, 'accent')} />
+                      <Text style={s.showcaseWarningText}>Activate this employee account first. Showcase access cannot be saved until the account has a usable login.</Text>
+                    </View>
+                  )}
+
+                  {showcaseEnabled && (
+                    <>
+                      <Text style={s.showcaseSectionLabel}>FEATURE ACCESS</Text>
+                      <View style={s.showcaseFeatureCard}>
+                        {EXECUTIVE_SHOWCASE_FEATURE_META.map((item, index) => (
+                          <View key={item.key} style={[s.showcaseFeatureRow, index > 0 && s.showcaseFeatureBorder]}>
+                            <View style={s.showcaseFeatureIcon}>
+                              <Ionicons name={item.icon as any} size={19} color={appearanceColor(colors.coral, 'accent')} />
+                            </View>
+                            <View style={{ flex: 1, paddingRight: 8 }}>
+                              <Text style={s.showcaseFeatureTitle}>{item.title}</Text>
+                              <Text style={s.showcaseFeatureSub}>{item.subtitle}</Text>
+                            </View>
+                            <Switch
+                              value={showcaseConfig.features[item.key] === true}
+                              onValueChange={(value) => toggleShowcaseFeature(item.key, value)}
+                              trackColor={{ false: '#D7DCE5', true: colors.sage }}
+                              thumbColor="#fff"
+                              disabled={savingShowcase}
+                            />
+                          </View>
+                        ))}
+                      </View>
+                      <View style={s.showcaseSafety}>
+                        <Ionicons name="shield-checkmark-outline" size={20} color={appearanceColor(colors.sage, 'success')} />
+                        <Text style={s.showcaseSafetyText}>30-minute preview · changes stay in the preview and do not affect live data.</Text>
+                      </View>
+                    </>
+                  )}
+
+                  <TouchableOpacity
+                    style={[s.showcaseSaveButton, (savingShowcase || (showcaseEnabled && !selectedShowcaseAccountReady)) && { opacity: 0.55 }]}
+                    onPress={saveExecutiveShowcaseAccess}
+                    disabled={savingShowcase || (showcaseEnabled && !selectedShowcaseAccountReady)}
+                    activeOpacity={0.88}
+                  >
+                    {savingShowcase ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Text style={s.buttonText}>Save Access Experience</Text>}
+                  </TouchableOpacity>
+                </>
+              )}
+            </PremiumCard>
+          )}
+
           <PremiumCard>
             <Text style={s.cardTitle}>Official Excel Template</Text>
             <Text style={s.helper}>Columns: Employee ID, Employee Name, Line Manager Employee ID, Role, Email.</Text>
             <TouchableOpacity style={s.secondaryButton} onPress={downloadTemplate} disabled={busy}>
-              <Ionicons name="download-outline" size={18} color={colors.coral} />
+              <Ionicons name="download-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
               <Text style={s.secondaryText}>Download Employee Template</Text>
             </TouchableOpacity>
           </PremiumCard>
@@ -848,7 +1143,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
               <Text style={s.cardTitle}>Export Active Employees</Text>
               <Text style={s.helper}>Create a clean Excel list for active employees only. Sensitive account fields are excluded.</Text>
               <TouchableOpacity style={[s.secondaryButton, exporting && { opacity: 0.65 }]} onPress={exportActiveEmployees} disabled={exporting} activeOpacity={0.86}>
-                {exporting ? <ActivityIndicator color={colors.coral} /> : <Ionicons name="document-attach-outline" size={18} color={colors.coral} />}
+                {exporting ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : <Ionicons name="document-attach-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />}
                 <Text style={s.secondaryText}>Export Active Employees</Text>
               </TouchableOpacity>
             </PremiumCard>
@@ -859,7 +1154,7 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
             <Text style={s.helper}>Role text accepts close formats like Employee, Supervisor, Line Manager, line_manager, Operation, operations.</Text>
             <Text style={s.helper}>The app compares by Employee ID, updates only changed records, skips unchanged records, and never deletes employees from file upload.</Text>
             <TouchableOpacity style={s.button} onPress={importOrUpdateEmployees} disabled={busy || !canManage} activeOpacity={0.88}>
-              {busy ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Import / Update Employee List</Text>}
+              {busy ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Text style={s.buttonText}>Import / Update Employee List</Text>}
             </TouchableOpacity>
           </PremiumCard>
 
@@ -881,16 +1176,21 @@ export default function EmployeeManagementScreen({ navigation, route }: any) {
 }
 
 function LabelInput({ label, value, onChangeText, editable = true, keyboardType, autoCapitalize }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.employeeManagement);
+  const s = appearance.styles;
   return (
     <View style={{ marginBottom: 12 }}>
       <Text style={s.fieldLabel}>{label}</Text>
-      <TextInput value={value} onChangeText={onChangeText} editable={editable} placeholder={label} placeholderTextColor={colors.mutedText} style={[s.input, !editable && s.inputDisabled]} keyboardType={keyboardType} autoCapitalize={autoCapitalize || 'words'} />
+      <TextInput value={value} onChangeText={onChangeText} editable={editable} placeholder={label} placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={[s.input, !editable && s.inputDisabled]} keyboardType={keyboardType} autoCapitalize={autoCapitalize || 'words'} />
     </View>
   );
 }
 
 
 function SourceValueBlock({ label, importedValue, overrideValue, effectiveValue, hasOverride, onReset, disabled }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.employeeManagement);
+  const s = appearance.styles;
   return (
     <View style={s.sourceValueBlock}>
       <View style={s.sourceValueHeader}>
@@ -909,6 +1209,9 @@ function SourceValueBlock({ label, importedValue, overrideValue, effectiveValue,
 }
 
 function DateOverrideControl({ label, importedValue, overrideValue, effectiveValue, value, hasOverride, onEdit, onClear, onReset, disabled }: any) {
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.employeeManagement);
+  const s = appearance.styles;
   return (
     <View style={s.dateControl}>
       <View style={s.sourceValueHeader}>
@@ -924,7 +1227,7 @@ function DateOverrideControl({ label, importedValue, overrideValue, effectiveVal
       <Text style={s.sourceValueEffective}>Effective: {effectiveValue || 'No date limit'}</Text>
       <View style={s.dateButtonRow}>
         <TouchableOpacity style={s.dateValueButton} onPress={onEdit} disabled={disabled}>
-          <Ionicons name="calendar-outline" size={17} color={colors.coral} />
+          <Ionicons name="calendar-outline" size={17} color={appearanceColor(colors.coral, 'accent')} />
           <Text style={s.dateValueText}>{value || 'Select date'}</Text>
         </TouchableOpacity>
         <TouchableOpacity style={s.clearDateButton} onPress={onClear} disabled={disabled}>
@@ -967,15 +1270,11 @@ function parseRows(rawRows: any[]): ParsedEmployee[] {
 async function loadExistingEmployees(employeeIds: string[]) {
   const map = new Map<string, any>();
   const clean = Array.from(new Set(employeeIds.filter(Boolean)));
-  for (let i = 0; i < clean.length; i += 30) {
-    const chunk = clean.slice(i, i + 30);
-    if (!chunk.length) continue;
-    const snap = await getDocs(query(collection(db, 'employees'), where('employeeId', 'in', chunk), limit(30)));
-    snap.docs.forEach((d) => {
-      const data = d.data();
-      map.set(String(data.employeeId || d.id), { ...data, _docId: d.id });
-    });
-  }
+  if (!clean.length) return map;
+  const records = await lookupEmployeeAuthorityRecords(clean);
+  records.forEach((record) => {
+    map.set(String(record.employeeId || record._docId), record);
+  });
   return map;
 }
 
@@ -1022,7 +1321,7 @@ function getManagerName(managerId: string, incomingNameById: Map<string, string>
   return incomingNameById.get(managerId) || existingByEmployeeId.get(managerId)?.fullName || existingByEmployeeId.get(managerId)?.employeeName || '';
 }
 
-function buildEmployeePayload(input: { employeeId: string; fullName: string; email: string; lineManagerEmployeeId: string; lineManagerName: string; role: string; updatedBy: string; setInitialActive?: boolean }) {
+function buildEmployeePayload(input: { employeeId: string; fullName: string; email: string; lineManagerEmployeeId: string; lineManagerName: string; role: string; setInitialActive?: boolean }) {
   const fullName = normalizeEmployeeName(input.fullName);
   const fullNameKey = nameKey(fullName);
   return {
@@ -1038,8 +1337,6 @@ function buildEmployeePayload(input: { employeeId: string; fullName: string; ema
     role: input.role,
     email: normalizeEmployeeEmail(input.email),
     ...(input.setInitialActive ? { isActive: true } : {}),
-    updatedAt: serverTimestamp(),
-    updatedBy: input.updatedBy,
   };
 }
 
@@ -1106,49 +1403,7 @@ function toLocalIsoDate(date: Date) {
 async function resolveManagerName(managerId: string) {
   const id = managerId.trim();
   if (!id) return '';
-  const direct = await getDoc(doc(db, 'employees', id));
-  if (direct.exists()) {
-    const d = direct.data();
-    return String(d.fullName || d.employeeName || '');
-  }
-  const q = await getDocs(query(collection(db, 'employees'), where('employeeId', '==', id), limit(1)));
-  if (q.empty) return '';
-  const d = q.docs[0].data();
-  return String(d.fullName || d.employeeName || '');
-}
-
-function addResult(map: Map<string, EmployeeRecord>, docId: string, data: any) {
-  const employeeId = String(data.employeeId || docId || '').trim();
-  if (!employeeId) return;
-  map.set(docId, {
-    _docId: docId,
-    employeeId,
-    employeeIdNormalized: String(data.employeeIdNormalized || employeeId),
-    employeeIdRaw: String(data.employeeIdRaw || ''),
-    fullName: String(data.fullName || data.employeeName || ''),
-    employeeName: String(data.employeeName || data.fullName || ''),
-    email: String(data.email || ''),
-    role: normalizeRole(data.role || 'employee'),
-    lineManagerEmployeeId: String(data.lineManagerEmployeeId || data.lineManagerId || ''),
-    lineManagerId: String(data.lineManagerId || data.lineManagerEmployeeId || ''),
-    lineManagerName: String(data.lineManagerName || ''),
-    isActive: data.isActive,
-    accessApproved: data.accessApproved,
-    manuallyDisabled: data.manuallyDisabled,
-    accountStatus: String(data.accountStatus || ''),
-    hasAuthUid: Boolean(data.authUid),
-    staffActive: data.staffActive,
-    staffSourceActive: data.staffSourceActive,
-    orienteeSourceActive: data.orienteeSourceActive,
-    effectivePersonType: data.effectivePersonType ?? null,
-    effectiveAccessStartDate: data.effectiveAccessStartDate ?? null,
-    effectiveAccessEndDate: data.effectiveAccessEndDate ?? null,
-    effectiveAccessActive: data.effectiveAccessActive,
-    identitySyncVersion: Number(data.identitySyncVersion || 0),
-    staffProfile: data.staffProfile || null,
-    orienteeProfileSummary: data.orienteeProfileSummary || null,
-    manualOverrides: { ...(data.manualOverrides || {}) },
-  });
+  return resolveEmployeeAuthorityManagerName(id);
 }
 
 const ACTIVE_EMPLOYEE_EXPORT_COLUMNS = [
@@ -1241,8 +1496,14 @@ function formatDateTime(date: Date) {
 }
 
 function formatFirestoreDate(value: any) {
-  const date = value?.toDate ? value.toDate() : value instanceof Date ? value : null;
-  return date ? formatDateTime(date) : '';
+  const date = value?.toDate
+    ? value.toDate()
+    : value instanceof Date
+      ? value
+      : Number.isFinite(Number(value)) && Number(value) > 0
+        ? new Date(Number(value))
+        : null;
+  return date && !Number.isNaN(date.getTime()) ? formatDateTime(date) : '';
 }
 
 function hasEmployeeChanged(existing: any, next: any, includeRole: boolean) {
@@ -1260,7 +1521,8 @@ function hasEmployeeChanged(existing: any, next: any, includeRole: boolean) {
   return checks.some(([key, value]) => String(existing?.[key] || '') !== String(value || ''));
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },
@@ -1292,17 +1554,39 @@ const s = StyleSheet.create({
   resultCard: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, padding: 14, flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 10 },
   resultName: { color: colors.text, fontSize: 15, fontWeight: '900' },
   resultSub: { color: colors.mutedText, fontSize: 12, fontWeight: '700', marginTop: 3 },
+  showcaseResult: { color: colors.coral, fontSize: 11, fontWeight: '900', marginTop: 5 },
   roleBadge: { backgroundColor: colors.sageSoft, color: colors.sage, overflow: 'hidden', borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, fontSize: 11, fontWeight: '900' },
+  showcaseHeader: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 },
+  showcaseIcon: { width: 46, height: 46, borderRadius: 16, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', marginTop: 1 },
+  showcaseProtected: { flexDirection: 'row', gap: 12, alignItems: 'flex-start', backgroundColor: colors.cream2, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, padding: 15 },
+  showcaseProtectedTitle: { color: colors.navy, fontSize: 14, fontWeight: '900' },
+  showcaseProtectedBody: { color: colors.mutedText, fontSize: 12, lineHeight: 18, fontWeight: '700', marginTop: 4 },
+  showcaseModeRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.cream2, borderRadius: 18, borderWidth: 1, borderColor: colors.lightBorder, padding: 15 },
+  showcaseModeTitle: { color: colors.navy, fontSize: 15, fontWeight: '900' },
+  showcaseModeSub: { color: colors.mutedText, fontSize: 12, lineHeight: 18, fontWeight: '700', marginTop: 4 },
+  showcaseWarning: { marginTop: 12, flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: colors.coralSoft, borderRadius: 16, padding: 12 },
+  showcaseWarningText: { flex: 1, color: colors.coral, fontSize: 12, lineHeight: 18, fontWeight: '800' },
+  showcaseSectionLabel: { color: colors.mutedText, fontSize: 11, fontWeight: '900', letterSpacing: 1.4, marginTop: 18, marginBottom: 8, marginLeft: 3 },
+  showcaseFeatureCard: { borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 20, backgroundColor: '#fff', overflow: 'hidden', paddingHorizontal: 14 },
+  showcaseFeatureRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', paddingVertical: 11 },
+  showcaseFeatureBorder: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lightBorder },
+  showcaseFeatureIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', marginRight: 10 },
+  showcaseFeatureTitle: { color: colors.navy, fontSize: 14, fontWeight: '900' },
+  showcaseFeatureSub: { color: colors.mutedText, fontSize: 11, lineHeight: 16, fontWeight: '700', marginTop: 2 },
+  showcaseSafety: { marginTop: 12, flexDirection: 'row', gap: 8, alignItems: 'flex-start', backgroundColor: colors.sageSoft, borderRadius: 16, padding: 12 },
+  showcaseSafetyText: { flex: 1, color: colors.navy, fontSize: 11.5, lineHeight: 17, fontWeight: '800' },
+  showcaseSaveButton: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 14, ...shadow.soft },
   fieldLabel: { color: colors.text, fontSize: 13, fontWeight: '900', marginBottom: 7 },
   input: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15 },
   inputDisabled: { opacity: 0.65 },
+  chairpersonRow: { flexDirection: 'row', alignItems: 'center', gap: 10, borderTopWidth: 1, borderTopColor: colors.lightBorder, paddingVertical: 13 },
   roleGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
   roleChip: { paddingHorizontal: 13, paddingVertical: 10, borderRadius: 999, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder },
   roleChipOn: { backgroundColor: colors.navy, borderColor: colors.navy },
   roleChipText: { color: colors.text, fontSize: 12, fontWeight: '900' },
   roleChipTextOn: { color: '#fff' },
   button: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
-  buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
+  buttonText: { color: colors.navy, fontWeight: '900', fontSize: 15 },
   secondaryButton: { minHeight: 52, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 4 },
   secondaryText: { color: colors.coral, fontWeight: '900', fontSize: 14 },
   deleteButton: { backgroundColor: colors.red, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 12, ...shadow.soft },

@@ -17,12 +17,12 @@ const test = (name: string, run: () => void) => tests.push({ name, run });
 
 const cases = [
   ['access_request', { requestId: 'AR-1' }, 'owner', 'AccessRequests', 'requestId'],
-  ['request', { requestId: 'REQ-1' }, 'employee', 'MainTabs', 'requestId'],
-  ['approval', { requestId: 'REQ-2' }, 'employee', 'MainTabs', 'requestId'],
-  ['rejection', { requestId: 'REQ-3' }, 'employee', 'MainTabs', 'requestId'],
-  ['day_off_request', { requestId: 'REQ-4' }, 'employee', 'MainTabs', 'requestId'],
-  ['leave_request', { requestId: 'REQ-5' }, 'employee', 'MainTabs', 'requestId'],
-  ['annual_leave', { requestId: 'REQ-6' }, 'employee', 'MainTabs', 'requestId'],
+  ['request', { requestId: 'REQ-1' }, 'employee', 'RequestDetails', 'requestId'],
+  ['approval', { requestId: 'REQ-2' }, 'employee', 'RequestDetails', 'requestId'],
+  ['rejection', { requestId: 'REQ-3' }, 'employee', 'RequestDetails', 'requestId'],
+  ['day_off_request', { requestId: 'REQ-4' }, 'employee', 'RequestDetails', 'requestId'],
+  ['leave_request', { requestId: 'REQ-5' }, 'employee', 'RequestDetails', 'requestId'],
+  ['annual_leave', { requestId: 'REQ-6' }, 'employee', 'RequestDetails', 'requestId'],
   ['booking', { bookingId: 'BOOK-1' }, 'employee', 'Bookings', 'bookingId'],
   ['swap', { swapId: 'SWAP-1', status: 'pending_b' }, 'employee', 'SwapInbox', 'swapId'],
   ['event', { eventId: 'EVENT-1' }, 'employee', 'Events', 'eventId'],
@@ -33,6 +33,7 @@ const cases = [
   ['orientee_matching', {}, 'orientee', 'Alerts', 'notificationId'],
   ['orientee_matching_review', {}, 'owner', 'Alerts', 'notificationId'],
   ['management', { entityId: 'A001306' }, 'owner', 'EmployeeManagement', 'employeeId'],
+  ['daily_clinical_progress', { recordId: 'DCP-TRAINEE-1', dateKey: '2026-09-29', dailyClinicalAudience: 'trainee' }, 'orientee', 'DailyClinicalProgress', 'dateKey'],
   ['broadcast', {}, 'employee', 'Alerts', 'notificationId'],
 ] as const;
 
@@ -40,18 +41,38 @@ test('every visible canonical type resolves through the production resolver', ()
   cases.forEach(([type, data, role, route, param]) => {
     const target = resolveNotificationRoute({ notificationId: `N-${type}`, type, ...data }, role, '001306');
     assert.equal(target.route, route, type);
-    if (param === 'requestId' && route === 'MainTabs') {
-      assert.equal(target.params.params.requestId, (data as any).requestId);
-    } else if (param !== 'notificationId') {
+    if (param !== 'notificationId') {
       assert.equal(target.params[param], (data as any)[param] || (data as any).entityId, type);
     }
   });
   assert(CANONICAL_NOTIFICATION_TYPES.includes('schedule_sync'));
 });
 
+test('Daily Clinical Progress routing preserves audience and clinical date across Expo normalization', () => {
+  const trainerRaw = { type: 'daily_clinical_progress', recordId: 'DCP-TRAINER-1', entityId: 'DCP-TRAINER-1', dailyClinicalAudience: 'trainer', dateKey: '2026-09-29' };
+  const trainer = resolveNotificationRoute(trainerRaw, 'employee', '9001');
+  assert.equal(trainer.route, 'MyEvaluationDetails');
+  assert.equal(trainer.params.trainerReviewId, 'DCP-TRAINER-1');
+
+  const pending = minimalPendingResponse({
+    actionIdentifier: 'default',
+    notification: { date: Date.now(), request: { identifier: 'DCP-NOTIFICATION', content: { data: trainerRaw } } },
+  });
+  assert.equal(pending.dailyClinicalAudience, 'trainer');
+  assert.equal(pending.recordId, 'DCP-TRAINER-1');
+  assert.equal(pending.dateKey, '2026-09-29');
+  const pushed = resolveNotificationRoute(pending, 'employee', '9001');
+  assert.equal(pushed.route, 'MyEvaluationDetails');
+  assert.equal(pushed.params.trainerReviewId, 'DCP-TRAINER-1');
+
+  const educator = resolveNotificationRoute({ type: 'daily_clinical_progress', recordId: 'DCP-ED-1', dailyClinicalAudience: 'educator' }, 'employee', '8994');
+  assert.equal(educator.route, 'EducatorHub');
+  assert.equal(educator.params.mode, 'clinicalProgress');
+});
+
 test('CC-style leading-zero and alphanumeric IDs survive route resolution', () => {
   const request = resolveNotificationRoute({ type: 'request', requestId: 'REQ-A001306' }, 'employee', 'A001306');
-  assert.equal(request.params.params.requestId, 'REQ-A001306');
+  assert.equal(request.params.requestId, 'REQ-A001306');
   const management = resolveNotificationRoute({ type: 'management', entityId: '001306' }, 'owner', '7838');
   assert.equal(management.params.employeeId, '001306');
 });
@@ -120,8 +141,8 @@ test('pending TTL is anchored to the Expo notification date and does not reset o
 test('foreground suppression requires the same leaf route and same entity', () => {
   const data = { type: 'request', requestId: 'REQ-1' };
   assert.equal(routeContextEntityId({ params: { requestId: 'REQ-1' } }), 'REQ-1');
-  assert.equal(notificationMatchesCurrentEntity(data, 'RequestsTab', 'REQ-1'), true);
-  assert.equal(notificationMatchesCurrentEntity(data, 'RequestsTab', 'REQ-2'), false);
+  assert.equal(notificationMatchesCurrentEntity(data, 'RequestDetails', 'REQ-1'), true);
+  assert.equal(notificationMatchesCurrentEntity(data, 'RequestDetails', 'REQ-2'), false);
   assert.equal(notificationMatchesCurrentEntity(data, 'Bookings', 'REQ-1'), false);
 });
 

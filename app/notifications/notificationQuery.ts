@@ -1,12 +1,4 @@
-import {
-  collection,
-  limit,
-  or,
-  orderBy,
-  query,
-  where,
-  type Firestore,
-} from 'firebase/firestore';
+import type { Firestore } from 'firebase/firestore';
 
 export const CANONICAL_NOTIFICATION_PAGE_SIZE = 50;
 export const CANONICAL_NOTIFICATION_RECIPIENT_FIELD = 'recipientEmployeeId';
@@ -51,83 +43,59 @@ export function buildNotificationIdentityContext(
   };
 }
 
-export function buildCanonicalNotificationQuery(
-  db: Firestore,
-  identityOrEmployeeId: NotificationIdentityContext | string,
-  pageLimit: number,
-) {
-  if (typeof identityOrEmployeeId === 'string') {
-    return query(
-      collection(db, 'notifications'),
-      where(CANONICAL_NOTIFICATION_RECIPIENT_FIELD, '==', identityOrEmployeeId),
-      orderBy(CANONICAL_NOTIFICATION_TIMESTAMP_FIELD, 'desc'),
-      limit(pageLimit),
-    );
-  }
-  const identity = identityOrEmployeeId;
-  const filters = [
-    identity.authUid ? where('recipientAuthUid', '==', identity.authUid) : null,
-    identity.employeeDocumentId
-      ? where('recipientEmployeeDocumentId', '==', identity.employeeDocumentId)
-      : null,
-    identity.employeeIdExact
-      ? where('recipientEmployeeIdExact', '==', identity.employeeIdExact)
-      : null,
-    identity.employeeIdExact
-      ? where(CANONICAL_NOTIFICATION_RECIPIENT_FIELD, '==', identity.employeeIdExact)
-      : null,
-    identity.legacyUnique
-      && identity.employeeIdLegacyNormalized
-      && identity.employeeIdLegacyNormalized !== identity.employeeIdExact
-      ? where(
-        CANONICAL_NOTIFICATION_RECIPIENT_FIELD,
-        '==',
-        identity.employeeIdLegacyNormalized,
-      )
-      : null,
-  ].filter((item): item is ReturnType<typeof where> => item !== null);
-  if (!filters.length) throw new Error('Notification identity is unavailable.');
-  if (filters.length === 1) {
-    return query(
-      collection(db, 'notifications'),
-      filters[0],
-      orderBy(CANONICAL_NOTIFICATION_TIMESTAMP_FIELD, 'desc'),
-      limit(pageLimit),
-    );
-  }
-  return query(
-    collection(db, 'notifications'),
-    or(...filters),
-    orderBy(CANONICAL_NOTIFICATION_TIMESTAMP_FIELD, 'desc'),
-    limit(pageLimit),
-  );
+export function hasUniqueNotificationIdentityProof(
+  documents: readonly { id: string; data: () => any }[],
+  identity: NotificationIdentityContext,
+  isActive: (value: any) => boolean,
+): boolean {
+  if (documents.length >= 3) return false;
+  const active = documents.filter(document => isActive(document.data()));
+  return active.length === 1
+    && active[0].id === identity.employeeDocumentId
+    && exactNotificationEmployeeId(active[0].data().employeeIdExact) === identity.employeeIdExact;
+}
+
+// Retired raw query APIs. Old call sites fail closed rather than read aliases.
+export function buildCanonicalNotificationQuery(_db: Firestore,_identity: NotificationIdentityContext|string,_pageLimit: number): never {
+  throw new Error('Please update DutySync to continue.');
+}
+export function buildAuthenticatedNotificationQuery(_db: Firestore,_authUid: string,_pageLimit: number): never {
+  throw new Error('Please update DutySync to continue.');
 }
 
 export function notificationMatchesIdentity(
   raw: any,
   identity: NotificationIdentityContext,
 ): boolean {
-  const schemaVersion = Number(raw?.recipientIdentitySchemaVersion || 1);
+  if (notificationHasIdentityConflict(raw, identity)) return false;
   const recipientAuthUid = text(raw?.recipientAuthUid);
-  const recipientDocumentId = text(raw?.recipientEmployeeDocumentId);
-  const recipientExact = exactNotificationEmployeeId(raw?.recipientEmployeeIdExact);
-  if (schemaVersion >= 2 || recipientAuthUid || recipientDocumentId || recipientExact) {
-    if (recipientAuthUid) return !!identity.authUid && recipientAuthUid === identity.authUid;
-    if (recipientDocumentId) {
-      return !!identity.employeeDocumentId
-        && recipientDocumentId === identity.employeeDocumentId;
-    }
-    if (recipientExact) {
-      return !!identity.employeeIdExact && recipientExact === identity.employeeIdExact;
-    }
-    return false;
-  }
-  if (!identity.legacyUnique) return false;
-  const legacyRecipient = text(
-    raw?.recipientEmployeeId || raw?.userId || raw?.employeeId,
-  );
-  return !!legacyRecipient
-    && legacyRecipient === identity.employeeIdLegacyNormalized;
+  // Alias consistency is not historical authorship. Match the authoritative
+  // server inbox and offline cache: a verified recipient UID is mandatory.
+  return !!identity.authUid && !!recipientAuthUid && recipientAuthUid === identity.authUid;
+}
+
+/** Consistency check, not immutable ownership/provenance evidence. */
+export function notificationHasIdentityConflict(raw: any, identity: NotificationIdentityContext): boolean {
+  const strictText = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  if (!raw || !identity || !strictText(identity.authUid)
+    || !strictText(identity.employeeDocumentId) || !strictText(identity.employeeIdExact)) return true;
+  // Reject malformed, future, or unreviewed schema versions before any UID
+  // precedence, legacy alias fallback, or on-device cache reuse.
+  const schemaVersion = raw.recipientIdentitySchemaVersion;
+  if (schemaVersion != null && (typeof schemaVersion !== 'number'
+    || !Number.isSafeInteger(schemaVersion) || (schemaVersion !== 1 && schemaVersion !== 2))) return true;
+  const canonical = ['recipientAuthUid', 'recipientEmployeeDocumentId', 'recipientEmployeeIdExact', 'employeeDocId'];
+  if (canonical.some(field => raw[field] != null && typeof raw[field] !== 'string')) return true;
+  if (strictText(raw.recipientAuthUid) && strictText(raw.recipientAuthUid) !== identity.authUid) return true;
+  if (strictText(raw.recipientEmployeeDocumentId)
+    && strictText(raw.recipientEmployeeDocumentId) !== identity.employeeDocumentId) return true;
+  if (strictText(raw.employeeDocId) && strictText(raw.employeeDocId) !== identity.employeeDocumentId) return true;
+  if (strictText(raw.recipientEmployeeIdExact)
+    && exactNotificationEmployeeId(raw.recipientEmployeeIdExact) !== exactNotificationEmployeeId(identity.employeeIdExact)) return true;
+  const accepted = new Set([strictText(identity.employeeIdLegacyNormalized), strictText(identity.employeeIdExact),
+    exactNotificationEmployeeId(identity.employeeIdExact)].filter(Boolean));
+  return ['recipientEmployeeId', 'userId', 'employeeId', 'receiverEmployeeId'].some(field => raw[field] != null
+    && (typeof raw[field] !== 'string' || !!strictText(raw[field]) && !accepted.has(strictText(raw[field]))));
 }
 
 export function notificationTimestampMillis(value: any) {

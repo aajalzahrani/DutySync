@@ -1,0 +1,11 @@
+--- historical/functions/notificationContract.js
++++ active-b138/functions/notificationContract.js
+@@ -87,7 +87,7 @@
+   event: ["Events"],
+   educational_activity: ["EducationalActivityDetails"],
+   educational_session_reminder: ["EducationalActivityDetails"],
+-  attendance: ["EducationalActivityDetails"],
++  attendance: ["EducationalActivityDetails", "PreceptorChangeRequest"],
+   time_balance: ["TimeBalance"],
+   trainer_updated: ["Alerts"],
+   orientee_matching: ["Alerts"],

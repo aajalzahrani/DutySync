@@ -222,7 +222,11 @@ function canonicalItemName(input: {
     /^(set|update)\s+(draft|state|value|data|item|selected)$/i.test(input.handler)
       ? ''
       : humanText(input.handler),
-  ].filter((value) => value && !/^(label|placeholder|title|message|value|name|action|success)$/i.test(value));
+  ].filter((value) => (
+    value
+    && !/^(label|placeholder|title|message|value|name|action|success)$/i.test(value)
+    && !/^\d+(?:[.,]\d+)?$/.test(value)
+  ));
   const screenName = humanizeIdentifier(input.screen).replace(/\bScreen\b$/i, '').trim();
   const fallbackKind = input.kind.startsWith('action')
     ? 'action'
@@ -243,7 +247,7 @@ function canonicalItemName(input: {
     name += ' button';
   } else if (input.kind.startsWith('field')) {
     if (input.tag === 'DateTimePicker' && !/\b(date|time) picker\b/.test(lowered)) name += ' date/time picker';
-    else if (input.tag === 'TextInput' && !/\b(field|input|search)\b/.test(lowered)) name += ' field';
+    else if (/TextInput$/.test(input.tag) && !/\b(field|input|search)\b/.test(lowered)) name += ' field';
     else if (input.tag === 'Switch' && !/\bswitch\b/.test(lowered)) name += ' switch';
   } else if (input.kind.startsWith('modal') && !/\b(alert|dialog|modal|sheet|overlay|picker)\b/.test(lowered)) {
     name += input.tag === 'Alert.alert' ? ' alert' : ' dialog';

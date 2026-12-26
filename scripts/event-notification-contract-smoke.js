@@ -75,7 +75,7 @@ test('deterministic event recipient reason dedupe remains SHA1 based', () => {
   );
 });
 
-test('production Function keeps creation-only notification behavior and payload compatibility', () => {
+test('production Function keeps creation plus explicit follow-up notification behavior and payload compatibility', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'functions', 'index.js'), 'utf8');
   assert.match(source, /if \(reason !== "created"\) return \[\]/);
   assert.match(source, /recipientEmployeeId: cleanRecipientId/);
@@ -85,22 +85,32 @@ test('production Function keeps creation-only notification behavior and payload 
   assert.match(source, /pushContentForNotification\(notification, title, body\)/);
   assert.match(source, /actor === recipient/);
   assert.match(source, /isEventTodayOrTomorrow/);
-  assert.match(source, /dailyEventFollowUpReminders disabled for Events workflow/);
-  assert.match(source, /if \(before\) return null;/);
+  assert.match(source, /if \(reason === "follow_up"\)/);
+  assert.match(source, /getLineManagerIdForEvent/);
+  assert.match(source, /processDueEventLifecycle/);
+  assert.match(source, /schedule\("10 7,10,19 \* \* \*"\)/);
+  assert.match(source, /if \(!before\) \{/);
   assert.match(source, /return null;\s*\}\);[\s\S]*dailyEventFollowUpReminders/);
 });
 
-test('approval, rejection, cancellation, and closure add no Event notification transition', () => {
+test('generic Event notifications remain creation-only; training coverage may change on amendment/cancellation', () => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'functions', 'index.js'), 'utf8');
   const triggerStart = source.indexOf('exports.syncEventNotificationsOnWrite');
   const reminderStart = source.indexOf('exports.dailyEventFollowUpReminders', triggerStart);
+  assert.ok(triggerStart > 0 && reminderStart > triggerStart, 'Event trigger block found once');
   const trigger = source.slice(triggerStart, reminderStart);
-  assert.match(trigger, /if \(before\) return null;/);
-  assert.ok(
-    trigger.indexOf('if (before) return null;') < trigger.indexOf('sendEventNotifications('),
-    'updates must return before notification recipient work'
-  );
+  const creation = trigger.match(/if \(!before\) \{([\s\S]*?)\n    \}\n    await notifyEventTraineeCoverageChanges/);
+  assert.ok(creation, 'normal Event recipients are strictly gated to initial creation');
+  assert.match(creation[1], /await sendEventNotifications\(eventId, after, "created"\)/);
+  assert.equal((trigger.match(/sendEventNotifications\(/g) || []).length, 1,
+    'Event trigger must not send generic notifications on edits, approvals, or cancellations');
+  assert.match(trigger, /await notifyEventTraineeCoverageChanges\(eventId, before, after\);/);
   assert.doesNotMatch(trigger, /reason.*approved|reason.*rejected|reason.*cancelled|reason.*closed/);
+  const beforeCoverage = source.slice(source.indexOf('async function notifyEventTraineeCoverageChanges'), triggerStart);
+  assert.match(beforeCoverage, /if \(previous === next\) return;/);
+  assert.match(beforeCoverage, /coverageRowsFingerprint\(currentSnapshot.data\(\) \|\| \{\}, ACTIVE_EVENT_STATUSES\) !== next/);
+  assert.match(beforeCoverage, /await createNotificationOnce\(\{/);
+  assert.match(beforeCoverage, /result\?\.reason === "recipient_unverified"/);
 });
 
 console.log(`EVENT NOTIFICATION CONTRACT SMOKE PASSED: ${passed}`);

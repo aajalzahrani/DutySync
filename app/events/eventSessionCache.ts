@@ -57,6 +57,7 @@ export function buildEventDatasetCacheKey(input: {
   role: string;
   userEmployeeId: string;
   managedEmployeeIds?: string[];
+  exactEmployeeId?: string;
   dataset: 'range' | 'pending';
   range?: Pick<EventDateRange, 'startDate' | 'endDate'>;
 }) {
@@ -65,12 +66,13 @@ export function buildEventDatasetCacheKey(input: {
   const period = input.dataset === 'range'
     ? `${input.range?.startDate || ''}:${input.range?.endDate || ''}`
     : 'all-dates';
-  return [input.role, identity, scope, input.dataset, period].join('|');
+  const exactId = normalizeEmployeeId(input.exactEmployeeId || '');
+  return [input.role, identity, scope, input.dataset, period, exactId ? `employee:${exactId}` : 'all-employees'].join('|');
 }
 
 export function eventPaginationFingerprint(pagination: EventPaginationState | null | undefined) {
   if (!pagination) return 'first';
-  return Object.entries(pagination.streams)
+  return `${pagination.pendingLane || 'standard'}|` + Object.entries(pagination.streams)
     .sort(([left], [right]) => left.localeCompare(right))
     .map(([key, stream]) => [
       key,
@@ -206,6 +208,9 @@ export function createEventSessionCache(options: CacheOptions = {}) {
       });
       inFlight.set(key, promise);
       return promise;
+    },
+    invalidateInFlight() {
+      inFlight.clear();
     },
     clear() {
       ranges.clear();

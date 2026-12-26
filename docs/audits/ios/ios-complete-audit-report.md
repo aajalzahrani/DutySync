@@ -4,9 +4,9 @@
 
 Final release decision: `NOT_READY_FOR_IPHONE_RELEASE`.
 
-The current source was traced from `App.tsx`, route registration, dynamic tabs, screen files, shared components, notification routing, demo branches, Expo configuration, and platform imports. The audit prepared 1,376 explicit runtime rows. Static inventory coverage is 100%, but all 1,376 runtime results remain `BLOCKED_WITH_EVIDENCE`; therefore this is not a completed iPhone runtime audit.
+The current source was traced from `App.tsx`, route registration, dynamic tabs, screen files, shared components, notification routing, demo branches, Expo configuration, and platform imports. The audit prepared 1,453 explicit runtime rows. Static inventory coverage is 100%, but all 1,453 runtime results remain `BLOCKED_WITH_EVIDENCE`; therefore this is not a completed iPhone runtime audit.
 
-Two source-confirmed defects were corrected statically: the incomplete iOS camera permission explanation and an accessibility contract gap in the Employee selector/readiness backdrops. A signed internal Ad Hoc build containing the native permission correction was created for the registered test iPhone. No physical-device row has been passed, and no business rule, Firebase data path, role permission, or Android-specific behavior was intentionally changed.
+Three source-confirmed defects were corrected statically: the incomplete iOS camera permission explanation, an accessibility contract gap in the Employee selector/readiness backdrops, and missing safe-area containment on the new App Control and portal fallback screens. A signed internal Ad Hoc build containing the native permission correction was created for the registered test iPhone. No physical-device row has been passed, and no business rule, Firebase data path, role permission, or Android-specific behavior was intentionally changed.
 
 ## 2. Actual Project iOS Configuration
 
@@ -50,19 +50,19 @@ Each requires exact model, iOS version, and device-reported logical viewport dim
 
 | Taxonomy | Unique | Source occurrences |
 | --- | ---: | ---: |
-| Registered navigation routes | 54 | 54 |
-| Reachable screen components | 49 | 56 |
+| Registered navigation routes | 57 | 57 |
+| Reachable screen components | 52 | 59 |
 | Source-only/unreachable screen components | 10 | 10 |
-| Unique screen source files | 56 | 66 inventory rows |
-| Native `Alert.alert` surfaces/call sites | 286 | 349 |
+| Unique screen source files | 59 | 69 inventory rows |
+| Native `Alert.alert` surfaces/call sites | 282 | 344 |
 | Custom modal/dialog/sheet/overlay surfaces | 36 | 39 |
-| Fields | 178 | 205 |
-| User actions | 551 | 625 |
-| iOS capabilities | 9 | 75 |
+| Fields | 183 | 210 |
+| User actions | 596 | 676 |
+| iOS capabilities | 9 | 98 |
 
-The 405 modal-related inventory rows are not 405 custom modals. They comprise 349 native `Alert.alert` call sites, 17 DateTimePicker occurrences, and 39 custom modal/dialog/sheet/overlay occurrences. Duplicate source occurrences remain in the inventories and are grouped by canonical surface IDs.
+The 400 modal-related inventory rows are not 400 custom modals. They comprise 344 native `Alert.alert` call sites, 17 DateTimePicker occurrences, and 39 custom modal/dialog/sheet/overlay occurrences. Duplicate source occurrences remain in the inventories and are grouped by canonical surface IDs.
 
-The normalized runtime plan contains 1,376 rows: 0 passed and 1,376 blocked. Static discovery coverage is 100%; this is not a runtime pass percentage.
+The normalized runtime plan contains 1,453 rows: 0 passed and 1,453 blocked. Static discovery coverage is 100%; this is not a runtime pass percentage.
 
 ## 6. Route, Role, and State Coverage
 
@@ -80,9 +80,9 @@ Compact-screen clipping, exact 44-point targets, keyboard visibility, Arabic lin
 
 ## 8. Navigation and Gestures
 
-All 54 registered routes appear in `docs/navigation-route-back-matrix.csv`; the route-coverage smoke passed 219 assertions. Notification targets statically resolve to registered routes.
+All 57 registered routes appear in `docs/navigation-route-back-matrix.csv`; the route-coverage smoke passed 231 assertions. Notification targets statically resolve to registered routes.
 
-The navigation back/gesture smoke passed its behavioral checks until its final task-isolation assertion detected a pre-existing tracked change in `app/notifications/NotificationResponseCoordinator.tsx`. Overall command status is FAIL because the guard correctly rejected the dirty worktree; no navigation behavior failure was observed before that guard.
+The navigation back/gesture smoke passed 53 checks, and route coverage passed 231 assertions across all 57 registered routes.
 
 Foreground/background/terminated notification navigation and interactive iOS edge-swipe behavior still require physical iPhone execution.
 
@@ -130,7 +130,7 @@ None found statically.
 
 No source-confirmed P3 defect was changed. The app intentionally forces light appearance; dark-system behavior remains a physical verification row rather than an unsupported claim.
 
-Open source-confirmed P0/P1/P2 findings: 0. Runtime-blocked audit items: 1,376.
+Open source-confirmed P0/P1/P2 findings: 0. Runtime-blocked audit items: 1,453.
 
 The complete machine-readable finding records, including reproduction, root cause, source lines, fix, test, evidence, and status, are in [ios-audit-findings.csv](./ios-audit-findings.csv).
 
@@ -188,10 +188,10 @@ The change is accessibility metadata only. Selection, search, persistence, cance
 ## 15. Tests Added
 
 - `scripts/ios-audit-discovery.ts` - AST-based route/screen/modal/field/action/platform discovery.
-- `scripts/ios-complete-ui-audit-generate.ts` - deterministic inventories, findings, evidence notice, and 1,376-step physical acceptance generation.
+- `scripts/ios-complete-ui-audit-generate.ts` - deterministic inventories, findings, evidence notice, and 1,453-step physical acceptance generation.
 - `scripts/ios-complete-ui-audit-smoke.ts` - coverage and static iPhone contract guard.
 
-The iOS audit smoke passed 49,672 assertions and reports 100% structural coverage, zero failed rows, 1,376 blocked rows, and zero unresolved/raw JSX final names.
+The iOS audit smoke passed 52,452 assertions and reports 100% structural coverage, zero failed rows, 1,453 blocked rows, and zero unresolved/raw JSX final names.
 
 ## 16. Validation Results
 
@@ -200,12 +200,12 @@ Passed:
 - `npm run typecheck`.
 - `npx expo-doctor`: 18/18.
 - `npx expo config --type public --json`.
-- iOS audit smoke: 49,672 assertions.
-- Navigation route coverage: 219 assertions across 54 routes.
+- iOS audit smoke: 52,452 assertions.
+- Navigation route coverage: 231 assertions across 57 routes.
 - Notification device registration: 41/41.
 - Notification/swap reliability: 30/30.
 - Demo feature/directory/privacy/manager: 222 assertions.
-- Home Next Duty: 23/23.
+- Home Next Duty: 27/27.
 - Apple account deletion: 23/23.
 - Manager scope read budget: 68.
 - Dashboard/Load Stats selected suites: 215 checks.

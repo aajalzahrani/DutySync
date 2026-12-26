@@ -1,4 +1,5 @@
-import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, startAfter, where } from 'firebase/firestore';
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
+import { collection, doc, documentId, getDoc, getDocs, limit, orderBy, query, serverTimestamp, startAfter, where } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { assertNoUndefinedSchedulingData, sanitizeSchedulingFirestoreData } from './schedulingFirestoreSerialization';
@@ -28,6 +29,7 @@ import { loadSchedulingDraft, loadSchedulingVersionRecord } from './schedulingOw
 import { collectPaginatedResults } from './schedulingEngine/production/schedulingPagination';
 import { buildPreviousContextFromSyncedRosters, type SyncedEmployeeRosterDocument, type SyncedRosterUploadSummary } from './schedulingEngine/production/schedulingSyncedRosterContext';
 import { getPeriodsForYear } from './usePeriodCalculation';
+import { setDoc } from './viewAs/guardedFirestore';
 
 function stringValue(value: unknown): string {
   return String(value ?? '').trim();
@@ -71,7 +73,7 @@ export type SchedulingRepositoryData = {
 export async function loadSchedulingRepositoryData(startDate: string, endDate: string): Promise<SchedulingRepositoryData> {
   const periodId = `period_${startDate}_${endDate}`;
   const [employees, profileRows, bookingRows, catalogRows, demandRows, overrideRows, availabilityRows, employeeExceptions, codeExceptions, periodSettingsSnap] = await Promise.all([
-    readCollection('employees'),
+    readCollection('employeeStaffDirectory'),
     readCollection('employeeSchedulingProfiles'),
     readCollection('bookings'),
     readCollection('schedulingCodeCatalog'),
@@ -189,37 +191,40 @@ function chooseSyncedUpload(records: Array<Record<string, any>>, rosterType: 'cc
   return [...deduped.values()].sort((a, b) => b.endDate.localeCompare(a.endDate) || b.uploadedAtMs - a.uploadedAtMs || b.period - a.period)[0] || null;
 }
 
-async function readSyncedEmployeeRosters(candidate: SyncedUploadCandidate): Promise<Array<Record<string, any>>> {
+async function readSyncedEmployeeRosters(candidate: SyncedUploadCandidate, reads: Awaited<ReturnType<typeof openScheduleReadForCurrentMode>>): Promise<Array<Record<string, any>>> {
   const byUpload = await collectPaginatedResults(async (cursor: Record<string, any> | null) => {
-    const snap = await getDocs(query(
-      collection(db, 'employeeRosters'),
+    const snap = await reads.readQuery('employeeRosters',
       where('uploadKey', '==', candidate.uploadKey),
       orderBy(documentId()),
       ...(cursor ? [startAfter(cursor.id)] : []),
       limit(400),
-    ));
+    );
     return snap.docs.map((item) => ({ id: item.id, ...item.data() }));
   });
   if (byUpload.length) return byUpload;
   return collectPaginatedResults(async (cursor: Record<string, any> | null) => {
-    const snap = await getDocs(query(
-      collection(db, 'employeeRosters'),
+    const snap = await reads.readQuery('employeeRosters',
       where('rosterType', '==', candidate.rosterType),
       where('year', '==', candidate.year),
       where('period', '==', candidate.period),
       orderBy(documentId()),
       ...(cursor ? [startAfter(cursor.id)] : []),
       limit(400),
-    ));
+    );
     return snap.docs.map((item) => ({ id: item.id, ...item.data() }));
   });
 }
 
 export async function loadPreviousSyncedOneDriveSchedule(startDate: string, endDate: string, workforceEmployeeIds: string[]): Promise<PreviousScheduleContext> {
-  const uploadRecords = await readCollection('rosterUploads');
+  const reads = await openScheduleReadForCurrentMode(db);
+  const uploadRecords = await collectPaginatedResults(async (cursor: Record<string, any> | null) => {
+    const snapshot = await reads.readQuery('rosterUploads', orderBy(documentId()),
+      ...(cursor ? [startAfter(cursor.id)] : []), limit(400));
+    return snapshot.docs.map(item => ({ id: item.id, ...item.data() }));
+  });
   const uploads = (['cc', 'gc'] as const).map((rosterType) => chooseSyncedUpload(uploadRecords, rosterType, startDate)).filter((item): item is SyncedUploadCandidate => Boolean(item));
   if (!uploads.length) return emptyPreviousScheduleContext();
-  const rosterGroups = await Promise.all(uploads.map(readSyncedEmployeeRosters));
+  const rosterGroups = await Promise.all(uploads.map(upload => readSyncedEmployeeRosters(upload, reads)));
   const documents: SyncedEmployeeRosterDocument[] = rosterGroups.flat().map((record) => ({
     employeeId: stringValue(record.employeeId || record.employeeIdRaw || record.id),
     employeeName: stringValue(record.employeeName),

@@ -38,7 +38,7 @@ const sourceDefinedCodes = new Set([
   'R', 'EL', 'V', 'EF', 'EA', 'HL', 'ND', 'FD', 'RD', 'PB9', 'PB12',
   'SL', 'TO', 'OT', 'OR', 'PL', 'BL', 'STL', 'EXL', 'UL', 'DL', 'ML',
   'PTL', 'MTL', 'MTEL', 'ACL', 'MX', 'GSO', 'BLS', 'NRP', 'ACLS', 'PALS',
-  'O', 'OFF', 'ED', 'DS', 'AD', 'PD', 'NS', 'AN', 'PN', 'P1', 'P7',
+  'O', 'OFF', 'ED', 'DS', 'GDS', 'AD', 'PD', 'NS', 'GNS', 'AN', 'PN', 'P1', 'P7',
   'P11', 'P15', 'RH1', 'BR1', 'C1', 'AMB', 'CC', 'GC', 'DC', 'DG', 'NC', 'NG',
 ]);
 
@@ -234,8 +234,8 @@ function appShiftClassifier(code: string): string {
   if (!value || value === 'O' || value === 'OFF') return 'OFF';
   if (value === 'ED' || /^9D\d+$/i.test(value)) return 'DAY_SHIFT';
   if (leave.has(value)) return 'VACATION';
-  if (['DS', 'AD', 'PD'].includes(value)) return 'SUPERVISOR_DAY';
-  if (['NS', 'AN', 'PN'].includes(value)) return 'SUPERVISOR_NIGHT';
+  if (['DS', 'GDS', 'AD', 'PD'].includes(value)) return 'SUPERVISOR_DAY';
+  if (['NS', 'GNS', 'AN', 'PN'].includes(value)) return 'SUPERVISOR_NIGHT';
   if (value.includes('AMB') || provisionalEquivalents.has(value) || ['CC', 'GC', 'DC', 'DG'].includes(value) || /^D[CG]\d*$/.test(value)) return 'DAY_SHIFT';
   if (['NC', 'NG'].includes(value) || /^N[CG]\d*$/.test(value)) return 'NIGHT_SHIFT';
   if (value === 'D' || /^D\d+$/i.test(value)) return 'DAY_SHIFT';
@@ -247,7 +247,7 @@ function appShiftClassifier(code: string): string {
 
 function uiImporterAnalysis(code: string, rosterType: RosterType): string {
   const compact = normalizeCode(code).replace(/\s+|[-_/]/g, '');
-  const leave = sourceDefinedCodes.has(compact) && !['ED', 'DS', 'AD', 'PD', 'NS', 'AN', 'PN', 'P1', 'P7', 'P11', 'P15', 'RH1', 'BR1', 'C1', 'CC', 'GC', 'DC', 'DG', 'NC', 'NG', 'AMB'].includes(compact);
+  const leave = sourceDefinedCodes.has(compact) && !['ED', 'DS', 'GDS', 'AD', 'PD', 'NS', 'GNS', 'AN', 'PN', 'P1', 'P7', 'P11', 'P15', 'RH1', 'BR1', 'C1', 'CC', 'GC', 'DC', 'DG', 'NC', 'NG', 'AMB'].includes(compact);
   let shift = '';
   let area = '';
   let clinic = '';
@@ -260,8 +260,8 @@ function uiImporterAnalysis(code: string, rosterType: RosterType): string {
   else if (rosterType === 'ambulatory' && compact === 'C1') { shift = 'day'; clinic = 'racd'; }
   else if (compact === 'CC') { shift = 'day'; area = 'cc'; }
   else if (compact === 'GC') { shift = 'day'; area = 'gc'; }
-  else if (['DS', 'AD', 'PD'].includes(compact)) { shift = 'day'; area = rosterType === 'cc' || rosterType === 'gc' ? rosterType : ''; }
-  else if (['NS', 'AN', 'PN'].includes(compact)) { shift = 'night'; area = rosterType === 'cc' || rosterType === 'gc' ? rosterType : ''; }
+  else if (['DS', 'GDS', 'AD', 'PD'].includes(compact)) { shift = 'day'; area = compact === 'GDS' ? 'gc' : rosterType === 'cc' || rosterType === 'gc' ? rosterType : ''; }
+  else if (['NS', 'GNS', 'AN', 'PN'].includes(compact)) { shift = 'night'; area = compact === 'GNS' ? 'gc' : rosterType === 'cc' || rosterType === 'gc' ? rosterType : ''; }
   else if (/^[DN]\d+$/.test(compact) && Number(compact.slice(1)) >= 40) { shift = compact[0] === 'D' ? 'day' : 'night'; area = 'er'; }
   else if (/^DG\d*$/.test(compact)) { shift = 'day'; area = 'gc'; }
   else if (/^NG\d*$/.test(compact)) { shift = 'night'; area = 'gc'; }
@@ -276,7 +276,7 @@ function uiImporterAnalysis(code: string, rosterType: RosterType): string {
 function eventsArea(code: string): string {
   const value = normalizeCode(code).replace(/\s+/g, '');
   const number = Number((value.match(/\d+/) || [''])[0]);
-  if (Number.isFinite(number) && number >= 40 && number <= 45) return 'er';
+  if (Number.isFinite(number) && ((number >= 40 && number <= 45) || number === 50)) return 'er';
   if (/^9D\d+/.test(value) || value === 'ED') return 'education';
   if (/^[96]/.test(value)) return 'admin';
   if (/^CC|^DC|^NC/.test(value)) return 'cc';
@@ -294,7 +294,7 @@ function exportArea(code: string, hint = ''): string {
   const match = value.match(/^[DN](\d{1,2})$/);
   if (match) {
     const number = Number(match[1]);
-    if (number >= 40 && number <= 45) return 'er';
+    if ((number >= 40 && number <= 45) || number === 50) return 'er';
     return hint === 'gc' ? 'gc' : 'cc';
   }
   if (value === 'CC') return 'cc';
@@ -334,7 +334,7 @@ function classifyBucket(bucket: CodeBucket) {
   if (event && inferredArea.length && !inferredArea.includes(event) && !(event === 'education' && inferredShift.includes('day'))) conflicts.push(`Events area=${event}; rosterSync area=${inferredArea.join('/') || 'none'}`);
   const exportConcrete = exported.filter(Boolean);
   if (exportConcrete.length && inferredArea.length && !exportConcrete.some((area) => inferredArea.includes(area)) && !exportConcrete.includes('education') && !exportConcrete.includes('orientee')) conflicts.push(`official export area=${exportConcrete.join('/')}; rosterSync area=${inferredArea.join('/')}`);
-  if (/^[DN](?:46|47|48|49|50)$/.test(code)) conflicts.push('rosterSync treats code >=40 as ER; Events/export ER range stops at 45');
+  if (/^[DN](?:46|47|48|49)$/.test(code)) conflicts.push('Legacy audit heuristic treats code >=40 as ER; production ER contract excludes 46-49');
   if (['DGC', 'NGC', 'DCC', 'NCC'].includes(code)) conflicts.push('rosterSync has explicit composite handling; RosterImport lacks the same exact branches');
 
   const ambiguityNotes: string[] = [];

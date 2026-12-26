@@ -1,0 +1,323 @@
+--- historical/functions/educatorSummative.js
++++ active-b138/functions/educatorSummative.js
+@@ -1,6 +1,8 @@
+ 'use strict';
++const { createRosterOperationScope } = require('./rosterOperationScope.cjs');
+ 
+ const crypto = require('crypto');
++const { assessmentScheduleRef, createAssessmentPlan, verifyAssessmentPlan, resolveSubmissionSchedule } = require('./educationTimingPolicy');
+ const { TEMPLATE_VERSION, RATINGS, CRITERIA, calculateScore, percentageFromLegacy } = require('./educatorSummativeTemplateV1');
+ const {
+   buildDutyRosterSnapshot,
+@@ -21,20 +23,9 @@
+ const PRECEPTOR_SEARCH_LIMIT = 20;
+ const MAX_REVIEW_HISTORY = 20;
+ const MAX_CRITERION_COMMENT = 200;
+-const OPERATIONAL_EVENT_LIMIT = 120;
++
+ const DUTY_OPERATIONAL_LOCK_LIMIT = 320;
+-const ACTIVE_OPERATIONAL_EVENT_STATUSES = [
+-  'pending_operation_review',
+-  'approved_schedule_pending_update',
+-  'pending_line_manager_approval',
+-  'line_manager_approved',
+-  'schedule_updated_pending_line_manager_followup',
+-  'schedule_updated_pending_operation_closure',
+-  'schedule_updated_pending_line_manager_closure',
+-  'line_manager_followup_completed',
+-  'operation_closed',
+-  'line_manager_closed',
+-];
++
+ const SUMMATIVE_NOTIFICATIONS_ENABLED = true;
+ const STATUS = Object.freeze({
+   PENDING_TRAINEE: 'pending_trainee_review',
+@@ -83,7 +74,7 @@
+ }
+ function roundScore(value) { return Math.round(Number(value || 0) * 100) / 100; }
+ function safeStatusLabel(status) {
+-  if (status === STATUS.PENDING_TRAINEE) return 'Awaiting Trainee';
++  if (status === STATUS.PENDING_TRAINEE) return 'Awaiting Orientee';
+   if (status === STATUS.PENDING_FINAL) return 'Final Approval';
+   if (status === STATUS.REVIEW_REQUESTED) return 'Review Requested';
+   if (status === STATUS.FINALIZED) return 'Approved';
+@@ -464,8 +455,11 @@
+   };
+ }
+ 
+-function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, evaluateEmployeeAccess, isEducation9DCode, now = () => new Date(), createNotification }) {
++function createEducatorSummativeHandler({ db, HttpsError, canonicalEmployeeId, evaluateEmployeeAccess, isEducation9DCode, now = () => new Date(), createNotification, verifyEducatorHubAccess }) {
+   if (!db || typeof HttpsError !== 'function') throw new Error('Summative backend requires Firestore and HttpsError.');
++  const rosterScope = createRosterOperationScope({ db, unavailable: () => new HttpsError(
++    'aborted', 'The official roster changed during this Education operation.',
++  ) });
+   const root = () => db.collection(ROOT_COLLECTION).doc(ROOT_DOCUMENT);
+   const evaluations = () => root().collection('summativeEvaluations');
+   const queue = () => root().collection('evaluationQueue');
+@@ -547,7 +541,7 @@
+   }
+ 
+   async function resolveViewAsActor(realActor, preview) {
+-    if (!isHubAdmin(realActor)) throw new HttpsError('permission-denied', 'Educator Hub administrator access is required for trainee preview.');
++    if (!isHubAdmin(realActor)) throw new HttpsError('permission-denied', 'Educator Hub administrator access is required for orientee preview.');
+     if (clean(preview?.mode, 40) !== 'employee') throw new HttpsError('failed-precondition', 'Summative View As requires a specific employee.');
+     const documentId = clean(preview?.employeeDocumentId, 250);
+     if (!documentId) throw new HttpsError('invalid-argument', 'Preview employee is required.');
+@@ -571,11 +565,12 @@
+ 
+   async function loadCoverage(dateKey) {
+     const ids = ['cc', 'gc', 'ambulatory', 'admin'].map((type) => `${dateKey}_${type}`);
+-    const docs = await Promise.all(ids.map((id) => db.collection('rosterDailyCoverage').doc(id).get()));
++    const coverage = await rosterScope.read('rosterDailyCoverage');
++    const docs = await Promise.all(ids.map((id) => coverage.doc(id).get()));
+     return docs.map((doc, index) => ({ id: ids[index], ...(doc.exists ? (doc.data() || {}) : {}) }));
+   }
+ 
+-  async function authorizeEducator(actor) {
++  async function authorizeEducator(actor, context) {
+     if (isHubAdmin(actor)) return { ...actor, accessReason: actor.role === 'owner' ? 'owner' : 'employee_8994', coverageDocs: null, operationalLocks: null };
+     const [coverageDocs, operationalLocks] = await Promise.all([
+       loadCoverage(actor.todayDateKey),
+@@ -584,7 +579,14 @@
+     const effectiveDutySnapshot = applyOperationalLocksToDutySnapshot(buildDutyRosterSnapshot(coverageDocs), operationalLocks, canonicalEmployeeId);
+     const ids = collectEducation9DIdsFromDutySnapshot(effectiveDutySnapshot, canonicalEmployeeId, isEducation9DCode);
+     const decision = resolveAccessDecision({ actorRole: actor.role, actorEmployeeId: actor.employeeId, education9DIds: ids });
+-    if (!decision.allowed) throw new HttpsError('permission-denied', 'Educator Hub access is required.');
++    if (!decision.allowed) {
++      const day = new Date(`${actor.todayDateKey}T00:00:00Z`).getUTCDay();
++      if ((day === 5 || day === 6) && typeof verifyEducatorHubAccess === 'function') {
++        const hub = await verifyEducatorHubAccess(context);
++        if (hub?.allowed === true && hub.weekendEducationEligibility?.eligible === true) return { ...actor, accessReason: hub.reason, coverageDocs, operationalLocks };
++      }
++      throw new HttpsError('permission-denied', 'Educator Hub access is required.');
++    }
+     return { ...actor, accessReason: decision.reason, coverageDocs, operationalLocks };
+   }
+ 
+@@ -594,9 +596,9 @@
+   }
+ 
+   function orienteeFromDocument(document, requireActive = true) {
+-    if (!document?.exists) throw new HttpsError('not-found', 'Trainee was not found.');
++    if (!document?.exists) throw new HttpsError('not-found', 'Orientee was not found.');
+     const data = document.data() || {};
+-    if (requireActive && data.orienteeActive === false) throw new HttpsError('failed-precondition', 'This trainee is not active.');
++    if (requireActive && data.orienteeActive === false) throw new HttpsError('failed-precondition', 'This orientee is not active.');
+     const profile = data.orienteeProfile || {};
+     return {
+       directoryId: document.id,
+@@ -611,7 +613,7 @@
+ 
+   async function getOrientee(directoryId) {
+     const id = clean(directoryId, 250);
+-    if (!id) throw new HttpsError('invalid-argument', 'Trainee is required.');
++    if (!id) throw new HttpsError('invalid-argument', 'Orientee is required.');
+     return orienteeFromDocument(await db.collection('orienteeDirectory').doc(id).get(), true);
+   }
+ 
+@@ -631,12 +633,12 @@
+         return { trainee: orienteeFromDocument(document, false), traineeKey: stableTraineeKey(document.id) };
+       }
+     }
+-    throw new HttpsError('not-found', 'Your trainee profile could not be resolved.');
++    throw new HttpsError('not-found', 'Your orientee profile could not be resolved.');
+   }
+ 
+   function assertOrienteeActor(actor) {
+     const effective = normalizeRole(actor.data?.effectivePersonType);
+-    if (actor.role !== 'orientee' && effective !== 'orientee') throw new HttpsError('permission-denied', 'My Evaluations is available to trainees only.');
++    if (actor.role !== 'orientee' && effective !== 'orientee') throw new HttpsError('permission-denied', 'My Evaluations is available to orientees only.');
+   }
+ 
+   async function loadDutyOperationalLocks(dateKey) {
+@@ -724,7 +726,7 @@
+         if (evaluateEmployeeAccess && !evaluateEmployeeAccess(data, actor.todayDateKey).allowed) throw new HttpsError('failed-precondition', 'Selected preceptor is not currently active.');
+         const option = staffOption(document);
+         if (option.employeeId.toLowerCase() !== requested.preceptorEmployeeId.toLowerCase()) throw new HttpsError('invalid-argument', 'Selected preceptor identity changed. Search again.');
+-        if (option.employeeId.toLowerCase() === clean(trainee.orienteeId, 120).toLowerCase()) throw new HttpsError('invalid-argument', 'Trainee cannot be selected as their own preceptor.');
++        if (option.employeeId.toLowerCase() === clean(trainee.orienteeId, 120).toLowerCase()) throw new HttpsError('invalid-argument', 'Orientee cannot be selected as their own preceptor.');
+         preceptor = option;
+       }
+     }
+@@ -780,6 +782,17 @@
+     };
+   }
+ 
++  async function handlePlanSummativeDate(payload, actor) {
++    const trainee = await getOrientee(payload?.directoryId);
++    const plannedDateKey = clean(payload?.plannedDateKey, 20);
++    if (!isIsoDate(plannedDateKey) || (trainee.startDate && plannedDateKey < trainee.startDate) ||
++        (trainee.finishDate && plannedDateKey > trainee.finishDate)) {
++      throw new HttpsError('invalid-argument', 'Scheduled date must be within the orientee training period.');
++    }
++    const firebaseAdmin = require('firebase-admin');
++    return createAssessmentPlan({ db, kind: 'summative', directoryId: trainee.directoryId, plannedDateKey, actor, firestore: firebaseAdmin.firestore });
++  }
++
+   async function handleSubmit(payload, actor) {
+     let context, notes, responses, criterionComments;
+     try {
+@@ -792,6 +805,13 @@
+     const requestId = clean(payload?.clientRequestId, 180);
+     if (!requestId) throw new HttpsError('invalid-argument', 'Request ID is required.');
+     const trainee = await getOrientee(payload?.directoryId);
++    const scheduleMode = resolveSubmissionSchedule(payload, 'summative', context.dateKey, actor.todayDateKey);
++    if (!scheduleMode.allowed) throw new HttpsError('failed-precondition', scheduleMode.reason);
++    const scheduleRef = scheduleMode.mode === 'scheduled' ? assessmentScheduleRef(db, scheduleMode.scheduleId) : null;
++    const planSnap = scheduleRef ? await scheduleRef.get() : null;
++    if (scheduleRef && (!planSnap.exists || !verifyAssessmentPlan(planSnap.data(), { kind: 'summative', directoryId: trainee.directoryId, actualDateKey: context.dateKey, todayDateKey: actor.todayDateKey }))) {
++      throw new HttpsError('failed-precondition', 'Summative date must be within two days of the confirmed scheduled date.');
++    }
+     context = { ...context, totalMonths: monthsBetweenIso(trainee.startDate, context.dateKey) };
+     const { preceptor } = await assertDutyContext(actor, trainee, context, payload);
+     const traineeKey = stableTraineeKey(trainee.directoryId);
+@@ -809,6 +829,7 @@
+       traineeName: trainee.displayName,
+       orienteeId: trainee.orienteeId,
+       precepteeEmail: trainee.kfmcEmail,
++      ...(scheduleRef ? { plannedDateKey: clean(planSnap.data()?.plannedDateKey, 20), scheduleId: scheduleRef.id } : {}),
+       evaluatorEmployeeId: actor.employeeId,
+       evaluatorName: actor.name,
+       evaluatorEmail: actor.email,
+@@ -829,9 +850,10 @@
+     };
+     canonical.requestFingerprint = fingerprint({ ...canonical, submittedAtMs: 0, updatedAtMs: 0 });
+     let duplicate = false;
+-    await db.runTransaction(async (tx) => {
++    await rosterScope.runTransaction(async (tx) => {
+       const ref = evaluations().doc(evaluationId);
+-      const existing = await tx.get(ref);
++      const [existing, verifiedPlan] = await Promise.all([tx.get(ref), scheduleRef ? tx.get(scheduleRef) : Promise.resolve(null)]);
++      if (scheduleRef && (!verifiedPlan.exists || !verifyAssessmentPlan(verifiedPlan.data(), { kind: 'summative', directoryId: trainee.directoryId, actualDateKey: context.dateKey, todayDateKey: actor.todayDateKey }))) throw new HttpsError('failed-precondition', 'Scheduled Summative date changed; refresh and retry.');
+       if (existing.exists) {
+         if (clean(existing.data()?.requestFingerprint, 100) !== canonical.requestFingerprint) throw new HttpsError('already-exists', 'Request ID has already been used for another evaluation.');
+         duplicate = true;
+@@ -900,17 +922,17 @@
+     if (reflection.length < 20) throw new HttpsError('invalid-argument', 'Reflection is required.');
+     const nowMs = Date.now();
+     let evaluatorEmployeeId = '';
+-    let evaluatorName = '';
++
+     let notificationRound = 0;
+-    await db.runTransaction(async (tx) => {
++    await rosterScope.runTransaction(async (tx) => {
+       const ref = evaluations().doc(id);
+       const snap = await tx.get(ref);
+       if (!snap.exists) throw new HttpsError('not-found', 'Evaluation was not found.');
+       const current = { id: snap.id, ...(snap.data() || {}) };
+-      if (current.traineeKey !== traineeKey) throw new HttpsError('permission-denied', 'This evaluation belongs to another trainee.');
++      if (current.traineeKey !== traineeKey) throw new HttpsError('permission-denied', 'This evaluation belongs to another orientee.');
+       if (current.status !== STATUS.PENDING_TRAINEE) throw new HttpsError('failed-precondition', 'This evaluation is no longer awaiting your response.');
+       const nextStatus = decision === 'accept' ? STATUS.PENDING_FINAL : STATUS.REVIEW_REQUESTED;
+-      evaluatorEmployeeId = clean(current.evaluatorEmployeeId, 120); evaluatorName = clean(current.evaluatorName, 250);
++      evaluatorEmployeeId = clean(current.evaluatorEmployeeId, 120); clean(current.evaluatorName, 250);
+       const next = { ...current, status: nextStatus, traineeDecision: decision, traineeReflection: reflection, traineeRespondedAtMs: nowMs, reviewRound: decision === 'request_review' ? Number(current.reviewRound || 0) + 1 : Number(current.reviewRound || 0), updatedAtMs: nowMs };
+       notificationRound = Number(next.reviewRound || 0);
+       const overview = await tx.get(overviewRef());
+@@ -923,8 +945,8 @@
+       tx.set(overviewRef(), { ...nextOverview(overview.exists ? overview.data() : {}, STATUS.PENDING_TRAINEE, nextStatus), updatedAtMs: nowMs }, { merge: true });
+     });
+     const nextStatus = decision === 'accept' ? STATUS.PENDING_FINAL : STATUS.REVIEW_REQUESTED;
+-    const title = decision === 'accept' ? 'Trainee accepted evaluation' : 'Trainee requested review';
+-    const body = decision === 'accept' ? 'The trainee accepted the Summative Evaluation. Final approval is ready.' : 'The trainee requested a review and added a reflection.';
++    const title = decision === 'accept' ? 'Orientee accepted evaluation' : 'Orientee requested review';
++    const body = decision === 'accept' ? 'The orientee accepted the Summative Evaluation. Final approval is ready.' : 'The orientee requested a review and added a reflection.';
+     const traineeTitle = decision === 'accept' ? 'Response submitted' : 'Review request submitted';
+     const traineeBody = decision === 'accept' ? 'Your response was submitted. The evaluation is awaiting final approval.' : 'Your review request was submitted. Your educator has been notified.';
+     await Promise.all([
+@@ -951,7 +973,7 @@
+     const score = calculateScore(responses);
+     if (!score.ratedCount) throw new HttpsError('invalid-argument', 'At least one evaluation point must be rated.');
+     const nowMs = Date.now();
+-    await db.runTransaction(async (tx) => {
++    await rosterScope.runTransaction(async (tx) => {
+       const ref = evaluations().doc(id);
+       const freshSnap = await tx.get(ref);
+       if (!freshSnap.exists) throw new HttpsError('not-found', 'Evaluation was not found.');
+@@ -987,9 +1009,9 @@
+   async function handleMaintain(payload, actor) {
+     const id = clean(payload?.evaluationId, 160);
+     const response = cleanLong(payload?.response, MAX_TEXT);
+-    if (response.length < 10) throw new HttpsError('invalid-argument', 'A response to the trainee review is required.');
++    if (response.length < 10) throw new HttpsError('invalid-argument', 'A response to the orientee review is required.');
+     const nowMs = Date.now(); let orienteeId = ''; let notificationRound = 0;
+-    await db.runTransaction(async (tx) => {
++    await rosterScope.runTransaction(async (tx) => {
+       const ref = evaluations().doc(id); const snap = await tx.get(ref);
+       if (!snap.exists) throw new HttpsError('not-found', 'Evaluation was not found.');
+       const current = { id: snap.id, ...(snap.data() || {}) };
+@@ -1010,13 +1032,13 @@
+   async function handleFinalize(payload, actor) {
+     const id = clean(payload?.evaluationId, 160);
+     const nowMs = Date.now(); let orienteeId = ''; let fromStatus = ''; let evaluatorEmployeeId = '';
+-    await db.runTransaction(async (tx) => {
++    await rosterScope.runTransaction(async (tx) => {
+       const ref = evaluations().doc(id); const snap = await tx.get(ref);
+       if (!snap.exists) throw new HttpsError('not-found', 'Evaluation was not found.');
+       const current = { id: snap.id, ...(snap.data() || {}) };
+       if (![STATUS.PENDING_FINAL, STATUS.REVIEW_REQUESTED].includes(current.status)) throw new HttpsError('failed-precondition', 'Evaluation is not ready for final approval.');
+       if (!canManageEvaluation(actor, current)) throw new HttpsError('permission-denied', 'Only the original evaluator or Educator Hub administrator can finalize this evaluation.');
+-      if (!canFinalizeEvaluation(actor, current)) throw new HttpsError('failed-precondition', 'Resolve the first trainee review before final approval. Final override becomes available if the trainee requests review again.');
++      if (!canFinalizeEvaluation(actor, current)) throw new HttpsError('failed-precondition', 'Resolve the first orientee review before final approval. Final override becomes available if the orientee requests review again.');
+       fromStatus = current.status; orienteeId = current.orienteeId; evaluatorEmployeeId = current.evaluatorEmployeeId;
+       const overview = await tx.get(overviewRef()); const summaryRef = summaries().doc(current.traineeKey); const traineeSummaryRef = trainees().doc(current.traineeKey);
+       const summarySnap = await tx.get(summaryRef); const traineeSummary = await tx.get(traineeSummaryRef);
+@@ -1038,7 +1060,7 @@
+     const id = clean(payload?.evaluationId, 160); const reason = cleanLong(payload?.reason, MAX_TEXT);
+     if (reason.length < 10) throw new HttpsError('invalid-argument', 'Rejection reason is required.');
+     const nowMs = Date.now(); let orienteeId = '';
+-    await db.runTransaction(async (tx) => {
++    await rosterScope.runTransaction(async (tx) => {
+       const ref = evaluations().doc(id); const snap = await tx.get(ref); if (!snap.exists) throw new HttpsError('not-found', 'Evaluation was not found.');
+       const current = { id: snap.id, ...(snap.data() || {}) };
+       if (![STATUS.PENDING_TRAINEE, STATUS.PENDING_FINAL, STATUS.REVIEW_REQUESTED].includes(current.status)) throw new HttpsError('failed-precondition', 'This evaluation cannot be rejected in its current state.');
+@@ -1059,7 +1081,7 @@
+     const id = clean(payload?.evaluationId, 160); const reason = cleanLong(payload?.reason, MAX_TEXT);
+     if (reason.length < 10) throw new HttpsError('invalid-argument', 'Delete reason is required.');
+     const nowMs = Date.now();
+-    await db.runTransaction(async (tx) => {
++    await rosterScope.runTransaction(async (tx) => {
+       const ref = evaluations().doc(id);
+       const snap = await tx.get(ref);
+       if (!snap.exists) throw new HttpsError('not-found', 'Evaluation was not found.');
+@@ -1122,7 +1144,7 @@
+     return { ok: true, status: STATUS.DELETED };
+   }
+ 
+-  return async function educatorSummativeHandler(payload = {}, context = {}) {
++  async function educatorSummativeHandler(payload = {}, context = {}) {
+     const action = clean(payload?.action, 80).toLowerCase();
+     const realActor = await loadActor(context || {});
+     const viewAsPreview = payload?.viewAsPreview || null;
+@@ -1139,11 +1161,20 @@
+       if (action === 'my_details') return handleMyDetails(payload, realActor);
+       return handleRespond(payload, realActor);
+     }
+-    const educator = await authorizeEducator(realActor);
++    const educator = await authorizeEducator(realActor, context);
+     if (action === 'duty_context') return handleDutyContext(payload, educator);
++    if (action === 'plan_date') return handlePlanSummativeDate(payload, educator);
+     if (action === 'preceptor_search') return handlePreceptorSearch(payload, educator);
+     if (action === 'center') return handleCenter(educator);
+     if (action === 'dashboard') return handleDashboard(educator);
++    if (action === 'educator_history') {
++      const directoryId = clean(payload?.directoryId, 250);
++      if (!directoryId) throw new HttpsError('invalid-argument', 'Orientee is required.');
++      orienteeFromDocument(await db.collection('orienteeDirectory').doc(directoryId).get(), false);
++      const snap = await evaluations().where('directoryId', '==', directoryId).limit(501).get();
++      if (snap.size > 500) throw new HttpsError('resource-exhausted', 'This orientee has too many evaluations. Contact Education.');
++      return { items: snap.docs.map(doc => centerRecord({ ...(doc.data() || {}), id: doc.id })).sort((a,b) => b.dateKey.localeCompare(a.dateKey) || b.updatedAtMs - a.updatedAtMs) };
++    }
+     if (action === 'details') return handleEducatorDetails(payload, educator);
+     if (action === 'submit') return handleSubmit(payload, educator);
+     if (action === 'revise') return handleRevise(payload, educator);
+@@ -1152,7 +1183,8 @@
+     if (action === 'reject') return handleReject(payload, educator);
+     if (action === 'delete') return handleDelete(payload, educator);
+     throw new HttpsError('invalid-argument', 'Unsupported Summative Evaluation action.');
+-  };
++  }
++  return (payload, context) => rosterScope.run(() => educatorSummativeHandler(payload, context));
+ }
+ 
+ module.exports = {

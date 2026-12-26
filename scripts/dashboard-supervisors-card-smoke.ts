@@ -32,7 +32,9 @@ async function main() {
     member('PN', 'Pediatric Night'),
     member('NS', 'CC Night Supervisor'),
     member('DS', 'GC Day Supervisor', 'GC-DS', 'gc'),
+    member('GDS', 'GC Cross Day Supervisor', 'GC-GDS', 'cc'),
     member('NS', 'GC Night Supervisor', 'GC-NS', 'gc'),
+    member('GNS', 'GC Cross Night Supervisor', 'GC-GNS', 'cc'),
     member('D12', 'Ordinary Staff'),
   ];
 
@@ -57,16 +59,18 @@ async function main() {
     ]);
   });
 
-  await test('Day GC expects only DS', () => {
+  await test('Day GC expects DS and GDS, including GDS sourced from CC', () => {
     const result = project('DAY', mixedStaff);
-    assert.deepEqual(result.gc.expectedCodes, ['DS']);
-    assert.deepEqual(result.gc.rows[0].employees.map((item) => item.employeeName), ['GC Day Supervisor']);
+    assert.deepEqual(result.gc.expectedCodes, ['DS', 'GDS']);
+    assert.deepEqual(result.gc.rows.find((row) => row.code === 'DS')?.employees.map((item) => item.employeeName), ['GC Day Supervisor']);
+    assert.deepEqual(result.gc.rows.find((row) => row.code === 'GDS')?.employees.map((item) => item.employeeName), ['GC Cross Day Supervisor']);
   });
 
-  await test('Night GC expects only NS', () => {
+  await test('Night GC expects NS and GNS, including GNS sourced from CC', () => {
     const result = project('NIGHT', mixedStaff);
-    assert.deepEqual(result.gc.expectedCodes, ['NS']);
-    assert.deepEqual(result.gc.rows[0].employees.map((item) => item.employeeName), ['GC Night Supervisor']);
+    assert.deepEqual(result.gc.expectedCodes, ['NS', 'GNS']);
+    assert.deepEqual(result.gc.rows.find((row) => row.code === 'NS')?.employees.map((item) => item.employeeName), ['GC Night Supervisor']);
+    assert.deepEqual(result.gc.rows.find((row) => row.code === 'GNS')?.employees.map((item) => item.employeeName), ['GC Cross Night Supervisor']);
   });
 
   await test('same Day code in both tables remains isolated to its own section', () => {
@@ -99,8 +103,8 @@ async function main() {
     const context = buildDashboardContext({ now: new Date('2026-07-16T16:30:00.000Z'), userRole: 'operation' });
     assert.deepEqual(context.currentSlot, { dateKey: '2026-07-16', shift: 'night' });
     assert.deepEqual(context.nextSlot, { dateKey: '2026-07-17', shift: 'day' });
-    assert.deepEqual(project(context.currentSlot.shift, mixedStaff).gc.expectedCodes, ['NS']);
-    assert.deepEqual(project(context.nextSlot.shift, mixedStaff).gc.expectedCodes, ['DS']);
+    assert.deepEqual(project(context.currentSlot.shift, mixedStaff).gc.expectedCodes, ['NS', 'GNS']);
+    assert.deepEqual(project(context.nextSlot.shift, mixedStaff).gc.expectedCodes, ['DS', 'GDS']);
   });
 
   await test('missing correct-table code does not fall back to the other table', () => {
@@ -116,7 +120,7 @@ async function main() {
     const gcMissing = project('NIGHT', [member('NS', 'CC NS only', 'CC-NS', 'cc')]);
     assert.equal(gcMissing.gc.rows.find((row) => row.code === 'NS')?.employees.length, 0);
     const cardSource = fs.readFileSync(path.join(process.cwd(), 'app', 'dashboard', 'supervisors', 'OnDutySupervisorsCard.tsx'), 'utf8');
-    assert.match(cardSource, /employee\?\.employeeName \|\| 'Not assigned'/);
+    assert.match(cardSource, /employee\?\.employeeName \|\| \(namesLimited \? 'Names unavailable' : 'Not assigned'\)/);
   });
 
   await test('multiple correct-table employees preserve source order and exclude other-table matches', () => {
@@ -166,8 +170,9 @@ async function main() {
 
   await test('selector boundary has no Firebase React clock or mutation APIs', () => {
     const source = fs.readFileSync(path.join(process.cwd(), 'app', 'dashboard', 'supervisors', 'supervisorSelectors.ts'), 'utf8');
-    assert.match(source, /normalizeRosterType\(member\.rosterType\) === 'cc'/);
-    assert.match(source, /normalizeRosterType\(member\.rosterType\) === 'gc'/);
+    assert.match(source, /effectiveSupervisorArea\(member\) === 'cc'/);
+    assert.match(source, /effectiveSupervisorArea\(member\) === 'gc'/);
+    assert.match(source, /code === 'GDS' \|\| code === 'GNS'/);
     assert.doesNotMatch(source, /firebase|firestore|getDoc|getDocs|setDoc|updateDoc|onSnapshot|query\(|cache|new Date\(|Date\.now\(|push\(|splice\(|sort\(/i);
   });
 

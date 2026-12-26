@@ -1,7 +1,12 @@
-import { Ionicons } from '@expo/vector-icons';
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
+import Ionicons from './icons/DutySyncIonicons';
+import SemanticTextInput from './components/SemanticTextInput';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import * as DocumentPicker from 'expo-document-picker';
 import React, { useEffect, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -12,17 +17,18 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   Vibration,
   View,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { EmptyBox, FieldRow, PremiumCard, ui } from './DutySyncUI';
+import { EmptyBox, FieldRow, PremiumCard, useDutySyncUI } from './DutySyncUI';
 import { colors, shadow } from './theme';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
 import EquipmentPlateScannerModal from './components/EquipmentPlateScannerModal';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 import { EquipmentIdentifierMatch, findEquipmentByUniversalIdentifier, normalizeEquipmentIdentifier } from './equipmentIdentifierUtils';
 import { EquipmentLookupRow, EquipmentLookupState, clearEquipmentLookupState, createEquipmentLookupState, updateEquipmentLookupInput } from './equipmentLookupState';
 import {
@@ -80,13 +86,21 @@ function matchLabel(match: EquipmentIdentifierMatch<RespiratoryDevice>) {
 }
 
 export default function RespiratoryEquipmentAdminScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.equipmentAdmin);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const allowed = canManageRespiratoryEquipment(user?.role);
+  const canMutate = allowed && !session.isViewAsActive;
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lookups, setLookups] = useState<LookupState>(emptyLookups);
+  const [loadingLookups, setLoadingLookups] = useState(false);
+  const [lookupsError, setLookupsError] = useState('');
   const [preview, setPreview] = useState<RespiratoryImportPreview | null>(null);
   const [lookupRows, setLookupRows] = useState<Record<EquipmentLookupRow, EquipmentLookupState<RespiratoryDevice>>>(() => ({
     row_1: createEquipmentLookupState<RespiratoryDevice>(),
@@ -104,6 +118,8 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
   const localDevicesRef = useRef<Map<string, RespiratoryDevice>>(new Map());
   const inFlightLookupRef = useRef<Map<string, Promise<ReturnType<typeof lookupRespiratoryDevices> extends Promise<infer R> ? R : never>>>(new Map());
   const scanLockedRef = useRef(false);
+  const mutationLockedRef = useRef(false);
+  const discardNavigationRef = useRef(false);
   const [lookupKind, setLookupKind] = useState<RespiratoryLookupKind>('deviceTypes');
   const [lookupForm, setLookupForm] = useState<Partial<RespiratoryLookupItem>>(blankLookup);
 
@@ -116,6 +132,8 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
       const timer = lookupTimersRef.current[row];
       if (timer) clearTimeout(timer);
     });
+    scanLockedRef.current = false;
+    mutationLockedRef.current = false;
   }, []);
 
   useEffect(() => {
@@ -123,12 +141,41 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
     void refreshLookups();
   }, [allowed]);
 
+  useEffect(() => {
+    if (!canMutate || !formDirty || !navigation?.addListener) return;
+    const unsubscribe = navigation.addListener('beforeRemove', (event: any) => {
+      if (discardNavigationRef.current) {
+        discardNavigationRef.current = false;
+        return;
+      }
+      event.preventDefault();
+      Alert.alert('Discard changes?', 'This device has unsaved changes.', [
+        { text: 'Keep editing', style: 'cancel' },
+        {
+          text: 'Discard',
+          style: 'destructive',
+          onPress: () => {
+            discardNavigationRef.current = true;
+            setFormDirty(false);
+            if (event?.data?.action) navigation.dispatch(event.data.action);
+          },
+        },
+      ]);
+    });
+    return unsubscribe;
+  }, [canMutate, formDirty, navigation]);
+
   async function refreshLookups() {
     try {
+      setLoadingLookups(true);
+      setLookupsError('');
       const rows: any = await loadRespiratoryLookups();
       setLookups({ ...emptyLookups, ...rows, stores: rows.stores || [] });
-    } catch (error) {
+    } catch (error: any) {
       console.log('Respiratory admin lookups error:', error);
+      setLookupsError(error?.message || 'Could not load equipment options.');
+    } finally {
+      setLoadingLookups(false);
     }
   }
 
@@ -155,26 +202,38 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
   }
 
   async function confirmImport() {
-    if (!preview || saving) return;
+    if (!preview || saving || mutationLockedRef.current || !canMutate) return;
     if (preview.errors.length) {
       Alert.alert('Fix file first', 'The preview has errors that must be fixed before import.');
       return;
     }
-    Alert.alert('Confirm Import', `Import ${preview.devices.length} respiratory equipment devices?`, [
+    const deviceTypesOnlyImport = preview.mode === 'device_types';
+    const importPrompt = deviceTypesOnlyImport
+      ? `Update ${preview.deviceTypes.length} Device Types? No device master records, statuses, locations, stores, or soiled rooms will be changed.`
+      : `Import ${preview.devices.length} respiratory equipment devices?`;
+    Alert.alert('Confirm Import', importPrompt, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Import',
         onPress: async () => {
+          if (mutationLockedRef.current) return;
+          mutationLockedRef.current = true;
           try {
             setSaving(true);
             const result = await commitRespiratoryImport(preview, user);
             setPreview(null);
             await refreshLookups();
-            Alert.alert('Imported', `${result.devices} devices processed. ${result.created} created, ${result.updated} updated.`);
+            Alert.alert(
+              'Imported',
+              deviceTypesOnlyImport
+                ? `${result.lookups} Device Types updated. No device master records were changed.`
+                : `${result.devices} devices processed. ${result.created} created, ${result.updated} updated.`,
+            );
           } catch (error: any) {
             console.log('Respiratory import commit error:', error);
             Alert.alert('Import failed', error?.message || 'Could not import respiratory equipment.');
           } finally {
+            mutationLockedRef.current = false;
             setSaving(false);
           }
         },
@@ -302,11 +361,16 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
     lookupTimersRef.current[row] = setTimeout(() => void runLookup(row, rawValue), 400);
   }
 
+  function closeScanner() {
+    scanLockedRef.current = false;
+    setScannerOpen(false);
+  }
+
   async function openScanner(target: EquipmentLookupRow) {
     if (!permission?.granted) {
       const response = await requestPermission();
       if (!response.granted) {
-        Alert.alert('Camera permission needed', 'Allow camera access to scan equipment identifiers. You can still enter the number manually.');
+        Alert.alert('Camera access required', 'Allow camera access or enter the identifier manually.');
         return;
       }
     }
@@ -330,9 +394,12 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
 
   async function handleOcrConfirm(value: { serialNumber: string; model: string }) {
     const row = ocrTarget;
-    changeLookupInput(row, value.serialNumber);
+    const timer = lookupTimersRef.current[row];
+    if (timer) clearTimeout(timer);
+    lookupTimersRef.current[row] = null;
+    setLookupRow(row, (state) => updateEquipmentLookupInput(state, value.serialNumber));
     const result = await runLookup(row, value.serialNumber, { immediate: true });
-    if (result && result.matches.length === 0) {
+    if (result && result.matches.length === 0 && canMutate) {
       setActiveLookupRow(row);
       setDeviceForm({ ...blankDeviceForm, serialNumber: value.serialNumber, model: value.model });
       setFormDirty(true);
@@ -340,18 +407,21 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
   }
 
   function editDeviceField(field: keyof RespiratoryDevice, value: any) {
+    if (!canMutate) return;
     setDeviceForm((current) => ({ ...current, [field]: value }));
     setFormDirty(true);
   }
 
   function startNewDevice(row: EquipmentLookupRow) {
+    if (!canMutate) return;
     setActiveLookupRow(row);
     setDeviceForm(blankDeviceForm);
     setFormDirty(false);
   }
 
   async function saveDevice() {
-    if (saving) return;
+    if (saving || mutationLockedRef.current || !canMutate) return;
+    mutationLockedRef.current = true;
     try {
       setSaving(true);
       await saveRespiratoryDeviceMaster(deviceForm, user);
@@ -363,11 +433,13 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
     } catch (error: any) {
       Alert.alert('Save failed', error?.message || 'Could not save device master data.');
     } finally {
+      mutationLockedRef.current = false;
       setSaving(false);
     }
   }
 
   async function confirmDeactivateDevice() {
+    if (!canMutate || saving || mutationLockedRef.current) return;
     const tag = getRespiratoryDocumentId(deviceForm);
     if (!tag) return;
     Alert.alert('Retire Device', `Retire ${tag}?`, [
@@ -376,6 +448,8 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
         text: 'Retire',
         style: 'destructive',
         onPress: async () => {
+          if (mutationLockedRef.current) return;
+          mutationLockedRef.current = true;
           try {
             setSaving(true);
             await deactivateRespiratoryDevice(tag, user);
@@ -385,6 +459,7 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
           } catch (error: any) {
             Alert.alert('Retire failed', error?.message || 'Could not retire this device.');
           } finally {
+            mutationLockedRef.current = false;
             setSaving(false);
           }
         },
@@ -393,7 +468,8 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
   }
 
   async function saveLookup() {
-    if (!String(lookupForm.label || '').trim() || saving) return;
+    if (!String(lookupForm.label || '').trim() || saving || mutationLockedRef.current || !canMutate) return;
+    mutationLockedRef.current = true;
     try {
       setSaving(true);
       await saveRespiratoryLookupItem(lookupKind, lookupForm, user);
@@ -402,19 +478,31 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
     } catch (error: any) {
       Alert.alert('Save failed', error?.message || 'Could not save this option.');
     } finally {
+      mutationLockedRef.current = false;
       setSaving(false);
     }
   }
 
   async function confirmDeactivateLookup(item: RespiratoryLookupItem) {
+    if (!canMutate || saving || mutationLockedRef.current) return;
     Alert.alert('Deactivate Option', `Deactivate ${item.label}?`, [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Deactivate',
         style: 'destructive',
         onPress: async () => {
-          await deactivateRespiratoryLookupItem(lookupKind, item.id, user);
-          await refreshLookups();
+          if (mutationLockedRef.current) return;
+          mutationLockedRef.current = true;
+          try {
+            setSaving(true);
+            await deactivateRespiratoryLookupItem(lookupKind, item.id, user);
+            await refreshLookups();
+          } catch (error: any) {
+            Alert.alert('Deactivate failed', error?.message || 'Could not deactivate this option.');
+          } finally {
+            mutationLockedRef.current = false;
+            setSaving(false);
+          }
         },
       },
     ]);
@@ -424,8 +512,8 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
   if (!allowed) {
     return (
       <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
-          <Header navigation={navigation} />
+        <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive">
+          <Header navigation={navigation} preview={session.isViewAsActive} />
           <EmptyBox title="Access restricted" subtitle="This section is available to Operation and Owner roles." />
         </ScrollView>
       </SafeAreaView>
@@ -437,34 +525,42 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : 'height'} keyboardVerticalOffset={Platform.OS === 'ios' ? Math.max(insets.top - 8, 0) : 0}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} showsVerticalScrollIndicator={false}>
-          <Header navigation={navigation} />
+        <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: Math.max(insets.bottom + 36, 96) }]} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'} showsVerticalScrollIndicator={false}>
+          <Header navigation={navigation} preview={session.isViewAsActive} />
+          {session.isViewAsActive ? <EmptyBox title="Preview mode" subtitle="Equipment changes are disabled while using View As." /> : null}
+          {loadingLookups ? <View style={s.lookupLoadState}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" /><Text style={s.searchFeedback}>Loading equipment options...</Text></View> : null}
+          {!!lookupsError ? (
+            <View style={s.lookupLoadError}>
+              <Text style={s.errorText}>{lookupsError}</Text>
+              <TouchableOpacity style={s.softBtnCompact} onPress={() => void refreshLookups()} activeOpacity={0.88}><Text style={s.softBtnText}>Retry</Text></TouchableOpacity>
+            </View>
+          ) : null}
 
           <PremiumCard>
             <Text style={s.blockTitle}>Bulk Import</Text>
-            <Text style={s.blockSubtitle}>Preview the Excel file before any write is made. Template now includes Stores.</Text>
+            <Text style={s.blockSubtitle}>Full Equipment template or Device Types-only bulk update.</Text>
             <View style={s.buttonRow}>
               <TouchableOpacity style={s.softBtn} onPress={exportRespiratoryTemplate} activeOpacity={0.88}>
                 <Text style={s.softBtnText}>Download Template</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={s.primaryBtnSmall} onPress={pickExcel} activeOpacity={0.88}>
+              <TouchableOpacity style={[s.primaryBtnSmall, !canMutate && { opacity: 0.5 }]} onPress={pickExcel} disabled={!canMutate} activeOpacity={0.88}>
                 <Text style={s.primaryBtnText}>Upload Excel</Text>
               </TouchableOpacity>
             </View>
-            {loading && <ActivityIndicator color={colors.coral} style={{ marginTop: 12 }} />}
+            {loading && <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} style={{ marginTop: 12 }} />}
             {!!preview && (
               <View style={s.previewBox}>
                 <FieldRow label="File" value={preview.fileName} />
-                <FieldRow label="Mode" value={preview.mode === 'template' ? 'Template' : 'Legacy'} />
-                <FieldRow label="Devices" value={preview.devices.length} />
+                <FieldRow label="Mode" value={preview.mode === 'device_types' ? 'Device Types Only' : preview.mode === 'template' ? 'Template' : 'Legacy'} />
+                {preview.mode !== 'device_types' ? <FieldRow label="Devices" value={preview.devices.length} /> : null}
                 <FieldRow label="Device Types" value={preview.deviceTypes.length} />
-                <FieldRow label="Statuses" value={preview.statuses.length} />
-                <FieldRow label="Locations" value={preview.locations.length} />
-                <FieldRow label="Soiled Rooms" value={preview.soiledRooms.length} />
-                <FieldRow label="Stores" value={(preview as any).stores?.length || 0} />
+                {preview.mode !== 'device_types' ? <FieldRow label="Statuses" value={preview.statuses.length} /> : null}
+                {preview.mode !== 'device_types' ? <FieldRow label="Locations" value={preview.locations.length} /> : null}
+                {preview.mode !== 'device_types' ? <FieldRow label="Soiled Rooms" value={preview.soiledRooms.length} /> : null}
+                {preview.mode !== 'device_types' ? <FieldRow label="Stores" value={(preview as any).stores?.length || 0} /> : null}
                 {preview.errors.map((error) => <Text key={error} style={s.errorText}>{error}</Text>)}
                 {preview.warnings.map((warning) => <Text key={warning} style={s.warningText}>{warning}</Text>)}
-                <TouchableOpacity style={[s.primaryBtn, (saving || !!preview.errors.length) && { opacity: 0.6 }]} onPress={confirmImport} disabled={saving || !!preview.errors.length} activeOpacity={0.88}>
+                <TouchableOpacity style={[s.primaryBtn, (saving || !!preview.errors.length || !canMutate) && { opacity: 0.6 }]} onPress={confirmImport} disabled={saving || !!preview.errors.length || !canMutate} activeOpacity={0.88}>
                   {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryBtnText}>Confirm Import</Text>}
                 </TouchableOpacity>
               </View>
@@ -473,7 +569,7 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
 
           <PremiumCard>
             <Text style={s.blockTitle}>Device Master</Text>
-            <Text style={s.blockSubtitle}>Use either lookup row for an Asset Tag, Serial Number, or Property Number. Lookup values never rewrite device fields.</Text>
+            <Text style={s.blockSubtitle}>Find by Asset Tag, Serial, or Property Number.</Text>
             {(['row_1', 'row_2'] as EquipmentLookupRow[]).map((row, index) => {
               const state = lookupRows[row];
               return (
@@ -484,30 +580,32 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
                       value={state.raw}
                       onChangeText={(value) => changeLookupInput(row, value)}
                       placeholder={UNIVERSAL_LOOKUP_PLACEHOLDER}
-                      placeholderTextColor={colors.mutedText}
+                      placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                       autoCapitalize="characters"
                       autoCorrect={false}
                       style={[s.input, { flex: 1, marginBottom: 0 }]}
                     />
                     {!!state.raw && (
                       <TouchableOpacity style={s.clearIdentifierBtn} onPress={() => clearLookupRow(row)} activeOpacity={0.88} accessibilityLabel={`Clear lookup ${index + 1}`}>
-                        <Ionicons name="close" size={20} color={colors.navy} />
+                        <Ionicons name="close" size={20} color={appearanceColor(colors.navy, 'text')} />
                       </TouchableOpacity>
                     )}
                     <TouchableOpacity style={s.iconBtn} onPress={() => openScanner(row)} activeOpacity={0.88} accessibilityLabel={`Scan lookup ${index + 1}`}>
                       <Ionicons name="barcode-outline" size={22} color="#fff" />
                     </TouchableOpacity>
                   </View>
-                  {state.loading ? <View style={s.lookupStatus}><ActivityIndicator color={colors.coral} size="small" /><Text style={s.searchFeedback}>Searching...</Text></View> : null}
+                  {state.loading ? <View style={s.lookupStatus}><ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="small" /><Text style={s.searchFeedback}>Searching...</Text></View> : null}
                   {state.noResult ? (
                     <View style={s.noResultRow}>
                       <Text style={s.noResultText}>No device found</Text>
                       <TouchableOpacity style={s.retryBtn} onPress={() => void runLookup(row, state.raw, { immediate: true })} activeOpacity={0.88}>
-                        <Ionicons name="refresh" size={18} color={colors.navy} />
+                        <Ionicons name="refresh" size={18} color={appearanceColor(colors.navy, 'text')} />
                       </TouchableOpacity>
-                      <TouchableOpacity style={s.newDeviceBtn} onPress={() => startNewDevice(row)} activeOpacity={0.88}>
-                        <Text style={s.newDeviceText}>New Device</Text>
-                      </TouchableOpacity>
+                      {canMutate ? (
+                        <TouchableOpacity style={s.newDeviceBtn} onPress={() => startNewDevice(row)} activeOpacity={0.88}>
+                          <Text style={s.newDeviceText}>New Device</Text>
+                        </TouchableOpacity>
+                      ) : null}
                     </View>
                   ) : null}
                   {!!state.error ? <Text style={s.errorText}>{state.error}</Text> : null}
@@ -517,7 +615,7 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
                         <Text style={s.matchTitle}>{resolveRespiratoryEffectiveAssetTag(state.matches[0].device) || 'Device'}</Text>
                         <Text style={s.matchMeta}>Matched by {matchLabel(state.matches[0])}</Text>
                       </View>
-                      <Ionicons name="checkmark-circle" size={22} color={colors.navy} />
+                      <Ionicons name="checkmark-circle" size={22} color={appearanceColor(colors.navy, 'text')} />
                     </TouchableOpacity>
                   ) : null}
                   {state.matches.length > 1 ? (
@@ -538,44 +636,48 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
               );
             })}
             <TouchableOpacity style={s.ocrButton} onPress={() => { setOcrTarget(activeLookupRow); setOcrOpen(true); }} activeOpacity={0.88}>
-              <Ionicons name="scan-outline" size={21} color={colors.navy} />
-              <Text style={s.ocrButtonText}>Scan Metal Plate</Text>
+              <Ionicons name="scan-outline" size={21} color={appearanceColor(colors.navy, 'text')} />
+              <Text style={s.ocrButtonText}>Read metal plate</Text>
             </TouchableOpacity>
 
             <Text style={s.sectionLabel}>Device fields</Text>
-            <TextInput value={resolveRespiratoryOfficialAssetTag(deviceForm)} onChangeText={(value) => editDeviceField('officialAssetTag', value)} placeholder="Official Asset Tag" placeholderTextColor={colors.mutedText} autoCapitalize="characters" autoCorrect={false} style={s.input} />
-            <TextInput value={String(deviceForm.propertyNumber || '')} onChangeText={(value) => editDeviceField('propertyNumber', value)} placeholder="Property Number" placeholderTextColor={colors.mutedText} autoCapitalize="characters" autoCorrect={false} style={s.input} />
+            <TextInput editable={canMutate} value={resolveRespiratoryOfficialAssetTag(deviceForm)} onChangeText={(value) => editDeviceField('officialAssetTag', value)} placeholder="Official Asset Tag" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} autoCapitalize="characters" autoCorrect={false} style={s.input} />
+            <TextInput editable={canMutate} value={String(deviceForm.propertyNumber || '')} onChangeText={(value) => editDeviceField('propertyNumber', value)} placeholder="Property Number" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} autoCapitalize="characters" autoCorrect={false} style={s.input} />
             {!resolveRespiratoryOfficialAssetTag(deviceForm) && !!String(deviceForm.serialNumber || '').trim() && <Text style={s.fallbackText}>Serial fallback: this device has no official Asset Tag. The Serial Number remains stored only in the Serial Number field.</Text>}
-            <TextInput value={String(deviceForm.deviceTypeName || '')} onChangeText={(value) => editDeviceField('deviceTypeName', value)} placeholder="Device Type" placeholderTextColor={colors.mutedText} style={s.input} />
-            <TextInput value={String(deviceForm.model || '')} onChangeText={(value) => editDeviceField('model', value)} placeholder="Model" placeholderTextColor={colors.mutedText} style={s.input} />
-            <TextInput value={String(deviceForm.serialNumber || '')} onChangeText={(value) => editDeviceField('serialNumber', value)} placeholder="Serial Number" placeholderTextColor={colors.mutedText} style={s.input} />
-            <TextInput value={String(deviceForm.manufacturer || '')} onChangeText={(value) => editDeviceField('manufacturer', value)} placeholder="Manufacturer" placeholderTextColor={colors.mutedText} style={s.input} />
-            <TextInput value={String(deviceForm.description || '')} onChangeText={(value) => editDeviceField('description', value)} placeholder="Description" placeholderTextColor={colors.mutedText} style={s.input} />
-            <TextInput value={String(deviceForm.notes || '')} onChangeText={(value) => editDeviceField('notes', value)} placeholder="Notes" placeholderTextColor={colors.mutedText} style={[s.input, s.notesInput]} multiline />
+            <TextInput editable={canMutate} value={String(deviceForm.deviceTypeName || '')} onChangeText={(value) => editDeviceField('deviceTypeName', value)} placeholder="Device Type" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
+            <TextInput editable={canMutate} value={String(deviceForm.model || '')} onChangeText={(value) => editDeviceField('model', value)} placeholder="Model" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
+            <TextInput editable={canMutate} value={String(deviceForm.serialNumber || '')} onChangeText={(value) => editDeviceField('serialNumber', value)} placeholder="Serial Number" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
+            <TextInput editable={canMutate} value={String(deviceForm.manufacturer || '')} onChangeText={(value) => editDeviceField('manufacturer', value)} placeholder="Manufacturer" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
+            <TextInput editable={canMutate} value={String(deviceForm.description || '')} onChangeText={(value) => editDeviceField('description', value)} placeholder="Description" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
+            <TextInput editable={canMutate} value={String(deviceForm.notes || '')} onChangeText={(value) => editDeviceField('notes', value)} placeholder="Notes" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={[s.input, s.notesInput]} multiline />
             {!!getRespiratoryDocumentId(deviceForm) && (
               <View style={s.loadedDetails}>
                 <FieldRow label="Status" value={deviceForm.statusName || 'Not Set'} />
                 <FieldRow label="Location" value={deviceForm.locationName || deviceForm.storeName || deviceForm.soiledRoomName || 'Not Set'} />
               </View>
             )}
-            <View style={s.buttonRow}>
-              <TouchableOpacity style={[s.softBtn, deviceForm.active === false && s.inactiveBtn]} onPress={() => editDeviceField('active', deviceForm.active === false ? true : false)} activeOpacity={0.88}>
-                <Text style={s.softBtnText}>{deviceForm.active === false ? 'Inactive' : 'Active'}</Text>
-              </TouchableOpacity>
-              <TouchableOpacity style={[s.primaryBtnSmall, saving && { opacity: 0.65 }]} onPress={saveDevice} disabled={saving} activeOpacity={0.88}>
-                {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryBtnText}>Save Device</Text>}
-              </TouchableOpacity>
-            </View>
-            {!!getRespiratoryDocumentId(deviceForm) && (
-              <TouchableOpacity style={s.dangerBtn} onPress={confirmDeactivateDevice} disabled={saving} activeOpacity={0.88}>
-                <Text style={s.dangerBtnText}>Retire Device</Text>
-              </TouchableOpacity>
-            )}
+            {canMutate ? (
+              <>
+                <View style={s.buttonRow}>
+                  <TouchableOpacity style={[s.softBtn, deviceForm.active === false && s.inactiveBtn]} onPress={() => editDeviceField('active', deviceForm.active === false ? true : false)} activeOpacity={0.88}>
+                    <Text style={s.softBtnText}>{deviceForm.active === false ? 'Inactive' : 'Active'}</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity style={[s.primaryBtnSmall, saving && { opacity: 0.65 }]} onPress={saveDevice} disabled={saving} activeOpacity={0.88}>
+                    {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.primaryBtnText}>Save Device</Text>}
+                  </TouchableOpacity>
+                </View>
+                {!!getRespiratoryDocumentId(deviceForm) && (
+                  <TouchableOpacity style={s.dangerBtn} onPress={confirmDeactivateDevice} disabled={saving} activeOpacity={0.88}>
+                    <Text style={s.dangerBtnText}>Retire Device</Text>
+                  </TouchableOpacity>
+                )}
+              </>
+            ) : null}
           </PremiumCard>
 
           <PremiumCard>
             <Text style={s.blockTitle}>Lookup Lists</Text>
-            <Text style={s.blockSubtitle}>Add or edit values. Deactivate only when the option should be hidden.</Text>
+            <Text style={s.blockSubtitle}>Manage operational options.</Text>
             <View style={s.kindWrap}>
               {(Object.keys(lookupLabels) as RespiratoryLookupKind[]).map((kind) => (
                 <TouchableOpacity key={kind} style={[s.kindChip, lookupKind === kind && s.kindChipOn]} onPress={() => { setLookupKind(kind); setLookupForm(blankLookup); }} activeOpacity={0.88}>
@@ -583,34 +685,40 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
                 </TouchableOpacity>
               ))}
             </View>
-            <TextInput value={String(lookupForm.label || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, label: value }))} placeholder={`${lookupLabels[lookupKind]} name`} placeholderTextColor={colors.mutedText} style={s.input} />
-            {lookupKind === 'deviceTypes' && <TextInput value={String(lookupForm.category || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, category: value }))} placeholder="Category" placeholderTextColor={colors.mutedText} style={s.input} />}
+            <TextInput editable={canMutate} value={String(lookupForm.label || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, label: value }))} placeholder={`${lookupLabels[lookupKind]} name`} placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
+            {lookupKind === 'deviceTypes' && <TextInput editable={canMutate} value={String(lookupForm.category || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, category: value }))} placeholder="Category" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />}
             {(lookupKind === 'locations' || lookupKind === 'soiledRooms' || lookupKind === 'stores') && (
               <>
-                <TextInput value={String(lookupForm.hospitalUnit || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, hospitalUnit: value }))} placeholder="Hospital/Unit" placeholderTextColor={colors.mutedText} style={s.input} />
-                <TextInput value={String(lookupForm.floor || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, floor: value }))} placeholder="Floor" placeholderTextColor={colors.mutedText} style={s.input} />
+                <TextInput editable={canMutate} value={String(lookupForm.hospitalUnit || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, hospitalUnit: value }))} placeholder="Hospital/Unit" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
+                <TextInput editable={canMutate} value={String(lookupForm.floor || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, floor: value }))} placeholder="Floor" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
               </>
             )}
             {lookupKind === 'locations' && (
               <>
-                <TextInput value={String(lookupForm.ward || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, ward: value }))} placeholder="Ward" placeholderTextColor={colors.mutedText} style={s.input} />
-                <TextInput value={String(lookupForm.bed || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, bed: value }))} placeholder="Bed" placeholderTextColor={colors.mutedText} style={s.input} />
+                <TextInput editable={canMutate} value={String(lookupForm.ward || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, ward: value }))} placeholder="Ward" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
+                <TextInput editable={canMutate} value={String(lookupForm.bed || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, bed: value }))} placeholder="Bed" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
               </>
             )}
-            <TextInput value={String(lookupForm.sortOrder || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, sortOrder: Number(value) || 100 }))} placeholder="Sort Order" placeholderTextColor={colors.mutedText} keyboardType="numeric" style={s.input} />
-            <TextInput value={String(lookupForm.notes || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, notes: value }))} placeholder="Notes" placeholderTextColor={colors.mutedText} style={s.input} />
-            <View style={s.buttonRow}>
-              <TouchableOpacity style={s.softBtn} onPress={() => setLookupForm(blankLookup)} activeOpacity={0.88}><Text style={s.softBtnText}>Clear</Text></TouchableOpacity>
-              <TouchableOpacity style={s.primaryBtnSmall} onPress={saveLookup} activeOpacity={0.88}><Text style={s.primaryBtnText}>Save Option</Text></TouchableOpacity>
-            </View>
+            <SemanticTextInput editable={canMutate} semanticType="number" minimum={0} step={1} value={String(lookupForm.sortOrder || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, sortOrder: Number(value) || 100 }))} placeholder="Sort Order" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} keyboardType="numeric" style={s.input} />
+            <TextInput editable={canMutate} value={String(lookupForm.notes || '')} onChangeText={(value) => setLookupForm((prev) => ({ ...prev, notes: value }))} placeholder="Notes" placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')} style={s.input} />
+            {canMutate ? (
+              <View style={s.buttonRow}>
+                <TouchableOpacity style={s.softBtn} onPress={() => setLookupForm(blankLookup)} activeOpacity={0.88}><Text style={s.softBtnText}>Clear</Text></TouchableOpacity>
+                <TouchableOpacity style={s.primaryBtnSmall} onPress={saveLookup} disabled={saving} activeOpacity={0.88}><Text style={s.primaryBtnText}>Save Option</Text></TouchableOpacity>
+              </View>
+            ) : null}
             {currentLookupRows.map((item) => (
               <View key={item.id} style={s.lookupRow}>
                 <View style={{ flex: 1 }}>
                   <Text style={s.lookupText}>{item.label}</Text>
                   {!![item.hospitalUnit, item.floor, item.ward, item.bed, item.category].filter(Boolean).length && <Text style={s.lookupMeta}>{[item.category, item.hospitalUnit, item.floor, item.ward, item.bed].filter(Boolean).join(' / ')}</Text>}
                 </View>
-                <TouchableOpacity onPress={() => setLookupForm(item)} hitSlop={TAP_HIT_SLOP} style={s.rowIcon}><Ionicons name="create-outline" size={20} color={colors.navy} /></TouchableOpacity>
-                <TouchableOpacity onPress={() => confirmDeactivateLookup(item)} hitSlop={TAP_HIT_SLOP} style={s.rowIcon}><Ionicons name="trash-outline" size={20} color={colors.red} /></TouchableOpacity>
+                {canMutate ? (
+                  <>
+                    <TouchableOpacity onPress={() => setLookupForm(item)} hitSlop={TAP_HIT_SLOP} style={s.rowIcon}><Ionicons name="create-outline" size={20} color={appearanceColor(colors.navy, 'text')} /></TouchableOpacity>
+                    <TouchableOpacity onPress={() => confirmDeactivateLookup(item)} hitSlop={TAP_HIT_SLOP} style={s.rowIcon}><Ionicons name="trash-outline" size={20} color={appearanceColor(colors.red, 'danger')} /></TouchableOpacity>
+                  </>
+                ) : null}
               </View>
             ))}
           </PremiumCard>
@@ -618,15 +726,15 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
         </ScrollView>
       </KeyboardAvoidingView>
 
-      <Modal visible={scannerOpen} animationType="slide" onRequestClose={() => { scanLockedRef.current = false; setScannerOpen(false); }}>
+      <Modal visible={scannerOpen} animationType="slide" onRequestClose={closeScanner}>
         <View style={s.scannerScreen}>
           <CameraView style={StyleSheet.absoluteFill} facing="back" barcodeScannerSettings={{ barcodeTypes: ['qr', 'ean13', 'ean8', 'code128', 'code39', 'code93', 'codabar', 'upc_a', 'upc_e', 'pdf417'] as any }} onBarcodeScanned={handleScan} />
-          <TouchableOpacity style={[s.closeScanner, { top: insets.top + 12 }]} onPress={() => { scanLockedRef.current = false; setScannerOpen(false); }} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
-            <Ionicons name="close" size={28} color={colors.text} />
+          <TouchableOpacity style={[s.closeScanner, { top: insets.top + 12 }]} onPress={closeScanner} activeOpacity={0.88} hitSlop={TAP_HIT_SLOP}>
+            <Ionicons name="close" size={28} color={appearanceColor(colors.text, 'text')} />
           </TouchableOpacity>
           <View style={[s.scanHint, { bottom: insets.bottom + 24 }]}>
-            <Text style={s.scanHintTitle}>Scan Lookup {scannerTarget === 'row_1' ? '1' : '2'}</Text>
-            <Text style={s.scanHintText}>Scan an Asset Tag, Property Number, or Serial Number.</Text>
+            <Text style={s.scanHintTitle}>Scan identifier</Text>
+            <Text style={s.scanHintText}>Asset Tag, Property Number, or Serial.</Text>
           </View>
         </View>
       </Modal>
@@ -635,22 +743,22 @@ export default function RespiratoryEquipmentAdminScreen({ navigation, route }: a
   );
 }
 
-function Header({ navigation }: any) {
+function Header({ navigation, preview }: { navigation: any; preview?: boolean }) {
   return (
-    <View style={s.headerRow}>
-      <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.86} hitSlop={TAP_HIT_SLOP} accessibilityRole="button" accessibilityLabel="Go back">
-        <Ionicons name="arrow-back" size={24} color={colors.text} />
-      </TouchableOpacity>
-      <View style={{ flex: 1 }}>
-        <Text style={s.kicker}>DutySync</Text>
-        <Text style={s.title}>Respiratory Equipment</Text>
-        <Text style={s.subtitle}>Manage devices, lists, stores, and Excel imports</Text>
-      </View>
-    </View>
+    <ProfileJourneyHero
+      title="Respiratory Equipment"
+      subtitle="Devices, identifiers, lookups and imports."
+      eyebrow="EQUIPMENT ADMINISTRATION"
+      kind="operation"
+      tone="teal"
+      onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+      preview={preview}
+    />
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingTop: 10 },
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 14, marginBottom: 18 },
   backBtn: { width: 56, height: 56, borderRadius: 20, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: colors.lightBorder, ...shadow.soft },
   kicker: { color: colors.coral, fontSize: 13, fontWeight: '900' },
@@ -671,6 +779,8 @@ const s = StyleSheet.create({
   warningText: { color: colors.amber, fontSize: 12, fontWeight: '800', marginTop: 8 },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
   searchFeedback: { color: colors.mutedText, fontSize: 12, fontWeight: '800' },
+  lookupLoadState: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10, paddingHorizontal: 12, borderRadius: 16, backgroundColor: colors.cream },
+  lookupLoadError: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10, padding: 12, borderRadius: 16, backgroundColor: colors.redSoft, borderWidth: 1, borderColor: 'rgba(180,35,24,0.12)' },
   universalLookup: { borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', borderRadius: 8, padding: 10, marginBottom: 10 },
   universalLookupActive: { borderColor: colors.navy },
   lookupRowLabel: { color: colors.text, fontSize: 12, fontWeight: '900', marginBottom: 7 },

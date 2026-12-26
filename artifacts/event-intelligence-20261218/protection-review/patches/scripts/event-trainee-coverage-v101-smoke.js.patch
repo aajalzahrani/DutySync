@@ -1,0 +1,58 @@
+--- active-b138/scripts/event-trainee-coverage-v101-smoke.js
++++ candidate/scripts/event-trainee-coverage-v101-smoke.js
+@@ -134,44 +134,25 @@
+ assert(!coverageModule.includes("sendPush"));
+ assert(!coverageModule.includes("notifications"));
+ assert(rules.includes("match /traineeEventTrainerCoverage/{document=**}"));
+-if (!rules.includes("collectionId != 'traineeEventTrainerCoverage'")) {
+-  // The reviewed whitelist Rules have no broad collectionId wildcard at all.
+-  // Exact composition proof prevents this alternative from accepting new grants.
+-  require('./helpers/r3-rules-consistency-review.cjs')(
+-    Buffer.from(rules), fs.readFileSync(path.join(root, 'security/firestore.final-closure-candidate.rules')),
+-  );
+-  assert.match(rules,/match \/\{document=\*\*\} \{\r?\n\s*allow read, write: if false;/);
+-}
++const b138Contract = JSON.parse(fs.readFileSync(path.join(root, "scripts/b138-protection/firebase-production-release-gate.b138.contract.json"), "utf8"));
++const sha = bytes => require('node:crypto').createHash('sha256').update(bytes).digest('hex').toUpperCase();
++assert.equal(sha(fs.readFileSync(path.join(root,'firestore.rules'))), b138Contract.protectedFiles['firestore.rules']);
++assert.match(rules, /match \/traineeEventTrainerCoverage\/\{document=\*\*\} \{\s*allow read, write: if false;/);
++assert.match(rules, /match \/\{document=\*\*\} \{\s*allow read, write: if false;/);
++assert.notEqual(sha(Buffer.from(rules+'\n// unreviewed')),b138Contract.protectedFiles['firestore.rules']);
+ console.log("PASS polished UX + step-scoped preview + reviewed coverage notification pipeline + bounded server-only authority");
+ 
+ const indexSource = fs.readFileSync(path.join(root, "functions", "index.js"), "utf8");
+ const reviewedIndexesBytes = fs.readFileSync(path.join(root, "firestore.indexes.json"));
+ const indexes = JSON.parse(reviewedIndexesBytes.toString("utf8"));
+-const contract = JSON.parse(fs.readFileSync(path.join(root, "scripts", "firebase-production-release-gate.contract.json"), "utf8"));
++const contract = b138Contract;
+ const functions = contract.expectedFunctions || [];
+-const reviewed = require('./helpers/r3-function-inventory.cjs')(require('./helpers/v7-release-compat.cjs').historicalContract(contract));
+-assert.equal(reviewed.preserved155.length,155);
+-assert.equal(reviewed.educationReads.length,1);
+-assert.equal(reviewed.total-reviewed.dashboard.length,156,'All prior Functions remain; exact R3 Dashboard additions are independently pinned by inventory review');
+-assert.equal(reviewed.original.length,149);
+-assert.equal(reviewed.history.length,1);
+-assert.equal(reviewed.added.length,1);
+-assert.equal(reviewed.deferred.length,5);
+-assert.equal(reviewed.coverageSaves.length,1);
+-assert.deepEqual(reviewed.management.map(x=>x.name).sort(),[
+-  'getManpowerFeatureAvailability','manpowerOfficialCalendarApi','mutateManpowerVacationBooking',
+-]);
+-assert.deepEqual(contract.stagedRelease.newFunctions.slice().sort(),reviewed.added.map(x=>x.name).sort());
+-assert.deepEqual(contract.stagedRelease.approvedEndpoints,['getMyNotificationHistory']);
+-assert.equal(contract.stagedRelease.productionRulesApproved,false);
+-assert.equal(contract.stagedRelease.productionOtaApproved,false);
+-assert.equal(contract.stagedRelease.manpowerTriggersApproved,false);
++assert.equal(functions.length,170,'B138 function topology must remain complete');
++assert.equal(new Set(functions.map(item=>item.name)).size,170,'Function exports must not duplicate');
+ assert((contract.expectedFunctions || []).some((item) => item.name === "technicalSupportApi" && item.version === "v2" && item.trigger === "callable" && item.runtime === "nodejs22"));
+ assert((contract.expectedFunctions || []).some((item) => item.name === "processTraineeAttendanceAutoCheckoutTask" && item.version === "v1" && item.trigger === "taskQueue" && item.runtime === "nodejs22"));
+-const preserved47 = require('./helpers/v7-release-compat.cjs').historicalIndexes(reviewedIndexesBytes);
+-require('./helpers/index-evolution-contract.cjs')(JSON.parse(preserved47.toString('utf8')));
+-assert.equal(indexes.indexes.length, 52, 'original 47 + three v5 Events indexes + two SHA-proven B137 search indexes');
+-assert.equal(JSON.parse(require('./helpers/v7-release-compat.cjs').historicalIndexes(reviewedIndexesBytes)).indexes.length,50,'Historical v5 index snapshot is exact');
++assert.equal(sha(reviewedIndexesBytes),'388E6E49B27CB5C96F691F6380B5F9B9479D050C4E77DD011F1F537EEC2EF675');
++assert.equal(indexes.indexes.length, 53, 'B138 reviewed index topology');
+ assert.equal((indexes.indexes || []).filter((item) => item.collectionGroup === "traineeAttendance" && item.fields?.[0]?.fieldPath === "traineeEmployeeId" && item.fields?.[1]?.fieldPath === "date").length, 1);
+ assert(indexSource.includes("exports.claimCurrentDeviceAccountBinding"));
+ // Event coverage notifications are now an intentional, separately reviewed

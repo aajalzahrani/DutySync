@@ -1,0 +1,132 @@
+
+> dutysync@1.18.0 release:verify
+> npm run release:preflight && node scripts/release-pipeline-smoke.js && npm run typecheck && npx tsx scripts/biometric-app-unlock-smoke.ts && npx tsx scripts/ota-update-manager-smoke.ts && node scripts/executive-showcase-safety-smoke.js && node scripts/executive-showcase-user-assignment-smoke.js
+
+
+> dutysync@1.18.0 release:preflight
+> node scripts/release-preflight.js
+
+PASS: app.json version is semantic (1.28.88)
+PASS: Android versionCode is a positive integer (138)
+PASS: iOS buildNumber is a positive integer (138)
+PASS: Android and iOS build numbers are unified (138 / 138)
+PASS: runtimeVersion policy is appVersion
+PASS: EAS appVersionSource remains local
+PASS: EAS production build targets the production channel
+PASS: EAS production Android artifact type remains app-bundle
+PASS: EAS projectId is present
+PASS: Expo updates URL matches the EAS projectId
+PASS: No dynamic app.config.* overrides the single source of truth
+PASS: No checked-in native iOS project can override app.json version/build values
+PASS: .easignore keeps iOS native output out of EAS source uploads
+PASS: .easignore keeps local Android native output out of EAS iOS source uploads
+PASS: Gradle reads app.json directly
+PASS: Android versionCode is derived from app.json
+PASS: Android versionName is derived from app.json
+PASS: Android native runtime resource is derived from app.json version
+PASS: Android build.gradle contains no hard-coded numeric versionCode
+PASS: Android build.gradle contains no hard-coded versionName
+PASS: strings.xml contains no independent hard-coded Expo runtime
+PASS: Android manifest reads runtime from the generated resource
+PASS: Expo Updates is enabled in Android native config
+PASS: Android checks for OTA updates on launch
+PASS: Android production channel header is embedded
+PASS: expo-build-properties plugin is configured
+PASS: Expo Android compileSdkVersion is 36
+PASS: Expo Android targetSdkVersion is 36
+PASS: Expo Android minSdkVersion is 24
+PASS: Native Android compileSdkVersion is 36
+PASS: Native Android targetSdkVersion is 36
+PASS: Native Android minSdkVersion is 24
+PASS: expo-local-authentication plugin is configured
+PASS: iOS Face ID usage text is configured for DutySync
+PASS: Local authentication matches the installed Expo SDK pin (~17.0.9; installed 17.0.9)
+PASS: System device credential fallback is enabled
+PASS: Android biometric security remains strong
+PASS: iOS system passcode fallback remains visible
+PASS: android:aab cannot bump versions as a build side effect
+PASS: android:dev cannot bump production versions
+PASS: release:android never bumps versions implicitly
+
+============================================================
+ DUTYSYNC RELEASE PREFLIGHT
+============================================================
+Version : 1.28.88
+Build   : 138
+Passed  : 41
+Failed  : 0
+============================================================
+RELEASE PREFLIGHT PASSED.
+PASS: release identity is unified across app.json
+PASS: Android Gradle owns no independent version constants
+PASS: Android manifest resolves runtime from generated Gradle resource
+PASS: version bump is explicit and keeps platform build numbers unified
+PASS: ordinary Android build and development commands never bump release versions
+PASS: release gate validates source before the local Android build
+PASS: Expo SDK 54 native animation pair remains compatible
+PASS: Windows release pipeline primes Worklets Prefab before the app consumer build
+PASS: release build keeps cleanup outside the Gradle release graph
+PASS: Windows native cache reset is tolerant of deep and transient build-tree paths
+PASS: post-build audit examines the signed compiled store AAB directly
+PASS: AAB audit uses pinned authoritative bundletool without an apkanalyzer dependency
+PASS: compiled AAB gates include SDK, OTA, biometric, and AdMob contracts
+PASS: production EAS configuration preserves local version source and channel
+Release pipeline smoke: 14/14 passed
+
+> dutysync@1.18.0 typecheck
+> tsc --noEmit
+
+PASS preference is scoped by authenticated account on this device
+PASS iOS active to inactive to background transition locks once
+PASS disabled, ineligible, and active biometric operations do not create a new lock
+PASS cached boot locks once while a fresh password sign-in is not challenged immediately
+PASS cancellation and lockout produce retryable user messages
+PASS native runtime keeps strong biometrics and enables system device-credential fallback
+PASS TypeScript and platform runtimes expose one complete contract
+PASS provider is wired inside the authenticated session boundary
+PASS security UI is unavailable in Demo and View As
+PASS password fallback signs out and can explicitly exit View As
+PASS Security UI explains biometric-first secure unlock with device credential fallback
+PASS biometric preference adds no Firestore or Functions operations
+PASS Expo config and package use the SDK 54 compatible module
+Biometric app unlock smoke: 13/13 passed
+PASS 1: web performs zero update operations
+PASS 2: development performs zero update operations
+PASS 3: disabled updates perform zero update operations
+PASS 4: emergency launch performs zero checks and reloads
+PASS 5: no update performs one check and no fetch or reload
+PASS 6: available update performs one check fetch and reload
+PASS 7: 100 concurrent startup calls share one complete operation
+PASS 8: check failure resolves the gate without fetch or reload
+PASS 9: check timeout ignores a late available result
+PASS 10: fetch failure removes overlay and does not reload
+PASS 11: fetch timeout ignores late completion and removes overlay
+PASS 12: reload marker is persisted before reload is requested
+PASS 13: successful target launch clears its pending marker
+PASS 14: recent same-target pending marker prevents another fetch and reload
+PASS 15: same target can retry after the loop guard window
+PASS 16: different target proceeds despite a recent pending marker
+PASS 17: null current update ID is handled without a reload loop
+PASS 18: corrupt persisted state is ignored safely
+PASS 19: Strict Mode style effect rerun reuses completed process result
+PASS 20: App mounts one stable DutySync tree below the update provider
+PASS 21: manager adds no AppState subscription
+PASS 22: manager adds no interval or polling loop
+PASS 23: manager imports no Firestore or Firebase query API
+PASS 24: Android production version and runtime are derived from app.json
+FAIL: notification registration files match the reviewed routing baseline
+AssertionError [ERR_ASSERTION]: app/notifications/NotificationProvider.tsx
++ actual - expected
+
++ 'DBBFED1C45D0D118E55D021697DEC43D10ADBDD747984D9BF1D980ED0C4785CB'
+- 'E0EF1FAA9EB56E0BA2892D16FD0421D818276549F7B33898410F98C300EA0F14'
+
+    at Object.run (C:\projects\DutySync\scripts\ota-update-manager-smoke.ts:400:63)
+    at main (C:\projects\DutySync\scripts\ota-update-manager-smoke.ts:559:19) {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: 'DBBFED1C45D0D118E55D021697DEC43D10ADBDD747984D9BF1D980ED0C4785CB',
+  expected: 'E0EF1FAA9EB56E0BA2892D16FD0421D818276549F7B33898410F98C300EA0F14',
+  operator: 'strictEqual',
+  diff: 'simple'
+}

@@ -1,0 +1,80 @@
+{
+  "status": "PASS",
+  "scope": "New independent local Firestore SDK differential-coverage qualification; not full Drive ingestion or active-production source equivalence",
+  "outcomes": [
+    {
+      "name": "initial31days",
+      "queries": 2,
+      "returnedDocuments": 0,
+      "writes": 62,
+      "commits": 1,
+      "skipped": 0,
+      "written": 31
+    },
+    {
+      "name": "identical31days",
+      "queries": 4,
+      "returnedDocuments": 62,
+      "writes": 0,
+      "commits": 0,
+      "skipped": 31,
+      "written": 0
+    },
+    {
+      "name": "oneChangedDay",
+      "queries": 3,
+      "returnedDocuments": 61,
+      "writes": 2,
+      "commits": 1,
+      "skipped": 30,
+      "written": 1
+    },
+    {
+      "name": "sameHashTamperedNight",
+      "queries": 4,
+      "returnedDocuments": 62,
+      "writes": 2,
+      "commits": 1,
+      "skipped": 30,
+      "written": 1
+    },
+    {
+      "name": "missingAttestation",
+      "queries": 4,
+      "returnedDocuments": 61,
+      "writes": 2,
+      "commits": 1,
+      "skipped": 30,
+      "written": 1
+    },
+    {
+      "name": "newImportEpoch",
+      "queries": 4,
+      "returnedDocuments": 62,
+      "writes": 62,
+      "commits": 1,
+      "skipped": 0,
+      "written": 31
+    },
+    {
+      "name": "repeatNewEpoch",
+      "queries": 4,
+      "returnedDocuments": 62,
+      "writes": 0,
+      "commits": 0,
+      "skipped": 31,
+      "written": 0
+    }
+  ],
+  "sourceSHA256": {
+    "functions/rosterSync.js": "91a67ec19f2bef865709e6fc04bf7a54a4d86118995045aa9f1244f5478ef2f4",
+    "functions/rosterImportBatchWriter.js": "7a5bd89c94042ec34b21b525a1aadc59b660c9f0bfe612c913feabd04d7dec18",
+    "functions/shared/domain/manpowerRosterAuthority.js": "e8d96e530d4ded789f39c215666ee67c73848921c9a4e0829e46cd9a883a1a3c",
+    "functions/shared/domain/manpowerRosterImportRepair.js": "2c59d971c3fab1c6c528c7b90549c3fd5bfcac93c82874706c8ce4a8b3def0d8"
+  },
+  "verifiedExistingOptimization": true,
+  "newProductChanges": 0,
+  "productionCalls": 0,
+  "readUnits": "Actual local query invocations and returned-document counts; NOT billed production reads",
+  "productionSavingsMeasured": false
+}

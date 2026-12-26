@@ -1,4 +1,4 @@
-﻿import assert from 'node:assert/strict';
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -18,7 +18,8 @@ function check(value: unknown, message: string) {
 const app = read('App.tsx');
 const home = read('app/HomeScreen.tsx');
 const requests = read('app/RequestsScreen.tsx');
-const profile = read('app/ProfileGroupDetailScreen.tsx');
+const profile = read('app/ProfileScreen.tsx');
+const educatorHub = read('app/EducatorHubScreen.tsx');
 const service = read('app/educationalActivities/educationalActivityService.ts');
 const authCoordinator = read('app/educationalActivities/educationalActivityAuth.ts');
 const domain = read('app/educationalActivities/educationalActivityDomain.ts');
@@ -40,21 +41,32 @@ check(app.includes('EducationalActivitiesScreen'), 'Educational Activities emplo
 check(app.includes('EducationalActivityManagementScreen'), 'Educational Activities management page is registered.');
 check(app.includes('EducationalActivityQrScannerScreen'), 'QR scanner is registered.');
 check(app.includes('EducationalActivityQrDisplayScreen'), 'Speaker QR display is registered.');
-check(home.includes('title="Educational Activities"'), 'Home contains the Educational Activities shortcut.');
+check(
+  home.includes('<EducationalHomeCard')
+    && home.includes("navigation.navigate('EducationalActivities'")
+    && home.includes("initialTab: educationalSummary?.recommendedTab || 'available'"),
+  'Home contains the smart Educational Activities card and routes to the recommended hub tab.',
+);
 check(!home.includes('title="Shift Swap"'), 'Shift Swap is removed from Home only.');
 check(requests.includes("navigation.navigate('SwapInbox'"), 'Shift Swap remains reachable inside Requests.');
-check(profile.includes("key: 'educational-activities'"), 'Management Tools contains Educational Activities.');
-check(profile.includes("'EducationalActivityManagement'"), 'Management entry opens the production management route.');
-check(profile.includes("'EducationalActivities'"), 'Supervisor entry can open the employee-facing route.');
+check(!profile.includes("key: 'education'"), 'Profile no longer contains the Education Activities management row.');
+check(!profile.includes("navigation.navigate('EducationalActivityManagement'"), 'Profile no longer opens Education Activities management.');
+check(educatorHub.includes("['owner', 'education_9d', 'employee_8994'].includes(accessReason)"), 'Educator Hub exposes management only to Owner, Education 9D, and employee 8994.');
+check(educatorHub.includes("navigation.navigate('EducationalActivityManagement', { user, entrySource: 'educator_hub' })"), 'Educator Hub is the primary Education Activities management destination.');
 
 check(backend.includes("where('audienceKeys', 'array-contains-any', audienceKeys)"), 'Home and Available use a server-authoritative targeted audience query.');
 check(!backend.includes("sessionQuery.where('hasRegularSeat', '==', true)"), 'Home keeps fully booked Request Attendance Activities visible.');
-check(backend.includes('const pageActivityIds = new Set()') && backend.includes('pageActivityIds.has(activityId)'), 'Home and Available deduplicate Sessions to unique Activities.');
-check(activityDetails.includes('const allFutureSessionsFull = futureSessions.length > 0'), 'Attendance Request requires at least one future Session.');
-check(activityDetails.includes('futureSessions.every((item) => item.bookedCount >= item.capacity)'), 'Attendance Request appears only when every future Session is full.');
+check(backend.includes('const candidates = new Map()') && backend.includes('candidates.set(activityId, current)'), 'Home and Available deduplicate Sessions to unique Activities.');
+check(activityDetails.includes('fullFutureSessions.length > 0'), 'Attendance Request requires at least one full registration-open future Session.');
+check(activityDetails.includes('!regularSessionAvailable'), 'Attendance Request appears only when no regular booking remains available.');
 check(activityDetails.includes("? 'Booking Closed'"), 'Expired booking deadlines disable the booking action with a clear label.');
 check(managementDetails.includes('formatEducationalDateTime(session.startsAt)'), 'Management Session selectors distinguish date and time.');
-check(educationalUi.includes("? 'All Sessions Full'"), 'Full Activity cards remain visible and clearly identify all Sessions as full.');
+check(
+  educationalUi.includes("availabilityState === 'all_full'")
+    && educationalUi.includes('All regular seats are full.')
+    && educationalUi.includes('All sessions are currently full.'),
+  'Full Activity cards remain visible and present the correct waitlist, extra-capacity, or closed state.',
+);
 check(backend.includes('.limit(AVAILABLE_PAGE_SIZE)'), 'Available session pages are bounded.');
 check(indexes.indexes.some((index: any) => index.collectionGroup === 'educationalActivitySessions'
   && index.fields.some((field: any) => field.fieldPath === 'audienceKeys' && field.arrayConfig === 'CONTAINS')
@@ -74,11 +86,19 @@ check(authCoordinator.includes("'Unable to load Educational Activities.'"), 'Unk
 check(authCoordinator.includes("'Could not save activity.'") && authCoordinator.includes("'Could not publish activity.'"), 'Save and publish failures use operation-specific messages.');
 check(service.includes('memoryCache'), 'Home and employee page share the session cache.');
 check(service.includes('singleFlight'), 'Identical client loads are deduplicated.');
-check(service.includes("singleFlight(`activity:${authUid}:${cleanId}`") && service.includes('false, false'), 'Activity bundle authorization is revalidated per account without a stale result cache.');
+check(
+  service.includes("singleFlight(`activity:${authUid}:${cleanId}:${mode}${previewCacheSuffix}`")
+    && service.includes('options.force === true, true'),
+  'Activity bundles use a short account, mode, and preview-scoped cache with explicit force refresh.',
+);
 check(!service.includes('(result.sessions || []).slice(0, max)'), 'Client does not truncate grouped availability back to the first 30 sessions.');
 check(read('app/EducationalActivityManagementScreen.tsx').includes('loadMore'), 'Management activity list is paginated.');
 check(read('app/EducationalActivitiesScreen.tsx').includes("['bookings', 'completed'].includes(activeTab)"), 'My Bookings and Completed data load on demand.');
-check(read('app/EducationalActivitiesScreen.tsx').includes('Promise.allSettled'), 'Available loading is isolated from optional Speaker loading.');
+check(
+  read('app/EducationalActivitiesScreen.tsx').includes("activeTab !== 'speaker' || speakerLoaded")
+    && read('app/EducationalActivitiesScreen.tsx').includes('loadSpeakerForTab'),
+  'Speaker Activities load only when the Speaker tab is opened.',
+);
 check(read('app/EducationalActivitiesScreen.tsx').includes("availableState === 'error'"), 'Available failure renders an explicit error state.');
 check(read('app/EducationalActivitiesScreen.tsx').includes("availableState === 'empty'"), 'Available empty response renders only the empty state.');
 check(
@@ -179,10 +199,19 @@ check(rules.includes('match /educationalActivitySessions/{sessionId}') && rules.
 check(rules.includes('match /educationalActivityBookings/{bookingId}'), 'Booking rules are explicit.');
 check(rules.includes('resource.data.employeeAuthUid == request.auth.uid'), 'Employees may read only their own bookings and requests.');
 check(rules.includes('allow write: if false;'), 'Authoritative collection writes are denied to clients.');
-check(rules.includes("collectionId != 'educationalActivities'"), 'The existing authenticated fallback cannot override feature rules.');
+const finalCatchAll = rules.slice(rules.lastIndexOf('match /{collectionId}/{document=**}'));
+check(
+  finalCatchAll.includes('allow read, write: if signedIn()')
+    && finalCatchAll.includes("collectionId != 'educationalActivities'")
+    && finalCatchAll.includes("collectionId != 'educationalActivitySessions'")
+    && finalCatchAll.includes("collectionId != 'educationalActivityBookings'")
+    && finalCatchAll.includes("collectionId != 'educationalActivityAttendanceRequests'")
+    && finalCatchAll.includes("collectionId != 'educationalActivitySessionSecrets'"),
+  'The restored signed-in fallback explicitly excludes every protected Educational Activities collection.',
+);
 
 const educationalIndexes = indexes.indexes.filter((index: any) => String(index.collectionGroup).startsWith('educational'));
-check(educationalIndexes.length === 16, 'The sixteen required Educational Activities composite indexes are declared.');
+check(educationalIndexes.length >= 17, 'The required Educational Activities composite indexes, including the course-booking index, are declared.');
 check(educationalIndexes.some((index: any) =>
   index.collectionGroup === 'educationalActivities'
   && index.fields.some((field: any) => field.fieldPath === 'createdByAuthUid')
@@ -249,7 +278,11 @@ check(employeeList.includes('isEducationalBookingActive') && employeeList.includ
 check(!employeeList.includes('toMillis(booking.startsAt)'), 'Completed classification no longer uses session start time.');
 check(domain.includes("booking.status === 'cancelled'") && domain.includes("booking.sessionStatus === 'completed'"), 'Completed selector uses authoritative booking and session status.');
 check(details.includes('bundle.myAttendanceRequest'), 'Employee details loads only the current employee attendance request.');
-check(details.includes('await load();') && details.includes("setNotice({ title: 'Request sent' })"), 'Attendance request submission refreshes the bundle.');
+check(
+  details.includes('void load(true);')
+    && details.includes("policy.capacityPolicy === 'waitlist' ? 'Added to waitlist' : 'Request sent'"),
+  'Attendance request and waitlist submission updates immediately and reconciles the bundle in the background.',
+);
 check(details.includes('fullFutureSessions') && details.includes('requestedSessionId'), 'Employee selects exactly one full future Session.');
 check(details.includes('displayedSessions') && details.includes('Reminder Session'), 'Reminder deep-link places the exact Session first and identifies it.');
 check(details.includes('Reason (Optional)') && details.includes('requestReason'), 'Employee can submit an optional Attendance Request Reason.');
@@ -265,15 +298,15 @@ check(
 check(!attendanceQr.includes('30 * 60 * 1000'), 'Employee QR has no automatic time-window closure.');
 check(details.includes('EDUCATIONAL_INSTRUCTION_OPTIONS.find'), 'Activity Details displays selected instruction labels.');
 check(details.includes('Booking Deadline'), 'Activity Details displays the booking deadline.');
-check(managementDetails.includes("'no_show'") && managementDetails.includes('attendanceSummary.no_show'), 'Management supports and summarizes No Show.');
+check(managementDetails.includes("'no_show'") && managementDetails.includes('bookingTotals.noShow'), 'Management supports and summarizes No Show.');
 check(managementDetails.includes('bundle.permissions'), 'Management UI uses callable permissions rather than exposed identity lists.');
 check(managementDetails.includes('request.requestedSessionId') && managementDetails.includes('Reason: {request.reason}'), 'Management displays and approves only the requested Session with its Reason.');
 check(managementDetails.includes('decisionHistory.map'), 'Management displays prior Attendance Request decisions.');
 check(managementDetails.includes('Load More Attendees') && managementDetails.includes('Load More Requests'), 'Session operations expose independent Load More controls.');
 check(
-  managementDetails.includes('Loaded {bookings.length} attendee records')
-    && managementDetails.includes('Attended {attendanceSummary.attended}'),
-  'Attendance summaries are explicitly limited to loaded records.',
+  managementDetails.includes('Showing {bookings.length} of {bookingTotals?.total')
+    && managementDetails.includes('Attended {bookingTotals.attended}'),
+  'Attendance summaries use authoritative totals while identifying the loaded page.',
 );
 check(editor.includes("setDatePicker('deadline_date')") && editor.includes("setDatePicker('deadline_time')"), 'Booking Deadline uses date and time pickers.');
 check(!editor.includes('placeholder=\"YYYY-MM-DDTHH:MM:SS+03:00\"'), 'Raw Booking Deadline ISO input was removed.');
@@ -285,24 +318,25 @@ check(editor.includes('accessibilityLabel=\"Decrease attendees\"') && editor.inc
 check(editor.includes('accessibilityLabel=\"Attendees per Session\"') && editor.includes('onBlur={() => commitCapacity(capacityInput)}'), 'Capacity remains directly editable and normalizes safely on blur.');
 check(editor.includes('draft.capacity <= 1') && editor.includes('draft.capacity >= EDUCATIONAL_ACTIVITY_MAX_CAPACITY'), 'Capacity stepper enforces the shared minimum and backend maximum.');
 check(editor.includes("editorMode === 'edit_published'"), 'Published Activities use the explicit edit_published mode.');
-check(editor.includes('title="Save Changes"'), 'Published Activities show Save Changes.');
+check(editor.includes("'Save Changes'") && editor.includes("busyAction === 'updating'"), 'Published Activities show a responsive Save Changes action.');
 check(
-  editor.indexOf('title="Save Draft"') > editor.indexOf(") : review ? ("),
+  editor.indexOf("'Save Draft'") > editor.indexOf(") : review ? ("),
   'Save Draft remains confined to the Draft review path.',
 );
 check(
-  editor.indexOf('title="Publish Activity"') > editor.indexOf(") : review ? ("),
+  editor.indexOf("'Publish Activity'") > editor.indexOf(") : review ? ("),
   'Publish Activity remains confined to the Draft review path.',
 );
 check(editor.includes('publishedEducationalActivityChanges(draft)'), 'Published save sends the dedicated safe edit payload.');
 check(
-  editor.includes('title="Select Employees"')
+  editor.includes("draft.audiencePolicy === 'live_until_registration_close'")
+    && editor.includes("Target Audience can no longer be changed because registration is closed or the selected access settings are fixed.")
     && editor.includes('accessibilityLabel="Attendees per Session"')
     && editor.includes("setDatePicker('deadline_date')"),
-  'Published editing exposes participants, capacity, and Booking Deadline.',
+  'Published editing gates Target Audience by policy and registration state while preserving capacity and Booking Deadline changes.',
 );
 check(service.includes("'updatePublishedEducationalActivity'"), 'Published safe edits use the dedicated backend callable.');
-check(service.includes('clearEducationalActivitiesCache();'), 'Published updates invalidate Educational Activities caches.');
+check(service.includes('invalidateEducationalActivityCaches({ activityId, user, available: true, managed: true, speaker: true, operational: true })'), 'Published updates invalidate only the affected Educational Activities caches.');
 check(
   backend.includes('PUBLISHED_EDITABLE_FIELDS')
     && backend.includes('unexpectedFields')
@@ -321,8 +355,17 @@ check(backend.includes('attendanceRequestResponse(requestSnap.id'), 'Activity bu
 check(backend.includes('activityResponse(activity.id') && backend.includes('sessionResponse(item.id'), 'Activity bundle returns explicit activity and session DTOs.');
 check(!backend.includes('myAttendanceRequest: requestSnap.exists\n        ? { id: requestSnap.id, ...requestSnap.data() }'), 'Activity bundle does not return raw request documents.');
 check(backend.includes('MAX_SESSIONS_PER_ACTIVITY = 100'), 'The client/server contract enforces a 100-session maximum.');
-check(backend.includes('bookedActivityIds.has(activityId)'), 'Existing booking excludes the entire activity from Available.');
-check(backend.includes('excludedActivityIds.has(activityId) || pageActivityIds.has(activityId)'), 'Available pagination prevents one Activity from permanently hiding later Activities.');
+check(
+  backend.includes('bookedActivityIds.forEach((activityId) => candidates.delete(activityId));'),
+  'Existing booking excludes the entire activity after independent Available scans complete.',
+);
+check(
+  backend.includes('const candidates = new Map()')
+    && backend.includes('excludedActivityIds.has(activityId)')
+    && backend.includes('const nextCursor = !exhausted && lastScanned')
+    && backend.includes('cursorStartsAtMillis: lastScanned.data()?.startsAt?.toMillis?.() || 0'),
+  'Available pagination groups duplicate Sessions without permanently hiding later Activities.',
+);
 check(employeeList.includes('availableCursor') && employeeList.includes('Load More'), 'Available Activities uses the server cursor and Load More.');
 check(backend.includes('updateRelatedBookings({'), 'Activity and session cancellations update related bookings.');
 check(backend.includes("const loadMyEducationalBookings = onEducationalCall"), 'Sanitized My Bookings callable uses the production Gen 2 adapter.');
@@ -330,7 +373,9 @@ check(backend.includes('sessionCancellationBlockReason') && backend.includes('tr
 check(qrDisplay.includes('Session Date') && qrDisplay.includes('Attendance') && qrDisplay.includes('shareEducationalSessionQr'), 'QR display shows Activity and Session metadata and uses the production share path.');
 check(service.includes('educational-session-qr-${Date.now()}.svg'), 'Shared QR temporary filename contains no raw token.');
 check(service.includes('deleteAsync(fileUri, { idempotent: true })'), 'Shared QR temporary file is cleaned up.');
-check(pkg.dependencies['expo-sharing'] === '~14.0.8' && pkg.dependencies['expo-file-system'] === '~19.0.23', 'Existing Expo sharing dependencies are reused without installation.');
+const nativeSdkContract = JSON.parse(read('node_modules/expo/bundledNativeModules.json'));
+check(pkg.dependencies['expo-sharing'] === nativeSdkContract['expo-sharing'] && pkg.dependencies['expo-file-system'] === nativeSdkContract['expo-file-system'], 'Sharing and FileSystem match the actual installed Expo SDK native contract.');
+const shareProof = require('node:child_process').spawnSync(process.execPath, ['scripts/educational-qr-share-behavior-smoke.cjs'], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+check(shareProof.status === 0, `Actual QR share success/failure cleanup behavior: ${shareProof.stderr}`);
 
 console.log(`Educational activities integration smoke passed: ${assertions} assertions.`);
-

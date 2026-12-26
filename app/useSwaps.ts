@@ -15,7 +15,8 @@ export type SwapStatus =
   | 'rejected_by_b'
   | 'pending_supervisor'
   | 'approved'
-  | 'rejected_by_supervisor';
+  | 'rejected_by_supervisor'
+  | 'closed_shift_started';
 
 export interface SwapItem {
   id: string;
@@ -53,6 +54,7 @@ function normalizeStatus(value: any): SwapStatus {
   if (value === 'pending_supervisor') return 'pending_supervisor';
   if (value === 'approved') return 'approved';
   if (value === 'rejected_by_supervisor') return 'rejected_by_supervisor';
+  if (value === 'closed_shift_started') return 'closed_shift_started';
   return 'pending_b';
 }
 

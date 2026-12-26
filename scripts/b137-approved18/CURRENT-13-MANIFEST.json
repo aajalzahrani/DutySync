@@ -1,0 +1,104 @@
+{
+  "schema": "B137_13_PROTECTED_FILES_EXACT_READONLY_EVIDENCE",
+  "source": "2026-11-10 V4 exact current uploaded user snapshot",
+  "lastOfficialGate": {
+    "pass": 68,
+    "hold": 19,
+    "total": 87,
+    "deployment": "HOLD"
+  },
+  "rules": "no source write, no production write, no Firebase deployment, no OTA",
+  "files": [
+    {
+      "file": "app/EventsScreen.tsx",
+      "historicalSHA256": "D3346A1444F7F41CFC959A8586763BDF12516325BDDA3D60B205603A9FBF96D4",
+      "currentSHA256": "4FD5C90F11C010A89CFBE7FE0CB9EE7C1581C0A07A3E1838B8468E9E2689E57E",
+      "provenance": "EXACT_INVERSE_8",
+      "changedBlocks": 26
+    },
+    {
+      "file": "app/OperationsDashboardScreen.tsx",
+      "historicalSHA256": "0F2AA7943BC2091E8973D3615D001D412036F5F4DDE9ADED0E3717059B76F337",
+      "currentSHA256": "563C77A2DA92FCE7A4622A18B1402A92657D646C828AD79753E368DF19A1179E",
+      "provenance": "GIT_EXACT_HISTORICAL_PREIMAGE_4",
+      "changedBlocks": 3
+    },
+    {
+      "file": "app/educatorHub/EducationTrainerWorkspace.tsx",
+      "historicalSHA256": "785B9D45116A44C49EFF58ACF0EAD72A57D8E3D2AB72DE9841C0559148F9D405",
+      "currentSHA256": "48C8EF90254D25F6DAC86E6353FDB1050B4A80FFFF4321585BE56E396BDA7430",
+      "provenance": "GIT_EXACT_HISTORICAL_PREIMAGE_4",
+      "changedBlocks": 4
+    },
+    {
+      "file": "app/events/eventQueryPagination.ts",
+      "historicalSHA256": "9216B3BB88D3568F10B2E286C19D32CD3D36D9D4CDC7F73FB3A20791C3A52B96",
+      "currentSHA256": "4AACE2B51C3E9390453DD350C0CFEB31A2CD57F916D796795AB0AB91099487A6",
+      "provenance": "EXACT_INVERSE_8",
+      "changedBlocks": 4
+    },
+    {
+      "file": "app/events/shiftEventMutation.ts",
+      "historicalSHA256": "D5B66DA966C3B237858158E7AC8742A857CFA3779C95D4A27C4603BBA2B5A925",
+      "currentSHA256": "AFABB8C158A008162CD82BC21A437D56DF216CA896329FE9DA60C0BD58D07E55",
+      "provenance": "EXACT_INVERSE_8",
+      "changedBlocks": 3
+    },
+    {
+      "file": "app/notifications/NotificationProvider.tsx",
+      "historicalSHA256": "B7DF47C7B30F07F0960EE2806E674C50DACA899251703392B724F19994B6A07E",
+      "currentSHA256": "8F542595BDB8F0E3AF985B45FD0AB1DAC97EE1A910F8BDACF5938696E70E1782",
+      "provenance": "GIT_EXACT_HISTORICAL_PREIMAGE_4",
+      "changedBlocks": 18
+    },
+    {
+      "file": "app/notifications/NotificationResponseCoordinator.tsx",
+      "historicalSHA256": "3670206FBDC9D6884A1CB7A7FC5E9BAE0E47E6B9345DF36539AFE44DA70671C5",
+      "currentSHA256": "7DD6EE071F1E6628D575E4C156C043BB89BF17B5C5C1B554632A21909D8F3D78",
+      "provenance": "EXACT_INVERSE_8",
+      "changedBlocks": 3
+    },
+    {
+      "file": "firestore.rules",
+      "historicalSHA256": "48D859D46A977978244C004631B03FC432DAE0F370E64FAE9B601EBEFD5C395D",
+      "currentSHA256": "92B15811A572BFAEE94EAC8321A938225100512229B9C107BF34CA8730CF7ED6",
+      "provenance": "EXACT_INVERSE_8",
+      "changedBlocks": 1
+    },
+    {
+      "file": "functions/employeeAuthorityMutation.js",
+      "historicalSHA256": "27E7895EEE36980E8FC980C5D915440E90E874AAE846FE5201E7323EF38F259A",
+      "currentSHA256": "2AD8B62CC5A1CB6DD332F7DF37B6C13D39122200B91974C6006050E853D25767",
+      "provenance": "EXACT_INVERSE_8",
+      "changedBlocks": 3
+    },
+    {
+      "file": "functions/index.js",
+      "historicalSHA256": "6FA89B32C572AF3CFA2221F82BA1C245EA99CE9FABB367DDF466B7225F19E979",
+      "currentSHA256": "5E1AA065FE56700E3C25A5E0F056FA5F6C9CCC19838B04B9FB5E7F2804AB213C",
+      "provenance": "EXACT_INVERSE_8",
+      "changedBlocks": 14
+    },
+    {
+      "file": "functions/shiftEventMutation.js",
+      "historicalSHA256": "22BEA6E5C03ED32772233D05B32DB91B38DF3F2A52575DA7A3153969FB2B45EE",
+      "currentSHA256": "8C017D687795C04830F1A7EDD4BB25F991647C21FE296A3F99150FBD9B703390",
+      "provenance": "RECONSTRUCTED_PIN_PLUS_LOCAL_INVERSE_1",
+      "changedBlocks": 8
+    },
+    {
+      "file": "functions/staffDirectorySync.js",
+      "historicalSHA256": "4881E6970A5043F44F79C8049EC2CE3DCC5412DA66D273DDB1394A253D8AD402",
+      "currentSHA256": "8551C995CFC73ACD45063503DABA6678E8F334E919DC5A14C1AB3C8766CB0CA1",
+      "provenance": "EXACT_INVERSE_8",
+      "changedBlocks": 6
+    },
+    {
+      "file": "functions/traineeAttendance.js",
+      "historicalSHA256": "D33D6F703A5A9A7F2FD39F44E3D139C833C023E990AABAF50092EE4BD14626CB",
+      "currentSHA256": "CAE52D32F8C048AE63029917FC59BE59571847C0771B298553D3B966D2FCF7FE",
+      "provenance": "GIT_EXACT_HISTORICAL_PREIMAGE_4",
+      "changedBlocks": 1
+    }
+  ]
+}

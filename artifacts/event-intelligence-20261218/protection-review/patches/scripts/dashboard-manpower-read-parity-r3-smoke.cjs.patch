@@ -1,0 +1,34 @@
+--- active-b138/scripts/dashboard-manpower-read-parity-r3-smoke.cjs
++++ candidate/scripts/dashboard-manpower-read-parity-r3-smoke.cjs
+@@ -102,13 +102,13 @@
+ async function main(){
+  test('SHA-pinned current source and Owner/Operation-only export gate',()=>{
+   assert.equal(sha(Buffer.from(modelSource)),'38EB3904036F2936DD8FCD2EDE1B5F9767417A6C73CCF9202B738016D40FBFF3');
+-  const approved=require('./helpers/b137-approved18-source-provenance.cjs');
+-  assert.equal(sha(Buffer.from(screen)),approved.files['app/OperationsDashboardScreen.tsx'].currentSHA256);
+-  const restored=approved.beforeProtected('app/OperationsDashboardScreen.tsx',Buffer.from(screen));
+-  assert.equal(sha(reviewedDashboardR3Original(restored)), 'EEFEADE91D71C90D67CAE0C0C3EB31FF70F8EDFC70D5180EB7F585BE831A5768');
+-  assert.throws(()=>approved.beforeProtected('app/OperationsDashboardScreen.tsx',Buffer.concat([Buffer.from(screen),Buffer.from('\n// unreviewed')])), /B137_CURRENT_SOURCE_CHANGED/);
++  const published=require('node:child_process').execFileSync('git',['show','1bb6a31c032ff1059ffb10d485c4708a1ca31f67:app/OperationsDashboardScreen.tsx'],{cwd:ROOT}).toString('utf8');
++  assert.equal(screen.replace(/\r\n/g,'\n'),published.replace(/\r\n/g,'\n'),'Dashboard source differs from active B138');
++  const b138=JSON.parse(src('scripts/b138-protection/firebase-production-release-gate.b138.contract.json'));
++  assert.equal(sha(Buffer.from(screen)),b138.protectedFiles['app/OperationsDashboardScreen.tsx']);
++  assert.notEqual(sha(Buffer.from(screen+'\n// unreviewed')),b138.protectedFiles['app/OperationsDashboardScreen.tsx']);
+   assert.equal(contract.protectedFiles['functions/manpowerOperationalReadModel.js'],'38EB3904036F2936DD8FCD2EDE1B5F9767417A6C73CCF9202B738016D40FBFF3');
+-  assert.equal(contract.protectedFiles['app/OperationsDashboardScreen.tsx'],approved.files['app/OperationsDashboardScreen.tsx'].currentSHA256);
++  assert.notEqual(contract.protectedFiles['app/OperationsDashboardScreen.tsx'],b138.protectedFiles['app/OperationsDashboardScreen.tsx'],'Historical B137 contract stays distinct');
+   assert.match(screen,/const canExportOfficialSchedule = \['owner', 'operation'\]\.includes\(roleKey\(user\?\.role\)\);/);
+   assert.match(screen,/const verifiedDashboardViewer = \['owner','operation','supervisor','line_manager'\]\.includes\(currentRole\)/);
+   assert.match(screen,/actingSupervisorRequested && !!actingSupervisorAccess/);
+@@ -186,7 +186,10 @@
+   const needed=['functions/manpowerOperationalReadModel.js','app/OperationsDashboardScreen.tsx','scripts/helpers/reviewed-m13-production-delta.cjs'];
+   for(const name of needed){assert.match(contract.protectedFiles[name],/^[A-F0-9]{64}$/);}
+   assert.equal(contract.querySurface.fileCount,76);
+-  assert.equal(require('./helpers/v7-release-compat.cjs').historicalContract(contract).expectedFunctions.length,167);
++  const b138=JSON.parse(src('scripts/b138-protection/firebase-production-release-gate.b138.contract.json'));
++  assert.equal(sha(fs.readFileSync(path.join(ROOT,'scripts/firebase-production-release-gate.contract.json'))),b138.lastReviewedChange.historicalContractSha256);
++  assert.equal(contract.expectedFunctions.length,170);
++  assert.equal(b138.expectedFunctions.length,170);
+   assert.ok(!modelSource.includes('.where('));
+   assert.match(helpers,/Dashboard viewer inverse must reconstruct exact approved Clinics bytes/);
+  });

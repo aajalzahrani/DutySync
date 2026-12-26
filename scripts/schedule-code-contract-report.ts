@@ -44,7 +44,7 @@ function oldFunctionSummary(record: any): string {
 
 function intentionalReason(code: string): string {
   if (['DCC', 'NCC', 'DGC', 'NGC'].includes(code)) return 'Approved composite area/shift alignment.';
-  if (['D50', 'N50'].includes(code)) return 'Approved CCTT + Bronch classification; no longer ER.';
+  if (['D50', 'N50'].includes(code)) return 'Approved CCTT + Bronch specialty within native ER Day/Night coverage.';
   if (/^DA\d*$/.test(code)) return 'Approved 12-hour Respiratory Assistance duty.';
   if (code === 'OR') return 'Approved working 9-hour Operation Room Rotation; orientee/leave precedence corrected.';
   if (code === 'OT') return 'Approved overtime precedence; never an orientee.';
@@ -79,8 +79,8 @@ The authoritative implementation is \`functions/shared/domain/scheduleCodes.js\`
 ## 2. Exact Approved Rules
 
 - \`DCC/NCC\` are CC Day/Night; \`DGC/NGC\` are GC Day/Night.
-- ER is exactly \`D40-D45\` and \`N40-N45\`.
-- \`D50/N50\` are 12-hour CCTT + Bronch Day/Night, never ER.
+- ER operational codes are \`D40-D45\` / \`N40-N45\` plus \`D50\` / \`N50\` (\`CCTT + Bronch\`).
+- \`D50/N50\` are 12-hour ER Day/Night specialty codes labeled \`CCTT + Bronch\`.
 - \`DA\` and \`DA<digits>\` are 12-hour Day Respiratory Assistance duties.
 - \`OR\` is a working 9-hour Operation Room Rotation; \`OT\` is overtime. Neither is an orientee.
 - \`PMAH\` and \`GRADUATION\` are out-of-service markers effective from 00:00 on their first calendar occurrence.
@@ -100,7 +100,7 @@ The authoritative implementation is \`functions/shared/domain/scheduleCodes.js\`
 ## 4. Consumers Not Migrated And Why
 
 - Presentation-only heuristics in \`app/useRosterCalendar.ts\` and swap/scheduling modules remain. They are outside the requested production classifier set and need separate behavior characterization before replacement.
-- Events/export/dashboard area enums do not yet expose dedicated CCTT + Bronch or Respiratory Assistance screens. Their code inference is canonical, but existing UI grouping falls back to the stored roster/area or Other. Dashboard redesign was prohibited.
+- CCTT + Bronch is intentionally not a separate operational area: D50/N50 reuse ER dashboard, Events, export, staff-card, and adjustment behavior. Respiratory Assistance remains outside this task.
 - The dormant local Firestore save implementation inside \`RosterImport.tsx\` was not expanded with new document fields; normal uploads call \`importScheduleManually\` and use Functions.
 
 ## 5. Before/After Classification Table
@@ -153,7 +153,7 @@ No deployment occurred. A later Firebase Functions deployment is required for ba
 
 - Original duty remains unavailable for O-code cells, so the approved special trainer filter cannot safely run.
 - Existing persisted coverage remains old until controlled re-import.
-- CCTT + Bronch and Respiratory Assistance do not yet have dedicated dashboard/Event/export area options.
+- D50/N50 intentionally reuse ER dashboard/Event/export area behavior; Respiratory Assistance remains unchanged.
 - Access enforcement for out-of-service cutoff is intentionally deferred; only schedule-derived metadata and coverage exclusion are implemented.
 `;
 

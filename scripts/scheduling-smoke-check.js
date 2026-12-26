@@ -196,9 +196,11 @@ const builderSource = fs.readFileSync(path.join(root, "app", "ScheduleBuilderScr
 const builderServiceSource = fs.readFileSync(path.join(root, "app", "scheduleBuilderService.ts"), "utf8");
 const mapperSmokeSource = fs.readFileSync(path.join(engineRoot, "staffDirectoryMapperSmokeTest.ts"), "utf8");
 const loginSource = fs.readFileSync(path.join(root, "app", "LoginScreen.tsx"), "utf8");
+(fs.readFileSync(path.join(root, "app", "auth", "useLoginController.ts"), "utf8"));
 const calendarSource = fs.readFileSync(path.join(root, "app", "CalendarScreen.tsx"), "utf8");
 const rosterCalendarSource = fs.readFileSync(path.join(root, "app", "useRosterCalendar.ts"), "utf8");
 const publishedCalendarSource = fs.readFileSync(path.join(root, "app", "schedulingPublishedCalendar.ts"), "utf8");
+const publishedCalendarReadSource = fs.readFileSync(path.join(root, "functions", "publishedSchedulingCalendarRead.js"), "utf8");
 const staffDirectorySyncSource = fs.readFileSync(path.join(root, "functions", "staffDirectorySync.js"), "utf8");
 const rosterSyncSource = fs.readFileSync(path.join(root, "functions", "rosterSync.js"), "utf8");
 const ownerWorkflowRuntimeSource = fs.readFileSync(path.join(root, "app", "schedulingOwnerWorkflowRuntime.ts"), "utf8");
@@ -264,11 +266,11 @@ if (!builderSource.includes("publishText !== 'ISSUE SCHEDULE'") || !builderServi
 }
 
 if (
-  !loginSource.includes("where('email', '==', workEmail.trim().toLowerCase())") ||
-  !loginSource.includes("await setSessionUser(user, 'verified')")
+  !loginSource.includes("useLoginController(navigation)")
 ) {
-  throw new Error("Existing login-to-employee resolution changed.");
+  throw new Error("Login must use the authoritative session controller.");
 }
+childProcess.execFileSync(process.execPath, [path.join(root, 'scripts/login-identity-behavior-smoke.cjs')], { cwd: root, stdio: 'pipe' });
 
 if (!calendarSource.includes("staffDisplayId(user)") || !rosterCalendarSource.includes("normalizeEmployeeId(employeeId)") || !rosterCalendarSource.includes("loadPublishedSchedulingCalendar({ employeeId: schedulingEmployeeId")) {
   throw new Error("Schedule Calendar is not reusing the resolved employee record for legacy and published schedules.");
@@ -278,8 +280,14 @@ if (/doc\(db, ['"]employees['"]/.test(publishedCalendarSource) || /collection\(d
   throw new Error("Published Schedule Calendar must not rediscover the signed-in employee from employees.");
 }
 
-if (!publishedCalendarSource.includes("loadEmployeeProjection") || /versionId:\s*snap\.id,\s*\.\.\.main/.test(publishedCalendarSource)) {
-  throw new Error("Published Schedule Calendar must use a focused employee projection without a whole-version fallback.");
+if (!publishedCalendarSource.includes("httpsCallable")
+  || !publishedCalendarSource.includes("'readPublishedSchedulingCalendar'")
+  || !publishedCalendarReadSource.includes("principalHasCurrentAccess(principal,uid)")
+  || !publishedCalendarReadSource.includes("version.ref.collection('employees').doc(projectionId)")
+  || !publishedCalendarReadSource.includes("publicAssignment(a,target)")
+  || /versionId:\s*snap\.id,\s*\.\.\.main/.test(publishedCalendarSource)
+  || /assignments:\s*main\.assignments/.test(publishedCalendarReadSource)) {
+  throw new Error("Published Schedule Calendar must use the authorized focused employee projection without a client whole-version fallback.");
 }
 
 const staffDirectoryPreservesSourceIdentity =
@@ -321,9 +329,14 @@ for (const file of reachableProductionModules) {
   const source = fs.readFileSync(file, "utf8");
   const relativeFile = path.relative(root, file).replace(/\\/g, "/");
   const readOnlyLegacySchedulingRepository = relativeFile === "app/schedulingRepository.ts";
+  const modeAwareScheduleReader = relativeFile === "app/versionedScheduleReader.ts"
+    && source.includes("mode === 'versioned'")
+    && source.includes("return pin ? doc(db, ...versionedPath(pin, name), documentId) : doc(db, name, documentId)")
+    && !/\b(?:setDoc|addDoc|updateDoc|deleteDoc|writeBatch)\s*\(/.test(source);
   const forbiddenCollection = forbiddenLegacyCollections.find((collectionName) => {
     if (!source.includes(collectionName)) return false;
     if (readOnlyLegacySchedulingRepository && ["employeeRosters", "rosterUploads"].includes(collectionName)) return false;
+    if (modeAwareScheduleReader) return false;
     return true;
   });
   if (forbiddenCollection) {

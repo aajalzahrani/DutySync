@@ -1,7 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
+import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
+import Ionicons from '../icons/DutySyncIonicons';
 import TextRecognition from '@react-native-ml-kit/text-recognition';
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import React, { useEffect, useRef, useState } from 'react';
+import { TextInput } from './AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -12,7 +15,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -28,6 +30,8 @@ type Props = {
 };
 
 export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm }: Props) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.equipmentScanner);
+  const s = appearance.styles;
   const insets = useSafeAreaInsets();
   const [permission, requestPermission] = useCameraPermissions();
   const cameraRef = useRef<CameraView | null>(null);
@@ -35,6 +39,7 @@ export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm
   const [cameraReady, setCameraReady] = useState(false);
   const [torch, setTorch] = useState(false);
   const [processing, setProcessing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [imageUri, setImageUri] = useState('');
   const [serialNumber, setSerialNumber] = useState('');
   const [model, setModel] = useState('');
@@ -47,6 +52,7 @@ export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm
     setCameraReady(false);
     setTorch(false);
     setProcessing(false);
+    setConfirming(false);
     setImageUri('');
     setSerialNumber('');
     setModel('');
@@ -72,7 +78,7 @@ export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm
       setSerialNumber(nextSerials.length === 1 ? nextSerials[0] : '');
       setModel(nextModels.length === 1 ? nextModels[0] : '');
     } catch (error: any) {
-      Alert.alert('OCR failed', error?.message || 'The equipment plate could not be read. Retake the photo or enter the values manually.');
+      Alert.alert('Couldn’t read identifier', error?.message || 'Retake or enter it manually.');
       captureLockedRef.current = false;
       setImageUri('');
     } finally {
@@ -90,13 +96,21 @@ export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm
   }
 
   async function confirm() {
+    if (confirming) return;
     const serial = serialNumber.trim();
     if (!serial) {
-      Alert.alert('Serial Number required', 'Select or enter the Serial Number before searching.');
+      Alert.alert('Serial Number required', 'Select or enter the Serial Number.');
       return;
     }
-    await onConfirm({ serialNumber: serial, model: model.trim() });
-    onClose();
+    try {
+      setConfirming(true);
+      await onConfirm({ serialNumber: serial, model: model.trim() });
+      onClose();
+    } catch (error: any) {
+      Alert.alert('Search failed', error?.message || 'Could not search this identifier.');
+    } finally {
+      setConfirming(false);
+    }
   }
 
   return (
@@ -115,7 +129,7 @@ export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm
             ) : (
               <View style={s.centerState}>
                 <Ionicons name="camera-outline" size={42} color="#fff" />
-                <Text style={s.stateText}>Camera permission is required to scan a metal plate.</Text>
+                <Text style={s.stateText}>Camera access required.</Text>
                 <TouchableOpacity style={s.lightButton} onPress={() => requestPermission()} activeOpacity={0.88}>
                   <Text style={s.lightButtonText}>Allow Camera</Text>
                 </TouchableOpacity>
@@ -133,7 +147,7 @@ export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm
 
             <View style={[s.capturePanel, { paddingBottom: insets.bottom + 18 }]}>
               <Text style={s.captureTitle}>Scan Metal Plate</Text>
-              <Text style={s.captureSubtitle}>Keep the Serial Number and Model sharp and inside the frame.</Text>
+              <Text style={s.captureSubtitle}>Keep Serial Number and Model inside the frame.</Text>
               <TouchableOpacity style={[s.captureButton, (!cameraReady || processing) && s.disabled]} onPress={capture} disabled={!cameraReady || processing} activeOpacity={0.88}>
                 {processing ? <ActivityIndicator color="#fff" /> : <Ionicons name="camera" size={28} color="#fff" />}
               </TouchableOpacity>
@@ -144,8 +158,8 @@ export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm
             <ScrollView style={s.review} contentContainerStyle={{ paddingHorizontal: 18, paddingTop: insets.top + 16, paddingBottom: insets.bottom + 16 }} keyboardShouldPersistTaps="handled" keyboardDismissMode="interactive" automaticallyAdjustKeyboardInsets={Platform.OS === 'ios'}>
             <View style={s.reviewHeader}>
               <View style={{ flex: 1 }}>
-                <Text style={s.reviewTitle}>Review OCR</Text>
-                <Text style={s.reviewSubtitle}>Confirm the printed values. OCR suggestions are never saved automatically.</Text>
+                <Text style={s.reviewTitle}>Review plate</Text>
+                <Text style={s.reviewSubtitle}>Verify before search. Nothing is saved automatically.</Text>
               </View>
               <TouchableOpacity style={s.reviewClose} onPress={onClose} activeOpacity={0.88}><Ionicons name="close" size={23} color={colors.text} /></TouchableOpacity>
             </View>
@@ -171,10 +185,10 @@ export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm
               ))}
             </View>
 
-            {!serialChoices.length ? <Text style={s.noCandidate}>No clear Serial Number was detected. Enter it manually or retake the photo.</Text> : null}
+            {!serialChoices.length ? <Text style={s.noCandidate}>No clear Serial Number. Enter it or retake.</Text> : null}
             <View style={s.actionRow}>
               <TouchableOpacity style={s.retakeButton} onPress={retake} activeOpacity={0.88}><Text style={s.retakeText}>Retake</Text></TouchableOpacity>
-              <TouchableOpacity style={s.confirmButton} onPress={confirm} activeOpacity={0.88}><Text style={s.confirmText}>Confirm and Search</Text></TouchableOpacity>
+              <TouchableOpacity style={[s.confirmButton, confirming && s.disabled]} onPress={confirm} disabled={confirming} activeOpacity={0.88}>{confirming ? <ActivityIndicator color="#fff" /> : <Text style={s.confirmText}>Confirm and Search</Text>}</TouchableOpacity>
             </View>
             </ScrollView>
           </KeyboardAvoidingView>
@@ -184,14 +198,14 @@ export default function EquipmentPlateScannerModal({ visible, onClose, onConfirm
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#050A12' },
   centerState: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30, gap: 14 },
   stateText: { color: '#fff', fontSize: 14, fontWeight: '800', textAlign: 'center', lineHeight: 20 },
-  lightButton: { minHeight: 48, borderRadius: 8, backgroundColor: '#fff', paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' },
+  lightButton: { minHeight: 48, borderRadius: 16, backgroundColor: '#fff', paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' },
   lightButtonText: { color: colors.text, fontSize: 14, fontWeight: '900' },
   topBar: { position: 'absolute', left: 18, right: 18, flexDirection: 'row', justifyContent: 'space-between' },
-  iconButton: { width: 50, height: 50, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.94)', alignItems: 'center', justifyContent: 'center' },
+  iconButton: { width: 50, height: 50, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.94)', alignItems: 'center', justifyContent: 'center' },
   iconButtonOn: { backgroundColor: '#FFE3A8' },
   capturePanel: { position: 'absolute', left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(5,10,18,0.86)', padding: 18, alignItems: 'center' },
   captureTitle: { color: '#fff', fontSize: 18, fontWeight: '900' },
@@ -202,19 +216,19 @@ const s = StyleSheet.create({
   reviewHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 12 },
   reviewTitle: { color: colors.text, fontSize: 24, fontWeight: '900' },
   reviewSubtitle: { color: colors.mutedText, fontSize: 12, fontWeight: '700', lineHeight: 17, marginTop: 3 },
-  reviewClose: { width: 44, height: 44, borderRadius: 8, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
-  preview: { width: '100%', height: 190, borderRadius: 8, backgroundColor: '#111827', marginBottom: 14 },
+  reviewClose: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center' },
+  preview: { width: '100%', height: 190, borderRadius: 18, backgroundColor: '#111827', marginBottom: 14 },
   fieldLabel: { color: colors.text, fontSize: 13, fontWeight: '900', marginBottom: 6 },
-  input: { minHeight: 50, borderRadius: 8, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', color: colors.text, paddingHorizontal: 13, fontSize: 14, fontWeight: '800' },
+  input: { minHeight: 50, borderRadius: 16, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', color: colors.text, paddingHorizontal: 13, fontSize: 14, fontWeight: '800' },
   choiceWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 7, marginBottom: 12 },
-  choice: { borderRadius: 8, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', paddingHorizontal: 10, paddingVertical: 8 },
+  choice: { borderRadius: 14, borderWidth: 1, borderColor: colors.lightBorder, backgroundColor: '#fff', paddingHorizontal: 10, paddingVertical: 8 },
   choiceOn: { backgroundColor: colors.navy, borderColor: colors.navy },
   choiceText: { color: colors.text, fontSize: 12, fontWeight: '900' },
   choiceTextOn: { color: '#fff' },
   noCandidate: { color: colors.amber, fontSize: 12, fontWeight: '800', lineHeight: 17, marginTop: 2 },
   actionRow: { flexDirection: 'row', gap: 10, paddingTop: 18 },
-  retakeButton: { flex: 1, minHeight: 52, borderRadius: 8, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+  retakeButton: { flex: 1, minHeight: 52, borderRadius: 17, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
   retakeText: { color: colors.coral, fontSize: 14, fontWeight: '900' },
-  confirmButton: { flex: 2, minHeight: 52, borderRadius: 8, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+  confirmButton: { flex: 2, minHeight: 52, borderRadius: 17, backgroundColor: colors.navy, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
   confirmText: { color: '#fff', fontSize: 14, fontWeight: '900' },
 });

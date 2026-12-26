@@ -1,0 +1,26 @@
+--- historical/app/educatorHub/educatorHubTypes.ts
++++ active-b138/app/educatorHub/educatorHubTypes.ts
+@@ -40,6 +40,7 @@
+   area: string;
+   code: string;
+   hours: number;
++  lateMinutes?: number;
+   reason: string;
+   notes: string;
+   createdAtMs: number;
+@@ -92,6 +93,7 @@
+   trainee: OrienteeHubRecord;
+   trainingMonths: number;
+   eventCount: number;
++  lateMinutes?: number;
+   typeTotals: Record<string, number>;
+ };
+ 
+@@ -125,6 +127,7 @@
+   newShift?: 'day' | 'night' | string;
+   code?: string;
+   hours?: number;
++  lateMinutes?: number;
+   reason?: string;
+   notes?: string;
+ };

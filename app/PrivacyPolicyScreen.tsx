@@ -1,18 +1,25 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useState } from 'react';
 import { ActivityIndicator, Alert, Platform, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
+import Ionicons from './icons/DutySyncIonicons';
+import { doc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { PremiumCard, ui } from './DutySyncUI';
+import { PremiumCard, useDutySyncUI } from './DutySyncUI';
 import { POLICY_VERSION, PRIVACY_POLICY_TEXT, USER_POLICY_TEXT } from './policy';
 import { hasCompletedOnboarding } from './onboarding';
 import { useAppSession } from './session/AppSessionContext';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { setDoc } from './viewAs/guardedFirestore';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 export default function PrivacyPolicyScreen({ navigation, route, user: propUser, requireAccept = false, onAccept }: any) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.privacy);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
   const { currentUser, setSessionUser } = useAppSession();
   const user = currentUser || propUser || route?.params?.user || {};
   const mustAccept = requireAccept || route?.params?.requireAccept;
@@ -21,7 +28,7 @@ export default function PrivacyPolicyScreen({ navigation, route, user: propUser,
   function getPostPolicyDestination(nextUser: any) {
     const role = String(nextUser?.role || '').trim().toLowerCase();
     if (Platform.OS === 'web' && ['owner', 'operation'].includes(role)) {
-      return { name: 'OperationsPortal', params: { user: nextUser } };
+      return { name: 'OperationsPortal', params: { module: 'dashboard' } };
     }
     return { name: 'MainTabs', params: { user: nextUser, screen: 'HomeTab' } };
   }
@@ -64,18 +71,15 @@ export default function PrivacyPolicyScreen({ navigation, route, user: propUser,
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 110 }]} showsVerticalScrollIndicator={false}>
-        <View style={s.header}>
-          {!mustAccept && (
-            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
-            </TouchableOpacity>
-          )}
-          <View style={{ flex: 1 }}>
-            <Text style={s.title}>Privacy & User Policy</Text>
-            <Text style={s.sub}>Version {POLICY_VERSION}</Text>
-          </View>
-        </View>
+      <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: 110 }]} showsVerticalScrollIndicator={false}>
+        <ProfileJourneyHero
+          title="Privacy & User Policy"
+          subtitle="DutySync privacy, authorized-use, and user responsibility terms."
+          eyebrow={`POLICY · VERSION ${POLICY_VERSION}`}
+          kind="policies"
+          tone="lavender"
+          onBack={!mustAccept ? () => goBackOrFallback(navigation, APP_HOME_FALLBACK) : undefined}
+        />
 
         {mustAccept && (
           <View style={s.notice}>
@@ -110,6 +114,8 @@ export default function PrivacyPolicyScreen({ navigation, route, user: propUser,
 }
 
 function PolicyBlock({ icon, title, text }: { icon: any; title: string; text: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.privacy);
+  const s = appearance.styles;
   return (
     <PremiumCard>
       <View style={s.blockHead}>
@@ -122,6 +128,8 @@ function PolicyBlock({ icon, title, text }: { icon: any; title: string; text: st
 }
 
 function PolicyPoint({ text }: { text: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.privacy);
+  const s = appearance.styles;
   return (
     <View style={s.pointRow}>
       <Ionicons name="checkmark-circle" size={17} color={colors.sage} />
@@ -130,7 +138,8 @@ function PolicyPoint({ text }: { text: string }) {
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 900, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900', lineHeight: 31 },

@@ -1,8 +1,9 @@
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
 // app/useEmployees.ts
 import { useEffect, useState, useMemo } from 'react';
 import {
   collection, getDocs, limit, onSnapshot, query, where,
-  addDoc, updateDoc, deleteDoc, doc, Timestamp,
+  doc,
   getDoc,
 } from 'firebase/firestore';
 import { db } from './firebaseConfig';
@@ -11,6 +12,7 @@ import { getCurrentRosterUploadKeys, loadCurrentRosterUploads } from './currentR
 import { getPeriodForDate } from './usePeriodCalculation';
 import { normalizeManagerReferenceFieldsForStorage } from './managerScopeCore';
 import { startPerformancePhase } from './performance/performanceLogger';
+import { deleteEmployeeAuthorityRecord, upsertEmployeeAuthorityRecords } from './employeeAuthorityService';
 
 export interface Employee {
   id: string;
@@ -105,8 +107,8 @@ export async function loadEmployeesOnce(activeOnly = true, maxResults = 500) {
   const performance = startPerformancePhase('employees', 'one-time-load');
   const safeLimit = Math.min(Math.max(Number(maxResults) || 500, 1), 500);
   const q = activeOnly
-    ? query(collection(db, 'employees'), where('isActive', '==', true), limit(safeLimit))
-    : query(collection(db, 'employees'), limit(safeLimit));
+    ? query(collection(db, 'employeeDirectory'), where('isActive', '==', true), limit(safeLimit))
+    : query(collection(db, 'employeeDirectory'), limit(safeLimit));
   try {
     const snap = await getDocs(q);
     const rows = sortEmployees(snap.docs.map(d => ({ id: d.id, ...d.data() } as Employee)));
@@ -122,14 +124,15 @@ export async function loadScheduleLookupEmployeesOnce(maxEmployeeResults = 500, 
   const safeEmployeeLimit = Math.min(Math.max(Number(maxEmployeeResults) || 500, 1), 500);
   const safeRosterLimit = Math.min(Math.max(Number(maxRosterResultsPerYear) || 1200, 200), 2000);
   const employeePromise = loadEmployeesOnce(true, safeEmployeeLimit).catch(() => [] as Employee[]);
-  const currentUploads = await loadCurrentRosterUploads();
+  const reads = await openScheduleReadForCurrentMode(db);
+  const currentUploads = await loadCurrentRosterUploads(new Date(), false, reads);
   const currentUploadKeys = getCurrentRosterUploadKeys(currentUploads);
   const today = new Date();
   const currentPeriod = getPeriodForDate(today);
   const nextPeriod = getPeriodForDate(new Date(currentPeriod.endDate.getTime() + 24 * 60 * 60 * 1000));
   const nextUploadDocs = await Promise.all(
     ['admin', 'cc', 'gc', 'ambulatory'].map((rosterType) =>
-      getDoc(doc(db, 'rosterUploads', `${rosterType}_${nextPeriod.year}_p${nextPeriod.period}`)),
+      reads.readDocument('rosterUploads', `${rosterType}_${nextPeriod.year}_p${nextPeriod.period}`),
     ),
   );
   const relevantUploadKeys = Array.from(new Set([
@@ -140,7 +143,7 @@ export async function loadScheduleLookupEmployeesOnce(maxEmployeeResults = 500, 
       .filter(Boolean),
   ]));
   const rosterPromise = relevantUploadKeys.length
-    ? getDocs(query(collection(db, 'employeeRosters'), where('uploadKey', 'in', relevantUploadKeys), limit(safeRosterLimit)))
+    ? reads.readQuery('employeeRosters', where('uploadKey', 'in', relevantUploadKeys), limit(safeRosterLimit))
     : Promise.resolve({ docs: [] } as any);
 
   const [employeeRows, rosterSnap] = await Promise.all([employeePromise, rosterPromise]);
@@ -173,8 +176,8 @@ export function useEmployees(activeOnly = true, localRows?: Employee[]) {
       return undefined;
     }
     const q = activeOnly
-      ? query(collection(db, 'employees'), where('isActive', '==', true))
-      : query(collection(db, 'employees'));
+      ? query(collection(db, 'employeeDirectory'), where('isActive', '==', true))
+      : query(collection(db, 'employeeDirectory'));
     const performance = startPerformancePhase('employees', 'listener-initial');
     let initialSettled = false;
 
@@ -201,37 +204,36 @@ export function useEmployees(activeOnly = true, localRows?: Employee[]) {
 
 export async function addEmployee(data: Omit<Employee, 'id'> & { password?: string }) {
   const managerReferences = normalizeManagerReferenceFieldsForStorage(data);
-  await addDoc(collection(db, 'employees'), {
-    ...data,
+  const documentId = doc(collection(db, 'employees')).id;
+  const { password: _password, ...employeeData } = data;
+  await upsertEmployeeAuthorityRecords([{ documentId, create: true, fields: {
+    ...employeeData,
     ...managerReferences,
     fullNameKey: String(data.fullName || data.employeeName || '').trim().toLowerCase(),
     employeeName: data.employeeName || data.fullName,
     lineManagerId: String(data.lineManagerId || data.lineManagerEmployeeId || ''),
-    createdAt: Timestamp.now(),
-  });
+  } }]);
 }
 
 export async function updateEmployee(id: string, data: Partial<Employee>) {
   const fullName = data.fullName || data.employeeName;
   const managerReferences = normalizeManagerReferenceFieldsForStorage(data);
-  await updateDoc(doc(db, 'employees', id), {
+  await upsertEmployeeAuthorityRecords([{ documentId: id, create: false, fields: {
     ...data,
     ...managerReferences,
     ...(fullName ? { fullNameKey: String(fullName).trim().toLowerCase(), employeeName: fullName } : {}),
     ...(data.lineManagerEmployeeId ? { lineManagerId: String(data.lineManagerEmployeeId) } : {}),
-    updatedAt: Timestamp.now(),
-  });
+  } }]);
 }
 
 export async function deactivateEmployee(id: string) {
-  await updateDoc(doc(db, 'employees', id), {
+  await upsertEmployeeAuthorityRecords([{ documentId: id, create: false, fields: {
     isActive: false,
-    updatedAt: Timestamp.now(),
-  });
+  } }]);
 }
 
 export async function deleteEmployeePermanently(id: string) {
-  await deleteDoc(doc(db, 'employees', id));
+  await deleteEmployeeAuthorityRecord(id);
 }
 
 export function useEmployeeSearch(

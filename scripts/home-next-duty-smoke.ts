@@ -184,12 +184,27 @@ test('unresolved orientee remains visible as training, never Rest day', () => {
 
 const useRosterSource = fs.readFileSync(path.join(ROOT, 'app/useRoster.ts'), 'utf8');
 const homeSource = fs.readFileSync(path.join(ROOT, 'app/HomeScreen.tsx'), 'utf8');
-const nextDutySource = useRosterSource.match(/export function getNextDuty[\s\S]*?\n}\n\nexport function getNearestLeaveOrOff/)?.[0] || '';
+const homeClockSource = fs.readFileSync(path.join(ROOT, 'app/home/homeTodayClock.ts'), 'utf8');
+const nextDutySource = useRosterSource.match(/export function getNextDuty[\s\S]*?\r?\n}\r?\n\r?\nexport function getNearestLeaveOrOff/)?.[0] || '';
 
-test('smoke exercises the selector used by the rendered Home card', () => {
+test('smoke exercises the live snapshot used by the rendered Home card', () => {
   assert.match(useRosterSource, /const nextShift = getNextDuty\(timeline, todayShift, now\)/);
-  assert.match(homeSource, /const \{ loading, todayShift, nextShift, nextOff, nextVacation \} = useRoster\(employeeId\)/);
-  assert.match(homeSource, /title="Next Duty" item=\{nextShift\}/);
+  assert.match(
+    homeSource,
+    /const\s*\{\s*loading,\s*items:\s*rosterItems,\s*todayShift,\s*nextShift\s*\}\s*=\s*useRoster\(employeeId,\s*\{\s*includePreviousOperationalDay:\s*true\s*\}\)/,
+  );
+  assert.doesNotMatch(
+    homeSource,
+    /const\s*\{[^}]*\bnextOff\b[^}]*\}\s*=\s*useRoster|const\s*\{[^}]*\bnextVacation\b[^}]*\}\s*=\s*useRoster/,
+  );
+  assert.match(homeSource, /buildEmployeeScheduleTimeline\(rosterItems\)/);
+  assert.match(homeSource, /resolveHomeTodaySnapshot\(homeTimeline,\s*homeClockNow\)/);
+  assert.match(homeSource, /title="Next Duty"\s+item=\{homeTodaySnapshot\.nextShift\}/);
+  assert.doesNotMatch(homeSource, /title="Next Duty"\s+item=\{nextShift\}/);
+  assert.match(homeSource, /chooseNearestOffLeave\(homeTodaySnapshot\.nextVacation,\s*homeTodaySnapshot\.nextOff\)/);
+  assert.match(homeClockSource, /nextShift:\s*resolveHomeNextDuty\(/);
+  assert.match(homeClockSource, /nextOff:\s*resolveHomeNearest\([^\n]*'OFF'\)/);
+  assert.match(homeClockSource, /nextVacation:\s*resolveHomeNearest\([^\n]*'VACATION'\)/);
 });
 
 test('direct result uses the existing working predicate', () => {

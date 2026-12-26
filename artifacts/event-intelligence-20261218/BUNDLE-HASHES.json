@@ -1,0 +1,26 @@
+{
+  "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+  "exports": [
+    {
+      "platform": "android",
+      "sourceCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+      "bundle": "export-android-final-approval/_expo/static/js/android/index-7ca3f97e4185fa30496cf2464df94fc9.hbc",
+      "bundleBytes": 12771699,
+      "bundleSha256": "3E744A5E391C43F22C310380D69B3E3B91730C593D2FE6DDCDB05954DC7FB8A2",
+      "metadata": "export-android-final-approval/metadata.json",
+      "metadataSha256": "C852AFCD408AC1B45D1F3E4B53E988690EFDF03F5316A884622940C2D58DD86A",
+      "exportLog": "export-android-final-approval.log"
+    },
+    {
+      "platform": "ios",
+      "sourceCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+      "bundle": "export-ios-final-approval/_expo/static/js/ios/index-e0243f7e6af4d371c47bf08ef8015a3f.hbc",
+      "bundleBytes": 12750847,
+      "bundleSha256": "50B6F8D1C356E50B8F309F923106E1F7BFF89BB5A2205349D65671F82B197A51",
+      "metadata": "export-ios-final-approval/metadata.json",
+      "metadataSha256": "814226504C8687932316CD448B238F9433C802278FCD9DDBE5E8DF23B50602C9",
+      "exportLog": "export-ios-final-approval.log"
+    }
+  ],
+  "published": false
+}

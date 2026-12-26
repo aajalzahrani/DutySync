@@ -1,3 +1,4 @@
+import { educationalPolicyDefaults } from './educationalActivityPolicies';
 import {
   EducationalActivity,
   EducationalBooking,
@@ -42,6 +43,7 @@ export function educationalCheckInState({
   activity,
   session,
   booking,
+  nowMs = Date.now(),
 }: {
   activity: EducationalActivity;
   session: EducationalSession;
@@ -65,7 +67,33 @@ export function educationalCheckInState({
   ) {
     return 'inactive';
   }
-  if (!session.attendanceOpen || !session.actualStartedAt || session.actualEndedAt) return 'not_open';
+  if (!session.actualStartedAt || session.actualEndedAt) return 'not_open';
+  const policy = educationalPolicyDefaults({
+    schemaVersion: activity.schemaVersion ?? (session.structureMode ? 2 : 1),
+    structureMode: activity.structureMode || session.structureMode,
+    registrationMode: activity.registrationMode || session.registrationMode,
+    attendancePolicy: activity.attendancePolicy || session.attendancePolicy,
+    attendanceOpenMinutesBefore: activity.attendanceOpenMinutesBefore ?? session.attendanceOpenMinutesBefore,
+    attendanceCloseMinutesAfter: activity.attendanceCloseMinutesAfter ?? session.attendanceCloseMinutesAfter,
+    capacityPolicy: activity.capacityPolicy || session.capacityPolicy,
+    maxExtraAttendees: activity.maxExtraAttendees ?? session.maxExtraAttendees,
+    audiencePolicy: activity.audiencePolicy,
+    completionRule: activity.completionRule,
+    minimumAttendancePercentage: activity.minimumAttendancePercentage,
+    halfAttendanceCreditPercentage: activity.halfAttendanceCreditPercentage,
+  });
+  if (policy.attendancePolicy === 'fixed_time_window') {
+    const startsAtMs = typeof session.startsAt === 'number'
+      ? session.startsAt
+      : Date.parse(String(session.startsAt || ''));
+    if (!Number.isFinite(startsAtMs) || startsAtMs <= 0) return 'not_open';
+    const opensAt = startsAtMs - policy.attendanceOpenMinutesBefore * 60 * 1000;
+    const closesAt = startsAtMs + policy.attendanceCloseMinutesAfter * 60 * 1000;
+    if (nowMs < opensAt) return 'too_early';
+    if (nowMs > closesAt) return 'closed';
+    return 'ready';
+  }
+  if (!session.attendanceOpen) return 'not_open';
   return 'ready';
 }
 

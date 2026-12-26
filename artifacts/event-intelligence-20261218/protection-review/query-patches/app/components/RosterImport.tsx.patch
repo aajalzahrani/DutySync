@@ -1,0 +1,1192 @@
+--- historical/app/components/RosterImport.tsx
++++ active-b138/app/components/RosterImport.tsx
+@@ -1,4 +1,11 @@
++import { openScheduleReadForCurrentMode } from '../versionedScheduleReader';
++import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
++import { useReviewedSurface } from '../appearance/reviewedSurfaceAppearance';
++import { reviewedSurfaceSpecs } from '../appearance/reviewedSurfaceSpecs';
+ import React, { useEffect, useState } from 'react';
++import { assertViewAsMutationAllowed } from '../viewAs/viewAsRuntime';
++import { assertExecutiveShowcaseProductionAllowed } from '../showcase/executiveShowcaseRuntime';
++import { TextInput } from './AppearanceTextInput';
+ import {
+   View,
+   Text,
+@@ -10,7 +17,7 @@
+   KeyboardAvoidingView,
+   Platform,
+   ScrollView,
+-  TextInput,
++  Linking,
+ } from 'react-native';
+ import * as DocumentPicker from 'expo-document-picker';
+ import * as FileSystem from 'expo-file-system/legacy';
+@@ -65,7 +72,7 @@
+ type ManualUploadKind = UploadStatusKind;
+ 
+ const SCHEDULE_UPLOAD_TYPES: RosterType[] = ['cc', 'gc', 'ambulatory', 'admin'];
+-const DIRECTORY_UPLOAD_TYPES: DirectoryUploadKind[] = ['personnel_file', 'staff_data', 'orientee_data'];
++const DIRECTORY_UPLOAD_TYPES: DirectoryUploadKind[] = ['personnel_file', 'staff_data'];
+ const UPLOAD_STATUS_TYPES: UploadStatusKind[] = [...SCHEDULE_UPLOAD_TYPES, ...DIRECTORY_UPLOAD_TYPES];
+ 
+ 
+@@ -280,12 +287,54 @@
+   december: 11,
+ };
+ 
++// Client projection is server-owned and readable by current authorized users.
++// A missing projection preserves the pre-cutover behavior. A cached or unknown
++// projection never permits a mutation. The protected provider keeps legacy data paths.
++const GOOGLE_RELEASE = 'google-legacy-protected-b138-v1';
++const GOOGLE_PORTAL = 'https://dutysync-upload-440521834388.web.app/upload';
++const GOOGLE_TYPES = ['cc', 'gc', 'ambulatory', 'admin', 'staff_data', 'personnel_file'] as const;
++type GoogleWorkbookType = typeof GOOGLE_TYPES[number];
++type ProviderMode = 'unknown' | 'legacy' | 'google' | 'transition';
++type ProviderView = { mode: ProviderMode; portalEnabled: boolean };
++function providerView(data: any, exists: boolean): ProviderView {
++  if (!exists) return { mode: 'legacy', portalEnabled: false };
++  if (data?.mode === 'legacy' && data?.providerPolicy === 'google_only_v1' && data?.releaseId === GOOGLE_RELEASE) {
++    return { mode: data?.enabled === true ? 'google' : 'transition', portalEnabled: data?.enabled === true && data?.portalEnabled === true };
++  }
++  if (data?.mode === 'versioned' && data?.providerPolicy === 'google_only_v1'
++    && typeof data.releaseId === 'string' && data.releaseId.length > 0
++    && Number.isSafeInteger(data.revision) && data.revision > 0 && data.enabled === true) {
++    return { mode: 'google', portalEnabled: data.portalEnabled === true };
++  }
++  if (data?.mode === 'legacy' && (data?.providerPolicy == null || data?.providerPolicy === 'dual_v1')) return { mode: 'legacy', portalEnabled: false };
++  return { mode: 'transition', portalEnabled: false };
++}
++function summarizeGoogleResult(value: any, type: GoogleWorkbookType) {
++  if (value?.type !== type || !Array.isArray(value.results) || !['complete', 'pending'].includes(value.status)) return { ok: false, count: 0, review: 0 };
++  const keys = new Set<string>();
++  let count = 0, review = 0;
++  for (const row of value.results) {
++    if (typeof row?.scopeKey !== 'string' || keys.has(row.scopeKey) || !(type === 'staff_data' || type === 'personnel_file' ? row.scopeKey === type : new RegExp('^' + type + '_[0-9]{4}_p(?:[1-9]|10)$').test(row.scopeKey))) return { ok: false, count: 0, review: 0 };
++    keys.add(row.scopeKey);
++    if (['imported', 'unchanged'].includes(row.status) && row.certification !== 'hold') count++;
++    else review++;
++  }
++  return { ok: value.status === 'complete' && count > 0 && review === 0, count, review };
++}
++
+ export default function RosterImport({ visible, onClose, user }: Props) {
++  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
++  const s = appearance.styles;
+   const insets = useSafeAreaInsets();
+   const [loading, setLoading] = useState(false);
+   const [lastMessage, setLastMessage] = useState('');
+   const [uploadStatuses, setUploadStatuses] = useState<RosterUploadStatus[]>(getEmptyUploadStatuses());
+-  const [activeTab, setActiveTab] = useState<'manual' | 'onedrive'>('manual');
++  const [selectedTab, setActiveTab] = useState<'manual' | 'onedrive' | 'google_drive'>(
++    String(user?.role || '').trim().toLowerCase() === 'owner' ? 'google_drive' : 'manual',
++  );
++  const [provider, setProvider] = useState<ProviderView>({ mode: 'unknown', portalEnabled: false });
++  const activeTab = provider.mode === 'google' && selectedTab === 'onedrive' ? 'google_drive' : selectedTab;
++  const sessionUid = auth.currentUser?.uid;
+   const [syncSettings, setSyncSettings] = useState<OneDriveSyncSettings>(emptySyncSettings());
+   const [recentSyncEvents, setRecentSyncEvents] = useState<RecentSyncEvent[]>([]);
+   const [savingSync, setSavingSync] = useState(false);
+@@ -293,13 +342,57 @@
+   const [syncingByRoster, setSyncingByRoster] = useState<Record<string, boolean>>({});
+ 
+   useEffect(() => {
++    setProvider({ mode: 'unknown', portalEnabled: false });
++    if (!visible || !sessionUid) return;
++    let current = true;
++    const ref = doc(db, 'scheduleImportClientMode', 'current');
++    const apply = (snap: any) => {
++      if (!current || auth.currentUser?.uid !== sessionUid) return;
++      if (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) {
++        setProvider({ mode: 'unknown', portalEnabled: false });
++        return;
++      }
++      setProvider(providerView(snap.data(), snap.exists()));
++    };
++    const unsubscribe = onSnapshot(ref, { includeMetadataChanges: true }, apply, () => {
++      if (current) setProvider({ mode: 'unknown', portalEnabled: false });
++    });
++    // Listener is authoritative. Do not let a slow initial fetch overwrite it.
++    return () => { current = false; unsubscribe(); };
++  }, [visible, sessionUid]);
++
++  async function freshProvider(expected: ProviderMode) {
++    assertViewAsMutationAllowed('Schedule provider');
++    assertExecutiveShowcaseProductionAllowed('Schedule provider');
++    const uid = auth.currentUser?.uid;
++    if (!uid) throw new Error('Authentication is required. Please sign in again.');
++    const snap = await getDocFromServer(doc(db, 'scheduleImportClientMode', 'current'));
++    if (snap.metadata?.fromCache || snap.metadata?.hasPendingWrites) throw new Error('Schedule provider could not be verified.');
++    if (auth.currentUser?.uid !== uid) throw new Error('Your account changed. Please try again.');
++    const next = providerView(snap.data(), snap.exists());
++    if (next.mode !== expected) throw new Error('Schedule provider changed. Refresh and try again.');
++    return next;
++  }
++
++  async function openGoogleUploadPortal() {
++    try {
++      const next = await freshProvider('google');
++      if (!next.portalEnabled) throw new Error('Upload portal is not enabled yet.');
++      // Do not include an app ID token or any user information in the URL.
++      await Linking.openURL(GOOGLE_PORTAL);
++    } catch (error: any) {
++      Alert.alert('Upload portal unavailable', error?.message || 'Please try again.');
++    }
++  }
++
++  useEffect(() => {
+     if (visible) {
+       loadRosterUploadStatuses();
+     }
+   }, [visible]);
+ 
+   useEffect(() => {
+-    if (!visible) return;
++    if (!visible || provider.mode !== 'legacy') return;
+ 
+     const ref = doc(db, 'settings', 'oneDriveScheduleSync');
+     const unsubscribe = onSnapshot(ref, (snap) => {
+@@ -323,10 +416,10 @@
+     });
+ 
+     return () => unsubscribe();
+-  }, [visible]);
++  }, [visible, provider.mode]);
+ 
+   useEffect(() => {
+-    if (!visible || activeTab !== 'onedrive') return;
++    if (!visible || activeTab !== 'onedrive' || provider.mode !== 'legacy') return;
+ 
+     const eventsQuery = query(
+       collection(db, 'oneDriveScheduleSyncEvents'),
+@@ -353,13 +446,15 @@
+     });
+ 
+     return () => unsubscribe();
+-  }, [visible, activeTab]);
++  }, [visible, activeTab, provider.mode]);
+ 
+   async function loadRosterUploadStatuses() {
+     try {
+       const rows = await Promise.all(
+         SCHEDULE_UPLOAD_TYPES.map(async (rosterType) => {
+-          const snap = await getDocFromServer(doc(db, 'rosterUploads', rosterType));
++          const reads = await openScheduleReadForCurrentMode(db);
++          const snap = reads.pin ? await reads.readDocument('rosterUploads', rosterType)
++            : await getDocFromServer(reads.documentReference('rosterUploads', rosterType));
+           if (!snap.exists()) return makeMissingStatus(rosterType);
+ 
+           const data: any = snap.data() || {};
+@@ -446,6 +541,7 @@
+ 
+   async function saveOneDriveSyncSettings() {
+     try {
++      await freshProvider('legacy');
+       setSavingSync(true);
+       const nextSecret = syncSettings.webhookSecret.trim() || generateWebhookSecret();
+       await setDoc(doc(db, 'settings', 'oneDriveScheduleSync'), {
+@@ -471,6 +567,7 @@
+   async function requestOneDriveSyncNow() {
+     const previousSettings = syncSettings;
+     try {
++      await freshProvider('legacy');
+       setSyncingNow(true);
+       const currentAuthUser = auth.currentUser;
+       if (!currentAuthUser) {
+@@ -483,6 +580,8 @@
+         lastMessage: 'Sync request sent. Waiting for Power Automate to pick it up.',
+         lastRequestedAt: new Date(),
+       }));
++      await freshProvider('legacy');
++      if (auth.currentUser?.uid !== currentAuthUser.uid) throw new Error('Your account changed. Sync stopped.');
+       const callable = httpsCallable(cloudFunctions, 'requestOneDriveScheduleSync');
+       await callable({
+         requestedByEmployeeId: getUploadUserId(user),
+@@ -503,10 +602,13 @@
+   async function requestOneDriveSyncByRoster(rosterType: UploadStatusKind) {
+     const key = String(rosterType);
+     try {
++      await freshProvider('legacy');
+       setSyncingByRoster((prev) => ({ ...prev, [key]: true }));
+       const currentAuthUser = auth.currentUser;
+       if (!currentAuthUser) throw new Error('Please sign in again before requesting a sync.');
+       const idToken = await currentAuthUser.getIdToken(true);
++      await freshProvider('legacy');
++      if (auth.currentUser?.uid !== currentAuthUser.uid) throw new Error('Your account changed. Sync stopped.');
+       const callable = httpsCallable(cloudFunctions, 'requestOneDriveScheduleSync');
+       await callable({
+         requestedByEmployeeId: getUploadUserId(user),
+@@ -524,26 +626,39 @@
+     }
+   }
+ 
++  const uploadIds = React.useRef(new WeakMap<object, string>());
++
+   async function importRosterFile(file: any, uploadKind?: ManualUploadKind | null, options: { acceptScheduleIssues?: boolean } = {}) {
++    await freshProvider('legacy');
++    const session = auth.currentUser;
+     const rosterType = uploadKind || detectManualUploadKind(file.name);
+ 
+     if (!rosterType) {
+-      throw new Error(`${file.name}: file name must contain Personnel File, Staff Data, Orientee Data, Admin, CC, GC, or Ambulatory.`);
++      throw new Error(`${file.name}: file name must contain Personnel File, Staff Data, Admin, CC, GC, or Ambulatory.`);
+     }
+ 
+     const base64 = await FileSystem.readAsStringAsync(file.uri, {
+       encoding: FileSystem.EncodingType.Base64,
+     });
+ 
+-    const idToken = await auth.currentUser?.getIdToken?.();
++    const idToken = await session?.getIdToken?.();
+     if (!idToken) {
+       throw new Error('Authentication is required. Please sign out and sign in again.');
+     }
+ 
++    let coordinatorUploadId = uploadIds.current.get(file);
++    if (!coordinatorUploadId) {
++      // Allocate a client operation ID locally. This does not write a Firestore document.
++      coordinatorUploadId = doc(collection(db, 'scheduleWorkbookUploadIds')).id;
++      uploadIds.current.set(file, coordinatorUploadId);
++    }
++    await freshProvider('legacy');
++    if (!session || auth.currentUser?.uid !== session.uid) throw new Error('Your account changed. Upload stopped.');
+     const callable = httpsCallable(cloudFunctions, 'importScheduleManually');
+     const response: any = await callable({
+       fileName: file.name,
+       fileContentBase64: base64,
++      coordinatorUploadId,
+       rosterTypeHint: rosterType,
+       idToken,
+       requestedByEmployeeId: getUploadUserId(user),
+@@ -552,9 +667,29 @@
+     });
+ 
+     const result = response?.data?.result || response?.data || {};
+-    const effectiveType = String(result.rosterType || rosterType);
++    const effectiveType = String(result.rosterType || result.type || rosterType);
++    if (response?.data?.coordinatorContract === 'v1') {
++      const statuses: Record<string, string> = {
++        accepted_for_transition: 'File accepted. Processing will resume after the schedule transition.',
++        commit_pending: 'The synchronization result is pending verification.',
++        imported: 'The newest workbook was imported. Check the active source in the workbook status.',
++        unchanged: 'The newest eligible workbook is unchanged.',
++        older_than_active: 'Skipped because the active workbook is newer.',
++        source_unavailable: 'A workbook source could not be verified. The active data remains available.',
++        freshness_conflict: 'Conflicting workbooks have the same freshness. The active data was preserved.',
++        freshness_changed_before_commit: 'A newer upload arrived during processing. Check the workbook status.',
++      };
++      const message = statuses[String(result.status)];
++      if (!message) {
++        throw new Error(result.status === 'latest_invalid'
++          ? 'The newest workbook could not be validated. The active data was preserved.'
++          : 'A completed synchronization could not be verified.');
++      }
++      return { rosterType: effectiveType, message, coordinated: true };
++    }
+     return {
+       rosterType: effectiveType,
++      coordinated: false,
+       message: result.message || `${getRosterTypeLabel(effectiveType)} uploaded successfully.`,
+     };
+   }
+@@ -581,7 +716,7 @@
+       const upload = await importRosterFileWithReview(result.assets[0]);
+       setLastMessage(upload.message);
+       await loadRosterUploadStatuses();
+-      Alert.alert(`${getRosterTypeLabel(upload.rosterType)} uploaded`, upload.message);
++      Alert.alert(upload.coordinated ? 'Workbook result' : `${getRosterTypeLabel(upload.rosterType)} uploaded`, upload.message);
+     } catch (error: any) {
+       console.log('Schedule import error:', error);
+       Alert.alert('Import failed', error?.message || 'Could not import schedule.');
+@@ -608,7 +743,7 @@
+       const upload = await importRosterFile(result.assets[0], 'personnel_file');
+       setLastMessage(upload.message);
+       await loadRosterUploadStatuses();
+-      Alert.alert('Personnel File uploaded', upload.message);
++      Alert.alert(upload.coordinated ? 'Personnel File result' : 'Personnel File uploaded', upload.message);
+     } catch (error: any) {
+       console.log('Personnel File import error:', error);
+       Alert.alert('Import failed', error?.message || 'Could not import Personnel File.');
+@@ -640,7 +775,7 @@
+       const invalid = detected.filter((x: any) => !x.rosterType).map((x: any) => x.file.name);
+ 
+       if (invalid.length > 0) {
+-        Alert.alert('Invalid file name', `These files could not be detected:\n${invalid.join('\n')}\n\nFile names must contain Personnel File, Staff Data, Orientee Data, Admin, CC, GC, or Ambulatory.`);
++        Alert.alert('Invalid file name', `These files could not be detected:\n${invalid.join('\n')}\n\nFile names must contain Personnel File, Staff Data, Admin, CC, GC, or Ambulatory.`);
+         return;
+       }
+ 
+@@ -685,7 +820,7 @@
+         <View style={[s.modal, { maxHeight: Platform.OS === 'ios' ? '86%' : '90%' }]}>
+           <ProfileJourneyHero
+             title="Schedule Uploads"
+-            subtitle="Manual Excel imports and OneDrive sync for approved operational schedules."
++            subtitle="Google Drive transition ready (B138). Verified operational workbook imports."
+             eyebrow="OPERATIONS IMPORT"
+             kind="operation"
+             tone="coral"
+@@ -704,10 +839,11 @@
+ 
+ 
+           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+-            <View style={s.tabRow}>
+-              <TabButton label="Manual Upload" active={activeTab === 'manual'} onPress={() => setActiveTab('manual')} />
+-              <TabButton label="OneDrive Sync" active={activeTab === 'onedrive'} onPress={() => setActiveTab('onedrive')} />
+-            </View>
++            {(provider.mode === 'legacy' || provider.mode === 'google') && <View style={s.tabRow}>
++              <TabButton label={provider.mode === 'google' ? 'Upload Portal' : 'Manual Upload'} active={activeTab === 'manual'} onPress={() => setActiveTab('manual')} />
++              {provider.mode === 'legacy' && <TabButton label="OneDrive Sync" active={activeTab === 'onedrive'} onPress={() => setActiveTab('onedrive')} />}
++              <TabButton label="Google Drive" active={activeTab === 'google_drive'} onPress={() => setActiveTab('google_drive')} />
++            </View>}
+ 
+             <View style={s.statusBox}>
+               <View style={s.statusHeaderRow}>
+@@ -739,7 +875,18 @@
+               </View>
+             )}
+ 
+-            {activeTab === 'manual' ? (
++            {provider.mode === 'unknown' || provider.mode === 'transition' ? (
++              <View style={s.infoBox}><Text style={s.infoText}>Schedule provider is being verified. Upload and sync are temporarily unavailable.</Text></View>
++            ) : provider.mode === 'google' && activeTab === 'manual' ? (
++              <View style={s.simpleSectionCard}>
++                <Text style={s.simpleSectionTitle}>Verified workbook upload</Text>
++                <Text style={s.simpleSectionCaption}>Sign in to the upload portal. Choose CC, GC, Ambulatory, Admin, Staff Data or Personnel Files and verify the Excel file name before uploading.</Text>
++                <TouchableOpacity accessibilityRole="button" style={[s.uploadButton, !provider.portalEnabled && { opacity: 0.55 }]} disabled={!provider.portalEnabled} onPress={openGoogleUploadPortal}>
++                  <Text style={s.uploadText}>{provider.portalEnabled ? 'Open DutySync Upload Portal' : 'Portal not enabled'}</Text>
++                </TouchableOpacity>
++                <Text style={s.simpleSectionCaption}>Check the upload receipt for the import result. Orientee Data remains app-managed.</Text>
++              </View>
++            ) : activeTab === 'manual' ? (
+               <>
+                 <View style={s.infoBox}>
+                   <Text style={s.infoText}>File name must include Personnel File, Admin, CC, GC, or Ambulatory.</Text>
+@@ -776,7 +923,7 @@
+                   <Text style={s.multiUploadText}>Upload Multiple Schedule Files</Text>
+                 </TouchableOpacity>
+               </>
+-            ) : (
++            ) : activeTab === 'onedrive' ? (
+               <OneDriveSyncPanel
+                 settings={syncSettings}
+                 setSettings={setSyncSettings}
+@@ -789,6 +936,8 @@
+                 onSyncNow={requestOneDriveSyncNow}
+                 onSyncRoster={requestOneDriveSyncByRoster}
+               />
++            ) : (
++              <GoogleDriveSyncPanel user={user} active={visible && activeTab === 'google_drive'} onImported={loadRosterUploadStatuses} provider={provider} freshProvider={freshProvider} />
+             )}
+ 
+             <TouchableOpacity style={s.cancelButton} onPress={onClose}>
+@@ -832,6 +981,8 @@
+ }
+ 
+ function TabButton({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
++  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
++  const s = appearance.styles;
+   return (
+     <TouchableOpacity style={[s.tabBtn, active && s.tabBtnOn]} onPress={onPress} activeOpacity={0.85}>
+       <Text style={[s.tabText, active && s.tabTextOn]}>{label}</Text>
+@@ -862,6 +1013,9 @@
+   onSyncNow: () => void;
+   onSyncRoster: (rosterType: UploadStatusKind) => void;
+ }) {
++  const appearanceColor = useAppearanceColor();
++  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
++  const s = appearance.styles;
+   const webhookUrl = 'https://us-central1-staff-request-app.cloudfunctions.net/oneDriveScheduleWebhook';
+   const [showAdvanced, setShowAdvanced] = React.useState(false);
+   const [showSelectedSync, setShowSelectedSync] = React.useState(false);
+@@ -921,7 +1075,7 @@
+                 disabled={busy || syncingNow}
+                 activeOpacity={0.85}
+               >
+-                {busy ? <ActivityIndicator color={colors.navy} /> : <Text style={s.rosterSyncBtnText}>{getShortRosterTypeLabel(type)}</Text>}
++                {busy ? <ActivityIndicator color={appearanceColor(colors.navy, 'text')} /> : <Text style={s.rosterSyncBtnText}>{getShortRosterTypeLabel(type)}</Text>}
+               </TouchableOpacity>
+             );
+           })}
+@@ -977,7 +1131,7 @@
+               <View key={event.id} style={s.timelineItem}>
+                 <View style={s.timelineItemTop}>
+                   <Text style={s.timelineFileName}>{event.fileName}</Text>
+-                  <Text style={[s.timelineBadge, getTimelineBadgeStyle(event.status)]}>{formatSyncEventStatus(event.status)}</Text>
++                  <Text style={[s.timelineBadge, getTimelineBadgeStyle(event.status, s)]}>{formatSyncEventStatus(event.status)}</Text>
+                 </View>
+                 <Text style={s.timelineItemMeta}>{event.rosterType ? `${event.rosterType} • ` : ''}{event.createdAtText}</Text>
+                 {!!event.message && <Text style={s.timelineMessage} numberOfLines={3} ellipsizeMode="tail">{sanitizeSyncMessage(event.message)}</Text>}
+@@ -1015,7 +1169,7 @@
+           </View>
+ 
+           <TouchableOpacity style={[s.saveBtn, (saving || syncingNow) && { opacity: 0.6 }]} onPress={onSave} disabled={saving || syncingNow}>
+-            {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.saveText}>Save connection</Text>}
++            {saving ? <ActivityIndicator color={appearanceColor(colors.navy, 'onFilledAction')} /> : <Text style={s.saveText}>Save connection</Text>}
+           </TouchableOpacity>
+         </View>
+       )}
+@@ -1101,6 +1255,9 @@
+ }
+ 
+ function SyncInput({ label, value, onChangeText, placeholder, multiline = false }: any) {
++  const appearanceColor = useAppearanceColor();
++  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
++  const s = appearance.styles;
+   return (
+     <View style={s.syncField}>
+       <Text style={s.syncLabel}>{label}</Text>
+@@ -1108,7 +1265,7 @@
+         value={value}
+         onChangeText={onChangeText}
+         placeholder={placeholder || label}
+-        placeholderTextColor={colors.mutedText}
++        placeholderTextColor={appearanceColor(colors.mutedText, 'placeholder')}
+         multiline={multiline}
+         autoCapitalize="none"
+         style={[s.syncInput, multiline && s.syncInputMulti]}
+@@ -1118,6 +1275,8 @@
+ }
+ 
+ function SyncStatus({ label, value }: { label: string; value: string }) {
++  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
++  const s = appearance.styles;
+   return (
+     <View style={s.syncStatusItem}>
+       <Text style={s.syncStatusLabel}>{label}</Text>
+@@ -1127,6 +1286,8 @@
+ }
+ 
+ function SyncLiveBanner({ settings }: { settings: OneDriveSyncSettings }) {
++  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
++  const s = appearance.styles;
+   const state = getSyncHealthState(settings);
+ 
+   return (
+@@ -1284,7 +1445,7 @@
+   return value ? value.replace(/_/g, ' ') : 'Unknown';
+ }
+ 
+-function getTimelineBadgeStyle(status: string) {
++function getTimelineBadgeStyle(status: string, s: typeof baseReviewedStyles) {
+   const value = normalizeSyncStatus(status);
+   if (value === 'done') return s.timelineBadgeDone;
+   if (value.includes('imported')) return s.timelineBadgeDone;
+@@ -1449,42 +1610,9 @@
+   return toIsoDate(new Date());
+ }
+ 
+-async function checkDailyUploadLimit(rosterType: RosterType) {
+-  const id = `${todayIso()}_${rosterType}`;
+-  const ref = doc(db, 'rosterUploadDailyLimits', id);
+-  const snap = await getDoc(ref);
+-  const data = snap.exists() ? snap.data() : {};
+-  const lastUploadAt: any = data?.lastUploadAt || null;
+-
+-  if (!lastUploadAt) return { allowed: true, count: Number(data?.count || 0) };
+-
+-  const lastDate =
+-    typeof lastUploadAt?.toDate === 'function'
+-      ? lastUploadAt.toDate()
+-      : typeof lastUploadAt?.seconds === 'number'
+-        ? new Date(lastUploadAt.seconds * 1000)
+-        : new Date(lastUploadAt);
+-
+-  const threeHours = 3 * 60 * 60 * 1000;
+-  const allowed = Number.isNaN(lastDate.getTime()) ? true : Date.now() - lastDate.getTime() >= threeHours;
+-
+-  return { allowed, count: Number(data?.count || 0) };
+-}
+-
+-async function incrementDailyUploadCount(rosterType: RosterType, sourceFile: string, count: number) {
+-  const id = `${todayIso()}_${rosterType}`;
+-  await setDoc(
+-    doc(db, 'rosterUploadDailyLimits', id),
+-    {
+-      date: todayIso(),
+-      rosterType,
+-      count,
+-      sourceFile,
+-      updatedAt: serverTimestamp(),
+-    },
+-    { merge: true }
+-  );
+-}
++
++
++
+ 
+ function detectRosterType(fileName: string): RosterType | null {
+   const name = String(fileName || '').toLowerCase();
+@@ -1501,9 +1629,6 @@
+   const name = String(fileName || '').toLowerCase();
+   if (name.includes('staff data') || name.includes('staff directory') || name.includes('staff-data')) {
+     return 'staff_data';
+-  }
+-  if (name.includes('orientee data') || name.includes('orientee directory') || name.includes('orientee-data')) {
+-    return 'orientee_data';
+   }
+   if (name.includes('personnel file') || name.includes('personal file') || name.includes('personnel files') || name.includes('personal files') || /(^|[^a-z])pf([^a-z]|$)/.test(name) || /(^|[^a-z])files([^a-z]|$)/.test(name)) {
+     return 'personnel_file';
+@@ -1895,121 +2020,7 @@
+   return parts.join(' - ');
+ }
+ 
+-async function saveEmployeeRosters(rows: ParsedRosterRow[], uploadKey: string) {
+-  const grouped: Record<string, Omit<EmployeeRosterDoc, 'rosterHash'>> = {};
+-
+-  rows.forEach((row) => {
+-    const docId = `${row.rosterType}_${row.employeeIdNormalized}_${row.year}_p${row.period}`;
+-
+-    if (!grouped[docId]) {
+-      grouped[docId] = {
+-        rosterType: row.rosterType,
+-        employeeId: row.employeeId,
+-        employeeIdNormalized: row.employeeIdNormalized,
+-        employeeName: row.employeeName,
+-        employeeNameKey: normalizeText(row.employeeName),
+-        period: row.period,
+-        year: row.year,
+-        startDate: row.date,
+-        endDate: row.date,
+-        sourceFile: row.sourceFile,
+-        shifts: {},
+-      };
+-    }
+-
+-    if (row.date < grouped[docId].startDate) grouped[docId].startDate = row.date;
+-    if (row.date > grouped[docId].endDate) grouped[docId].endDate = row.date;
+-
+-    const codeKey = normalizeShiftCode(row.shiftCode);
+-
+-    grouped[docId].shifts[row.date] = {
+-      code: row.shiftCode,
+-      codeKey,
+-      type: row.shiftType,
+-      label: row.shiftLabel,
+-      startTime: row.startTime,
+-      endTime: row.endTime,
+-      rosterType: row.effectiveRosterType || row.rosterType,
+-      period: row.period,
+-      year: row.year,
+-    };
+-  });
+-
+-  const entries = Object.entries(grouped).map(([docId, data]) => {
+-    const rosterHash = makeRosterHash(data);
+-    return [docId, { ...data, rosterHash }] as const;
+-  });
+-
+-  let batch = writeBatch(db);
+-  let pending = 0;
+-  let written = 0;
+-  let skipped = 0;
+-  const existingDocs = await loadExistingDocsByIds('employeeRosters', entries.map(([docId]) => docId));
+-
+-  for (const [docId, data] of entries) {
+-    const ref = doc(db, 'employeeRosters', docId);
+-    const existing = existingDocs.get(docId);
+-    const oldHash = existing ? String(existing.rosterHash || '') : '';
+-
+-    if (oldHash === data.rosterHash) {
+-      skipped++;
+-      continue;
+-    }
+-
+-    batch.set(
+-      ref,
+-      {
+-        ...data,
+-        uploadKey,
+-        uploadedAt: serverTimestamp(),
+-      },
+-      { merge: false }
+-    );
+-
+-    written++;
+-    pending++;
+-
+-    if (pending >= 400) {
+-      await batch.commit();
+-      batch = writeBatch(db);
+-      pending = 0;
+-    }
+-  }
+-
+-  if (pending > 0) await batch.commit();
+-
+-  const expectedDocIds = new Set(entries.map(([docId]) => docId));
+-  const first = rows[0];
+-  let deleted = 0;
+-
+-  if (first) {
+-    const existingSnap = await getDocs(query(
+-      collection(db, 'employeeRosters'),
+-      where('rosterType', '==', first.rosterType),
+-      where('period', '==', first.period),
+-      where('year', '==', first.year)
+-    ));
+-
+-    let deleteBatch = writeBatch(db);
+-    let deletePending = 0;
+-
+-    for (const existingDoc of existingSnap.docs) {
+-      if (expectedDocIds.has(existingDoc.id)) continue;
+-      deleteBatch.delete(existingDoc.ref);
+-      deleted++;
+-      deletePending++;
+-      if (deletePending >= 400) {
+-        await deleteBatch.commit();
+-        deleteBatch = writeBatch(db);
+-        deletePending = 0;
+-      }
+-    }
+-
+-    if (deletePending > 0) await deleteBatch.commit();
+-  }
+-
+-  return { total: entries.length, written, skipped, deleted };
+-}
++
+ 
+ 
+ function isRosterDayCountCode(code: any) {
+@@ -2040,319 +2051,9 @@
+ function getUploadUserId(user: any) {
+   return String(user?.employeeId || user?.id || user?.email || '').trim();
+ }
+-async function saveCoverageSummaries(rows: ParsedRosterRow[], rosterType: RosterType, sourceFile: string) {
+-  const grouped: Record<string, Omit<CoverageSummary, 'summaryHash'>> = {};
+-
+-  rows.forEach((row) => {
+-    if (!grouped[row.date]) {
+-      grouped[row.date] = {
+-        date: row.date,
+-        rosterType,
+-        ccDay: 0,
+-        ccNight: 0,
+-        gcDay: 0,
+-        gcNight: 0,
+-        erDay: 0,
+-        erNight: 0,
+-        activePftClinic: 0,
+-        activePrClinic: 0,
+-        activeBronchoscopyClinic: 0,
+-        activeAmbulatoryClinic: 0,
+-        racdCoordinator: 0,
+-        educator9D: 0,
+-        supervisorDay: 0,
+-        supervisorNight: 0,
+-        adminDay: 0,
+-        shortDay: 0,
+-        educationShift: 0,
+-        other: 0,
+-        vacation: 0,
+-        off: 0,
+-        totalRows: 0,
+-        sourceFile,
+-      };
+-    }
+-
+-    grouped[row.date].totalRows++;
+-
+-    const code = normalizeShiftCode(row.shiftCode);
+-
+-    if (!code) {
+-      grouped[row.date].off++;
+-      return;
+-    }
+-
+-    const analysis = analyzeCoverageCode(code, rosterType);
+-
+-    if (analysis.isLeave) {
+-      grouped[row.date].vacation++;
+-      return;
+-    }
+-
+-    if (analysis.isOff) {
+-      grouped[row.date].off++;
+-      return;
+-    }
+-
+-    if (isSupervisorShiftCode(code)) {
+-      if (['DS', 'AD', 'PD', 'GDS'].includes(code)) grouped[row.date].supervisorDay++;
+-      if (['NS', 'AN', 'PN', 'GNS'].includes(code)) grouped[row.date].supervisorNight++;
+-      return;
+-    }
+-
+-    if (code === 'ED') {
+-      grouped[row.date].educationShift++;
+-      return;
+-    }
+-
+-    if (isEducation9DCode(code)) {
+-      grouped[row.date].educator9D++;
+-      return;
+-    }
+-
+-    if (code.startsWith('9')) {
+-      grouped[row.date].adminDay++;
+-      return;
+-    }
+-
+-    if (code.startsWith('6')) {
+-      grouped[row.date].shortDay++;
+-      return;
+-    }
+-
+-    if (analysis.clinic === 'pft') grouped[row.date].activePftClinic++;
+-    if (analysis.clinic === 'pr') grouped[row.date].activePrClinic++;
+-    if (analysis.clinic === 'bronchoscopy') grouped[row.date].activeBronchoscopyClinic++;
+-    if (analysis.clinic === 'ambulatory') grouped[row.date].activeAmbulatoryClinic++;
+-    if (analysis.clinic === 'racd') grouped[row.date].racdCoordinator++;
+-
+-    if (analysis.area === 'er' && analysis.shift === 'day') grouped[row.date].erDay++;
+-    if (analysis.area === 'er' && analysis.shift === 'night') grouped[row.date].erNight++;
+-    if (analysis.area === 'cc' && analysis.shift === 'day') grouped[row.date].ccDay++;
+-    if (analysis.area === 'cc' && analysis.shift === 'night') grouped[row.date].ccNight++;
+-    if (analysis.area === 'gc' && analysis.shift === 'day') grouped[row.date].gcDay++;
+-    if (analysis.area === 'gc' && analysis.shift === 'night') grouped[row.date].gcNight++;
+-
+-    if (
+-      !analysis.shift &&
+-      !analysis.area &&
+-      !analysis.clinic &&
+-      code !== 'ED' &&
+-      !code.startsWith('9') &&
+-      !code.startsWith('6') &&
+-      !isSupervisorShiftCode(code)
+-    ) {
+-      grouped[row.date].other++;
+-    }
+-  });
+-
+-  const entries = Object.values(grouped).map((summary) => ({
+-    ...summary,
+-    summaryHash: makeSummaryHash(summary),
+-  }));
+-
+-  let batch = writeBatch(db);
+-  let pending = 0;
+-  let written = 0;
+-  let skipped = 0;
+-  const existingDocs = await loadExistingDocsByIds('rosterDailyCoverage', entries.map((summary) => `${summary.date}_${rosterType}`));
+-
+-  for (const summary of entries) {
+-    const ref = doc(db, 'rosterDailyCoverage', `${summary.date}_${rosterType}`);
+-    const existing = existingDocs.get(`${summary.date}_${rosterType}`);
+-    const oldHash = existing ? String(existing.summaryHash || '') : '';
+-
+-    if (oldHash === summary.summaryHash) {
+-      skipped++;
+-      continue;
+-    }
+-
+-    batch.set(
+-      ref,
+-      {
+-        ...summary,
+-        uploadedAt: serverTimestamp(),
+-      },
+-      { merge: false }
+-    );
+-
+-    written++;
+-    pending++;
+-
+-    if (pending >= 400) {
+-      await batch.commit();
+-      batch = writeBatch(db);
+-      pending = 0;
+-    }
+-  }
+-
+-  if (pending > 0) await batch.commit();
+-
+-  return { total: entries.length, written, skipped };
+-}
+-
+-async function saveSwapAvailabilityIndex(rows: ParsedRosterRow[], rosterType: RosterType, sourceFile: string) {
+-  const grouped: Record<string, Omit<SwapAvailabilitySummary, 'hash'>> = {};
+-  const contextGrouped: Record<string, Omit<SwapDailyContextSummary, 'hash'>> = {};
+-  const seenByGroup: Record<string, Set<string>> = {};
+-  const workContext = buildSwapWorkContext(rows, rosterType);
+-
+-  rows.forEach((row) => {
+-    const analysis = analyzeCoverageCode(row.shiftCode, rosterType);
+-    const context = getSwapWorkContext(workContext, row);
+-    const contextId = `${row.date}_${rosterType}_context`;
+-
+-    if (!contextGrouped[contextId]) {
+-      contextGrouped[contextId] = {
+-        id: contextId,
+-        date: row.date,
+-        rosterType,
+-        sourceFile,
+-        employees: [],
+-      };
+-    }
+-
+-    contextGrouped[contextId].employees.push({
+-      employeeId: row.employeeId,
+-      employeeIdNormalized: row.employeeIdNormalized,
+-      employeeName: row.employeeName,
+-      rosterType: row.effectiveRosterType || row.rosterType,
+-      shiftCode: row.shiftCode,
+-      shiftLabel: row.shiftLabel,
+-      shift: context.shift,
+-      isWorking: context.isWorking,
+-      prevWork: context.prevWork,
+-      nextWork: context.nextWork,
+-      workRunLength: context.workRunLength,
+-      workRunPosition: context.workRunPosition,
+-      hasSupervisorShift: context.hasSupervisorShift,
+-    });
+-
+-    if (!analysis.shift || analysis.isOff || analysis.isLeave) return;
+-
+-    const id = `${row.date}_${rosterType}_${analysis.shift}`;
+-    if (!grouped[id]) {
+-      grouped[id] = {
+-        id,
+-        date: row.date,
+-        rosterType,
+-        shift: analysis.shift,
+-        sourceFile,
+-        candidates: [],
+-      };
+-      seenByGroup[id] = new Set<string>();
+-    }
+-
+-    if (seenByGroup[id].has(row.employeeIdNormalized)) return;
+-    seenByGroup[id].add(row.employeeIdNormalized);
+-
+-    grouped[id].candidates.push({
+-      employeeId: row.employeeId,
+-      employeeIdNormalized: row.employeeIdNormalized,
+-      employeeName: row.employeeName,
+-      rosterType: row.effectiveRosterType || row.rosterType,
+-      sourceRosterType: row.rosterType,
+-      area: analysis.area || analysis.clinic || row.effectiveRosterType || row.rosterType,
+-      shiftCode: row.shiftCode,
+-      shiftLabel: row.shiftLabel,
+-      date: row.date,
+-      shift: analysis.shift,
+-      prevWork: context.prevWork,
+-      nextWork: context.nextWork,
+-      workRunLength: context.workRunLength,
+-      workRunPosition: context.workRunPosition,
+-      isMiddleOfWorkRun: context.isMiddleOfWorkRun,
+-      hasSupervisorShift: context.hasSupervisorShift,
+-    });
+-  });
+-
+-  const entries = Object.values(grouped).map((summary) => {
+-    summary.candidates.sort((a, b) => a.employeeName.localeCompare(b.employeeName, 'en'));
+-    return {
+-      ...summary,
+-      hash: makeSwapAvailabilityHash(summary),
+-    };
+-  });
+-
+-  const contextEntries = Object.values(contextGrouped).map((summary) => {
+-    summary.employees.sort((a, b) => a.employeeName.localeCompare(b.employeeName, 'en'));
+-    return {
+-      ...summary,
+-      hash: makeSwapDailyContextHash(summary),
+-    };
+-  });
+-
+-  let batch = writeBatch(db);
+-  let pending = 0;
+-  let written = 0;
+-  let skipped = 0;
+-  const existingDocs = await loadExistingDocsByIds('swapAvailabilityIndex', [
+-    ...entries.map((summary) => summary.id),
+-    ...contextEntries.map((summary) => summary.id),
+-  ]);
+-
+-  for (const summary of entries) {
+-    const ref = doc(db, 'swapAvailabilityIndex', summary.id);
+-    const existing = existingDocs.get(summary.id);
+-    const oldHash = existing ? String(existing.hash || '') : '';
+-
+-    if (oldHash === summary.hash) {
+-      skipped++;
+-      continue;
+-    }
+-
+-    batch.set(
+-      ref,
+-      {
+-        ...summary,
+-        updatedAt: serverTimestamp(),
+-      },
+-      { merge: false }
+-    );
+-
+-    written++;
+-    pending++;
+-
+-    if (pending >= 400) {
+-      await batch.commit();
+-      batch = writeBatch(db);
+-      pending = 0;
+-    }
+-  }
+-
+-  for (const summary of contextEntries) {
+-    const ref = doc(db, 'swapAvailabilityIndex', summary.id);
+-    const existing = existingDocs.get(summary.id);
+-    const oldHash = existing ? String(existing.hash || '') : '';
+-
+-    if (oldHash === summary.hash) {
+-      skipped++;
+-      continue;
+-    }
+-
+-    batch.set(
+-      ref,
+-      {
+-        ...summary,
+-        updatedAt: serverTimestamp(),
+-      },
+-      { merge: false }
+-    );
+-
+-    written++;
+-    pending++;
+-
+-    if (pending >= 400) {
+-      await batch.commit();
+-      batch = writeBatch(db);
+-      pending = 0;
+-    }
+-  }
+-
+-  if (pending > 0) await batch.commit();
+-
+-  return { total: entries.length, written, skipped };
+-}
++
++
++
+ 
+ function buildSwapWorkContext(rows: ParsedRosterRow[], rosterType: RosterType) {
+   const byEmployee: Record<string, ParsedRosterRow[]> = {};
+@@ -2467,30 +2168,7 @@
+   return rows;
+ }
+ 
+-async function saveOnCallDaily(rows: ParsedOnCallDay[]) {
+-  let batch = writeBatch(db);
+-  let pending = 0;
+-  let written = 0;
+-  let skipped = 0;
+-  const existingDocs = await loadExistingDocsByIds('onCallDaily', rows.map((row) => row.date));
+-
+-  for (const row of rows) {
+-    const ref = doc(db, 'onCallDaily', row.date);
+-    const existing = existingDocs.get(row.date);
+-    const oldHash = existing ? String(existing.hash || '') : '';
+-    if (oldHash === row.hash) { skipped++; continue; }
+-
+-    batch.set(ref, {
+-      ...row,
+-      updatedAt: serverTimestamp(),
+-    }, { merge: false });
+-    written++;
+-    pending++;
+-    if (pending >= 400) { await batch.commit(); batch = writeBatch(db); pending = 0; }
+-  }
+-  if (pending > 0) await batch.commit();
+-  return { total: rows.length, written, skipped };
+-}
++
+ 
+ function findRowIndex(matrix: any[][], keyword: string): number {
+   return matrix.findIndex((row) =>
+@@ -2547,7 +2225,7 @@
+   return new Date(year, month, day);
+ }
+ 
+-const s = StyleSheet.create({
++const baseReviewedStyles = StyleSheet.create({
+   journeyCloseButton: { width: 46, height: 46, borderRadius: 17, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(255,255,255,0.10)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
+   overlay: {
+     flex: 1,
+@@ -3351,7 +3029,7 @@
+   smallBtn: { flex: 1, minHeight: 48, borderRadius: 18, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+   smallBtnText: { ...typography.caption, color: colors.coral, fontWeight: '900' },
+   saveBtn: { flex: 1, minHeight: 48, borderRadius: 18, backgroundColor: colors.coral, alignItems: 'center', justifyContent: 'center' },
+-  saveText: { ...typography.caption, color: '#FFFFFF', fontWeight: '900' },
++  saveText: { ...typography.caption, color: colors.navy, fontWeight: '900' },
+ });
+ function ensureSixWeekDateColumns(matrix: any[][], columns: number[]) {
+   const clean = [...new Set(columns)].filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
+@@ -3362,3 +3040,167 @@
+   }
+   return result;
+ }
++
++type GoogleSyncArea = 'cc' | 'gc' | 'ambulatory' | 'admin' | 'staff_data' | 'personnel_file';
++type GoogleSyncRow = { status: string; code: string; fileName: string; updatedAtMs: number; lastAcceptedAtMs: number; errorsCount: number; warningsCount: number; history: { status: string; code: string; fileName: string; atMs: number }[] };
++type WorkbookFreshnessStatus = {
++  activeSource: 'google_drive' | 'onedrive' | 'manual_upload';
++  sourceContentModifiedAt?: string;
++  lastSuccessfulImportAt?: string;
++  outcome?: 'unchanged' | 'imported' | 'source_unavailable' | 'latest_invalid' | 'freshness_conflict' | 'active_baseline_unverified';
++};
++type GoogleSyncStatus = {
++  configured: boolean;
++  autoEnabled: boolean;
++  oneDriveEnabled: boolean;
++  types: Record<GoogleSyncArea, GoogleSyncRow>;
++  arbitration?: { enabled: boolean; rows: Partial<Record<GoogleSyncArea, WorkbookFreshnessStatus>> };
++};
++const WORKBOOK_SOURCE_LABELS = { google_drive: 'Google Drive', onedrive: 'OneDrive', manual_upload: 'Manual Upload' };
++const FRESHNESS_STATUS_LABELS = {
++  unchanged: 'Skipped · same content', imported: 'Imported', source_unavailable: 'Source unavailable',
++  latest_invalid: 'Latest workbook failed validation', freshness_conflict: 'Conflicting versions',
++  active_baseline_unverified: 'Active version needs verification',
++};
++const GOOGLE_SYNC_AREAS: GoogleSyncArea[] = ['cc', 'gc', 'ambulatory', 'admin', 'staff_data', 'personnel_file'];
++const GOOGLE_STATUS_LABELS: Record<string, string> = { imported: 'Imported', unchanged: 'No changes', downloading: 'Downloading', importing: 'Importing', busy: 'Another import is active', failed: 'Failed', review_required: 'Review before retry', disabled: 'Disabled', queued: 'Queued', retry_queued: 'Retry queued', retired: 'Managed in Orientee Directory', paused: 'Import paused', onedrive_auto_active: 'OneDrive automatic sync is active' };
++
++function GoogleDriveSyncPanel({ user, active, onImported, provider, freshProvider }: { user?: any; active: boolean; onImported: () => Promise<void>; provider: ProviderView; freshProvider: (expected: ProviderMode) => Promise<ProviderView> }) {
++  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
++  const s = appearance.styles;
++  const [settings, setSettings] = useState<GoogleSyncStatus | null>(null);
++  const [googleProgress, setGoogleProgress] = useState<Partial<Record<GoogleSyncArea, 'checking' | 'syncing' | 'verified' | 'review'>>>({});
++  const [busy, setBusy] = useState(false);
++  const [notice, setNotice] = useState('');
++  const [showHistory, setShowHistory] = useState(false);
++  const mounted = React.useRef(true);
++  const syncing = React.useRef(false);
++  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
++  const owner = String(user?.role || '').trim().toLowerCase() === 'owner';
++  const canSync = provider.mode === 'google' && settings?.configured === true && settings?.autoEnabled === true && settings?.oneDriveEnabled === false;
++  async function call(payload: { action: 'status' } | { action: 'sync'; type: GoogleSyncArea; force: false }, timeout = 30000, expectedUid?: string): Promise<any> {
++    const authUser = auth.currentUser;
++    if (!authUser) throw new Error('Sign in again before using Google Drive sync.');
++    const idToken = await authUser.getIdToken();
++    if (payload.action === 'sync') await freshProvider('google');
++    if (auth.currentUser?.uid !== authUser.uid || (expectedUid && expectedUid !== authUser.uid)) throw new Error('Your account changed. Sync stopped.');
++    const callable = httpsCallable(cloudFunctions, 'googleDriveScheduleSyncApi', { timeout });
++    return (await callable({ ...payload, idToken })).data;
++  }
++  async function refresh() {
++    if (!owner || syncing.current) return;
++    setBusy(true);
++    try { setSettings(await call({ action: 'status' })); setNotice(''); }
++    catch { setSettings(null); setNotice('Google Drive is not available. Check the server release or Owner access.'); }
++    finally { setBusy(false); }
++  }
++  useEffect(() => { if (active && owner) { void refresh(); } }, [active, owner, provider.mode]);
++  const hasSyncInProgress = Object.values(googleProgress).some(phase => phase === 'checking' || phase === 'syncing');
++  useEffect(() => {
++    if (!active || !owner || !hasSyncInProgress) return;
++    const uid = auth.currentUser?.uid;
++    if (!uid) return;
++    let cancelled = false;
++    let reading = false;
++    const timer = setInterval(async () => {
++      if (reading || cancelled || !syncing.current) return;
++      reading = true;
++      try {
++        const result = await call({ action: 'status' }, 20000, uid);
++        if (!cancelled && mounted.current && auth.currentUser?.uid === uid && syncing.current) setSettings(result);
++      } catch {
++        // Keep the last verified server status while the poll is retried.
++      } finally {
++        reading = false;
++      }
++    }, 30000);
++    return () => { cancelled = true; clearInterval(timer); };
++  }, [active, owner, hasSyncInProgress]);
++  async function sync(areas: GoogleSyncArea[]) {
++    if (!owner || busy || syncing.current || !canSync) return;
++    syncing.current = true;
++    setBusy(true); setNotice('');
++    setGoogleProgress(previous => ({ ...previous, ...Object.fromEntries(areas.map(type => [type, 'checking'])) }));
++    const results: string[] = [];
++    let confirmed = 0;
++    try {
++      await freshProvider('google');
++      const uid = auth.currentUser?.uid;
++      if (!uid) throw new Error('Authentication is required.');
++      const status = await call({ action: 'status' }, 30000, uid);
++      if (status?.configured !== true || status?.autoEnabled !== true || status?.oneDriveEnabled !== false) throw new Error('Google Drive is not active on the server.');
++      for (const type of areas) {
++        if (!mounted.current) break;
++        setNotice(`Syncing ${getRosterTypeLabel(type)}...`);
++        setGoogleProgress(previous => ({ ...previous, [type]: 'syncing' }));
++        const r = await call({ action: 'sync', type, force: false }, 540000, uid);
++        const summary = summarizeGoogleResult(r, type);
++        setGoogleProgress(previous => ({ ...previous, [type]: summary.ok && summary.count > 0 ? 'verified' : 'review' }));
++        results.push(`${getRosterTypeLabel(type)}: ${summary.ok ? `Confirmed (${summary.count} scope(s))` : `Needs review (${summary.count} confirmed, ${summary.review} pending)`}`);
++        if (!summary.ok) break;
++        confirmed++;
++      }
++      setNotice([...results, ...(confirmed < areas.length ? ['Not all requested imports were confirmed. Review status before retrying.'] : [])].join('\n'));
++      await onImported();
++      try { setSettings(await call({ action: 'status' }, 30000, uid)); } catch { setSettings(null); }
++    } catch { setSettings(null); setNotice([...results, 'Sync did not return a confirmed result. Refresh status before retrying.'].join('\n')); }
++    finally {
++      syncing.current = false;
++      if (mounted.current) {
++        setBusy(false);
++        setGoogleProgress(previous => Object.fromEntries(Object.entries(previous).map(([type, phase]) => [type, phase === 'checking' || phase === 'syncing' ? 'review' : phase])));
++      }
++    }
++  }
++  if (!owner) return <View style={s.infoBox}><Text style={s.infoText}>Only Owner can request immediate Google Drive sync. Approved uploaders can use the upload portal when enabled.</Text></View>;
++  return (
++    <View style={s.statusBox}>
++      <View style={s.statusHeaderRow}>
++        <Text style={s.infoTitle}>Google Drive Sync</Text>
++        <TouchableOpacity accessibilityRole="button" disabled={busy} onPress={() => { void refresh(); }} style={s.refreshButton}><Text style={s.refreshText}>Refresh</Text></TouchableOpacity>
++      </View>
++      <View style={s.infoBox}><Text style={s.infoText}>Uses one approved Google Drive folder for six workbook types. Automatic checks: 8 AM, 10 AM, 12 PM, 2 PM and 4 PM (Riyadh). Only changed content is imported.</Text></View>
++      {!canSync && <View style={s.infoBox}><Text style={s.infoText}>{provider.mode !== 'google' ? 'Google Drive awaits the protected transition. Current import options remain available.' : 'Google Drive activation is not yet verified. Sync is disabled.'}</Text></View>}
++      {!!settings && (
++        <>
++          <View style={s.statusCard}>
++            <Text style={s.statusTitle}>Automatic sync: {canSync ? 'Google Drive' : settings.oneDriveEnabled ? 'OneDrive' : 'Pending verification'}</Text>
++            <Text style={s.statusLine}>Provider changes are controlled by the protected server release.</Text>
++          </View>
++          <TouchableOpacity accessibilityRole="button" disabled={busy || !canSync} style={[s.uploadButton, (busy || !canSync) && { opacity: 0.5 }]} onPress={() => { void sync(GOOGLE_SYNC_AREAS); }}><Text style={s.uploadText}>Sync All Files</Text></TouchableOpacity>
++          <TouchableOpacity style={s.advancedToggle} onPress={() => setShowHistory(v => !v)}><Text style={s.advancedToggleText}>{showHistory ? 'Hide recent activity' : 'Show recent activity'}</Text></TouchableOpacity>
++          {GOOGLE_SYNC_AREAS.map(type => {
++            const row = settings.types?.[type];
++            const freshness = settings.arbitration?.rows?.[type];
++            return (
++            <View key={type} style={s.statusCard}>
++              <Text style={s.statusTitle}>{getRosterTypeLabel(type)}</Text>
++              <Text style={s.statusLine}>{freshness?.outcome ? FRESHNESS_STATUS_LABELS[freshness.outcome] : GOOGLE_STATUS_LABELS[row?.status] || row?.status || 'Not synced'}</Text>
++              {freshness && <>
++                <Text style={s.statusLine}>Active source · {WORKBOOK_SOURCE_LABELS[freshness.activeSource]}</Text>
++                <Text style={s.statusLine}>Source content updated · {formatUploadDate(freshness.sourceContentModifiedAt)}</Text>
++                <Text style={s.statusLine}>Last successful import · {formatUploadDate(freshness.lastSuccessfulImportAt)}</Text>
++              </>}
++              {(googleProgress[type] === 'checking' || googleProgress[type] === 'syncing' || ['downloading', 'importing', 'queued', 'retry_queued', 'busy'].includes(row?.status || '')) && (
++                <View style={s.progressWrap} accessibilityRole="progressbar" accessibilityLabel="Google Drive synchronization in progress">
++                  <ActivityIndicator color={colors.coral} />
++                  <Text style={s.progressHint}>{googleProgress[type] === 'checking' ? 'Checking current source and access…' : 'Synchronization is in progress. Waiting for server verification…'}</Text>
++                </View>
++              )}
++              {googleProgress[type] === 'verified' && <Text accessibilityRole="progressbar" accessibilityValue={{ min: 0, max: 100, now: 100 }} style={s.statusLine}>100% · Verified by the synchronization service</Text>}
++              {googleProgress[type] === 'review' && !busy && <Text style={s.statusLine}>Completion not confirmed. Refresh the server status before retrying.</Text>}
++              {!!row?.fileName && <Text style={s.statusLine}>{row.fileName}</Text>}
++              {!!row?.code && <Text style={s.statusLine}>Status code: {row.code}</Text>}
++              {showHistory && (row?.history || []).map((entry, index) => <View key={`${entry.atMs}-${index}`} style={s.infoBox}><Text style={s.infoText}>{formatUploadDate(new Date(entry.atMs))}: {GOOGLE_STATUS_LABELS[entry.status] || entry.status}{entry.code ? ` (${entry.code})` : ''}</Text></View>)}
++              {!!row?.lastAcceptedAtMs && <Text style={s.statusLine}>Last accepted: {formatUploadDate(new Date(row.lastAcceptedAtMs))}</Text>}
++              {row && (row.errorsCount > 0 || row.warningsCount > 0) && <Text style={s.statusLine}>Issues: {row.errorsCount} error(s), {row.warningsCount} warning(s)</Text>}
++              <TouchableOpacity accessibilityRole="button" disabled={busy || !canSync} style={[s.multiUploadButton, (busy || !canSync) && { opacity: 0.5 }]} onPress={() => { void sync([type]); }}><Text style={s.multiUploadText}>Sync</Text></TouchableOpacity>
++            </View>
++          ); })}
++        </>
++      )}
++      {busy && <ActivityIndicator color={colors.coral} />}
++      {!!notice && <View style={s.infoBox}><Text style={s.infoText}>{notice}</Text></View>}
++    </View>
++  );
++}

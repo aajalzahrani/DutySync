@@ -1,7 +1,11 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useState } from 'react';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { ADS_CONFIG, fetchAdsEnabledFromFirebase, getCachedAdsEnabled } from './adConfig';
+import InternalAnnouncementBanner from './appControl/InternalAnnouncementBanner';
 import { colors } from './theme';
+import { useAppSession } from './session/AppSessionContext';
 
 type AdPlacement =
   | 'profile'
@@ -13,10 +17,15 @@ type AdPlacement =
   | 'swapInbox'
   | 'default';
 
-function useFirebaseAdsEnabled() {
+function useFirebaseAdsEnabled(disabled = false) {
   const [enabled, setEnabled] = useState<boolean | null>(null);
 
   useEffect(() => {
+    if (disabled) {
+      setEnabled(false);
+      return;
+    }
+
     let alive = true;
 
     async function load() {
@@ -32,7 +41,7 @@ function useFirebaseAdsEnabled() {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [disabled]);
 
   return enabled;
 }
@@ -42,26 +51,27 @@ export default function DutySyncAdBanner({
 }: {
   placement?: AdPlacement;
 }) {
-  const adsEnabled = useFirebaseAdsEnabled();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.sponsoredWeb);
+  const s = appearance.styles;
+  const session = useAppSession();
+  const adsEnabled = useFirebaseAdsEnabled(session.isShowcaseActive);
   const compact = placement === 'dashboardModal' || placement === 'coverageSettings';
-
-  if (adsEnabled !== true) {
-    return null;
-  }
-
-  if (Platform.OS !== 'web') {
-    return null;
-  }
+  if (session.isShowcaseActive) return null;
 
   return (
-    <View style={[s.placeholder, compact && s.compactPlaceholder]}>
-      <Text style={s.badge}>Sponsored</Text>
-      <Text style={s.title}>Ads appear on supported mobile builds only</Text>
-    </View>
+    <>
+      <InternalAnnouncementBanner placement={placement} />
+      {adsEnabled === true && Platform.OS === 'web' ? (
+        <View style={[s.placeholder, compact && s.compactPlaceholder]}>
+          <Text style={s.badge}>Sponsored</Text>
+          <Text style={s.title}>Ads appear on supported mobile builds only</Text>
+        </View>
+      ) : null}
+    </>
   );
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   placeholder: {
     marginTop: 8,
     marginBottom: 18,

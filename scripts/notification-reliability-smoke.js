@@ -78,21 +78,19 @@ test("manual account blocks override active source access", () => {
   assert.equal(result.reason, "manual_disabled");
 });
 
-test("legacy account preference does not override an enabled device", async () => {
+test("unattested device rows cannot become delivery targets", async () => {
   const db = fakeDevicesDb([{ deviceId: "d1", employeeId: "1306", expoPushToken: "ExpoPushToken[active_token]", enabled: true, registrationStatus: "active", permissionStatus: "granted" }]);
   const targets = await notification.collectDeliveryTargets({ db, employee: { employeeId: "1306", notificationsEnabled: false }, employeeDocId: "001306" });
-  assert.equal(targets.length, 1);
-  assert.equal(targets[0].legacy, false);
+  assert.equal(targets.length, 0);
 });
 
-test("legacy fallback remains available when permitted", async () => {
+test("legacy employee pushToken is never a delivery fallback", async () => {
   const db = fakeDevicesDb([]);
   const targets = await notification.collectDeliveryTargets({ db, employee: { employeeId: "1306", pushToken: "ExpoPushToken[legacy_token]" }, employeeDocId: "001306" });
-  assert.equal(targets.length, 1);
-  assert.equal(targets[0].legacy, true);
+  assert.equal(targets.length, 0);
 });
 
-test("legacy disabled preference suppresses only legacy fallback", async () => {
+test("legacy notification preference cannot restore an untrusted fallback", async () => {
   const db = fakeDevicesDb([]);
   const targets = await notification.collectDeliveryTargets({ db, employee: { employeeId: "1306", pushToken: "ExpoPushToken[legacy_token]", notificationsEnabled: false }, employeeDocId: "001306" });
   assert.equal(targets.length, 0);
@@ -156,13 +154,11 @@ test("local post-query ordering is newest-first with deterministic equal-time ID
   );
 });
 
-test("app-created canonical notifications provide createdAt before canonicalization", () => {
+test("client notification producers use trusted server writers and server timestamps", () => {
   const directWriterFiles = [
     "app/BookingsScreen.tsx",
     "app/OperationsPortalScreen.tsx",
     "app/RequestsScreen.tsx",
-    "app/SwapInboxScreen.tsx",
-    "app/SwapRequestScreen.tsx",
   ];
   const writeMarkers = [
     "addDoc(collection(db, 'notifications')",
@@ -183,7 +179,7 @@ test("app-created canonical notifications provide createdAt before canonicalizat
       }
     });
   });
-  assert(writesChecked >= 11);
+  assert.equal(writesChecked, 0, "client code must not write notification documents directly");
 
   const functionsSource = source("functions/index.js");
   [
@@ -201,23 +197,21 @@ test("access requests notify only the primary owner employee", () => {
   const functionsSource = source("functions/index.js");
   assert(functionsSource.includes("const PRIMARY_OWNER_EMPLOYEE_ID = '7838'"));
   assert(functionsSource.includes("notifyPrimaryOwnerAboutAccessRequest"));
-  assert(!/collection\(['\"]employees['\"]\)\.where\(['\"]role['\"]/.test(functionsSource.slice(functionsSource.indexOf("notifyPrimaryOwnerAboutAccessRequest"), functionsSource.indexOf("async function assertOwner"))));
+  assert(!/collection\(['"]employees['"]\)\.where\(['"]role['"]/.test(functionsSource.slice(functionsSource.indexOf("notifyPrimaryOwnerAboutAccessRequest"), functionsSource.indexOf("async function assertOwner"))));
 });
 
-test("Trainer Updated uses the approved exact title and body template", () => {
-  const functionsSource = source("functions/index.js");
-  const start = functionsSource.indexOf("exports.notifyOrienteeTrainerAssignmentChanged");
-  const end = functionsSource.indexOf("async function getOperationRecipients", start);
-  const block = functionsSource.slice(start, end);
-  assert(block.includes("title: 'Trainer Updated'"));
-  assert(block.includes("Your assigned trainer has been changed to ${newTrainerDisplayName}."));
+test("Preceptor Updated preserves the legacy type and verified trigger behavior", async () => {
+  await require('./preceptor-notification-behavior-smoke.cjs').main();
 });
 
 test("Trainer Updated in-app creation does not require a push token", () => {
   const functionsSource = source("functions/index.js");
   const start = functionsSource.indexOf("exports.notifyOrienteeTrainerAssignmentChanged");
-  const end = functionsSource.indexOf("async function getOperationRecipients", start);
-  const block = functionsSource.slice(start, end);
+  const ts = require('typescript');
+  const tree = ts.createSourceFile('functions/index.js', functionsSource, ts.ScriptTarget.Latest, true);
+  const statement = tree.statements.find((node) => ts.isExpressionStatement(node) && ts.isBinaryExpression(node.expression) && node.expression.left.getText(tree) === 'exports.notifyOrienteeTrainerAssignmentChanged');
+  assert(start >= 0 && statement, 'the exact production trigger must exist');
+  const block = statement.getText(tree);
   assert(!block.includes("collectDeliveryTargets"));
   assert(block.includes("createNotificationOnce"));
 });
@@ -225,19 +219,33 @@ test("Trainer Updated in-app creation does not require a push token", () => {
 test("notification provider owns one canonical live listener", () => {
   const provider = source("app/notifications/NotificationProvider.tsx");
   assert.equal((provider.match(/onSnapshot\(/g) || []).length, 1);
-  assert.equal((provider.match(/buildCanonicalNotificationQuery\(db, notificationIdentity, pageLimit\)/g) || []).length, 2);
-  assert(provider.includes("where('employeeIdNormalized', '==', employeeId)"));
-  assert(provider.includes("limit(3)"));
-  assert(provider.includes("const unsubscribe = onSnapshot(liveQuery"));
-  assert(provider.includes("return unsubscribe"));
+
+  const identityStart = provider.indexOf("const notificationEmployeeId = viewerEmployeeId || employeeId");
+  const identityEnd = provider.indexOf("const publish = useCallback", identityStart);
+  assert(identityStart >= 0 && identityEnd > identityStart, "notification identity-safety block must remain present");
+  const identityBlock = provider.slice(identityStart, identityEnd);
+  assert.equal((identityBlock.match(/collection\(db,\s*['"]employeeNotificationIdentities['"]\)/g) || []).length, 0, 'Historical proof is verified on the server, not guessed by a client identity query');
+  assert.equal((identityBlock.match(/collection\(db,\s*['"]employees['"]\)/g) || []).length, 0);
+
+  assert(provider.includes("unsubscribe = onSnapshot(liveQuery"));
+  require('./notification-provider-lifecycle-proof.cjs').verifyProviderListenerLifecycle(provider);
   assert(provider.includes("refresh({ includeCanonical: false })"));
 });
 
-test("legacy notification queries and final merge behavior remain unchanged", () => {
+test("notification device metadata persists exact OTA identity and marks legacy clients unknown", () => {
+  const backend = source("functions/notificationReliability.js");
+  assert(backend.includes('"appVersion", "buildNumber", "runtimeVersion", "updateId"'));
+  assert(backend.includes('runtimeVersion: String(payload?.runtimeVersion || "").trim()'));
+  assert(backend.includes('updateId: String(payload?.updateId || "").trim().toLowerCase()'));
+});
+
+test("historical notification paging is server-authorized and preserves merge/read acknowledgement", () => {
   const provider = source("app/notifications/NotificationProvider.tsx");
-  assert(provider.includes("where('userId', '==', notificationIdentity.employeeIdLegacyNormalized)"));
-  assert(provider.includes("where('employeeId', '==', notificationIdentity.employeeIdLegacyNormalized)"));
-  assert(provider.includes("if (notificationIdentity.legacyUnique)"));
+  assert(!provider.includes("where('userId'"));
+  assert(!provider.includes("where('employeeId'"));
+  assert(provider.includes('historyPagerRef.current.load(notificationAuthUid'));
+  const proof = require('node:child_process').spawnSync(process.execPath, [path.join(ROOT, 'scripts/notification-history-client-smoke.cjs')], { cwd: ROOT, encoding: 'utf8', windowsHide: true });
+  assert.equal(proof.status, 0, proof.stderr);
   assert(!/readLegacy(?:User|Employee):[^\n]*orderBy/.test(provider));
   assert(provider.includes("const byId = new Map<string, NotificationItem>()"));
   assert(provider.includes("byId.set(item.id, item)"));
@@ -251,8 +259,8 @@ test("notification tap and response navigation use one allowlisted production re
   assert(routing.includes("route: 'Bookings'"));
   assert(routing.includes("operationReview ? 'SwapApprovals' : 'SwapInbox'"));
   assert(routing.includes("route: 'Events'"));
-  assert(routing.includes("route: 'MainTabs'"));
-  assert(alerts.includes("resolveNotificationRoute(item"));
+  assert(routing.includes("route: 'RequestDetails'"));
+  assert(/resolveNotificationRoute\s*\(\s*item\b/.test(alerts));
   assert(coordinator.includes("resolveNotificationRoute(pending"));
   assert(!alerts.includes("navigation.navigate('AccessRequests'"));
   assert(!alerts.includes("navigation.navigate('Bookings'"));
@@ -277,7 +285,7 @@ test("production notification query and registration helpers are wired", () => {
   const provider = source("app/notifications/NotificationProvider.tsx");
   const helper = source("app/notifications/notificationQuery.ts");
   assert(/import\s*\{[\s\S]*?buildCanonicalNotificationQuery[\s\S]*?\}\s*from '\.\/notificationQuery';/.test(provider));
-  assert(provider.includes("const liveQuery = buildCanonicalNotificationQuery(db, notificationIdentity, pageLimit)"));
+  assert(provider.includes("buildAuthenticatedNotificationQuery(db, notificationAuthUid, pageLimit)"));
   assert(provider.includes("buildCanonicalNotificationQuery(db, notificationIdentity, pageLimit)"));
   assert(helper.includes("export function buildCanonicalNotificationQuery"));
   assert(helper.includes("export function compareNotificationsNewestFirst"));
@@ -322,8 +330,13 @@ test("notification response dedupe and recipient validation are persisted", () =
 
 test("orientee users can open personal Alerts", () => {
   const home = source("app/HomeScreen.tsx");
-  assert(home.includes("onBell={() => navigation.navigate('Alerts', { user })}"));
-  assert(!home.includes("onBell={isOrientee ? undefined"));
+  const cardStart = home.indexOf("<TodayShiftCard");
+  const cardEnd = cardStart >= 0 ? home.indexOf("/>", cardStart) : -1;
+  assert(cardStart >= 0 && cardEnd > cardStart, "TodayShiftCard invocation is missing");
+  const cardInvocation = home.slice(cardStart, cardEnd + 2);
+  assert(cardInvocation.includes("onAlerts={() => navigation.navigate('Alerts', { user })}"));
+  assert(!cardInvocation.includes("isOrientee"));
+  assert(home.includes("onPress={onAlerts}"));
 });
 
 test("badge lifecycle follows the shared unread count", () => {
@@ -390,7 +403,7 @@ test("deleted legacy notification modules have no runtime references", () => {
   collect(path.join(ROOT, "app"));
   const combined = runtimeFiles.map(source).join("\n");
   ["shiftReminder", "sendPush", "useNotifications", "usePushNotifications"].forEach((name) => {
-    assert(!new RegExp(`(?:from|require\\s*\\()\\s*['\"][^'\"]*${name}`).test(combined), `${name} remains imported`);
+    assert(!new RegExp(`(?:from|require\\s*\\()\\s*['"][^'"]*${name}`).test(combined), `${name} remains imported`);
   });
 });
 

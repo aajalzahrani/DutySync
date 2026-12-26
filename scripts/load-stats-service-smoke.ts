@@ -218,7 +218,7 @@ await test('save uses exact selected ID, one merged write, and current metadata 
   assert.equal(result.documentId, '2026-07-14_DAY_CC');
   assert.equal(mock.writes.length, 1);
   assert.equal(mock.writes[0].collection, LOAD_STATS_COLLECTION);
-  assert.deepEqual(mock.writes[0].options, { merge: true });
+  assert.deepEqual(mock.writes[0].options, { merge: true, expectedRevision: 0 });
   assert.equal(mock.writes[0].payload.updatedAt, mock.timestamp);
   assert.equal(mock.writes[0].payload.updatedBy, '00123');
   assert.equal(mock.writes[0].payload.updatedByName, 'Test Actor');
@@ -238,6 +238,12 @@ await test('date, shift, and group changes alter only the exact save destination
     await service.saveLoadStats({ selection: target, areas: [], values: {}, ideals: {}, actor: {} });
   }
   assert.deepEqual(mock.writes.map((write) => write.id), targets.map(buildLoadStatsDocumentId));
+});
+
+await test('save forwards the loaded revision rather than silently resetting concurrency authority', async () => {
+  const mock=createMockAdapter();
+  await createLoadStatsService(mock.adapter).saveLoadStats({selection:selection('2026-07-14','DAY','er'),areas:['ER'],values:{ER:'34'},ideals:{ER:17},actor:{},expectedRevision:7});
+  assert.deepEqual(mock.writes[0].options,{merge:true,expectedRevision:7});
 });
 
 for (const staleOutcome of ['submitted', 'missing', 'error'] as const) {
@@ -331,10 +337,24 @@ await test('pure Load Stats source boundary excludes UI, Functions, and unrelate
   assert.doesNotMatch(serviceSource, /firebase|onSnapshot|getDocs|where\(|orderBy\(/i);
 });
 
-await test('production Firestore adapter is the only Load Stats client boundary', () => {
+await test('production adapter reads exact identity and sends save through the revision-guarded callable', async () => {
   const source = fs.readFileSync(path.join(process.cwd(), 'app', 'loadStats', 'loadStatsFirestoreService.ts'), 'utf8');
   assert.match(source, /getDoc\(doc\(db, collectionName, documentId\)\)/);
-  assert.match(source, /setDoc\(doc\(db, collectionName, documentId\), payload, options\)/);
+  assert.doesNotMatch(source, /setDoc\(/);
+  const calls:any[]=[];
+  const {productionModule}=require('./helpers/production-source-harness.cjs');
+  const adapter=productionModule('app/loadStats/loadStatsFirestoreService.ts',{
+    'firebase/firestore':{doc:(...args:any[])=>args,getDoc:async()=>({exists:()=>false}),serverTimestamp:()=>({syntheticServerTimestamp:true})},
+    '../firebaseConfig':{db:{},cloudFunctions:{}},
+    './loadStatsService':{createLoadStatsService},
+    '../viewAs/guardedFunctions':{httpsCallable:(_:unknown,name:string)=>async(payload:unknown)=>{calls.push({name,payload});}},
+  });
+  await adapter.saveLoadStats({selection:selection('2026-07-14','DAY','er'),areas:['ER'],values:{ER:'34'},ideals:{ER:17},actor:{employeeId:'forged',fullName:'forged'},expectedRevision:7});
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].name,'mutateLoadStatsShift');
+  assert.equal(calls[0].payload.expectedRevision,7);
+  assert.equal(calls[0].payload.documentId,'2026-07-14_DAY_ER');
+  for(const field of ['updatedAt','submittedAt','updatedBy','updatedByName'])assert.equal(field in calls[0].payload.data,false);
   assert.doesNotMatch(source, /getDocs|onSnapshot|where\(|orderBy\(/);
 });
 

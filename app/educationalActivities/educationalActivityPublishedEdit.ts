@@ -5,6 +5,7 @@ import {
   EducationalPerson,
 } from './educationalActivityTypes';
 import { normalizeAudienceKeys } from './educationalActivityDomain';
+import { educationalPolicyDefaults } from './educationalActivityPolicies';
 
 export type EducationalActivityEditorMode = 'create' | 'edit_draft' | 'edit_published';
 
@@ -54,6 +55,7 @@ export function publishedEducationalActivityDraft(
     audienceKeys.push('specific');
   }
   return {
+    ...educationalPolicyDefaults(activity),
     title: activity.title,
     description: activity.description || '',
     classification: activity.classification || 'General Education',

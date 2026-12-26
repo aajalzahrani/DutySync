@@ -1,0 +1,686 @@
+[
+  {
+    "index": 36,
+    "label": "Educator Hub UX + Back + Identity Parity v1.6.2",
+    "exit": 0,
+    "log": "remaining-gate-smokes/36-educator-hub-v162-ux-back-identity-smoke.log",
+    "command": [
+      "node",
+      "scripts/educator-hub-v162-ux-back-identity-smoke.js"
+    ],
+    "logSha256": "475314864BF818960FFF8201019B38D00862BC5BBC3AB5E8ACCB14A932D76A0D",
+    "logCapturedUtc": "2026-12-20T03:42:43.734637+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 37,
+    "label": "Educator Hub Spot Delete v1.6.6",
+    "exit": 0,
+    "log": "remaining-gate-smokes/37-educator-hub-spot-delete-v166-smoke.log",
+    "command": [
+      "node",
+      "scripts/educator-hub-spot-delete-v166-smoke.js"
+    ],
+    "logSha256": "00F8073FA90BD57D32B862E4FA87ACAEDB31FB34CD993B5E39CC24FDEC348C9A",
+    "logCapturedUtc": "2026-12-20T03:42:44.372740+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 38,
+    "label": "Educator Hub Trainee Events v1.7.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/38-educator-hub-trainee-events-v170-smoke.log",
+    "command": [
+      "node",
+      "scripts/educator-hub-trainee-events-v170-smoke.js"
+    ],
+    "logSha256": "AA0FB9B926B209DCEC6B46FC6DD91417FDB7ACA0781D4BBDD81D69E6B79F38C9",
+    "logCapturedUtc": "2026-12-20T03:42:45.124830+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 39,
+    "label": "Event Trainee Coverage v1.0.1",
+    "exit": 0,
+    "log": "remaining-gate-smokes/39-event-trainee-coverage-v101-smoke.log",
+    "command": [
+      "node",
+      "scripts/event-trainee-coverage-v101-smoke.js"
+    ],
+    "logSha256": "37197FE4E3BD8089E067E8473CBEB972D1A80FDB068BF440D8882E0AAD2EEB3B",
+    "logCapturedUtc": "2026-12-20T03:42:45.370080+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 40,
+    "label": "Trainee Attendance Lifecycle + Trainee Events",
+    "exit": 0,
+    "log": "remaining-gate-smokes/40-trainee-attendance-wave-smoke.log",
+    "command": [
+      "node",
+      "scripts/trainee-attendance-wave-smoke.js"
+    ],
+    "logSha256": "B758161D430A4BB9B63A885E079778FC083C376C8C1A7F3762495B8A62F50081",
+    "logCapturedUtc": "2026-12-20T03:42:45.734558+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 41,
+    "label": "Trainee Attendance Breaks",
+    "exit": 0,
+    "log": "remaining-gate-smokes/41-trainee-attendance-breaks-smoke.log",
+    "command": [
+      "node",
+      "scripts/trainee-attendance-breaks-smoke.js"
+    ],
+    "logSha256": "2B8EE188A2E305EDA8AC58CD42E546A46BE358D63AF2CD35C36490B535831042",
+    "logCapturedUtc": "2026-12-20T03:42:45.971654+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 42,
+    "label": "Trainee Attendance Control + Weekend Hub",
+    "exit": 0,
+    "log": "remaining-gate-smokes/42-trainee-attendance-control-weekend-smoke.log",
+    "command": [
+      "node",
+      "scripts/trainee-attendance-control-weekend-smoke.js"
+    ],
+    "logSha256": "82B62F381868911FE896FDAB32A99A715955BBBB99CD96F44132A1AA3365C4EF",
+    "logCapturedUtc": "2026-12-20T03:42:47.690288+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 43,
+    "label": "Trainee Attendance Attempt Monitor",
+    "exit": 0,
+    "log": "remaining-gate-smokes/43-trainee-attendance-attempt-monitor-smoke.log",
+    "command": [
+      "node",
+      "scripts/trainee-attendance-attempt-monitor-smoke.js"
+    ],
+    "logSha256": "BD94F81A04D586BAB038AC56F1860107C63FE0136EFFC153A456FBFFA61A930A",
+    "logCapturedUtc": "2026-12-20T03:42:47.915129+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 44,
+    "label": "Device Account Binding",
+    "exit": 0,
+    "log": "remaining-gate-smokes/44-device-account-binding-smoke.log",
+    "command": [
+      "node",
+      "scripts/device-account-binding-smoke.js"
+    ],
+    "logSha256": "33F4BE6F481F231FFE50786E69FF307A28176030598A68E6C5DBC532F5378B6D",
+    "logCapturedUtc": "2026-12-20T03:42:48.346617+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 45,
+    "label": "Technical Support Contact Us",
+    "exit": 0,
+    "log": "remaining-gate-smokes/45-technical-support-contact-us-smoke.log",
+    "command": [
+      "node",
+      "scripts/technical-support-contact-us-smoke.js"
+    ],
+    "logSha256": "A24DC4A818671AAD92F27B3BFF173A9CE170F87781CD6AD1BB0D826ECD25F1C4",
+    "logCapturedUtc": "2026-12-20T03:42:48.766019+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 46,
+    "label": "RCA Challenges Engine v2",
+    "exit": 0,
+    "log": "remaining-gate-smokes/46-rca-challenges-owner-preview-smoke.log",
+    "command": [
+      "node",
+      "scripts/rca-challenges-owner-preview-smoke.js"
+    ],
+    "logSha256": "E2E3C137DB4135347ECB85CCB188C7C0B01A9AA83C5D3859392DF4BE9F34C654",
+    "logCapturedUtc": "2026-12-20T03:42:49.532732+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 47,
+    "label": "Home Education + RCA Paired Cards",
+    "exit": 0,
+    "log": "remaining-gate-smokes/47-home-education-rca-paired-cards-smoke.log",
+    "command": [
+      "node",
+      "scripts/home-education-rca-paired-cards-smoke.js"
+    ],
+    "logSha256": "F290948FD52231FAF9ED16506C9BA7AFBD4842D4BA8CDA76F5C75AE8FD91D272",
+    "logCapturedUtc": "2026-12-20T03:42:50.729428+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 48,
+    "label": "Ambulatory Code Change End-to-End",
+    "exit": 0,
+    "log": "remaining-gate-smokes/48-events-ambulatory-code-change-e2e-smoke.log",
+    "command": [
+      "node",
+      "scripts/events-ambulatory-code-change-e2e-smoke.js"
+    ],
+    "logSha256": "550BF977BAAEAA157166BF14C57C293CEDFC752FDA05C189452078EA66B70E88",
+    "logCapturedUtc": "2026-12-20T03:42:51.933247+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 49,
+    "label": "Ambulatory Code Change Client + Dashboard",
+    "exit": 0,
+    "log": "remaining-gate-smokes/49-cli.log",
+    "command": [
+      "node",
+      "node_modules/tsx/dist/cli.mjs",
+      "scripts/events-ambulatory-code-change-client-smoke.ts"
+    ],
+    "logSha256": "35EE11A81818FACFB7668B02E7D7A2ED314AE5FB14E7D386562C15899F499355",
+    "logCapturedUtc": "2026-12-20T03:42:52.729910+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 50,
+    "label": "Personnel Follow-up v1.4.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/50-personnel-followup-v140-smoke.log",
+    "command": [
+      "node",
+      "scripts/personnel-followup-v140-smoke.js"
+    ],
+    "logSha256": "73FB00B31269DE7240B7E009BB6BC1106E99B0C28FC78E9AD9186CB6273B1D63",
+    "logCapturedUtc": "2026-12-20T03:42:53.481405+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 51,
+    "label": "Personnel Decision Notifications v1.5.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/51-cli.log",
+    "command": [
+      "node",
+      "node_modules/tsx/dist/cli.mjs",
+      "scripts/personnel-decision-notifications-v150-smoke.ts"
+    ],
+    "logSha256": "B9A946B02FAFE2582FF18A38E49B6B435CBBFA5E1434F30AF7257D4469D5D45A",
+    "logCapturedUtc": "2026-12-20T03:42:54.305837+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 52,
+    "label": "Personnel Queue Reminders v1.6.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/52-personnel-queue-reminders-v160-smoke.log",
+    "command": [
+      "node",
+      "scripts/personnel-queue-reminders-v160-smoke.js"
+    ],
+    "logSha256": "8014DF800D17193DC388FFD66C2F718C3A91D25C7B8008BFCFB753723C4FF42D",
+    "logCapturedUtc": "2026-12-20T03:42:54.598582+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 53,
+    "label": "Trainee Attendance Verification Mode v1.0.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/53-trainee-attendance-verification-mode-smoke.log",
+    "command": [
+      "node",
+      "scripts/trainee-attendance-verification-mode-smoke.js"
+    ],
+    "logSha256": "F6949F7B8AB14765806D2EAC16482BCC1442CA4C93DA62770F08AD82921F125A",
+    "logCapturedUtc": "2026-12-20T03:42:54.891822+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 54,
+    "label": "Daily Statistics and Evaluation v1.2.1 UX + Back + Keyboard",
+    "exit": 0,
+    "log": "remaining-gate-smokes/54-daily-statistics-evaluation-v121-ux-smoke.log",
+    "command": [
+      "node",
+      "scripts/daily-statistics-evaluation-v121-ux-smoke.js"
+    ],
+    "logSha256": "52337038F02CDDFA1D0952F8973915B86A701718F598AB586E6E7FBC1DB6CB0D",
+    "logCapturedUtc": "2026-12-20T03:42:55.103009+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 55,
+    "label": "Daily Progress Return for Correction v1.0.1",
+    "exit": 0,
+    "log": "remaining-gate-smokes/55-daily-progress-return-correction-v101-smoke.log",
+    "command": [
+      "node",
+      "scripts/daily-progress-return-correction-v101-smoke.js"
+    ],
+    "logSha256": "E1D5B61CA81497D99D33D3386C667D6D77D94B0D79C780DCF022C7ADFCA6F363",
+    "logCapturedUtc": "2026-12-20T03:42:55.331115+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 56,
+    "label": "Daily Statistics Workflow Integrity v2.0.1",
+    "exit": 0,
+    "log": "remaining-gate-smokes/56-daily-statistics-workflow-integrity-v201-smoke.log",
+    "command": [
+      "node",
+      "scripts/daily-statistics-workflow-integrity-v201-smoke.js"
+    ],
+    "logSha256": "AFC22C30BB7D0834CC9346F2B15090A3AAEB330200904D1466279B40BB48D302",
+    "logCapturedUtc": "2026-12-20T03:42:55.565287+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 57,
+    "label": "Daily Stats PFT Entry Eligibility v2.0.2",
+    "exit": 0,
+    "log": "remaining-gate-smokes/57-daily-statistics-workflow-integrity-v202-smoke.log",
+    "command": [
+      "node",
+      "scripts/daily-statistics-workflow-integrity-v202-smoke.js"
+    ],
+    "logSha256": "CB97004E49D17F5D6C6509876935DC93679F27FAA298C0AD90B12875F36219D4",
+    "logCapturedUtc": "2026-12-20T03:42:55.816343+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 58,
+    "label": "End-user Permission Copy + Daily Statistics Grid v1.1.7",
+    "exit": 0,
+    "log": "remaining-gate-smokes/58-end-user-permission-copy-v117-smoke.log",
+    "command": [
+      "node",
+      "scripts/end-user-permission-copy-v117-smoke.js"
+    ],
+    "logSha256": "B1CA08F99160AE8FC3E8A9B45D36E97B32B26A4DBF48A7EE8586B5651C80320C",
+    "logCapturedUtc": "2026-12-20T03:42:56.093011+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 59,
+    "label": "Education Hub End-user UX + Back Parity v1.0.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/59-education-hub-end-user-copy-back-parity-v100-smoke.log",
+    "command": [
+      "node",
+      "scripts/education-hub-end-user-copy-back-parity-v100-smoke.js"
+    ],
+    "logSha256": "CF487BB1F11C8C7BA5402B269EA7AF2946E35B6F60BA01700E55B3CBC901B243",
+    "logCapturedUtc": "2026-12-20T03:42:57.188764+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 60,
+    "label": "Orientee + Preceptor UX Parity v1.0.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/60-orientee-preceptor-ux-parity-v100-smoke.log",
+    "command": [
+      "node",
+      "scripts/orientee-preceptor-ux-parity-v100-smoke.js"
+    ],
+    "logSha256": "85663DDF6DB27EE159EA99AC2160BFF01146EF29AD6211D62CFDD888013B38DA",
+    "logCapturedUtc": "2026-12-20T03:42:57.444798+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 61,
+    "label": "Orientee + Preceptor Complete UX Parity v2.0.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/61-orientee-preceptor-ux-parity-v200-smoke.log",
+    "command": [
+      "node",
+      "scripts/orientee-preceptor-ux-parity-v200-smoke.js"
+    ],
+    "logSha256": "F194A0A6D82E1AAB903098EC09B6ADF9163F77A3FBE2DA786C75BE8B0FBE9367",
+    "logCapturedUtc": "2026-12-20T03:42:57.664265+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 62,
+    "label": "Daily Statistics 9OL -> 9P Linkage v1.0.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/62-daily-statistics-9ol-9p-linkage-v100-smoke.log",
+    "command": [
+      "node",
+      "scripts/daily-statistics-9ol-9p-linkage-v100-smoke.js"
+    ],
+    "logSha256": "5C52655D26CBE17C06C27F67E7991FD0A7D1E53BAA460F639C15B55C972ED440",
+    "logCapturedUtc": "2026-12-20T03:42:57.921065+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 63,
+    "label": "Daily Statistics 9OL/9P Effective Roster v1.0.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/63-daily-statistics-9ol-9p-top40-v100-smoke.log",
+    "command": [
+      "node",
+      "scripts/daily-statistics-9ol-9p-top40-v100-smoke.js"
+    ],
+    "logSha256": "D545AF869F93EE610610AF64E057CC8EA1C5DC0EF1153EBD6948EBE75C38E1A4",
+    "logCapturedUtc": "2026-12-20T03:42:58.290000+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 64,
+    "label": "Education Reports and Preceptor Quality v1.0.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/64-education-quality-v100-smoke.log",
+    "command": [
+      "node",
+      "scripts/education-quality-v100-smoke.js"
+    ],
+    "logSha256": "604B2DFBEFE0999FE6857D769A2A81A58F3DDBDC2CC3CE1800F6D73748415A69",
+    "logCapturedUtc": "2026-12-20T03:42:58.588858+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 65,
+    "label": "Daily Statistics 9OR to 9DA Preceptor Route v1.0.2",
+    "exit": 0,
+    "log": "remaining-gate-smokes/65-daily-statistics-9or-9da-v102-smoke.log",
+    "command": [
+      "node",
+      "scripts/daily-statistics-9or-9da-v102-smoke.js"
+    ],
+    "logSha256": "D77F9E20198547B0D8823CFB7DA0F7B92FAF0C831B4E0693B35E6C85AE7AD622",
+    "logCapturedUtc": "2026-12-20T03:42:58.960871+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 66,
+    "label": "Education Quality Old/New Client Contract v1.0.3",
+    "exit": 0,
+    "log": "remaining-gate-smokes/66-education-quality-legacy-client-v103-smoke.log",
+    "command": [
+      "node",
+      "scripts/education-quality-legacy-client-v103-smoke.js"
+    ],
+    "logSha256": "82E921319706482FC65E9D488EFF6A209679235F3414040487B97953464F5102",
+    "logCapturedUtc": "2026-12-20T03:42:59.157196+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 67,
+    "label": "9OR/9DA 2026-10-11 Video Incident v1.0.4",
+    "exit": 0,
+    "log": "remaining-gate-smokes/67-daily-statistics-9or-9da-live-incident-v104-smoke.log",
+    "command": [
+      "node",
+      "scripts/daily-statistics-9or-9da-live-incident-v104-smoke.js"
+    ],
+    "logSha256": "2DD6C22D08C4B62619C781A2720193C65A6AB25542362B4680D6EEF76F341394",
+    "logCapturedUtc": "2026-12-20T03:42:59.504669+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 68,
+    "label": "Preceptor Daily Monitoring v1.1.2",
+    "exit": 0,
+    "log": "remaining-gate-smokes/68-preceptor-daily-monitoring-v110-smoke.log",
+    "command": [
+      "node",
+      "scripts/preceptor-daily-monitoring-v110-smoke.js"
+    ],
+    "logSha256": "19BF27C3CA8810CC24F3E96D80D9EBD41E3B24BF967F53A32BD7BE08E7DDE70F",
+    "logCapturedUtc": "2026-12-20T03:42:59.765732+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 69,
+    "label": "Load Stats canonical role authority parity",
+    "exit": 0,
+    "log": "remaining-gate-smokes/69-load-stats-role-parity-smoke.log",
+    "command": [
+      "node",
+      "scripts/load-stats-role-parity-smoke.cjs"
+    ],
+    "logSha256": "E2A53EAFBA500AC9FE213E6A46C2BAFFB7D2B1C8DFC32F15940589F5CD1A7170",
+    "logCapturedUtc": "2026-12-20T03:42:59.997879+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 70,
+    "label": "Load Stats end-user save error feedback",
+    "exit": 0,
+    "log": "remaining-gate-smokes/70-load-stats-save-feedback-smoke.log",
+    "command": [
+      "node",
+      "scripts/load-stats-save-feedback-smoke.cjs"
+    ],
+    "logSha256": "0D47CCA336947C99B94DD825CFECD8C9E5436D14F4903B507C74D29746E82B2F",
+    "logCapturedUtc": "2026-12-20T03:43:00.798717+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 71,
+    "label": "View As identity, navigation, stale response and mutation behavior",
+    "exit": 0,
+    "log": "remaining-gate-smokes/71-view-as-session-behavior.log",
+    "command": [
+      "node",
+      "scripts/view-as-session-behavior.cjs"
+    ],
+    "logSha256": "1BA7D1F558FF1EA0B380C5EAFF8E0A9A2C6F824EC8244077411A53B32F53E995",
+    "logCapturedUtc": "2026-12-20T03:43:02.615836+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 72,
+    "label": "View As legacy read-only compatibility and educational role contracts",
+    "exit": 0,
+    "log": "remaining-gate-smokes/72-view-as-regression-smoke.log",
+    "command": [
+      "node",
+      "scripts/view-as-regression-smoke.js"
+    ],
+    "logSha256": "29C8412259B531C34E2A15C730805A238FC6C25A9074D35C134513E290BE399A",
+    "logCapturedUtc": "2026-12-20T03:43:03.388401+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 73,
+    "label": "View As actual screen selection, calendar bridge and immutable root parity",
+    "exit": 0,
+    "log": "remaining-gate-smokes/73-view-as-screen-routing-behavior.log",
+    "command": [
+      "node",
+      "scripts/view-as-screen-routing-behavior.cjs"
+    ],
+    "logSha256": "8648E4DF3BFFD38DDD593021C65F8D9BD339BD386BA99757949881B2C3DA337E",
+    "logCapturedUtc": "2026-12-20T03:43:05.503798+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 74,
+    "label": "M13 released policy 37",
+    "exit": 0,
+    "log": "remaining-gate-smokes/74-m13-policy-37.log",
+    "command": [
+      "node",
+      "scripts/m13-policy-37.cjs",
+      "."
+    ],
+    "logSha256": "7C4DF84EB354713675617488439C6FA1D12EBD1861BF779F93730D53271981B2",
+    "logCapturedUtc": "2026-12-20T03:43:05.651773+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 75,
+    "label": "M13 released transaction 22",
+    "exit": 0,
+    "log": "remaining-gate-smokes/75-m13-transactions-22.log",
+    "command": [
+      "node",
+      "scripts/m13-transactions-22.cjs",
+      "."
+    ],
+    "logSha256": "78764AF292B5F98A0FC107ED43A3099A86A41CE58F8CEA9B939582BB658D2E71",
+    "logCapturedUtc": "2026-12-20T03:43:05.846744+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 76,
+    "label": "M13 OneDrive certification 31",
+    "exit": 0,
+    "log": "remaining-gate-smokes/76-m13-onedrive-certification-smoke.log",
+    "command": [
+      "node",
+      "scripts/m13-onedrive-certification-smoke.cjs"
+    ],
+    "logSha256": "C52C2D7648B974AD51844F1FF8A2C3860921FDD4136F4D33885DC9668A349961",
+    "logCapturedUtc": "2026-12-20T03:43:06.114916+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 77,
+    "label": "Dashboard Universal historical inverse",
+    "exit": 0,
+    "log": "remaining-gate-smokes/77-dashboard-universal-history-smoke.log",
+    "command": [
+      "node",
+      "scripts/dashboard-universal-history-smoke.cjs"
+    ],
+    "logSha256": "D4CB68495C19FDCFFC7FA308971D3352D795F3481094B412C24E7F43EF1CF000",
+    "logCapturedUtc": "2026-12-20T03:43:06.475203+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 78,
+    "label": "Dashboard Manpower read-only role parity R3",
+    "exit": 0,
+    "log": "remaining-gate-smokes/78-dashboard-manpower-read-parity-r3-smoke.log",
+    "command": [
+      "node",
+      "scripts/dashboard-manpower-read-parity-r3-smoke.cjs"
+    ],
+    "logSha256": "0DC545C2E6C957766DA635C4AD8919B6BA2C9138410BB3D1E9890BB217F977DE",
+    "logCapturedUtc": "2026-12-20T03:43:06.723660+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 79,
+    "label": "Education Owner Current Revalidation Contract v1.0.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/79-education-owner-revalidation-contract-v100-smoke.log",
+    "command": [
+      "node",
+      "scripts/education-owner-revalidation-contract-v100-smoke.cjs"
+    ],
+    "logSha256": "4A3CEBEAA6663F93DFB479CDFDD72D512D6188052AF590357712BA4AD5DA17FF",
+    "logCapturedUtc": "2026-12-20T03:43:06.815282+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 80,
+    "label": "Historical v7.1 source/gate compatibility",
+    "exit": 0,
+    "log": "remaining-gate-smokes/80-v7-historical-release-compat-smoke.log",
+    "command": [
+      "node",
+      "scripts/v7-historical-release-compat-smoke.cjs"
+    ],
+    "logSha256": "6D8E2DD0E4FB0ADB769F9F3CE16FB74FF3095733DCE724067F078BDDAFC3764F",
+    "logCapturedUtc": "2026-12-20T03:43:07.010694+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 81,
+    "label": "Education timing legacy client transition v1.0.0",
+    "exit": 0,
+    "log": "remaining-gate-smokes/81-education-timing-compat-v100-smoke.log",
+    "command": [
+      "node",
+      "scripts/education-timing-compat-v100-smoke.cjs"
+    ],
+    "logSha256": "761CEBB4F2B42C20ED950004579CABFE728EDB47A1E311591C355DD927E38F75",
+    "logCapturedUtc": "2026-12-20T03:43:07.175140+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 82,
+    "label": "Dashboard Patch01 Protected Gate Review",
+    "exit": 0,
+    "log": "remaining-gate-smokes/82-dashboard-patch01-gate-reviewed-smoke.log",
+    "command": [
+      "node",
+      "scripts/dashboard-patch01-gate-reviewed-smoke.cjs"
+    ],
+    "logSha256": "378A0B17A75EF31EB8074E2D3B1AD17EBADCB47D92B5FA85296383B233D60BF1",
+    "logCapturedUtc": "2026-12-20T03:43:07.912382+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 83,
+    "label": "Dashboard Patch01 Reader and Revision Isolation",
+    "exit": 0,
+    "log": "remaining-gate-smokes/83-dashboard-patch01-isolated-smoke.log",
+    "command": [
+      "node",
+      "scripts/dashboard-patch01-isolated-smoke.cjs"
+    ],
+    "logSha256": "97B65AD4FF44DE73A1C100758F4A27E2FDFC2B5675380DD3FD2758FCB60C2EEF",
+    "logCapturedUtc": "2026-12-20T03:43:08.424043+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 84,
+    "label": "Dashboard Coverage Final Regression",
+    "exit": 0,
+    "log": "remaining-gate-smokes/84-coverage-final-closure-smoke.log",
+    "command": [
+      "node",
+      "scripts/coverage-final-closure-smoke.cjs"
+    ],
+    "logSha256": "66DDDD2F07C934B98D16F65A597249778480EFE161DF1AE3B3505627E7A48EE6",
+    "logCapturedUtc": "2026-12-20T03:43:09.266145+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 85,
+    "label": "Patch02 Chair/Acting direct-entry authenticated transaction and negative cases",
+    "exit": 0,
+    "log": "remaining-gate-smokes/85-manpower-direct-entry-patch02-smoke.log",
+    "command": [
+      "node",
+      "scripts/manpower-direct-entry-patch02-smoke.cjs"
+    ],
+    "logSha256": "791863168C6BDAB82206FA6FA63EEF6317B4E94A0E2077F52FF765E59096F5CC",
+    "logCapturedUtc": "2026-12-20T03:43:09.414330+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 86,
+    "label": "Patch02 direct-entry exact protected-source gate review",
+    "exit": 0,
+    "log": "remaining-gate-smokes/86-manpower-direct-entry-gate-review.log",
+    "command": [
+      "node",
+      "scripts/manpower-direct-entry-gate-review.cjs"
+    ],
+    "logSha256": "BA2535A9FDAFCCFA473125B2D83D8402B3F4685F13D08CED4D1C3BF8A6C6D931",
+    "logCapturedUtc": "2026-12-20T03:43:09.777611+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  },
+  {
+    "index": 87,
+    "label": "B138 in-range review visibility and action separation",
+    "command": [
+      "npx",
+      "tsx",
+      "scripts/events-review-visibility-b138-smoke.ts"
+    ],
+    "exit": 0,
+    "log": "remaining-gate-smokes/87-events-review-visibility-b138-smoke.log",
+    "last": [
+      "B138 REVIEW VISIBILITY: in-range pending follow-up, future, dedupe, range isolation, action separation and View As presentation PASS"
+    ],
+    "logSha256": "E559A601ADF90BC22159EBCB559CCD46BDF71639A479E8806D198BF4F02378A4",
+    "logCapturedUtc": "2026-12-20T03:45:03.854415+00:00",
+    "candidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e"
+  }
+]

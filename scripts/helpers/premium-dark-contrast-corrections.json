@@ -1,0 +1,39 @@
+{
+ "app/ActivateAccountScreen.tsx":[
+  {"before":"buttonText: { color: '#FFFFFF'","after":"buttonText: { color: colors.navy","count":1,"background":"#FF6F61","beforeForeground":"#FFFFFF","afterForeground":"#061B35"},
+  {"before":"<ActivityIndicator color=\"#fff\" />","after":"<ActivityIndicator color={appearance.palette.onCoralAction} />","count":1}
+ ],
+ "app/RequestAccessScreen.tsx":[
+  {"before":"buttonText: { color: '#FFFFFF'","after":"buttonText: { color: colors.navy","count":1,"background":"#FF6F61","beforeForeground":"#FFFFFF","afterForeground":"#061B35"},
+  {"before":"<ActivityIndicator color=\"#fff\" />","after":"<ActivityIndicator color={appearance.palette.onCoralAction} />","count":1}
+ ],
+ "app/ResetPasswordScreen.tsx":[
+  {"before":"buttonText: { color: '#FFFFFF'","after":"buttonText: { color: colors.navy","count":1,"background":"#FF6F61","beforeForeground":"#FFFFFF","afterForeground":"#061B35"},
+  {"before":"<ActivityIndicator color=\"#fff\" />","after":"<ActivityIndicator color={appearance.palette.onCoralAction} />","count":1}
+ ],
+ "app/OwnerPasswordResetScreen.tsx":[
+  {"before":"buttonText: { color: '#FFFFFF'","after":"buttonText: { color: colors.navy","count":1,"background":"#FF6F61","beforeForeground":"#FFFFFF","afterForeground":"#061B35"},
+  {"before":"<ActivityIndicator color=\"#fff\" />","after":"<ActivityIndicator color={appearance.palette.onCoralAction} />","count":1}
+ ],
+ "app/ForceChangePasswordScreen.tsx":[
+  {"before":"buttonText: { color: '#FFFFFF'","after":"buttonText: { color: colors.navy","count":1,"background":"#FF6F61","beforeForeground":"#FFFFFF","afterForeground":"#061B35"},
+  {"before":"<ActivityIndicator color=\"#fff\" />","after":"<ActivityIndicator color={appearance.palette.onCoralAction} />","count":1}
+ ],
+ "app/LoginScreen.tsx":[
+  {"before":"buttonText: { color: '#FFFFFF'","after":"buttonText: { color: colors.navy","count":1,"background":"#FF6F61","beforeForeground":"#FFFFFF","afterForeground":"#061B35"},
+  {"before":"<ActivityIndicator color=\"#fff\" />","after":"<ActivityIndicator color={palette.onCoralAction} />","count":1}
+ ],
+ "app/AlertsScreen.tsx":[
+  {"before":"segmentCountTextActive: { color: '#fff'","after":"segmentCountTextActive: { color: colors.navy","count":1,"background":"#FF6F61","beforeForeground":"#FFFFFF","afterForeground":"#061B35"}
+ ],
+ "app/manpower/ManpowerReplySheet.tsx":[
+  {"before":"buttonText:{color:'#fff'","after":"buttonText:{color:palette.onCoralAction","count":1,"background":"#FF6F61","beforeForeground":"#FFFFFF","afterForeground":"#061B35"},
+  {"before":"color=\"#fff\"","after":"color={palette.onCoralAction}","count":2}
+ ],
+ "app/LoginScreen.web.tsx":[
+  {"before":"textLinkText: { color: portalTheme.colors.coral,","after":"textLinkText: { color: portalTheme.colors.coralText,","count":1}
+ ],
+ "app/PersonnelDocumentViewer.tsx":[
+  {"before":"retryText: { color: '#FFFFFF'","after":"retryText: { color: '#061B35'","count":1,"background":"#EF7D70","beforeForeground":"#FFFFFF","afterForeground":"#061B35"}
+ ]
+}

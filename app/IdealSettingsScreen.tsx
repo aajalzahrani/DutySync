@@ -1,11 +1,15 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { TextInput } from './components/AppearanceTextInput';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore';
+import Ionicons from './icons/DutySyncIonicons';
+import SemanticTextInput from './components/SemanticTextInput';
+import { doc, getDoc, serverTimestamp } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
-import { AppHeader, PremiumCard, roleKey, ui } from './DutySyncUI';
+import { PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import {
   CC_AREA_ORDER,
   CLINIC_AREA_ORDER,
@@ -18,7 +22,11 @@ import {
 } from './coverageSettings';
 import DutySyncAdBanner from './DutySyncAdBanner';
 import { colors, shadow } from './theme';
-import { APP_HOME_FALLBACK, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+import { APP_HOME_FALLBACK, goBackOrFallback, useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
+import { setDoc } from './viewAs/guardedFirestore';
+import { useAppSession } from './session/AppSessionContext';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 type CoverageTab = 'cc' | 'gc' | 'er' | 'clinics' | 'education';
 
@@ -38,7 +46,11 @@ const CLINIC_FIELD_MAP = {
 } as const;
 
 export default function IdealSettingsScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.idealSettings);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const canEdit = ['owner', 'operation'].includes(currentRole);
   const [loading, setLoading] = useState(true);
@@ -86,7 +98,7 @@ export default function IdealSettingsScreen({ navigation, route }: any) {
       case 'gc':
         return 'General Care areas with ideal hours and day/night minimums.';
       case 'er':
-        return 'Operational ER block with ideal hours and minimum day/night coverage.';
+        return 'Operational ER coverage, including configurable D50 / N50 CCTT + Bronch targets.';
       case 'clinics':
         return 'Clinic ideal counts used in the dashboard clinic cards.';
       case 'education':
@@ -167,6 +179,18 @@ export default function IdealSettingsScreen({ navigation, route }: any) {
     }, { allowDecimal: key === 'idealHours' });
   }
 
+  function updateCcttBronchArea(key: 'idealHours' | 'minDay' | 'minNight', value: string) {
+    updateDraft(`er:ccttBronch:${key}`, value, (nextValue) => {
+      setSettings((prev) => ({
+        ...prev,
+        ccttBronchArea: {
+          ...prev.ccttBronchArea,
+          [key]: nextValue,
+        },
+      }));
+    }, { allowDecimal: key === 'idealHours' });
+  }
+
   function updateClinic(key: keyof typeof settings.clinics, value: string) {
     updateDraft(`clinic:${key}:idealCount`, value, (nextValue) => {
       setSettings((prev) => ({
@@ -234,16 +258,24 @@ export default function IdealSettingsScreen({ navigation, route }: any) {
 
   return (
     <SafeAreaView style={ui.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={ui.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-        <AppHeader title="Coverage Settings" subtitle="Coverage, clinics, education, and load stats" user={user} navigation={navigation} backFallback={APP_HOME_FALLBACK} showBack />
+      <ScrollView {...keyboardAwareScrollProps} contentContainerStyle={[ui.scroll, s.journeyScroll]} showsVerticalScrollIndicator={false}>
+        <ProfileJourneyHero
+          title="Coverage Settings"
+          subtitle="Coverage, clinics, education, and load-stat targets."
+          eyebrow="OPERATIONS CONFIGURATION"
+          kind="operation"
+          tone="coral"
+          onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+          preview={session.isViewAsActive}
+        />
 
         {loading ? (
-          <ActivityIndicator color={colors.coral} style={{ marginTop: 60 }} />
+          <ActivityIndicator color={appearance.color(colors.coral, 'accent')} style={{ marginTop: 60 }} />
         ) : (
           <>
             {!canEdit && (
               <View style={s.noteBox}>
-                <Ionicons name="lock-closed-outline" size={18} color={colors.mutedText} />
+                <Ionicons name="lock-closed-outline" size={18} color={appearance.color(colors.mutedText, 'secondary')} />
                 <Text style={s.noteText}>Coverage settings are managed by Owner and Operation.</Text>
               </View>
             )}
@@ -322,6 +354,19 @@ export default function IdealSettingsScreen({ navigation, route }: any) {
                   onMinDayChange={(value: string) => updateErArea('minDay', value)}
                   onMinNightChange={(value: string) => updateErArea('minNight', value)}
                 />
+                <AreaCard
+                  title="CCTT + Bronch · D50 / N50"
+                  values={settings.ccttBronchArea}
+                  draftValues={{
+                    idealHours: drafts['er:ccttBronch:idealHours'] ?? formatDraftValue(settings.ccttBronchArea?.idealHours),
+                    minDay: drafts['er:ccttBronch:minDay'] ?? formatDraftValue(settings.ccttBronchArea?.minDay),
+                    minNight: drafts['er:ccttBronch:minNight'] ?? formatDraftValue(settings.ccttBronchArea?.minNight),
+                  }}
+                  editable={canEdit}
+                  onIdealChange={(value: string) => updateCcttBronchArea('idealHours', value)}
+                  onMinDayChange={(value: string) => updateCcttBronchArea('minDay', value)}
+                  onMinNightChange={(value: string) => updateCcttBronchArea('minNight', value)}
+                />
               </PremiumCard>
             )}
 
@@ -384,6 +429,9 @@ function buildCoverageDrafts(settings: CoverageSettingsDoc) {
   next['er:idealHours'] = formatDraftValue(settings.erArea?.idealHours);
   next['er:minDay'] = formatDraftValue(settings.erArea?.minDay);
   next['er:minNight'] = formatDraftValue(settings.erArea?.minNight);
+  next['er:ccttBronch:idealHours'] = formatDraftValue(settings.ccttBronchArea?.idealHours);
+  next['er:ccttBronch:minDay'] = formatDraftValue(settings.ccttBronchArea?.minDay);
+  next['er:ccttBronch:minNight'] = formatDraftValue(settings.ccttBronchArea?.minNight);
 
   CLINIC_AREA_ORDER.forEach((key) => {
     next[`clinic:${key}:idealCount`] = formatDraftValue(settings.clinics[key]?.idealCount);
@@ -417,6 +465,8 @@ function AreaCard({
   onMinDayChange: (value: string) => void;
   onMinNightChange: (value: string) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.idealSettings);
+  const s = appearance.styles;
   return (
     <View style={s.areaCard}>
       <Text style={s.areaTitle}>{title}</Text>
@@ -442,6 +492,8 @@ function NumberStepperInput({
   step?: number;
   onChangeText: (value: string) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.idealSettings);
+  const s = appearance.styles;
   const displayValue = String(value ?? '');
   const parsedNumber = Number(displayValue || 0);
   const parsedValue = Math.max(0, Number.isFinite(parsedNumber) ? parsedNumber : 0);
@@ -458,19 +510,22 @@ function NumberStepperInput({
       <Text style={s.fieldLabel}>{label}</Text>
       <View style={[s.stepperBox, !editable && s.fieldInputDisabled]}>
         <TouchableOpacity style={s.stepperButton} onPress={() => changeBy(-1)} disabled={!editable || parsedValue <= 0} activeOpacity={0.82}>
-          <Ionicons name="remove" size={18} color={!editable || parsedValue <= 0 ? colors.mutedText : colors.text} />
+          <Ionicons name="remove" size={18} color={!editable || parsedValue <= 0 ? appearance.color(colors.mutedText, 'disabledText') : appearance.color(colors.text, 'text')} />
         </TouchableOpacity>
-        <TextInput
+        <SemanticTextInput
+          semanticType="number"
+          minimum={0}
+          step={allowDecimal ? stepValue : 1}
           value={displayValue}
           onChangeText={onChangeText}
           editable={editable}
           keyboardType={allowDecimal ? 'decimal-pad' : 'number-pad'}
           placeholder="0"
-          placeholderTextColor={colors.mutedText}
+          placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
           style={s.stepperInput}
         />
         <TouchableOpacity style={s.stepperButton} onPress={() => changeBy(1)} disabled={!editable} activeOpacity={0.82}>
-          <Ionicons name="add" size={18} color={!editable ? colors.mutedText : colors.text} />
+          <Ionicons name="add" size={18} color={!editable ? appearance.color(colors.mutedText, 'disabledText') : appearance.color(colors.text, 'text')} />
         </TouchableOpacity>
       </View>
     </View>
@@ -490,6 +545,8 @@ function CompactCountRow({
   decimal?: boolean;
   onChangeText: (value: string) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.idealSettings);
+  const s = appearance.styles;
   return (
     <View style={s.compactRow}>
       <Text style={s.compactLabel}>{label}</Text>
@@ -499,6 +556,8 @@ function CompactCountRow({
 }
 
 function NumberStepperInline({ value, editable, onChangeText }: { value: string; editable: boolean; onChangeText: (value: string) => void }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.idealSettings);
+  const s = appearance.styles;
   const displayValue = String(value ?? '');
   const parsedValue = Math.max(0, Math.round(Number(displayValue || 0) || 0));
 
@@ -510,19 +569,22 @@ function NumberStepperInline({ value, editable, onChangeText }: { value: string;
   return (
     <View style={[s.compactStepperBox, !editable && s.fieldInputDisabled]}>
       <TouchableOpacity style={s.compactStepperButton} onPress={() => changeBy(-1)} disabled={!editable || parsedValue <= 0} activeOpacity={0.82}>
-        <Ionicons name="remove" size={16} color={!editable || parsedValue <= 0 ? colors.mutedText : colors.text} />
+        <Ionicons name="remove" size={16} color={!editable || parsedValue <= 0 ? appearance.color(colors.mutedText, 'disabledText') : appearance.color(colors.text, 'text')} />
       </TouchableOpacity>
-      <TextInput
+      <SemanticTextInput
+        semanticType="number"
+        minimum={0}
+        step={1}
         value={displayValue}
         onChangeText={onChangeText}
         editable={editable}
         keyboardType="numeric"
         placeholder="0"
-        placeholderTextColor={colors.mutedText}
+        placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
         style={s.compactStepperInput}
       />
       <TouchableOpacity style={s.compactStepperButton} onPress={() => changeBy(1)} disabled={!editable} activeOpacity={0.82}>
-        <Ionicons name="add" size={16} color={!editable ? colors.mutedText : colors.text} />
+        <Ionicons name="add" size={16} color={!editable ? appearance.color(colors.mutedText, 'disabledText') : appearance.color(colors.text, 'text')} />
       </TouchableOpacity>
     </View>
   );
@@ -532,7 +594,8 @@ function stableCoverageString(settings: CoverageSettingsDoc) {
   return JSON.stringify(coverageSettingsToFirestore(settings));
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingTop: 10 },
   noteBox: {
     flexDirection: 'row',
     alignItems: 'center',

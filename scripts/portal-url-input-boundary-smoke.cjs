@@ -1,0 +1,12 @@
+'use strict';
+const assert=require('node:assert/strict'),path=require('node:path');
+const {productionModule}=require('./helpers/production-source-harness.cjs');
+let calls=0;
+const mocked=productionModule('app/portal/portalLinking.ts',{'@react-navigation/native':{getStateFromPath:()=>{calls++;return {routes:[{name:'OperationsPortal',params:{user:{role:'owner'},module:'events'}}]};},getPathFromState:()=>'/portal/events'}}).portalLinking;
+for(const input of ['/portal/events?x=%FF','/portal/events?%C0%AF=1','/portal/events?x=%','/portal/'+('x'.repeat(8193))])assert.equal(mocked.getStateFromPath(input,mocked.config),undefined,'Reject malformed/oversized URL BEFORE legacy query decoder');
+assert.equal(calls,0);
+const parser=require(path.resolve(__dirname,'../node_modules/@react-navigation/core/lib/commonjs/getStateFromPath.js')).default;
+const actual=productionModule('app/portal/portalLinking.ts',{'@react-navigation/native':{getStateFromPath:parser,getPathFromState:()=>'/portal/events'}}).portalLinking;
+for(const url of ['/login','/portal/events?note=hello%20world','/portal/personnel?note=%D8%A7%D8%AE%D8%AA%D8%A8%D8%A7%D8%B1','/education/activity/test-id'])assert(actual.getStateFromPath(url,actual.config));
+const state=mocked.getStateFromPath('/portal/events?x=valid',mocked.config);assert.equal(calls,1);assert.equal(state.routes[0].params.user,undefined);assert.equal(state.routes[0].params.module,'events');
+console.log('Portal URL boundary: 9/9 PASS; four malformed/oversized denied before decoder, four real valid routes preserved, user payload stripped');

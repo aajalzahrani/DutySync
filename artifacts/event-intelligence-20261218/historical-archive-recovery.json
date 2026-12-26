@@ -1,0 +1,127 @@
+{
+  "archivesInspected": 512,
+  "found": {
+    "scripts/events-ambulatory-code-change-e2e-smoke.js": {
+      "archive": "DutySync-AsyncSync-Source-20261216-090407.zip",
+      "entry": "scripts/events-ambulatory-code-change-e2e-smoke.js",
+      "transform": "raw",
+      "sha256": "29A88E7109508F7803DAC583F8C2C889196F3D5A4917669A1ED7FE63A71B0BDF"
+    },
+    "scripts/events-education-hub-event-coverage-scope-smoke.js": {
+      "archive": "DutySync-B137-Approved18-Guarded-ReleaseClosure-v1-20261110.zip",
+      "entry": "DutySync-B137-Approved18-Guarded-ReleaseClosure-v1-20261110/PATCH/scripts/events-education-hub-event-coverage-scope-smoke.js",
+      "transform": "raw",
+      "sha256": "B956F9D66BA96C7D0D3441527AF2C4B8BEFEC8D74BB30DA6965D0AB945F020B8"
+    },
+    "scripts/events-operational-mutation-transaction-smoke.js": {
+      "archive": "DutySync-B137-Approved18-Guarded-ReleaseClosure-v1-20261110.zip",
+      "entry": "DutySync-B137-Approved18-Guarded-ReleaseClosure-v1-20261110/PATCH/scripts/events-operational-mutation-transaction-smoke.js",
+      "transform": "raw",
+      "sha256": "FF8B6005E68113078D89EB9048705CC5CA9BF60960370146047BFE37A90A77C4"
+    },
+    "app/OperationsDashboardScreen.tsx": {
+      "archive": "DutySync-B137-GateDrift-Closure-READONLY-19af90e1226e46809306fc221cfbc3eb.zip",
+      "entry": "SOURCE/app/OperationsDashboardScreen.tsx",
+      "transform": "raw",
+      "sha256": "563C77A2DA92FCE7A4622A18B1402A92657D646C828AD79753E368DF19A1179E"
+    },
+    "app/educatorHub/EducationTrainerWorkspace.tsx": {
+      "archive": "DutySync-B137-GateDrift-Closure-READONLY-19af90e1226e46809306fc221cfbc3eb.zip",
+      "entry": "SOURCE/app/educatorHub/EducationTrainerWorkspace.tsx",
+      "transform": "raw",
+      "sha256": "48C8EF90254D25F6DAC86E6353FDB1050B4A80FFFF4321585BE56E396BDA7430"
+    },
+    "functions/index.js": {
+      "archive": "DutySync-B137-GateDrift-Closure-READONLY-19af90e1226e46809306fc221cfbc3eb.zip",
+      "entry": "SOURCE/functions/index.js",
+      "transform": "raw",
+      "sha256": "5E1AA065FE56700E3C25A5E0F056FA5F6C9CCC19838B04B9FB5E7F2804AB213C"
+    },
+    "functions/traineeAttendance.js": {
+      "archive": "DutySync-B137-GateDrift-Closure-READONLY-19af90e1226e46809306fc221cfbc3eb.zip",
+      "entry": "SOURCE/functions/traineeAttendance.js",
+      "transform": "raw",
+      "sha256": "CAE52D32F8C048AE63029917FC59BE59571847C0771B298553D3B966D2FCF7FE"
+    },
+    "firestore.rules": {
+      "archive": "DutySync-B137-NotifResume-SOURCEONLY-20261107-141818.zip",
+      "entry": "project-source/firestore.rules",
+      "transform": "raw",
+      "sha256": "92B15811A572BFAEE94EAC8321A938225100512229B9C107BF34CA8730CF7ED6"
+    },
+    "app/EventsScreen.tsx": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/app/EventsScreen.tsx",
+      "transform": "raw",
+      "sha256": "4FD5C90F11C010A89CFBE7FE0CB9EE7C1581C0A07A3E1838B8468E9E2689E57E"
+    },
+    "app/HomeScreen.tsx": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/app/HomeScreen.tsx",
+      "transform": "raw",
+      "sha256": "7FA6C945440A0DDD4BCB9E76B65A76D8F1AED161C2E33D17A01231690815A707"
+    },
+    "app/dailyClinicalProgress/ClinicalProgressWorkspace.tsx": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/app/dailyClinicalProgress/ClinicalProgressWorkspace.tsx",
+      "transform": "raw",
+      "sha256": "F41FFC291CECFD037FF4DA2E4E5C1B5F1003AA2C89EA3558C200B940107FDF83"
+    },
+    "app/dailyClinicalProgress/dailyClinicalProgressTypes.ts": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/app/dailyClinicalProgress/dailyClinicalProgressTypes.ts",
+      "transform": "raw",
+      "sha256": "B3D2BF4DB26739B78150805BF3DB2A854DCD9B877553680F73E57637F838115D"
+    },
+    "app/educatorHub/educatorHubService.ts": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/app/educatorHub/educatorHubService.ts",
+      "transform": "raw",
+      "sha256": "4699515B4C6F50F9627028952D42F2C626C6AE345CB8B6CCC9EF70E7408FEE4D"
+    },
+    "app/educatorHub/educatorHubTypes.ts": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/app/educatorHub/educatorHubTypes.ts",
+      "transform": "raw",
+      "sha256": "1F289E05F7FBEF6B54627EB79C9C730A3E750EADAAC8F94BB05151E03CA47A79"
+    },
+    "functions/educatorHub.js": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/functions/educatorHub.js",
+      "transform": "raw",
+      "sha256": "59F28A73D3820EF2CFD45249C4561B46A4F2B84128EC9F56013F980C2F8DC860"
+    },
+    "functions/educatorSummative.js": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/functions/educatorSummative.js",
+      "transform": "raw",
+      "sha256": "E46FF82907BB0A87AF24BD0D4DD0905A336156C8EC3F4E3BDB05574535172BA1"
+    },
+    "functions/employeeAuthorityMutation.js": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/functions/employeeAuthorityMutation.js",
+      "transform": "raw",
+      "sha256": "2AD8B62CC5A1CB6DD332F7DF37B6C13D39122200B91974C6006050E853D25767"
+    },
+    "functions/manpowerOperationalDispatcher.js": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/functions/manpowerOperationalDispatcher.js",
+      "transform": "raw",
+      "sha256": "AEF7582098B963C2DCD17023DAC44A9968586FAF253A42452319F9CF5CE1ECEE"
+    },
+    "functions/shiftEventMutation.js": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/functions/shiftEventMutation.js",
+      "transform": "raw",
+      "sha256": "8C017D687795C04830F1A7EDD4BB25F991647C21FE296A3F99150FBD9B703390"
+    },
+    "scripts/preceptor-daily-monitoring-v110-smoke.js": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/scripts/preceptor-daily-monitoring-v110-smoke.js",
+      "transform": "raw",
+      "sha256": "41D55A49BCC7B5A7541D61EBE8661B824A8836B4EF5150608B6A8B0372711CD8"
+    }
+  },
+  "missing": [],
+  "archiveErrors": []
+}

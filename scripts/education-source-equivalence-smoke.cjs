@@ -1,0 +1,8 @@
+'use strict';
+const fs=require('fs'),cp=require('child_process'),crypto=require('crypto'),assert=require('assert/strict'),restore=require('./helpers/educational-activities-source-equivalence.cjs');
+const current=fs.readFileSync('functions/educationalActivities.js'),head=cp.execFileSync('git',['show','HEAD:functions/educationalActivities.js']),expected='4fca3cff1b8f092510c77e024278778a695162b5321aa90c3f757ac3f02a0fc8',hash=b=>crypto.createHash('sha256').update(b).digest('hex');
+assert.equal(hash(head),expected);assert.deepEqual(restore(current),head);console.log('PASS exact original Git bytes and unchanged audited SHA reconstructed from only4 reviewed edits');
+for(const [name,changed]of [['unrelated byte drift',Buffer.concat([current,Buffer.from('\n')])],['functional change',Buffer.from(current.toString().replace('return response;','return null;'))]]){assert.notEqual(hash(restore(changed)),expected);console.log('PASS '+name+' still rejected by original SHA');}
+assert.throws(()=>restore(Buffer.from(current.toString().replace('delete response.reminders;','delete response.bookingId;'))));console.log('PASS missing/altered cleanup boundary fails closed');
+const old=result=>{const{reminders:ignoredReminders,...response}=result;return response;},next=result=>{const response={...result};delete response.reminders;return response;};
+for(const input of [{},{reminders:[]},{ok:true,reminders:[1],bookingId:'synthetic'},{reminders:null,other:{n:0}},{a:undefined,reminders:[],b:false}])assert.deepEqual(next(input),old(input));console.log('PASS plain internal DTO projection equivalence5/5; not a claim about arbitrary getters');

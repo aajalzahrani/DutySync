@@ -1,21 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   Alert,
   Platform,
   ScrollView,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import DateTimePicker from '@react-native-community/datetimepicker';
-import { Ionicons } from '@expo/vector-icons';
+import DateTimePicker from './components/SemanticDateTimePicker';
+import DutySyncDateRangeCalendar from './components/DutySyncDateRangeCalendar';
+import SemanticTextInput from './components/SemanticTextInput';
+import Ionicons from './icons/DutySyncIonicons';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppHeader, FieldRow } from './DutySyncUI';
 import { colors } from './theme';
 import { useAppSession } from './session/AppSessionContext';
 import { useUnsavedChangesGuard } from './navigation/navigationBackPolicy';
+import { keyboardAwareScrollProps } from './layout/keyboardAwareScroll';
 import {
   EDUCATIONAL_AUDIENCE_OPTIONS,
   EDUCATIONAL_ACTIVITY_MAX_CAPACITY,
@@ -28,10 +31,7 @@ import {
   validateCustomEducationalTimeSlot,
   validateEducationalActivityDraft,
 } from './educationalActivities/educationalActivityDomain';
-import {
-  canCreateEducationalDraft,
-  canSeeEducationalManagementEntry,
-} from './educationalActivities/educationalActivityGovernance';
+import { normalizeEducationalRole } from './educationalActivities/educationalActivityGovernance';
 import {
   formatEducationalDateTime,
   loadEducationalActivityBundle,
@@ -60,8 +60,25 @@ import {
   EducationalAlertModal,
   EducationalErrorState,
   EducationalLoading,
-  educationalStyles,
+  useEducationalStyles,
 } from './educationalActivities/EducationalActivitiesUI';
+import EducationalActivityPolicyEditor, {
+  EducationalActivityPolicySummary,
+} from './educationalActivities/EducationalActivityPolicyEditor';
+import {
+  EducationalEditorJourney,
+  EducationalFormSectionHeader,
+} from './educationalActivities/EducationalManagementUI';
+import {
+  EDUCATIONAL_CREATE_REVIEW_STEP,
+  educationalDraftStepErrors,
+  educationalDraftValidationStep,
+} from './educationalActivities/educationalActivityWizard';
+import EducationTimeBalancePanel from './timeBalance/EducationTimeBalancePanel';
+import {
+  loadEducationTimeBalanceSettings,
+  saveEducationTimeBalanceSettings,
+} from './timeBalance/timeBalanceService';
 
 const WEEKDAYS = [
   { value: 0, label: 'Sun' },
@@ -132,12 +149,18 @@ function timeKey(date: Date) {
 }
 
 export default function EducationalActivityEditorScreen({ navigation, route }: any) {
+  const educationalStyles = useEducationalStyles();
   const appSession = useAppSession();
-  const user = appSession.currentUser || route?.params?.user || {};
+  const user = appSession.viewerUser || appSession.currentUser || route?.params?.user || {};
   const activityId = String(route?.params?.activityId || '');
-  const canCreate = canCreateEducationalDraft(user?.role);
+  const entrySource = String(route?.params?.entrySource || '');
+  const viewAsReadOnly = appSession.isViewAsActive;
+  const managementAccessVerified = route?.params?.managementAccessVerified === true
+    || (normalizeEducationalRole(user?.role) === 'owner' && !viewAsReadOnly);
   const allowed = appSession.verificationStatus === 'verified'
-    && (activityId ? canSeeEducationalManagementEntry(user?.role) : canCreate);
+    && !viewAsReadOnly
+    && managementAccessVerified;
+  const canCreate = allowed;
   const [draft, setDraft] = useState<EducationalActivityDraft>({ ...EMPTY_EDUCATIONAL_ACTIVITY_DRAFT });
   const [loading, setLoading] = useState(!!activityId);
   const [loadError, setLoadError] = useState('');
@@ -147,21 +170,44 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
   );
   const [publishedEditing, setPublishedEditing] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [busyAction, setBusyAction] = useState<'saving' | 'publishing' | 'updating' | ''>('');
   const [review, setReview] = useState(false);
+  const [editorStep, setEditorStep] = useState(0);
   const [errors, setErrors] = useState<string[]>([]);
   const [picker, setPicker] = useState<'speakers' | 'organizer' | 'audience' | ''>('');
   const [externalSpeakerName, setExternalSpeakerName] = useState('');
   const [externalSpeakerTitle, setExternalSpeakerTitle] = useState('');
   const [externalSpeakerOrganization, setExternalSpeakerOrganization] = useState('');
   const [datePicker, setDatePicker] = useState<'start' | 'end' | 'specific' | 'deadline_date' | 'deadline_time' | 'custom_start' | 'custom_end' | ''>('');
+  const [creationRangeField, setCreationRangeField] = useState<'start' | 'end' | ''>('');
   const [customStart, setCustomStart] = useState('');
   const [customEnd, setCustomEnd] = useState('');
   const [capacityInput, setCapacityInput] = useState(String(EMPTY_EDUCATIONAL_ACTIVITY_DRAFT.capacity));
   const [notice, setNotice] = useState<{ title: string; message?: string; afterClose?: () => void } | null>(null);
+  const [timeBalanceCreditEnabled, setTimeBalanceCreditEnabled] = useState(false);
+  const [timeBalanceMaxCreditHours, setTimeBalanceMaxCreditHours] = useState('');
+  const [timeBalanceOwnerMarginMinutes, setTimeBalanceOwnerMarginMinutes] = useState(0);
+  const [timeBalanceSettingsLocked, setTimeBalanceSettingsLocked] = useState(false);
+  const [timeBalanceSettingsLoaded, setTimeBalanceSettingsLoaded] = useState(false);
+  const [timeBalanceSettingsUnavailable, setTimeBalanceSettingsUnavailable] = useState(false);
+  const scrollRef = useRef<ScrollView>(null);
   const initialDraftRef = useRef<EducationalActivityDraft>({ ...EMPTY_EDUCATIONAL_ACTIVITY_DRAFT });
-  const draftIsDirty = editorMode === 'edit_published'
+  const initialTimeBalanceSettingsRef = useRef({ enabled: false, maxCreditHours: '' });
+  const timeBalanceSettingsDirty = timeBalanceSettingsLoaded && !timeBalanceSettingsUnavailable && !timeBalanceSettingsLocked
+    && (timeBalanceCreditEnabled !== initialTimeBalanceSettingsRef.current.enabled
+      || timeBalanceMaxCreditHours !== initialTimeBalanceSettingsRef.current.maxCreditHours);
+  const draftIsDirty = (editorMode === 'edit_published'
     ? !!sourceActivity && publishedEditing && publishedEducationalActivityHasChanges(sourceActivity, draft)
-    : JSON.stringify(draft) !== JSON.stringify(initialDraftRef.current);
+    : JSON.stringify(draft) !== JSON.stringify(initialDraftRef.current))
+    || timeBalanceSettingsDirty;
+  const generatedSessionCount = useMemo(
+    () => generateEducationalSessions(draft).length,
+    [draft],
+  );
+  const publishedAudienceEditable = editorMode === 'edit_published'
+    && publishedEditing
+    && sourceActivity?.status === 'published'
+    && draft.audiencePolicy === 'live_until_registration_close';
   const { allowNextExit } = useUnsavedChangesGuard(navigation, draftIsDirty);
 
   useEffect(() => {
@@ -183,6 +229,32 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
   }, [activityId, user?.employeeId, user?.employeeIdNormalized, user?.fullName]);
 
   useEffect(() => {
+    let cancelled = false;
+    setTimeBalanceSettingsUnavailable(false);
+    setTimeBalanceSettingsLoaded(false);
+    loadEducationTimeBalanceSettings(activityId)
+      .then((snapshot) => {
+        if (cancelled) return;
+        const enabled = snapshot.settings?.enabled === true;
+        const maxHours = snapshot.settings?.maxCreditMinutes
+          ? String(Number((snapshot.settings.maxCreditMinutes / 60).toFixed(2)))
+          : '';
+        setTimeBalanceCreditEnabled(enabled);
+        setTimeBalanceMaxCreditHours(maxHours);
+        setTimeBalanceOwnerMarginMinutes(Number(snapshot.educationMarginMinutes || 0));
+        setTimeBalanceSettingsLocked(snapshot.locked === true);
+        initialTimeBalanceSettingsRef.current = { enabled, maxCreditHours: maxHours };
+        setTimeBalanceSettingsLoaded(true);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setTimeBalanceSettingsUnavailable(true);
+        setTimeBalanceSettingsLoaded(true);
+      });
+    return () => { cancelled = true; };
+  }, [activityId]);
+
+  useEffect(() => {
     if (!activityId) return;
     setLoadError('');
     setLoading(true);
@@ -200,7 +272,10 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
         setDraft(loadedDraft);
         setCapacityInput(String(loadedDraft.capacity));
       })
-      .catch((error) => setLoadError(error.message || 'Activity unavailable.'))
+      .catch((error) => {
+        console.log('Educational Activity editor load error:', error);
+        setLoadError('Could not load this activity. Please try again.');
+      })
       .finally(() => setLoading(false));
   }, [activityId]);
 
@@ -298,31 +373,153 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
     if (sanitized) patch({ capacity: normalizeEducationalCapacity(sanitized, draft.capacity || 1) });
   }
 
+  function scrollBuilderToTop() {
+    requestAnimationFrame(() => scrollRef.current?.scrollTo({ y: 0, animated: true }));
+  }
+
   function openReview() {
     const normalized = { ...draft, audienceKeys: normalizeAudienceKeys(draft.audienceKeys, draft.specificEmployees) };
     const validation = validateEducationalActivityDraft(normalized);
     setErrors(validation);
-    if (!validation.length) {
-      setDraft(normalized);
-      setReview(true);
+    if (validation.length) {
+      const firstStep = Math.min(
+        ...validation.map(educationalDraftValidationStep),
+        EDUCATIONAL_CREATE_REVIEW_STEP,
+      );
+      setReview(false);
+      setEditorStep(firstStep);
+      scrollBuilderToTop();
+      return;
     }
+    setDraft(normalized);
+    setEditorStep(EDUCATIONAL_CREATE_REVIEW_STEP);
+    setReview(true);
+    scrollBuilderToTop();
+  }
+
+  function nextEditorStep() {
+    const normalized = { ...draft, audienceKeys: normalizeAudienceKeys(draft.audienceKeys, draft.specificEmployees) };
+    if (editorStep >= EDUCATIONAL_CREATE_REVIEW_STEP - 1) {
+      openReview();
+      return;
+    }
+    const validation = educationalDraftStepErrors(normalized, editorStep);
+    setErrors(validation);
+    if (validation.length) {
+      scrollBuilderToTop();
+      return;
+    }
+    setDraft(normalized);
+    setEditorStep((current) => Math.min(current + 1, EDUCATIONAL_CREATE_REVIEW_STEP));
+    scrollBuilderToTop();
+  }
+
+  function previousEditorStep() {
+    setErrors([]);
+    if (review) {
+      setReview(false);
+      setEditorStep(EDUCATIONAL_CREATE_REVIEW_STEP - 1);
+    } else {
+      setEditorStep((current) => Math.max(current - 1, 0));
+    }
+    scrollBuilderToTop();
+  }
+
+  function timeBalanceSettingsError() {
+    if (!timeBalanceSettingsLoaded || timeBalanceSettingsUnavailable || timeBalanceSettingsLocked || !timeBalanceCreditEnabled) return '';
+    const value = Number(timeBalanceMaxCreditHours);
+    if (!Number.isFinite(value) || value <= 0 || value > 24) {
+      return 'Maximum Time Balance credit must be greater than 0 and no more than 24 hours.';
+    }
+    return '';
+  }
+
+  async function persistTimeBalanceSettings(targetActivityId: string) {
+    if (!timeBalanceSettingsLoaded || timeBalanceSettingsUnavailable || timeBalanceSettingsLocked) return;
+    const result = await saveEducationTimeBalanceSettings(
+      targetActivityId,
+      timeBalanceCreditEnabled,
+      timeBalanceCreditEnabled ? Number(timeBalanceMaxCreditHours) : 0,
+    );
+    const enabled = result.settings?.enabled === true;
+    const maxHours = result.settings?.maxCreditMinutes
+      ? String(Number((result.settings.maxCreditMinutes / 60).toFixed(2)))
+      : '';
+    setTimeBalanceCreditEnabled(enabled);
+    setTimeBalanceMaxCreditHours(maxHours);
+    setTimeBalanceOwnerMarginMinutes(Number(result.educationMarginMinutes || 0));
+    setTimeBalanceSettingsLocked(result.locked === true);
+    initialTimeBalanceSettingsRef.current = { enabled, maxCreditHours: maxHours };
   }
 
   async function save(publish: boolean) {
+    const normalizedDraft = {
+      ...draft,
+      audienceKeys: normalizeAudienceKeys(draft.audienceKeys, draft.specificEmployees),
+    };
+    const timeBalanceValidation = timeBalanceSettingsError();
+    if (timeBalanceValidation) {
+      setNotice({ title: 'Review Time Balance credit', message: timeBalanceValidation });
+      setReview(false);
+      setEditorStep(4);
+      scrollBuilderToTop();
+      return;
+    }
+    const validation = validateEducationalActivityDraft(normalizedDraft);
+    if (validation.length) {
+      const firstStep = Math.min(
+        ...validation.map(educationalDraftValidationStep),
+        EDUCATIONAL_CREATE_REVIEW_STEP,
+      );
+      setDraft(normalizedDraft);
+      setErrors(validation.filter((message) => educationalDraftValidationStep(message) === firstStep));
+      setReview(false);
+      setEditorStep(firstStep);
+      setNotice({ title: 'Review required fields', message: validation[0] });
+      scrollBuilderToTop();
+      return;
+    }
+    setDraft(normalizedDraft);
     setBusy(true);
+    setBusyAction(publish ? 'publishing' : 'saving');
+    let savedActivityId = '';
     try {
-      const result = await saveEducationalActivityDraft(draft, activityId, user);
-      if (publish) await publishEducationalActivity(result.activityId, user);
-      initialDraftRef.current = draft;
+      const result = await saveEducationalActivityDraft(normalizedDraft, activityId, user);
+      savedActivityId = result.activityId;
+      await persistTimeBalanceSettings(result.activityId);
+      initialDraftRef.current = normalizedDraft;
+      if (publish) {
+        try {
+          await publishEducationalActivity(result.activityId, user);
+        } catch (publishError: any) {
+          allowNextExit();
+          setNotice({
+            title: 'Draft saved, publishing failed',
+            message: 'The Activity remains saved as a Draft. Please try again.',
+            afterClose: () => navigation.replace(
+              'EducationalActivityManagementDetails',
+              { user, activityId: result.activityId, entrySource },
+            ),
+          });
+          return;
+        }
+      }
       allowNextExit();
       setNotice({
         title: publish ? 'Activity published' : 'Draft saved',
-        afterClose: () => navigation.replace('EducationalActivityManagementDetails', { user, activityId: result.activityId }),
+        afterClose: () => navigation.replace(
+          'EducationalActivityManagementDetails',
+          { user, activityId: result.activityId, entrySource },
+        ),
       });
     } catch (error: any) {
-      setNotice({ title: 'Could not save activity', message: error.message });
+      setNotice({
+        title: savedActivityId ? 'Publishing failed' : 'Could not save activity',
+        message: 'The action could not be completed. Please try again.',
+      });
     } finally {
       setBusy(false);
+      setBusyAction('');
     }
   }
 
@@ -332,6 +529,11 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
       ...draft,
       audienceKeys: normalizeAudienceKeys(draft.audienceKeys, draft.specificEmployees),
     };
+    const timeBalanceValidation = timeBalanceSettingsError();
+    if (timeBalanceValidation) {
+      setNotice({ title: 'Could not save Time Balance settings', message: timeBalanceValidation });
+      return;
+    }
     const validation = validateEducationalActivityDraft(normalizedDraft);
     if (validation.length) {
       setNotice({ title: 'Could not save changes', message: validation[0] });
@@ -355,23 +557,28 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
       return;
     }
     setBusy(true);
+    setBusyAction('updating');
     try {
       await updatePublishedEducationalActivity(activityId, changes, user);
+      await persistTimeBalanceSettings(activityId);
       initialDraftRef.current = draft;
       allowNextExit();
       setNotice({
         title: 'Activity updated',
-        afterClose: () => navigation.replace('EducationalActivityManagementDetails', { user, activityId }),
+        afterClose: () => navigation.replace('EducationalActivityManagementDetails', { user, activityId, entrySource }),
       });
     } catch (error: any) {
-      setNotice({ title: 'Could not save changes', message: error.message });
+      setNotice({ title: 'Could not save changes', message: 'Please try again.' });
     } finally {
       setBusy(false);
+      setBusyAction('');
     }
   }
 
   function cancelPublishedEdit() {
     setDraft(initialDraftRef.current);
+    setTimeBalanceCreditEnabled(initialTimeBalanceSettingsRef.current.enabled);
+    setTimeBalanceMaxCreditHours(initialTimeBalanceSettingsRef.current.maxCreditHours);
     setPublishedEditing(false);
   }
 
@@ -379,7 +586,13 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
   if (!allowed || draftRestricted) return (
     <SafeAreaView style={educationalStyles.screen}>
       <ScrollView contentContainerStyle={educationalStyles.scroll}>
-        <AppHeader title="Educational Activity" user={user} navigation={navigation} showBack />
+        <AppHeader
+          title="Educational Activity"
+          user={user}
+          navigation={navigation}
+          backFallback={{ name: 'EducationalActivityManagement', params: { user, entrySource } }}
+          showBack
+        />
         <Text style={educationalStyles.error}>Access restricted</Text>
       </ScrollView>
     </SafeAreaView>
@@ -387,24 +600,51 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
 
   return (
     <SafeAreaView style={educationalStyles.screen} edges={['top', 'bottom']}>
-      <ScrollView contentContainerStyle={educationalStyles.scroll} keyboardShouldPersistTaps="handled">
+      <ScrollView ref={scrollRef} {...keyboardAwareScrollProps} contentContainerStyle={educationalStyles.scroll}>
         <AppHeader
           title={activityId ? 'Edit Activity' : 'Create Activity'}
           subtitle={editorMode === 'edit_published'
             ? (publishedEditing ? 'Edit published activity' : 'Published activity')
-            : review ? 'Review' : 'Activity details'}
+            : review ? 'Review' : ['Activity', 'People', 'Schedule', 'Audience', 'Policies'][editorStep] || 'Activity details'}
           user={user}
           navigation={navigation}
+          backFallback={{ name: 'EducationalActivityManagement', params: { user, entrySource } }}
           showBack
         />
+        {!loading && !loadError && (
+          <EducationalEditorJourney
+            mode={editorMode === 'edit_published' ? 'published' : review ? 'review' : 'build'}
+            generatedSessionCount={generatedSessionCount}
+            activeStep={review ? EDUCATIONAL_CREATE_REVIEW_STEP : editorStep}
+          />
+        )}
         {loading ? <EducationalLoading /> : loadError ? (
           <EducationalErrorState
             message={loadError}
-            onRetry={() => navigation.replace('EducationalActivityEditor', { user, activityId })}
+            onRetry={() => navigation.replace('EducationalActivityEditor', { user, activityId, managementAccessVerified: true, entrySource })}
           />
         ) : editorMode === 'edit_published' && sourceActivity ? (
           publishedEditing ? (
             <>
+              <EducationalActivityPolicySummary draft={draft} />
+              <EducationTimeBalancePanel
+                enabled={timeBalanceCreditEnabled}
+                maxCreditHours={timeBalanceMaxCreditHours}
+                ownerMarginMinutes={timeBalanceOwnerMarginMinutes}
+                locked={timeBalanceSettingsLocked}
+                unavailable={timeBalanceSettingsUnavailable}
+                onToggle={setTimeBalanceCreditEnabled}
+                onMaxCreditHoursChange={setTimeBalanceMaxCreditHours}
+              />
+              <Text style={educationalStyles.muted}>
+                Core activity details can't be changed after publication. You can update the available settings below.
+              </Text>
+              <EducationalFormSectionHeader
+                icon="document-text-outline"
+                kicker="LIVE ACTIVITY"
+                title="Activity essentials"
+                detail="Update the participant-facing information that remains editable after publication."
+              />
               <Text style={educationalStyles.label}>Activity Title</Text>
               <TextInput
                 style={educationalStyles.input}
@@ -445,6 +685,12 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                   <Chip key={value} label={value === 'blended' ? 'Blended' : value === 'physical' ? 'Physical' : 'Online'} active={draft.deliveryMode === value} onPress={() => patch({ deliveryMode: value })} />
                 ))}
               </View>
+              <EducationalFormSectionHeader
+                icon="people-outline"
+                kicker="PEOPLE"
+                title="Speakers & organizer"
+                detail="Maintain the people responsible for delivery and operation."
+              />
               <Text style={educationalStyles.label}>Speaker Type</Text>
               <FieldRow label="Speaker Type" value={draft.speakerType === 'external' ? 'External' : 'Internal'} />
               {draft.speakerType === 'internal' ? (
@@ -476,6 +722,12 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
               <Text style={educationalStyles.label}>Organizer</Text>
               <EducationalButton title="Select Organizer" icon="person-outline" onPress={() => setPicker('organizer')} secondary />
               {!!draft.organizer && <SelectedPerson person={draft.organizer} onRemove={() => patch({ organizer: null })} />}
+              <EducationalFormSectionHeader
+                icon="calendar-outline"
+                kicker="SCHEDULE"
+                title="Sessions & capacity"
+                detail="Adjust the activity window, session pattern and participant capacity."
+              />
               <Text style={[educationalStyles.label, { marginTop: 14 }]}>Date Range</Text>
               <View style={educationalStyles.fieldPair}>
                 <EducationalButton title={draft.startDateKey || 'Start Date'} onPress={() => setDatePicker('start')} secondary style={educationalStyles.fieldHalf} />
@@ -557,7 +809,11 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                 >
                   <Ionicons name="remove" size={22} color={colors.white} />
                 </TouchableOpacity>
-                <TextInput
+                <SemanticTextInput
+                  semanticType="number"
+                  minimum={1}
+                  maximum={EDUCATIONAL_ACTIVITY_MAX_CAPACITY}
+                  step={1}
                   style={[educationalStyles.input, educationalStyles.stepperInput]}
                   value={capacityInput}
                   onChangeText={changeCapacity}
@@ -582,28 +838,48 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                   <Ionicons name="add" size={22} color={colors.white} />
                 </TouchableOpacity>
               </View>
+              <EducationalFormSectionHeader
+                icon="person-add-outline"
+                kicker="AUDIENCE"
+                title="Audience & participant access"
+                detail="Review audience coverage and the delivery details participants need."
+              />
               <Text style={educationalStyles.label}>Target Audience</Text>
-              <View style={educationalStyles.chipRow}>
-                {EDUCATIONAL_AUDIENCE_OPTIONS.map((option) => (
-                  <Chip
-                    key={option.key}
-                    label={option.label}
-                    active={draft.audienceKeys.includes(option.key)}
-                    onPress={() => toggleAudience(option.key)}
-                  />
-                ))}
-              </View>
-              {draft.specificEmployees.map((person) => (
-                <SelectedPerson
-                  key={person.employeeDocumentId || person.employeeIdExact || person.employeeIdNormalized}
-                  person={person}
-                  onRemove={() => patch({
-                    specificEmployees: draft.specificEmployees.filter((item) => item !== person),
-                  })}
-                />
-              ))}
-              {draft.audienceKeys.includes('specific') && (
-                <EducationalButton title="Select Employees" icon="people-outline" onPress={() => setPicker('audience')} secondary />
+              {publishedAudienceEditable ? (
+                <>
+                  <View style={educationalStyles.chipRow}>
+                    {EDUCATIONAL_AUDIENCE_OPTIONS.map((option) => (
+                      <Chip
+                        key={option.key}
+                        label={option.label}
+                        active={draft.audienceKeys.includes(option.key)}
+                        onPress={() => toggleAudience(option.key)}
+                      />
+                    ))}
+                  </View>
+                  {draft.specificEmployees.map((person) => (
+                    <SelectedPerson
+                      key={person.employeeDocumentId || person.employeeIdExact || person.employeeIdNormalized}
+                      person={person}
+                      onRemove={() => patch({
+                        specificEmployees: draft.specificEmployees.filter((item) => (
+                          (item.employeeDocumentId || item.employeeIdExact || item.employeeIdNormalized)
+                            !== (person.employeeDocumentId || person.employeeIdExact || person.employeeIdNormalized)
+                        )),
+                      })}
+                    />
+                  ))}
+                  <Text style={educationalStyles.muted}>
+                    If you update the target audience, only newly added employees receive the required alerts or automatic registration. Target audience changes stop when registration closes.
+                  </Text>
+                </>
+              ) : (
+                <View style={educationalStyles.panel}>
+                  <Text style={educationalStyles.value}>{publishedAudienceLabel(draft)}</Text>
+                  <Text style={educationalStyles.muted}>
+                    Target Audience can no longer be changed because registration is closed or the selected access settings are fixed.
+                  </Text>
+                </View>
               )}
               {draft.deliveryMode !== 'online' && (
                 <>
@@ -620,7 +896,8 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
               {draft.deliveryMode !== 'physical' && (
                 <>
                   <Text style={educationalStyles.label}>Online Meeting Link</Text>
-                  <TextInput
+                  <SemanticTextInput
+                    semanticType="url"
                     style={educationalStyles.input}
                     value={draft.meetingLink}
                     onChangeText={(meetingLink) => patch({ meetingLink })}
@@ -631,6 +908,12 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                   />
                 </>
               )}
+              <EducationalFormSectionHeader
+                icon="clipboard-outline"
+                kicker="GUIDANCE"
+                title="Instructions & registration"
+                detail="Keep participant instructions and booking timing clear."
+              />
               <Text style={educationalStyles.label}>Specific Instructions</Text>
               <View style={educationalStyles.chipRow}>
                 {EDUCATIONAL_INSTRUCTION_OPTIONS.map((option) => (
@@ -680,20 +963,31 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                 <FieldRow label="Activity Type" value={draft.activityType === 'mandatory' ? 'Mandatory' : 'Optional'} />
                 <FieldRow label="Delivery" value={draft.deliveryMode === 'blended' ? 'Blended' : draft.deliveryMode === 'online' ? 'Online' : 'Physical'} />
                 <FieldRow label="Date Range" value={`${draft.startDateKey} to ${draft.endDateKey}`} />
-                <FieldRow label="Sessions" value={sourceActivity.sessionCount} />
+                <FieldRow label="Sessions" value={generatedSessionCount} />
                 <FieldRow label="Attendees per Session" value={draft.capacity} />
                 <FieldRow label="Target Audience" value={publishedAudienceLabel(draft)} />
                 <FieldRow label="Booking Deadline" value={draft.bookingDeadline ? formatEducationalDateTime(draft.bookingDeadline) : 'None'} />
               </View>
               <View style={educationalStyles.actionRow}>
                 <EducationalButton title="Cancel" onPress={cancelPublishedEdit} secondary style={{ flex: 1 }} />
-                <EducationalButton title="Save Changes" onPress={() => void savePublishedChanges()} disabled={busy} style={{ flex: 1 }} />
+                <EducationalButton title={busyAction === 'updating' ? 'Saving Changes...' : 'Save Changes'} onPress={() => void savePublishedChanges()} disabled={busy} loading={busyAction === 'updating'} style={{ flex: 1 }} />
               </View>
             </>
           ) : (
             <>
+              <EducationalActivityPolicySummary draft={draft} />
+              <EducationTimeBalancePanel
+                enabled={timeBalanceCreditEnabled}
+                maxCreditHours={timeBalanceMaxCreditHours}
+                ownerMarginMinutes={timeBalanceOwnerMarginMinutes}
+                locked={timeBalanceSettingsLocked}
+                readOnly
+                unavailable={timeBalanceSettingsUnavailable}
+                onToggle={() => undefined}
+                onMaxCreditHoursChange={() => undefined}
+              />
               <View style={educationalStyles.panel}>
-                <FieldRow label="Status" value="Published" />
+                <FieldRow label="Status" value={sourceActivity.status.replace(/_/g, ' ')} />
                 <FieldRow label="Activity Title" value={draft.title} />
                 {!!draft.description && <FieldRow label="Description" value={draft.description} />}
                 <FieldRow label="Activity Type" value={draft.activityType === 'mandatory' ? 'Mandatory' : 'Optional'} />
@@ -704,7 +998,7 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                   : draft.speakers.map((person) => person.fullName).join(', ')} />
                 <FieldRow label="Organizer" value={draft.organizer?.fullName || 'Not assigned'} />
                 <FieldRow label="Date Range" value={`${draft.startDateKey} to ${draft.endDateKey}`} />
-                <FieldRow label="Sessions" value={sourceActivity.sessionCount} />
+                <FieldRow label="Sessions" value={generatedSessionCount} />
                 <FieldRow label="Attendees per Session" value={draft.capacity} />
                 <FieldRow label="Target Audience" value={publishedAudienceLabel(draft)} />
                 <FieldRow label="Booking Deadline" value={draft.bookingDeadline ? formatEducationalDateTime(draft.bookingDeadline) : 'None'} />
@@ -719,6 +1013,17 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
           )
         ) : review ? (
           <>
+            <EducationalActivityPolicySummary draft={draft} />
+            <EducationTimeBalancePanel
+              enabled={timeBalanceCreditEnabled}
+              maxCreditHours={timeBalanceMaxCreditHours}
+              ownerMarginMinutes={timeBalanceOwnerMarginMinutes}
+              locked={timeBalanceSettingsLocked}
+              readOnly
+              unavailable={timeBalanceSettingsUnavailable}
+              onToggle={() => undefined}
+              onMaxCreditHoursChange={() => undefined}
+            />
             <View style={educationalStyles.panel}>
               <FieldRow label="Activity Title" value={draft.title.trim()} />
               {!!draft.description && <FieldRow label="Description" value={draft.description.trim()} />}
@@ -749,14 +1054,22 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
               </View>
             ))}
             <View style={educationalStyles.actionRow}>
-              <EducationalButton title="Edit" onPress={() => setReview(false)} secondary style={{ flex: 1 }} />
-              <EducationalButton title="Save Draft" onPress={() => void save(false)} disabled={busy} style={{ flex: 1 }} />
+              <EducationalButton title="Previous" icon="arrow-back" onPress={previousEditorStep} secondary style={{ flex: 1 }} />
+              <EducationalButton title={busyAction === 'saving' ? 'Saving Draft...' : 'Save Draft'} onPress={() => void save(false)} disabled={busy} loading={busyAction === 'saving'} style={{ flex: 1 }} />
             </View>
-            <EducationalButton title="Publish Activity" onPress={() => void save(true)} disabled={busy} />
+            <EducationalButton title={busyAction === 'publishing' ? 'Publishing Activity...' : 'Publish Activity'} onPress={() => void save(true)} disabled={busy} loading={busyAction === 'publishing'} />
           </>
         ) : (
           <>
             {errors.map((error) => <Text key={error} style={educationalStyles.error}>{error}</Text>)}
+            {editorStep === 0 && (
+              <>
+            <EducationalFormSectionHeader
+              icon="document-text-outline"
+              kicker="STEP 1 OF 5"
+              title="Activity essentials"
+              detail="Define what the learning activity is and how it will be delivered."
+            />
             <Text style={educationalStyles.label}>Activity Title</Text>
             <TextInput style={educationalStyles.input} value={draft.title} onChangeText={(title) => patch({ title })} maxLength={120} placeholder="Activity Title" placeholderTextColor={colors.mutedText} />
             <Text style={educationalStyles.label}>Activity Description</Text>
@@ -773,6 +1086,19 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
               {(['online', 'physical', 'blended'] as const).map((value) => <Chip key={value} label={value === 'blended' ? 'Blended / Combined' : value === 'physical' ? 'Physical Attendance' : 'Online'} active={draft.deliveryMode === value} onPress={() => patch({ deliveryMode: value })} />)}
             </View>
 
+            <View style={educationalStyles.actionRow}>
+              <EducationalButton title="Next: People" icon="arrow-forward" onPress={nextEditorStep} style={{ flex: 1 }} />
+            </View>
+              </>
+            )}
+            {editorStep === 1 && (
+              <>
+            <EducationalFormSectionHeader
+              icon="people-outline"
+              kicker="STEP 2 OF 5"
+              title="People"
+              detail="Choose the speakers, organizer and learning ownership."
+            />
             <Text style={educationalStyles.label}>Speaker Type</Text>
             <View style={educationalStyles.chipRow}>
               <Chip label="Internal" active={draft.speakerType === 'internal'} onPress={() => changeSpeakerType('internal')} />
@@ -800,11 +1126,45 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
             <EducationalButton title="Select Organizer" icon="person-outline" onPress={() => setPicker('organizer')} secondary />
             {!!draft.organizer && <SelectedPerson person={draft.organizer} onRemove={() => patch({ organizer: null })} />}
 
+            <View style={educationalStyles.actionRow}>
+              <EducationalButton title="Previous" icon="arrow-back" onPress={previousEditorStep} secondary style={{ flex: 1 }} />
+              <EducationalButton title="Next: Schedule" icon="arrow-forward" onPress={nextEditorStep} style={{ flex: 1 }} />
+            </View>
+              </>
+            )}
+            {editorStep === 2 && (
+              <>
+            <EducationalFormSectionHeader
+              icon="calendar-outline"
+              kicker="STEP 3 OF 5"
+              title="Schedule"
+              detail="Build the activity window, generated sessions and capacity."
+            />
             <Text style={[educationalStyles.label, { marginTop: 14 }]}>Date Range</Text>
             <View style={educationalStyles.fieldPair}>
-              <EducationalButton title={draft.startDateKey || 'Start Date'} onPress={() => setDatePicker('start')} secondary style={educationalStyles.fieldHalf} />
-              <EducationalButton title={draft.endDateKey || 'End Date'} onPress={() => setDatePicker('end')} secondary style={educationalStyles.fieldHalf} />
+              <EducationalButton title={draft.startDateKey || 'Start Date'} onPress={() => setCreationRangeField('start')} secondary style={educationalStyles.fieldHalf} />
+              <EducationalButton title={draft.endDateKey || 'End Date'} onPress={() => setCreationRangeField('end')} secondary style={educationalStyles.fieldHalf} />
             </View>
+            {!!creationRangeField && (
+              <DutySyncDateRangeCalendar
+                key={`educational-create-range:${creationRangeField}:${draft.startDateKey}:${draft.endDateKey}`}
+                mode="range"
+                title="Activity Date Range"
+                subtitle="Choose the full activity window before generating sessions."
+                startDate={draft.startDateKey ? asDate(draft.startDateKey) : null}
+                endDate={draft.endDateKey ? asDate(draft.endDateKey) : null}
+                fallbackDate={draft.startDateKey ? asDate(draft.startDateKey) : new Date()}
+                initialField={creationRangeField}
+                startLabel="Start"
+                endLabel="End"
+                applyLabel="Apply Activity Range"
+                onApplyRange={(startDate, endDate) => {
+                  patch({ startDateKey: dateKey(startDate), endDateKey: dateKey(endDate) });
+                  setCreationRangeField('');
+                }}
+                onClose={() => setCreationRangeField('')}
+              />
+            )}
             <Text style={[educationalStyles.label, { marginTop: 14 }]}>Session Date Generation</Text>
             <View style={educationalStyles.chipRow}>
               <Chip label="Available Weekdays" active={draft.dateMode === 'weekdays'} onPress={() => patch({ dateMode: 'weekdays', specificDateKeys: [] })} />
@@ -862,7 +1222,11 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
               >
                 <Ionicons name="remove" size={22} color={colors.white} />
               </TouchableOpacity>
-              <TextInput
+              <SemanticTextInput
+                semanticType="number"
+                minimum={1}
+                maximum={EDUCATIONAL_ACTIVITY_MAX_CAPACITY}
+                step={1}
                 style={[educationalStyles.input, educationalStyles.stepperInput]}
                 value={capacityInput}
                 onChangeText={changeCapacity}
@@ -888,6 +1252,20 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
               </TouchableOpacity>
             </View>
 
+            <View style={educationalStyles.actionRow}>
+              <EducationalButton title="Previous" icon="arrow-back" onPress={previousEditorStep} secondary style={{ flex: 1 }} />
+              <EducationalButton title="Next: Audience" icon="arrow-forward" onPress={nextEditorStep} style={{ flex: 1 }} />
+            </View>
+              </>
+            )}
+            {editorStep === 3 && (
+              <>
+            <EducationalFormSectionHeader
+              icon="person-add-outline"
+              kicker="STEP 4 OF 5"
+              title="Audience & access"
+              detail="Define who the activity is for and where participants will attend."
+            />
             <Text style={educationalStyles.label}>Target Audience</Text>
             <View style={educationalStyles.chipRow}>
               {EDUCATIONAL_AUDIENCE_OPTIONS.map((option) => <Chip key={option.key} label={option.label} active={draft.audienceKeys.includes(option.key)} onPress={() => toggleAudience(option.key)} />)}
@@ -903,10 +1281,16 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
             {draft.deliveryMode !== 'physical' && (
               <>
                 <Text style={educationalStyles.label}>Online Meeting Link</Text>
-                <TextInput style={educationalStyles.input} value={draft.meetingLink} onChangeText={(meetingLink) => patch({ meetingLink })} autoCapitalize="none" keyboardType="url" placeholder="https://" placeholderTextColor={colors.mutedText} />
+                <SemanticTextInput semanticType="url" style={educationalStyles.input} value={draft.meetingLink} onChangeText={(meetingLink) => patch({ meetingLink })} autoCapitalize="none" keyboardType="url" placeholder="https://" placeholderTextColor={colors.mutedText} />
               </>
             )}
 
+            <EducationalFormSectionHeader
+              icon="clipboard-outline"
+              kicker="PARTICIPANT GUIDANCE"
+              title="Instructions & registration"
+              detail="Set participant guidance and the booking deadline."
+            />
             <Text style={educationalStyles.label}>Specific Instructions</Text>
             <View style={educationalStyles.chipRow}>
               {EDUCATIONAL_INSTRUCTION_OPTIONS.map((option) => <Chip key={option.key} label={option.label} active={draft.instructionKeys.includes(option.key)} onPress={() => patch({ instructionKeys: toggleArray(draft.instructionKeys, option.key) })} />)}
@@ -936,7 +1320,36 @@ export default function EducationalActivityEditorScreen({ navigation, route }: a
                 <EducationalButton title="Clear Deadline" onPress={() => patch({ bookingDeadline: '' })} secondary />
               </View>
             )}
-            <EducationalButton title="Review Activity" icon="eye-outline" onPress={openReview} />
+            <View style={educationalStyles.actionRow}>
+              <EducationalButton title="Previous" icon="arrow-back" onPress={previousEditorStep} secondary style={{ flex: 1 }} />
+              <EducationalButton title="Next: Policies" icon="arrow-forward" onPress={nextEditorStep} style={{ flex: 1 }} />
+            </View>
+              </>
+            )}
+            {editorStep === 4 && (
+              <>
+            <EducationalFormSectionHeader
+              icon="options-outline"
+              kicker="STEP 5 OF 5"
+              title="Learning policies"
+              detail="Confirm registration, attendance, capacity, audience and completion rules."
+            />
+            <EducationalActivityPolicyEditor draft={draft} onChange={patch} />
+            <EducationTimeBalancePanel
+              enabled={timeBalanceCreditEnabled}
+              maxCreditHours={timeBalanceMaxCreditHours}
+              ownerMarginMinutes={timeBalanceOwnerMarginMinutes}
+              locked={timeBalanceSettingsLocked}
+              unavailable={timeBalanceSettingsUnavailable}
+              onToggle={setTimeBalanceCreditEnabled}
+              onMaxCreditHoursChange={setTimeBalanceMaxCreditHours}
+            />
+            <View style={educationalStyles.actionRow}>
+              <EducationalButton title="Previous" icon="arrow-back" onPress={previousEditorStep} secondary style={{ flex: 1 }} />
+              <EducationalButton title="Review Activity" icon="eye-outline" onPress={nextEditorStep} style={{ flex: 1 }} />
+            </View>
+              </>
+            )}
           </>
         )}
       </ScrollView>
@@ -1019,14 +1432,23 @@ function publishedAudienceLabel(draft: EducationalActivityDraft): string {
 }
 
 function Chip({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  const educationalStyles = useEducationalStyles();
   return (
-    <TouchableOpacity style={[educationalStyles.chip, active && educationalStyles.chipActive]} onPress={onPress} activeOpacity={0.85}>
+    <TouchableOpacity
+      style={[educationalStyles.chip, active && educationalStyles.chipActive]}
+      onPress={onPress}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityState={{ selected: active }}
+      accessibilityLabel={label}
+    >
       <Text style={[educationalStyles.chipText, active && educationalStyles.chipTextActive]}>{label}</Text>
     </TouchableOpacity>
   );
 }
 
 function SelectedPerson({ person, onRemove }: { person: EducationalPerson; onRemove: () => void }) {
+  const educationalStyles = useEducationalStyles();
   return (
     <View style={educationalStyles.selectedRow}>
       <View style={{ flex: 1 }}>
@@ -1061,6 +1483,7 @@ function ExternalSpeakersEditor({
   onAdd: () => void;
   onRemove: (index: number) => void;
 }) {
+  const educationalStyles = useEducationalStyles();
   return (
     <>
       <TextInput style={educationalStyles.input} value={name} onChangeText={onName} placeholder="Speaker Name" placeholderTextColor={colors.mutedText} />

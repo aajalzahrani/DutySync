@@ -1,0 +1,10 @@
+{
+  "firebase": {
+    "apiKey": "AIzaSyD5Jcxvf1SmeWNUiE7NkWsNzbC2pwqeD1s",
+    "authDomain": "staff-request-app.firebaseapp.com",
+    "projectId": "staff-request-app",
+    "storageBucket": "staff-request-app.firebasestorage.app",
+    "messagingSenderId": "440521834388",
+    "appId": "1:440521834388:web:bd9424944bcdc2b3c81981"
+  }
+}

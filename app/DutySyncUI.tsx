@@ -8,11 +8,13 @@ import {
   ViewStyle,
   TextStyle,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from './icons/DutySyncIonicons';
 import { LinearGradient } from 'expo-linear-gradient';
 import { colors, radius, shadow } from './theme';
 import { canUseDashboard as roleCanUseDashboard, isManagementRole as roleIsManagementRole, roleKey as sharedRoleKey } from './roles';
 import { goBackOrFallback, type NavigationFallback } from './navigation/navigationBackPolicy';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { adaptPremiumSharedStyles } from './appearance/premiumSharedStyles';
 
 const TAP_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
 
@@ -75,6 +77,7 @@ export function AppHeader({
   backFallback?: NavigationFallback;
   showBack?: boolean;
 }) {
+  const ui = useDutySyncUI();
   return (
     <View style={ui.header}>
       {showBack && (
@@ -86,7 +89,7 @@ export function AppHeader({
           accessibilityRole="button"
           accessibilityLabel="Go back"
         >
-          <Ionicons name="arrow-back" size={22} color={colors.text} />
+          <Ionicons name="arrow-back" size={22} color={ui.headerTitle.color} />
         </TouchableOpacity>
       )}
       <View style={ui.brandRow}>
@@ -101,7 +104,7 @@ export function AppHeader({
       </View>
       {!!onBell && (
         <TouchableOpacity style={ui.bell} onPress={onBell} activeOpacity={0.85} delayPressIn={0} hitSlop={TAP_HIT_SLOP}>
-          <Ionicons name="notifications-outline" size={22} color={colors.text} />
+          <Ionicons name="notifications-outline" size={22} color={ui.headerTitle.color} />
           {unreadCount > 0 && (
             <View style={ui.badge}><Text style={ui.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text></View>
           )}
@@ -112,10 +115,12 @@ export function AppHeader({
 }
 
 export function PremiumCard({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
+  const ui = useDutySyncUI();
   return <View style={[ui.card, style]}>{children}</View>;
 }
 
 export function SectionTitle({ title, action, onPress }: any) {
+  const ui = useDutySyncUI();
   return (
     <View style={ui.sectionTitleRow}>
       <Text style={ui.sectionTitle}>{title}</Text>
@@ -128,17 +133,30 @@ export function SectionTitle({ title, action, onPress }: any) {
   );
 }
 
-export function StatusBadge({ status }: { status?: string }) {
+export function StatusBadge({ status, highContrast = false }: { status?: string; highContrast?: boolean }) {
+  const { palette, resolved } = usePremiumAppearance();
   const value = String(status || 'Pending');
   const lower = value.toLowerCase();
-  let cfg = { bg: colors.amberSoft, color: colors.amber };
-  if (lower.includes('approved') || lower.includes('confirmed')) cfg = { bg: colors.sageSoft, color: colors.sage };
-  if (lower.includes('rejected') || lower.includes('cancelled')) cfg = { bg: colors.redSoft, color: colors.red };
+  const readable = {
+    amber: '#8F5A00',
+    sage: '#2B7655',
+    red: '#B9443A',
+  };
+  let cfg = { bg: colors.amberSoft, color: highContrast ? readable.amber : colors.amber };
+  if (lower.includes('approved') || lower.includes('confirmed')) cfg = { bg: colors.sageSoft, color: highContrast ? readable.sage : colors.sage };
+  if (lower.includes('rejected') || lower.includes('cancelled')) cfg = { bg: colors.redSoft, color: highContrast ? readable.red : colors.red };
   if (lower.includes('sent')) cfg = { bg: colors.purpleSoft, color: colors.purple };
-  return <View style={[ui.statusBadge, { backgroundColor: cfg.bg }]}><Text style={[ui.statusText, { color: cfg.color }]}>{value}</Text></View>;
+  if (resolved === 'dark') {
+    cfg = {bg:'#3D2F18',color:palette.warning};
+    if (lower.includes('approved') || lower.includes('confirmed')) cfg={bg:'#123B31',color:palette.success};
+    if (lower.includes('rejected') || lower.includes('cancelled')) cfg={bg:'#4B242A',color:'#FFA49D'};
+    if (lower.includes('sent')) cfg={bg:'#352E55',color:'#D2C4FF'};
+  }
+  return <View style={[ui.statusBadge, { backgroundColor: cfg.bg }]}><Text style={[ui.statusText, { color: cfg.color, fontSize: highContrast ? 13 : 12 }]}>{value}</Text></View>;
 }
 
 export function FieldRow({ label, value }: { label: string; value: any }) {
+  const ui = useDutySyncUI();
   return (
     <View style={ui.fieldRow}>
       <Text style={ui.fieldLabel}>{label}</Text>
@@ -148,6 +166,8 @@ export function FieldRow({ label, value }: { label: string; value: any }) {
 }
 
 export function ActionTile({ icon, title, subtitle, onPress, tone = 'coral' }: any) {
+  const ui = useDutySyncUI();
+  const { palette, resolved } = usePremiumAppearance();
   const toneMap: any = {
     coral: { bg: colors.coralSoft, fg: colors.coral },
     sage: { bg: colors.sageSoft, fg: colors.sage },
@@ -155,6 +175,13 @@ export function ActionTile({ icon, title, subtitle, onPress, tone = 'coral' }: a
     blue: { bg: colors.blueSoft, fg: colors.blue },
   };
   const t = toneMap[tone] || toneMap.coral;
+  if (resolved === 'dark') {
+    const darkTones: Record<string, {bg:string;fg:string}> = {
+      coral:{bg:palette.accentSoft,fg:palette.accent},sage:{bg:'#123B31',fg:palette.success},
+      purple:{bg:'#352E55',fg:'#D2C4FF'},blue:{bg:'#153650',fg:'#9BCCFF'},
+    };
+    Object.assign(t,darkTones[tone] || darkTones.coral);
+  }
   return (
     <TouchableOpacity style={ui.actionTile} onPress={onPress} activeOpacity={0.85} delayPressIn={0}>
       <View style={[ui.actionIcon, { backgroundColor: t.bg }]}>
@@ -168,6 +195,7 @@ export function ActionTile({ icon, title, subtitle, onPress, tone = 'coral' }: a
 
 
 export function EmptyBox({ title, subtitle }: { title: string; subtitle?: string }) {
+  const ui = useDutySyncUI();
   return (
     <PremiumCard style={{ alignItems: 'center', paddingVertical: 26 }}>
       <Text style={ui.emptyTitle}>{title}</Text>
@@ -176,9 +204,14 @@ export function EmptyBox({ title, subtitle }: { title: string; subtitle?: string
   );
 }
 
+export function useDutySyncUI() {
+  const { palette, resolved } = usePremiumAppearance();
+  return React.useMemo(() => adaptPremiumSharedStyles(ui,palette,resolved),[palette,resolved]);
+}
+
 export const ui = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream, paddingTop: Platform.OS === 'ios' ? 12 : 0 },
-  scroll: { paddingHorizontal: 18, paddingTop: Platform.OS === 'ios' ? 14 : 16, paddingBottom: 120 },
+  scroll: { paddingHorizontal: 18, paddingTop: Platform.OS === 'ios' ? 14 : 16, paddingBottom: 32 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, gap: 12 },
   headerBack: { width: 44, height: 44, borderRadius: 16, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.white, ...shadow.soft },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 },
@@ -201,7 +234,7 @@ export const ui = StyleSheet.create({
   fieldValue: { color: colors.text, fontSize: 13, fontWeight: '900', textAlign: 'right', flex: 1.3 },
   actionTile: { flex: 1, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 24, padding: 18, ...shadow.soft },
   actionIcon: { width: 44, height: 44, borderRadius: 17, alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
-  actionTitle: { color: colors.text, fontSize: 17, fontWeight: '900' },
+  actionTitle: { color: colors.text, fontSize: 17, fontWeight: '900', flexShrink: 1 },
   actionSub: { color: colors.mutedText, fontSize: 13, fontWeight: '700', marginTop: 5, lineHeight: 18 },
   emptyTitle: { color: colors.text, fontSize: 16, fontWeight: '900' },
   emptySub: { color: colors.mutedText, fontSize: 13, fontWeight: '700', textAlign: 'center', marginTop: 6 },

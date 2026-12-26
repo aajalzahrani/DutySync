@@ -1,0 +1,83 @@
+--- historical/scripts/events-operational-mutation-transaction-smoke.js
++++ active-b138/scripts/events-operational-mutation-transaction-smoke.js
+@@ -405,6 +405,15 @@
+   seedBaseRoster('00601', 'N34');
+   seedBaseRoster('00602', 'N36');
+   seedBaseRoster('00603', 'N37');
++  seedBaseRoster('00604', 'N38');
++  seedBaseRoster('00605', 'N39');
++  seedBaseRoster('00580', 'D17', 'cc', '2026-09-10', 'day');
++  seedBaseRoster('00581', 'D18', 'cc', '2026-09-10', 'day');
++  db.store.get('rosterDailyCoverage/2026-09-10_cc').orienteeStaff = [{
++    employeeId:'00590', employeeIdNormalized:'590',employeeName:'Orientee Test',
++    sourceRosterType:'cc',rosterType:'cc',orienteeCode:'O17',shiftCode:'O17',
++    sourceShift:'day',targetShift:'day', date:'2026-09-10',
++  }];
+ 
+   equal(periodLabelForDate('2026-08-17'), 'Period 6 2026', 'server booking-period resolver matches the current roster period contract');
+ 
+@@ -923,6 +932,64 @@
+   }
+   equal(baseOccupied?.details?.mutationCode, 'code_slot_conflict', 'server rejects a target occupied in rosterDailyCoverage');
+   equal(baseOccupied?.details?.source, 'rosterDailyCoverage', 'base-roster conflict identifies its authoritative source');
++
++  // Excluded roster rows are not on-duty occupants. The client picker already
++  // excludes these rows; server must use the exact same occupancy rule.
++  const excludedCoverage = db.store.get('rosterDailyCoverage/2026-08-17_cc');
++  for (const field of ['onDutyStaffNight', 'coverageStaff']) {
++    for (const member of excludedCoverage[field] || []) {
++      if (member.employeeIdNormalized === '605') member.isExcluded = true;
++    }
++  }
++  const excludedFreeTarget = await handler({
++    action: 'create',
++    event: eventPayload('00604', 'code_change', { originalShiftCode: 'N38', newShiftCode: 'N39' }),
++  }, {});
++  equal(excludedFreeTarget.event.newShiftCode, 'N39',
++    'isExcluded base roster members do not falsely block a free code in the server transaction');
++
++  // A staff Event for a trainer with an orientee MUST first preview the
++  // authoritative affected training days, then atomically commit the selected
++  // replacement. No client can omit or invent coverage for this transaction.
++  const trainerEvent = eventPayload('00580', 'code_change', {
++    startDate:'2026-09-10',endDate:'2026-09-10',affectedDates:['2026-09-10'],
++    shift:'day',area:'cc',originalShiftCode:'D17',newShiftCode:'D19',
++  });
++  const trainerPreview = await handler({action:'trainer_coverage_preview',event:trainerEvent},{});
++  equal(trainerPreview.required, true, 'trainer change previews affected orientee from authoritative roster');
++  equal(trainerPreview.items.length, 1, 'one affected orientee-day is discovered');
++  equal(trainerPreview.items[0].currentTrainerEmployeeId, '580', 'preview identifies original trainer');
++  ok(trainerPreview.items[0].candidates.some((item)=>item.employeeId==='581'),
++    'replacement trainer is a verified candidate from the same day');
++  let omittedCoverageError=null;
++  try {
++    await handler({action:'create',event:trainerEvent},{});
++  } catch(error) { omittedCoverageError=error; }
++  equal(omittedCoverageError?.details?.mutationCode, 'trainee_coverage_required',
++    'missing per-orientee replacement is rejected before commit');
++  const assignedTrainerEvent = await handler({action:'create',event:{
++    ...trainerEvent,
++    traineeCoveragePlan:trainerPreview.items.map((item)=>({
++      itemKey:item.itemKey,date:item.date,orienteeKey:item.orienteeKey,
++      traineeEmployeeId:item.traineeEmployeeId,replacementTrainerEmployeeId:'581',
++    })),
++  }},{});
++  equal(assignedTrainerEvent.event.traineeCoverageAssignments?.length,1,
++    'trainer change commits one linked coverage assignment');
++  const persistedRow=assignedTrainerEvent.event.traineeCoverageAssignments[0];
++  equal(persistedRow.displacedTrainerEmployeeId,'580','Event records original trainer');
++  equal(persistedRow.replacementTrainerEmployeeId,'581','Event records replacement trainer');
++  const layered=db.store.get(`traineeEventTrainerCoverage/${persistedRow.coverageDocumentId}`);
++  ok(layered?.layers?.some((item)=>item.sourceEventId===assignedTrainerEvent.eventId && item.replacementTrainerEmployeeId==='581'),
++    'same transaction materializes trainer coverage layer for Home authority');
++  const cancelledTrainerEvent=await handler({
++    action:'decision', eventId:assignedTrainerEvent.eventId,
++    expectedStatus:assignedTrainerEvent.event.status,
++    expectedRevision:assignedTrainerEvent.event.operationalRevision,decision:'cancel',
++  },{});
++  equal(cancelledTrainerEvent.event.status,'cancelled','cancel restores trainer coverage workflow');
++  ok(!db.store.get(`traineeEventTrainerCoverage/${persistedRow.coverageDocumentId}`),
++    'cancellation removes Event-owned trainer layer in the authoritative transaction');
+ 
+   const leave600 = await handler({ action: 'create', event: eventPayload('00600', 'sick_leave') }, {});
+   ok(leave600.ok, 'Leave can release a base-roster code without needing a prior Code Change');

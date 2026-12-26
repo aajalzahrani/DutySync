@@ -100,6 +100,7 @@ export type DemoEducationalSession = {
   qrVersion: number;
   actualStartedAt?: string;
   actualEndedAt?: string;
+  cancellationType?: 'cancelled' | 'not_held';
 };
 
 export type DemoEducationalActivity = {
@@ -127,6 +128,22 @@ export type DemoEducationalBooking = {
   bookingType: 'regular' | 'extra';
   attendanceStatus: 'not_recorded' | 'attended' | 'attended_half' | 'no_show' | 'present' | 'absent' | 'excused_legacy';
   checkedInAt: string;
+};
+
+
+export type DemoVacationBooking = {
+  id: string;
+  employeeName: string;
+  employeeId: string;
+  employeeEmail?: string;
+  status: string;
+  segments: any[];
+  totalBookingPeriod: string;
+  totalDays: number;
+  createdAt: string;
+  confirmedAt?: string;
+  cancelledAt?: string;
+  officialSystemEntryDeadline?: string;
 };
 
 export type DemoNotification = {
@@ -196,6 +213,9 @@ export type DemoState = {
   requests: DemoRequest[];
   swaps: DemoSwap[];
   events: DemoEvent[];
+  vacationBookings: DemoVacationBooking[];
+  shiftEvents: Array<Record<string, any>>;
+  loadStatsShifts?: Record<string, Record<string, any>>;
   educationalActivities: DemoEducationalActivity[];
   educationalBookings: DemoEducationalBooking[];
   notifications: DemoNotification[];
@@ -213,10 +233,15 @@ export type DemoAction =
   | { type: 'set_request_status'; requestId: string; status: DemoRequest['status'] }
   | { type: 'advance_swap'; swapId: string; decision?: 'approve' | 'reject' | 'cancel' }
   | { type: 'toggle_event_registration'; eventId: string; employeeId: string }
+  | { type: 'create_vacation_booking'; booking: DemoVacationBooking }
+  | { type: 'set_vacation_booking_status'; bookingId: string; status: string; changedAt?: string }
+  | { type: 'replace_shift_events'; events: Array<Record<string, any>> }
+  | { type: 'upsert_shift_event'; event: Record<string, any> }
+  | { type: 'save_load_stats'; documentId: string; data: Record<string, any> }
   | { type: 'book_education'; activityId: string; sessionId: string; employeeId: string; extra?: boolean }
   | { type: 'upsert_education_activity'; activity: DemoEducationalActivity }
   | { type: 'set_education_activity_status'; activityId: string; status: DemoEducationalActivity['status'] }
-  | { type: 'cancel_education_session'; sessionId: string }
+  | { type: 'cancel_education_session'; sessionId: string; cancellationType?: 'cancelled' | 'not_held' }
   | { type: 'regenerate_education_qr'; sessionId: string }
   | { type: 'cancel_education'; bookingId: string }
   | { type: 'set_attendance_open'; sessionId: string; open: boolean }
@@ -245,7 +270,7 @@ export const DEMO_PERSONAS: Record<DemoPersonaKey, DemoPersona> = {
   employee: persona('employee', 'DEMO-0001', 'Demo Employee 01', 'demo.employee01@example.invalid', '0000000001', '1001', 'Respiratory Care', 'CC', 'employee'),
   line_manager: persona('line_manager', 'DEMO-LM-0001', 'Demo Line Manager', 'demo.manager@example.invalid', '0000000001', '1001', 'Demo Department', 'CC', 'line_manager'),
   operation: persona('operation', 'DEMO-0101', 'Demo Operations Contact', 'demo.operations@example.invalid', '0000000101', '1101', 'RCA Operations', 'Operations', 'operation'),
-  speaker: persona('speaker', 'DEMO-0102', 'Demo Trainer', 'demo.trainer@example.invalid', '0000000102', '1102', 'Education', 'Education', 'supervisor'),
+  speaker: persona('speaker', 'DEMO-0102', 'Demo Preceptor', 'demo.trainer@example.invalid', '0000000102', '1102', 'Education', 'Education', 'supervisor'),
   owner: persona('owner', 'DEMO-0201', 'Demo Owner', 'demo.owner@example.invalid', '0000000201', '1201', 'RCA Administration', 'Administration', 'owner'),
 };
 
@@ -458,6 +483,35 @@ export function createDemoState(anchorIso = captureDemoAnchor()): DemoState {
       demoEvent('DEMO-EVENT-003', 'Demo Full Workshop', 'workshop', 'full', atAnchorDay(anchorMs, 4, 9), atAnchorDay(anchorMs, 4, 11), 'physical', 'Demo Lab', speaker.fullName, 5, 5),
       demoEvent('DEMO-EVENT-004', 'Demo Completed Forum', 'forum', 'completed', atAnchorDay(anchorMs, -5, 9), atAnchorDay(anchorMs, -5, 12), 'physical', 'Demo Hall', owner.fullName, 40, 32, [supervisor.employeeId]),
     ],
+    vacationBookings: [
+      {
+        id: 'DEMO-LEAVE-BOOKING-001',
+        employeeName: supervisor.fullName,
+        employeeId: supervisor.employeeId,
+        employeeEmail: supervisor.email,
+        status: 'Confirmation Sent',
+        segments: [{ id: 'DEMO-SEGMENT-001', vacationType: 'Annual Leave', from: dateAt(anchorMs, 20), to: dateAt(anchorMs, 22) }],
+        totalBookingPeriod: `${dateAt(anchorMs, 20)} - ${dateAt(anchorMs, 22)}`,
+        totalDays: 3,
+        createdAt: atAnchorDay(anchorMs, -1, 10),
+        officialSystemEntryDeadline: dateAt(anchorMs, 12),
+      },
+      {
+        id: 'DEMO-LEAVE-BOOKING-002',
+        employeeName: employee.fullName,
+        employeeId: employee.employeeId,
+        employeeEmail: employee.email,
+        status: 'Confirmed',
+        segments: [{ id: 'DEMO-SEGMENT-002', vacationType: 'Annual Leave', from: dateAt(anchorMs, 28), to: dateAt(anchorMs, 30) }],
+        totalBookingPeriod: `${dateAt(anchorMs, 28)} - ${dateAt(anchorMs, 30)}`,
+        totalDays: 3,
+        createdAt: atAnchorDay(anchorMs, -3, 11),
+        confirmedAt: atAnchorDay(anchorMs, -2, 8),
+        officialSystemEntryDeadline: dateAt(anchorMs, 14),
+      },
+    ],
+    shiftEvents: [],
+    loadStatsShifts: {},
     educationalActivities: activities,
     educationalBookings: [
       {
@@ -719,6 +773,9 @@ export function isValidDemoState(value: any): value is DemoState {
   return value?.schemaVersion === 1
     && typeof value?.anchorIso === 'string'
     && Array.isArray(value?.employees)
+    && Array.isArray(value?.vacationBookings)
+    && Array.isArray(value?.shiftEvents)
+    && (value?.loadStatsShifts === undefined || (!!value?.loadStatsShifts && typeof value.loadStatsShifts === 'object' && !Array.isArray(value.loadStatsShifts)))
     && Array.isArray(value?.educationalActivities)
     && Array.isArray(value?.equipmentDevices)
     && Array.isArray(value?.equipmentLogs);
@@ -841,6 +898,49 @@ export function applyDemoAction(state: DemoState, action: DemoAction): DemoState
     next.lastAction = 'Demo event registration updated';
     return next;
   }
+  if (action.type === 'create_vacation_booking') {
+    next.vacationBookings.unshift(action.booking);
+    next.lastAction = 'Demo vacation confirmation created';
+    return next;
+  }
+  if (action.type === 'set_vacation_booking_status') {
+    next.vacationBookings = next.vacationBookings.map((booking) => {
+      if (booking.id !== action.bookingId) return booking;
+      if (String(action.status).toLowerCase() === 'confirmed') {
+        return { ...booking, status: action.status, confirmedAt: action.changedAt || next.anchorIso };
+      }
+      if (String(action.status).toLowerCase() === 'cancelled') {
+        return { ...booking, status: action.status, cancelledAt: action.changedAt || next.anchorIso };
+      }
+      return { ...booking, status: action.status };
+    });
+    next.lastAction = `Demo vacation confirmation ${String(action.status).toLowerCase()}`;
+    return next;
+  }
+  if (action.type === 'replace_shift_events') {
+    next.shiftEvents = action.events.map((event) => ({ ...event }));
+    next.lastAction = 'Demo shift events loaded';
+    return next;
+  }
+  if (action.type === 'upsert_shift_event') {
+    const id = String(action.event?.id || '').trim();
+    if (!id) return next;
+    const index = next.shiftEvents.findIndex((event) => String(event?.id || '').trim() === id);
+    if (index >= 0) next.shiftEvents[index] = { ...next.shiftEvents[index], ...action.event };
+    else next.shiftEvents.unshift({ ...action.event });
+    next.lastAction = 'Demo shift event updated';
+    return next;
+  }
+  if (action.type === 'save_load_stats') {
+    const documentId = String(action.documentId || '').trim();
+    if (!documentId) return next;
+    next.loadStatsShifts = {
+      ...(next.loadStatsShifts || {}),
+      [documentId]: JSON.parse(JSON.stringify(action.data || {})),
+    };
+    next.lastAction = `Demo Load Stats saved: ${documentId}`;
+    return next;
+  }
   if (action.type === 'book_education') {
     const existing = next.educationalBookings.find((item) => item.employeeId === action.employeeId && item.activityId === action.activityId);
     if (existing) {
@@ -884,12 +984,28 @@ export function applyDemoAction(state: DemoState, action: DemoAction): DemoState
     return next;
   }
   if (action.type === 'cancel_education_session') {
+    const cancellationType = action.cancellationType === 'not_held' ? 'not_held' : 'cancelled';
     next.educationalActivities = next.educationalActivities.map((activity) => ({
       ...activity,
-      sessions: activity.sessions.map((session) =>
-        session.id === action.sessionId ? { ...session, status: 'cancelled', attendanceOpen: false } : session),
+      sessions: activity.sessions.map((session) => session.id === action.sessionId
+        ? {
+          ...session,
+          status: 'cancelled',
+          attendanceOpen: false,
+          bookedCount: 0,
+          extraAttendeeCount: 0,
+          cancellationType,
+        }
+        : session),
     }));
-    next.lastAction = 'Demo session cancelled';
+    next.educationalBookings = next.educationalBookings.map((booking) => (
+      booking.sessionId === action.sessionId && booking.status !== 'cancelled'
+        ? { ...booking, status: 'cancelled' }
+        : booking
+    ));
+    next.lastAction = cancellationType === 'not_held'
+      ? 'Demo session marked Not Held'
+      : 'Demo session cancelled';
     return next;
   }
   if (action.type === 'regenerate_education_qr') {

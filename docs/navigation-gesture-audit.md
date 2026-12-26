@@ -2,7 +2,7 @@
 
 ## Scope
 
-This audit covers the single Root Stack and Bottom Tabs registered in `App.tsx`. It classifies all 54 registered route names. Native iOS child routes use the shared edge-swipe policy. Android child routes rely on the React Navigation stack and do not add a global BackHandler or custom full-screen pan. Demo uses the same `MainTabs`, screen registrations, and back policy as the production Line Manager path; there are no Demo-only routes.
+This audit covers the single Root Stack and Bottom Tabs registered in `App.tsx`. It classifies every registered route name. Native iOS child routes use the shared edge-swipe policy. Android child routes rely on the React Navigation stack and do not add a global BackHandler or custom full-screen pan. Demo uses the same `MainTabs`, screen registrations, and back policy as the production Line Manager path; there are no Demo-only routes.
 
 Static source and contract tests confirm registration, options, cleanup, and fallback behavior. They do not replace a physical iOS edge-swipe or Android predictive-Back test.
 
@@ -31,12 +31,14 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 | IdealSettings | `IdealSettingsScreen` | Root Stack | Guarded form | Yes | Same role gate | Enabled | beforeRemove | Yes | Approved |
 | LoadStats | `LoadStatsScreen` | Root Stack | Child | Yes | Same role gate | Enabled | Stack pop | No | Approved |
 | AccessRequests | `AccessRequestsScreen` | Root Stack | Child / deep link | Yes | Same role gate | Enabled | Stack pop | No | Approved |
+| AppControl | `AppControlScreen` | Root Stack | Child | Owner only | Not exposed as a Demo action | Enabled | Stack pop | No | Approved owner-only entry |
 | OperationsPortal | `OperationsPortalScreen` | Root Stack | Child | Yes | Same role gate | Enabled on native | Stack pop | No | Approved |
 | Reports | `ReportsScreen` | Root Stack | Child | Yes | Same role gate | Enabled | Stack pop | No | Approved |
 | Calendar | `CalendarScreen` | Root Stack | Child | Yes | Same component, Demo roster source | Enabled edge-only | Stack pop | No | Horizontal content preserved |
 | ResourceTable | `ResourceTableScreen` | Root Stack | Child | Yes | Same component, local data/actions | Enabled edge-only | Stack pop | No | External links blocked in Demo |
 | HelpfulTools | `HelpfulToolsScreen` | Root Stack | Child | Yes | Same component | Enabled | Stack pop | No | Approved |
 | ProfileGroupDetail | `ProfileGroupDetailWrapper` / `ProfileGroupDetailScreen` | Root Stack | Child | Yes | Same component and role gate | Enabled | Stack pop | No | Approved |
+| TimeBalance | `TimeBalanceScreen` | Root Stack | Child / deep link | Yes | Same component | Enabled | Stack pop | No | Approved safe fallback |
 | Bookings | `BookingsScreen` | Root Stack | Child / deep link | Yes | Same component, local bookings | Enabled | Stack pop | No | Approved |
 | Events | `EventsScreen` | Root Stack | Child / deep link | Yes | Same component, local Events | Enabled | Stack pop | No | Approved |
 | IosEventDetails | `IosEventDetailsScreen` | Root Stack | Child | Yes | Full-screen iOS Event details | Enabled | Stack pop | No | Approved |
@@ -63,6 +65,24 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 | SwapRequest | `SwapRequestScreen` | Root Stack | Guarded form | Yes | Same component, local Shift Swap | Enabled | beforeRemove | Yes | Approved |
 | SwapInbox | `SwapInboxScreen` | Root Stack | Child / deep link | Yes | Same component, local Shift Swap | Enabled | Stack pop | No | Approved |
 | SwapApprovals | `SwapApprovalsScreen` | Root Stack | Child / deep link | Yes | Same component, local Shift Swap | Enabled | Stack pop | No | Approved |
+| TraineeAttendance | `TraineeAttendanceScreen` | Root Stack | Child | Yes | Read-only in employee View As | Enabled | Stack pop / Home fallback | No | Approved |
+| TraineeAttendanceQrDisplay | `TraineeAttendanceQrDisplayScreen` | Root Stack | Child | Yes | Not exposed during View As mutation guard | Enabled | Stack pop / Attendance fallback | No | Approved |
+| TraineeAttendanceQrScanner | `TraineeAttendanceQrScannerScreen` | Root Stack | Camera child | Yes | Not exposed during View As mutation guard | Enabled | Stack pop / Attendance fallback | No | Approved |
+| EducatorHub | `EducatorHubScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
+| EducatorAttendanceControl | `EducatorHubScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop / EducatorHub fallback | No | Approved |
+| EducatorTraineeEvents | `EducatorHubScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop / EducatorHub fallback | No | Approved |
+| EducatorSpotCheckCenter | `EducatorHubScreen` | Root Stack | Child | Yes | Not exposed in Showcase; employee View As keeps Progress hidden | Enabled | Stack pop / EducatorHub fallback | No | Approved |
+| EducatorTraineeProfile | `EducatorTraineeProfileScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
+| EducatorSpotCheck | `EducatorSpotCheckScreen` | Root Stack | Guarded form | Yes | Not exposed in Showcase/View As | Enabled | beforeRemove | Yes | Approved |
+| EducatorSpotCheckDetails | `EducatorSpotCheckDetailsScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
+| EducatorEvaluationCenter | `EducatorEvaluationCenterScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
+| EducatorSummative | `EducatorSummativeScreen` | Root Stack | Guarded form | Yes | Not exposed in Showcase/View As | Enabled | beforeRemove | Yes | Approved |
+| EducatorEvaluationDetails | `EducatorEvaluationDetailsScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
+| EducatorTrainingDashboard | `EducatorTrainingDashboardScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
+| MyEvaluations | `MyEvaluationsScreen` | Root Stack | Child | Yes | Not exposed in Showcase/View As | Enabled | Stack pop | No | Approved |
+| MyEvaluationDetails | `MyEvaluationDetailsScreen` | Root Stack | Guarded form | Yes | Not exposed in Showcase/View As | Enabled | beforeRemove | Yes | Approved |
+| DailyClinicalProgress | `DailyClinicalProgressScreen` | Root Stack | Wizard / review detail | Yes | Read-only in employee View As | Enabled | Stack pop / Home fallback | No | Approved |
+| PortalNotFound | `PortalNotFoundScreen` | Root Stack | Deep-link fallback | Browser portal fallback | Same component | Enabled | Stack pop or replace with Operations Portal | No | Approved portal fallback |
 | HomeTab | `HomeScreen` | Bottom Tabs | Root | Yes | Same component | N/A | Tab root | No | Approved root |
 | RequestsTab | `RequestsScreen` | Bottom Tabs | Root | Yes | Same component | N/A | Tab root | No | Approved root |
 | BookingsTab | `BookingsScreen` | Bottom Tabs | Root | Yes | Same role gate and component | N/A | Tab root | No | Approved root |
@@ -70,11 +90,19 @@ The legitimate roots are `Login`, `MainTabs`, `HomeTab`, `RequestsTab`, `Booking
 | DashboardTab | `OperationsDashboardScreen` | Bottom Tabs | Root | Yes | Same role gate and component | N/A | Tab root | No | Approved root |
 | Profile | `ProfileScreen` | Bottom Tabs | Root | Yes | Same component | N/A | Tab root | No | Approved root |
 
+## Educator Hub Android no-history fallback
+
+- Educator Hub child routes keep normal React Navigation stack pop when history exists.
+- On Android only, an Education/Educator Hub screen with no stack history consumes hardware Back and resets the root stack to its approved parent fallback instead of allowing the Activity/app to close or leaving the child underneath the fallback.
+- The fallback listener is focus-scoped, removed on blur/unmount, and does not override guarded `beforeRemove` form exits.
+- iOS edge swipe remains owned by the root stack gesture contract; no full-screen pan or custom iOS gesture is introduced.
+- Approved parent fallbacks are: Spot Center/Profile -> Educator Hub; Spot Details -> Trainee Profile; Summative form/details/dashboard -> Evaluation Center; My Evaluation Details -> My Evaluations.
+
 ## Modal And Form Contracts
 
 - Every production React Native `Modal` retains an explicit `onRequestClose`.
 - Demo uses standard stack children and `Alert`; it adds no custom BackHandler.
-- `NewRequest`, `RequestSettings`, `IdealSettings`, `SwapRequest`, and `EducationalActivityEditor` use the shared unsaved-changes coordinator.
+- `NewRequest`, `RequestSettings`, `IdealSettings`, `SwapRequest`, `EducationalActivityEditor`, `EducatorSummative`, and `MyEvaluationDetails` use the shared unsaved-changes coordinator.
 - Horizontal Calendar and Dashboard content retain edge-only iOS navigation behavior.
 - Scanner success returns to the booking route and does not leave a live Demo or production camera active.
 

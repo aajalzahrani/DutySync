@@ -1,0 +1,24 @@
+{
+  "createdUtc": "2026-12-20T03:50:51.669930+00:00",
+  "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+  "activeB138Commit": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "status": "FINAL_REVIEW_READY_RELEASE_BLOCKED",
+  "checks": {
+    "localCandidateSuite": "23/23 PASS",
+    "firebaseOffline": "PASS",
+    "firebaseStrict": "BLOCKED: two actual production-contract differences"
+  },
+  "bundleHashes": "BUNDLE-HASHES.json",
+  "sourceProvenance": "SOURCE-PROVENANCE.json",
+  "productionPublication": false,
+  "measurementScheduleChanged": false,
+  "checklistCounts": {
+    "PASS": 381,
+    "NOT_RUN": 32,
+    "BLOCKED": 4
+  },
+  "updatedUtc": "2026-12-20T10:21:06.759194+00:00",
+  "finalGateResults": "FINAL-GATE-RESULTS.json",
+  "liveContract": "B138-LIVE-174-OBSERVED-CONTRACT-CANDIDATE.json (observed, not approved)",
+  "perFunctionLiveDecision": "LIVE-174-PER-FUNCTION-DECISION.json"
+}

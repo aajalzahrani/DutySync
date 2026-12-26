@@ -96,7 +96,7 @@ export async function loadConfirmedBookingLeaveImpactsForEmployee(employeeId: st
   );
 }
 
-export async function loadConfirmedBookingLeaveImpactMap(dates: string[]) {
+async function loadConfirmedBookingLeaveImpactMapInternal(dates: string[], strict: boolean) {
   const uniqueDates = Array.from(new Set(dates.filter(isIsoDate)));
   const result: Record<string, BookingScheduleImpact[]> = {};
   uniqueDates.forEach((date) => { result[date] = []; });
@@ -109,12 +109,14 @@ export async function loadConfirmedBookingLeaveImpactMap(dates: string[]) {
   await Promise.all(periodLabels.map(async (label) => {
     try {
       const snap = await getDocs(query(collection(db, 'bookings'), where('periodLabels', 'array-contains', label), limit(300)));
+      if (strict && snap.size >= 300) throw new Error('Coverage could not be fully verified.');
       snap.docs.forEach((docSnap) => {
         if (seen.has(docSnap.id)) return;
         seen.add(docSnap.id);
         impacts.push(...normalizeBookingLeaveImpacts(docSnap.id, docSnap.data()));
       });
     } catch (error) {
+      if (strict) throw error;
       console.log('Booking leave impact load error:', error);
     }
   }));
@@ -123,6 +125,14 @@ export async function loadConfirmedBookingLeaveImpactMap(dates: string[]) {
     result[date] = impacts.filter((impact) => impact.affectedDates.includes(date));
   });
   return result;
+}
+
+export function loadConfirmedBookingLeaveImpactMap(dates: string[]) {
+  return loadConfirmedBookingLeaveImpactMapInternal(dates, false);
+}
+
+export function loadConfirmedBookingLeaveImpactMapStrict(dates: string[]) {
+  return loadConfirmedBookingLeaveImpactMapInternal(dates, true);
 }
 
 function normalizeBookingSegments(raw: any) {

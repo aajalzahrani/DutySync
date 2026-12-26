@@ -1,0 +1,85 @@
+[
+  {
+    "file": "app/EventsScreen.tsx",
+    "hit": null
+  },
+  {
+    "file": "app/HomeScreen.tsx",
+    "hit": null
+  },
+  {
+    "file": "app/OperationsDashboardScreen.tsx",
+    "hit": null
+  },
+  {
+    "file": "app/dailyClinicalProgress/ClinicalProgressWorkspace.tsx",
+    "hit": null
+  },
+  {
+    "file": "app/dailyClinicalProgress/dailyClinicalProgressTypes.ts",
+    "hit": null
+  },
+  {
+    "file": "app/educatorHub/EducationTrainerWorkspace.tsx",
+    "hit": null
+  },
+  {
+    "file": "app/educatorHub/educatorHubService.ts",
+    "hit": null
+  },
+  {
+    "file": "app/educatorHub/educatorHubTypes.ts",
+    "hit": null
+  },
+  {
+    "file": "firestore.rules",
+    "hit": null
+  },
+  {
+    "file": "functions/educatorHub.js",
+    "hit": null
+  },
+  {
+    "file": "functions/educatorSummative.js",
+    "hit": null
+  },
+  {
+    "file": "functions/employeeAuthorityMutation.js",
+    "hit": null
+  },
+  {
+    "file": "functions/index.js",
+    "hit": null
+  },
+  {
+    "file": "functions/manpowerOperationalDispatcher.js",
+    "hit": null
+  },
+  {
+    "file": "functions/shiftEventMutation.js",
+    "hit": null
+  },
+  {
+    "file": "functions/traineeAttendance.js",
+    "hit": null
+  },
+  {
+    "file": "scripts/events-education-hub-event-coverage-scope-smoke.js",
+    "hit": null
+  },
+  {
+    "file": "scripts/events-operational-mutation-transaction-smoke.js",
+    "hit": null
+  },
+  {
+    "file": "scripts/preceptor-daily-monitoring-v110-smoke.js",
+    "hit": null
+  },
+  {
+    "file": "scripts/events-ambulatory-code-change-e2e-smoke.js",
+    "hit": {
+      "commit": "95e2654e644314f26afb0393482ab2115a75ce68",
+      "transform": "raw"
+    }
+  }
+]

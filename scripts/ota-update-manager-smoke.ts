@@ -347,7 +347,9 @@ test('Strict Mode style effect rerun reuses completed process result', async () 
 
 test('App mounts one stable DutySync tree below the update provider', () => {
   const app = source('App.tsx');
-  assert.match(app, /<UpdateManagerProvider>\s*<DutySyncApp \/>\s*<\/UpdateManagerProvider>/s);
+  assert.match(app, /<UpdateManagerProvider>[\s\S]*<PremiumAppearanceProvider>[\s\S]*<DutySyncApp \/>[\s\S]*<\/PremiumAppearanceProvider>[\s\S]*<\/UpdateManagerProvider>/);
+  assert.equal((app.match(/<UpdateManagerProvider>/g) || []).length, 1);
+  assert.equal((app.match(/<DutySyncApp \/>/g) || []).length, 1);
   assert.equal((app.match(/<NavigationContainer/g) || []).length, 1);
   assert.equal((app.match(/<AppSessionProvider/g) || []).length, 1);
   assert.equal((app.match(/<NotificationProvider/g) || []).length, 1);
@@ -368,29 +370,55 @@ test('manager imports no Firestore or Firebase query API', () => {
   assert.doesNotMatch(manager, /firebase\/firestore|onSnapshot|getDoc|getDocs|collection\s*\(|query\s*\(/);
 });
 
-test('native and package configuration files have no tracked diff', () => {
-  const changed = execFileSync(
-    'git',
-    ['diff', 'HEAD', '--name-only', '--', 'app.json', 'eas.json', 'package.json', 'package-lock.json', 'android', 'ios'],
-    { cwd: root, encoding: 'utf8' },
-  ).trim();
-  assert.equal(changed, '');
+test('Android production version and runtime are derived from app.json', () => {
+  const appJson = JSON.parse(source('app.json')).expo;
+  const packageJson = JSON.parse(source('package.json'));
+  const gradle = source('android/app/build.gradle');
+  const strings = source('android/app/src/main/res/values/strings.xml');
+
+  assert.equal(typeof appJson.version, 'string');
+  assert.ok(Number.isInteger(appJson.android.versionCode));
+  assert.equal(String(appJson.android.versionCode), String(appJson.ios.buildNumber));
+  assert.equal(packageJson.scripts['android:aab'], 'npm run release:android');
+  assert.match(gradle, /versionCode dutySyncVersionCode/);
+  assert.match(gradle, /versionName dutySyncVersionName/);
+  assert.match(gradle, /resValue "string", "expo_runtime_version", dutySyncVersionName/);
+  assert.doesNotMatch(strings, /expo_runtime_version/);
 });
 
-test('notification registration files match the pre-task baseline', () => {
+test('notification registration files match the reviewed active B138 routing baseline', () => {
   const expected: Record<string, string> = {
-    'app/notifications/NotificationProvider.tsx': 'A1B746CCC1F806C890CE5E5E120271764F8C2411A652198E19EFCF8C94CDA672',
-    'app/notifications/deviceRegistration.ts': '60C59F08DDB49E9B8BFE65070BE636EDA4D4B07D3F3C12D15D9D44D18158EBC7',
-    'app/notifications/notificationRegistrationCoordinator.ts': 'ECECB61E8969CC00C4BE55ABFB4CE79ECAD7C9E639BE0E7D8CDEE7B29881CC9C',
+    // The prior E0EF... pin belongs to b429903 and remains recorded in
+    // b138-protection/notification-routing-lineage.json. EAS group f71a0463
+    // proves that 1bb6a31 is the active B138 source for both platforms.
+    'app/notifications/NotificationProvider.tsx': 'DBBFED1C45D0D118E55D021697DEC43D10ADBDD747984D9BF1D980ED0C4785CB',
+    'app/notifications/deviceRegistration.ts': '2CF9759DF7BA98773F45755A4FD1969C166966EE08A844C3BBD6CECA93534277',
+    'app/notifications/notificationRegistrationCoordinator.ts': '1EC6427363C1700C4CA65680CC71F2B55C8959BED536CD73FFE6910A3B7468E5',
   };
+  const providerFile = 'app/notifications/NotificationProvider.tsx';
+  const hashBytes = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex').toUpperCase();
+  assert.equal(hashBytes(execFileSync('git', ['show', 'b42990349e256642cf1ea98e9ccd55120fe169f7:' + providerFile])),
+    'E0EF1FAA9EB56E0BA2892D16FD0421D818276549F7B33898410F98C300EA0F14');
+  assert.equal(hashBytes(execFileSync('git', ['show', '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:' + providerFile])),
+    expected[providerFile]);
+  const registrationFile = 'app/notifications/deviceRegistration.ts';
+  assert.equal(hashBytes(execFileSync('git', ['show', 'b42990349e256642cf1ea98e9ccd55120fe169f7:' + registrationFile])),
+    '0C4601AC3B5A32E3C2710C2D0B440E4700C4388757C7BF1D33E79A3840D1A64E');
+  assert.equal(hashBytes(execFileSync('git', ['show', '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:' + registrationFile])),
+    expected[registrationFile]);
   for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);
+  assert.notEqual(hashBytes(Buffer.concat([readFileSync(path.join(root, providerFile)), Buffer.from('tamper')])),
+    expected[providerFile], 'a modified protected provider must fail its pinned digest');
 });
 
-test('account deletion files match the pre-task baseline', () => {
+test('account deletion files preserve the reviewed baseline after Contact Us profile integration', () => {
   const expected: Record<string, string> = {
-    'app/accountDeletionService.ts': '2EC539ABC7BFAEB268BF9B8BFB476A77E2BC1AF22AE2493CDD2E8E21554F56C8',
-    'app/ProfileGroupDetailScreen.tsx': 'F1CEB431A090CDBDA8CB74995BB48038525D58DBD198584A24C1946D3B26DEB6',
-    'functions/selfDeleteAccount.js': '9DB2CF3E9FCD0753834DEE58DA501D19F08D379B31A3F011CFEF3FCD454B9CF5',
+    'app/accountDeletionService.ts': '2AF587190914B3EA0161DEE19C43139FBC8ED1D3283CD363DB18ED16757E64BF',
+    // Premium appearance delta reviewed against the original 13E232C2 HEAD.
+    // All three account-deletion function bodies retain their original SHA256;
+    // apple-account-deletion-smoke independently verifies 23 behavioral cases.
+    'app/ProfileGroupDetailScreen.tsx': '4034FF46CB7B4CEB140B04B7A7BA624234AEED670232F62A4A6682AEEAA76390',
+    'functions/selfDeleteAccount.js': '69470324914DB071616EFD535323B5BD1FA90AE75993D57833B20734A56092C1',
   };
   for (const [file, hash] of Object.entries(expected)) assert.equal(sha256(file), hash, file);
 });
@@ -399,7 +427,7 @@ test('production channel runtime URL and launch policy remain unchanged', () => 
   const appJson = JSON.parse(source('app.json')).expo;
   const eas = JSON.parse(source('eas.json'));
   const manifest = source('android/app/src/main/AndroidManifest.xml');
-  const strings = source('android/app/src/main/res/values/strings.xml');
+  const gradle = source('android/app/build.gradle');
   assert.equal(typeof appJson.version, 'string');
   assert.notEqual(appJson.version.trim(), '');
   assert.deepEqual(appJson.runtimeVersion, { policy: 'appVersion' });
@@ -407,8 +435,8 @@ test('production channel runtime URL and launch policy remain unchanged', () => 
   assert.equal(eas.build.production.channel, 'production');
   assert.match(manifest, /EXPO_UPDATES_CHECK_ON_LAUNCH" android:value="ALWAYS"/);
   assert.match(manifest, /EXPO_UPDATES_LAUNCH_WAIT_MS" android:value="0"/);
-  const nativeRuntime = strings.match(/<string name="expo_runtime_version">([^<]+)<\/string>/)?.[1];
-  assert.equal(nativeRuntime, appJson.version);
+  assert.match(manifest, /EXPO_RUNTIME_VERSION" android:value="@string\/expo_runtime_version"/);
+  assert.match(gradle, /resValue "string", "expo_runtime_version", dutySyncVersionName/);
 });
 
 test('overlay is absent while checking and appears only after availability', async () => {

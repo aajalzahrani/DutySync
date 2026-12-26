@@ -1,3 +1,5 @@
+import { useReviewedSurface } from '../../appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from '../../appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
@@ -59,6 +61,8 @@ function sanitizeUpdateLogMessage(value: unknown) {
 }
 
 export function EventDetailsDiagnosticsPanel(props: Props) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.eventDiagnostics);
+  const styles = appearance.styles;
   const [heartbeat, setHeartbeat] = useState({ count: 0, at: '' });
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [appState, setAppState] = useState(AppState.currentState);
@@ -212,7 +216,7 @@ export function EventDetailsDiagnosticsPanel(props: Props) {
   );
 }
 
-const styles = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   panel: { borderWidth: 1, borderColor: colors.coral, backgroundColor: '#fff', borderRadius: 8, padding: 10, marginBottom: 12 },
   heading: { color: colors.text, fontSize: 15, fontWeight: '900', marginBottom: 6 },
   subheading: { color: colors.coral, fontSize: 12, fontWeight: '900', marginTop: 8, marginBottom: 3 },

@@ -1,0 +1,36 @@
+--- historical/functions/shiftEventMutation.js
++++ active-b138/functions/shiftEventMutation.js
+@@ -1,4 +1,5 @@
+ "use strict";
++const { createRosterOperationScope } = require('./rosterOperationScope.cjs');
+ const {FieldValue} = require('firebase-admin/firestore');
+ const {createHash} = require('node:crypto');
+ const {assertNoAdministrativeClosure} = require('./historicalAdministrativeClosure');
+@@ -1377,6 +1378,9 @@
+     const primary = shift === "night" ? coverageDocument?.onDutyStaffNight : coverageDocument?.onDutyStaffDay;
+     const lists = [Array.isArray(primary) ? primary : [], Array.isArray(coverageDocument?.coverageStaff) ? coverageDocument.coverageStaff : []];
+     lists.flat().forEach((member) => {
++      // The client, dashboard and trainer matching exclude non-duty members.
++      // Keep this server-side occupancy check on the same effective base roster.
++      if (member?.isExcluded === true) return;
+       const identity = coverageMemberIdentity(member, coverageDocument);
+       if (identity.shift !== shift || !identity.code || !identity.group) return;
+       const employeeId = cleanText(member?.employeeIdNormalized || member?.employeeId);
+@@ -2245,7 +2249,16 @@
+   return latest;
+ }
+ 
+-function createShiftEventMutationHandler({ functions, admin, db, resolveAuthenticatedEmployee, normalizeRole, canonicalEmployeeId, verifyNewEventSelection, requireVerifiedEventSelection = false }) {
++function createShiftEventMutationHandler(dependencies) {
++  const { db, functions } = dependencies;
++  const scope = createRosterOperationScope({ db, unavailable: () => new functions.https.HttpsError(
++    'aborted', 'The official roster changed during the Event operation.',
++  ) });
++  return (payload, context) => scope.bindCollections(['employeeRosters', 'rosterDailyCoverage'], scopedDb =>
++    createScopedShiftEventMutationHandler({ ...dependencies, db: scopedDb })(payload, context));
++}
++
++function createScopedShiftEventMutationHandler({ functions, admin, db, resolveAuthenticatedEmployee, normalizeRole, canonicalEmployeeId, verifyNewEventSelection, requireVerifiedEventSelection = false }) {
+   return async function mutateShiftEventOperational(payload = {}, context = {}) {
+     try {
+       const employee = await resolveAuthenticatedEmployee(context, payload);

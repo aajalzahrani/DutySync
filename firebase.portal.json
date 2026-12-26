@@ -1,0 +1,18 @@
+{
+  "hosting": {
+    "target": "dutysync",
+    "public": ".portal-web-dist",
+    "ignore": [
+      "firebase-debug.log",
+      "firebase-debug.*.log",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

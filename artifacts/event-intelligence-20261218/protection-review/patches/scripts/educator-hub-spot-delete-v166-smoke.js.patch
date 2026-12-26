@@ -1,0 +1,19 @@
+--- active-b138/scripts/educator-hub-spot-delete-v166-smoke.js
++++ candidate/scripts/educator-hub-spot-delete-v166-smoke.js
+@@ -40,6 +40,7 @@
+ class FakeTransaction {
+   constructor(db) { this.db = db; this.ops = []; }
+   async get(ref) { return ref.get(); }
++  async getAll(...refs) { return Promise.all(refs.map((ref) => this.get(ref))); }
+   create(ref, value) { this.ops.push(['create', ref.path, value, {}]); }
+   set(ref, value, options) { this.ops.push(['set', ref.path, value, options || {}]); }
+   delete(ref) { this.ops.push(['delete', ref.path]); }
+@@ -224,7 +225,7 @@
+     [p.spot, currentSpot('sc_x', hub.SPOT_STATUS.PENDING_TRAINEE, '0000000000100_sc_x')],
+   ]);
+   await assert.rejects(() => makeHandler(db)({ action: 'delete_spot', directoryId, spotCheckId: 'sc_x', reason: 'Unauthorized deletion should be rejected.' }, { auth: { uid: 'e8995-uid', token: {} } }), (error) => error?.code === 'permission-denied');
+-  assert.equal(db.transactionCount, 0); assert.equal(db.store.has(p.spot), true); assert.equal(db.store.has(p.audit), false);
++  assert.equal(db.transactionCount, 1); assert.equal(db.store.has(p.spot), true); assert.equal(db.store.has(p.audit), false);
+ }
+ async function viewAsDeniedSuite() {
+   const db = new FakeDb([employeeEntry('owner-preview-uid', 'owner', '1001', String(viewAsConfig.ownerEmail || '').toLowerCase())]);

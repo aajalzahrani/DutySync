@@ -1,0 +1,47 @@
+[
+  {
+    "name": "events-workflow-smoke.ts",
+    "exit": 0,
+    "last": "PASS immediate schedule impact status set remains unchanged\r\nPASS production screen uses centralized data, filters, transaction, and deep-link helpers\r\nEVENTS WORKFLOW SMOKE PASSED: 22"
+  },
+  {
+    "name": "events-data-source-pagination-smoke.ts",
+    "exit": 0,
+    "last": "Events data-source pagination smoke passed: 199 assertions"
+  },
+  {
+    "name": "events-firestore-operation-budget-smoke.ts",
+    "exit": 0,
+    "last": "}\r\n  ]\r\n}"
+  },
+  {
+    "name": "events-operational-mutation-smoke.ts",
+    "exit": 0,
+    "last": "events-operational-mutation-smoke: 66 assertions passed"
+  },
+  {
+    "name": "dashboard-live-event-refresh-phase4-smoke.ts",
+    "exit": 0,
+    "last": "PASS: Shift-code option source introduces no textual emoji\r\n\r\nDashboard live Event refresh Phase 4 smoke passed: 63 assertions"
+  },
+  {
+    "name": "events-premium-r4-cross-page-smoke.cjs",
+    "exit": 0,
+    "last": "EVENTS PREMIUM R4 CROSS-PAGE CONTRACT: 43 static checks PASS (Emulator and functional parity still mandatory)"
+  },
+  {
+    "name": "educator-hub-trainee-events-v170-smoke.js",
+    "exit": 0,
+    "last": "PASS day status returns active events for educator surfaces\r\nPASS form context auto-loads roster code and smart code suggestions\r\nEDUCATOR HUB TRAINEE EVENTS v1.7.0 SMOKE: 29 checks passed"
+  },
+  {
+    "name": "home-preceptor-transition-closure-smoke.js",
+    "exit": 0,
+    "last": "PASS import activation refreshes all three parties without new listener\r\nPASS Home already uses one subscribed signal listener and forced server refresh\r\nHOME_PRECEPTOR_TRANSITION_CLOSURE=10_PASS"
+  },
+  {
+    "name": "events-role-scope-ux-smoke.ts",
+    "exit": 0,
+    "last": "Events GlobalRead + scoped decision authority + Premium role/scope UX smoke: PASS"
+  }
+]

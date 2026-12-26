@@ -1,0 +1,16 @@
+--- active-b138/scripts/daily-statistics-9or-9da-v102-smoke.js
++++ candidate/scripts/daily-statistics-9or-9da-v102-smoke.js
+@@ -49,7 +49,12 @@
+   resolveOwnTrainee:async()=>({trainee:{directoryId:'DIRECTORY',finishDate:'2026-12-30',displayName:'Synthetic Orientee'}}),
+   dailyProgressRecordRef:()=>recordRef,
+   dailyProgressRecordDto:(_id,raw)=>({...raw}),
+-  resolveOwnDailyProgressContext:async()=>({context:state.context}),
++  resolveOwnDailyProgressContext:async()=>({context:state.context,
++    effectiveRelationship:state.context?.trainerMatchStatus==='matched'
++      ? {trainerEmployeeId:state.context.trainerEmployeeId} : null}),
++  assertEffectivePreceptorAuthority:async(_transaction,relationship)=>{
++    assert.equal(relationship.trainerEmployeeId,state.context.trainerEmployeeId);
++  },
+   db:{runTransaction:async(fn)=>fn({
+     get:async()=>({exists:true,id:'RECORD',data:()=>({...state.record})}),
+     set:(ref, data)=>{state.mutations.push({method:'set',ref,data});if(ref===recordRef)state.record={...state.record,...data};},

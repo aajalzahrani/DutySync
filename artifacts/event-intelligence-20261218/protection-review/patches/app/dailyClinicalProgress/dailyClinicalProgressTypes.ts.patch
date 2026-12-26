@@ -1,0 +1,10 @@
+--- historical/app/dailyClinicalProgress/dailyClinicalProgressTypes.ts
++++ active-b138/app/dailyClinicalProgress/dailyClinicalProgressTypes.ts
+@@ -241,6 +241,7 @@
+ };
+ 
+ export type DailyClinicalDashboardData = {
++  viewerEmployeeId?: string;
+   summary: {
+     draft: number;
+     returnedToTrainee: number;

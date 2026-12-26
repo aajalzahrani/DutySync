@@ -1,0 +1,13 @@
+--- active-b138/scripts/dashboard-patch01-isolated-smoke.cjs
++++ candidate/scripts/dashboard-patch01-isolated-smoke.cjs
+@@ -122,8 +122,8 @@
+   const biometric=fs.readFileSync(path.join(root,'app/security/BiometricLockContext.tsx'),'utf8');
+   check(biometric.includes("startPerformancePhase('startup', 'security-hydration')"),'Startup security timing is observable in development without bypassing authentication');
+   check(screen.includes("const canExportOfficialSchedule = ['owner', 'operation']")&&screen.includes('canQuickCodeChange = canAddEventFromDashboard'),'Export exception remains independent of Dashboard mutation actions');
+-  check(screen.includes('isActingSupervisorSlotAllowed(')&&screen.includes('createOperationalShiftEvent({'),'Acting actions still bind to assigned slot');
+-  check(screen.includes('if (!actingSelectionAllowed || quickCodeChangeTarget.area !== actingSupervisorAccess.area)')&&screen.includes('The server mutation revalidates both Acting slot/employee scope and code locks'),'Acting quick code uses its server-authorized mutation rather than unrestricted client roster reads');
++  check(screen.includes('isActingSupervisorSlotAllowed(')&&screen.includes("navigateAfterCoverageModalDismiss(actingSupervisorAccess ? 'Events' : 'EventsTab'")&&screen.includes('actingAllowedEmployeeIds: actingSupervisorAccess ? allowedEmployeeIds : undefined'),'Acting Event entry carries assigned-scope intent into the authoritative Events route');
++  check(screen.includes('if (actingSupervisorAccess && (!actingSelectionAllowed || quickCodeChangeTarget.area !== actingSupervisorAccess.area))')&&screen.includes("source: 'dashboard_quick_code_change'")&&screen.includes('Do NOT write an Event in this Quick Code Change sheet'),'Acting quick code checks its assigned slot and defers Event commit to server-authorized Events flow');
+   const fn=fs.readFileSync(path.join(root,'functions/traineeAttendance.js'),'utf8');
+   check(fn.includes('payload?.dashboardAction !== true')&&fn.includes('resolveActingSupervisorEffectiveAccess({')&&fn.includes('slotAllowed(access, {'),'Acting Preceptor writes require live server-verified assignment');
+   console.log(`DASHBOARD PATCH01 ISOLATED ${checks}/${checks} PASS. NO EMULATOR, DEPLOY OR DEVICE QA.`);

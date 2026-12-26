@@ -1,7 +1,8 @@
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore';
 
-import { db } from './firebaseConfig';
+import { cloudFunctions, db } from './firebaseConfig';
 import { canViewStaffDirectory } from './staffDirectoryService';
+import { httpsCallable } from './viewAs/guardedFunctions';
 
 export type OrienteeDirectoryRecord = {
   id: string;
@@ -14,12 +15,46 @@ export type OrienteeDirectoryRecord = {
   startDate?: string;
   finishDate?: string;
   orienteeActive?: boolean;
+  assignedEducatorEmployeeId?: string;
+  assignedEducatorName?: string;
+  assignedEducatorAssignedAtMs?: number;
+  profileAuthority?: string;
+  profileAuthorityVersion?: number;
+  profileRevision?: number;
+  profileUpdatedAtMs?: number;
   syncedAt?: any;
   orienteeProfile?: Record<string, any>;
   updatedAt?: any;
 };
 
+export type OrienteeProfileInput = {
+  displayName: string;
+  gender: 'Male' | 'Female';
+  level: 'Beginner' | 'Intermediate' | 'Advance';
+  phoneNumber: string;
+  kfmcEmail: string;
+  startDate: string;
+  finishDate: string;
+};
+
+export type CreateOrienteeProfileInput = OrienteeProfileInput & {
+  orienteeId: string;
+  assignedEducatorEmployeeId?: string;
+};
+
+export type UpdateOrienteeProfileInput = OrienteeProfileInput & {
+  directoryId: string;
+  expectedRevision: number;
+};
+
+export type OrienteeDirectoryManageAccess = {
+  canManageProfile: boolean;
+  canAssignEducator: boolean;
+  reason: string;
+};
+
 const SEARCH_LIMIT = 25;
+const API_NAME = 'educatorHubApi';
 
 function searchToken(value: any) {
   return String(value || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -29,25 +64,40 @@ function normalizeOrienteeId(value: any) {
   return String(value || '').trim();
 }
 
+function fromData(id: string, data: any): OrienteeDirectoryRecord {
+  const profile = data?.orienteeProfile || {};
+  return {
+    id,
+    displayName: data?.displayName || profile.displayName || profile.emailDisplayName || '',
+    orienteeId: data?.orienteeId || profile.orienteeId || id,
+    gender: data?.gender || profile.gender || '',
+    level: data?.level || profile.level || '',
+    phoneNumber: data?.phoneNumber || profile.phoneNumber || '',
+    kfmcEmail: data?.kfmcEmail || profile.kfmcEmail || profile.email || '',
+    startDate: data?.startDate || profile.startDate || '',
+    finishDate: data?.finishDate || profile.finishDate || '',
+    orienteeActive: data?.orienteeActive !== false,
+    assignedEducatorEmployeeId: String(data?.assignedEducatorEmployeeId || ''),
+    assignedEducatorName: String(data?.assignedEducatorName || ''),
+    assignedEducatorAssignedAtMs: Number(data?.assignedEducatorAssignedAtMs || 0),
+    profileAuthority: String(data?.profileAuthority || ''),
+    profileAuthorityVersion: Number(data?.profileAuthorityVersion || 0),
+    profileRevision: Number(data?.profileRevision || 0),
+    profileUpdatedAtMs: Number(data?.profileUpdatedAtMs || 0),
+    syncedAt: data?.syncedAt || data?.updatedAt,
+    orienteeProfile: profile,
+    updatedAt: data?.updatedAt,
+  };
+}
+
 function fromDoc(snap: any): OrienteeDirectoryRecord | null {
   if (!snap.exists()) return null;
-  const data = snap.data() || {};
-  const profile = data.orienteeProfile || {};
-  return {
-    id: snap.id,
-    displayName: data.displayName || profile.displayName || profile.emailDisplayName || '',
-    orienteeId: data.orienteeId || profile.orienteeId || snap.id,
-    gender: data.gender || profile.gender || '',
-    level: data.level || profile.level || '',
-    phoneNumber: data.phoneNumber || profile.phoneNumber || '',
-    kfmcEmail: data.kfmcEmail || profile.kfmcEmail || profile.email || '',
-    startDate: data.startDate || profile.startDate || '',
-    finishDate: data.finishDate || profile.finishDate || '',
-    orienteeActive: data.orienteeActive !== false,
-    syncedAt: data.syncedAt || data.updatedAt,
-    orienteeProfile: profile,
-    updatedAt: data.updatedAt,
-  };
+  return fromData(snap.id, snap.data() || {});
+}
+
+function fromCallableOrientee(value: any): OrienteeDirectoryRecord {
+  const directoryId = String(value?.directoryId || value?.id || value?.orienteeId || '').trim();
+  return fromData(directoryId, value || {});
 }
 
 function dedupe(records: OrienteeDirectoryRecord[]) {
@@ -56,6 +106,12 @@ function dedupe(records: OrienteeDirectoryRecord[]) {
     if (record?.id) map.set(record.id, record);
   });
   return Array.from(map.values()).slice(0, SEARCH_LIMIT);
+}
+
+async function callOrienteeDirectory<T>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+  const callable = httpsCallable(cloudFunctions, API_NAME);
+  const result: any = await callable({ action, ...payload });
+  return result?.data as T;
 }
 
 export const canViewOrienteeDirectory = canViewStaffDirectory;
@@ -81,6 +137,26 @@ export async function searchOrienteeDirectory(input: string, maxResults = SEARCH
   }
 
   return dedupe(rows).slice(0, maxResults);
+}
+
+export async function loadOrienteeDirectoryManageAccess() {
+  return callOrienteeDirectory<OrienteeDirectoryManageAccess>('orientee_directory_access');
+}
+
+export async function createOrienteeDirectoryProfile(input: CreateOrienteeProfileInput) {
+  const result = await callOrienteeDirectory<{ ok: true; orientee: any }>('orientee_directory_create', input as any);
+  return {
+    ...result,
+    orientee: fromCallableOrientee(result.orientee),
+  };
+}
+
+export async function updateOrienteeDirectoryProfile(input: UpdateOrienteeProfileInput) {
+  const result = await callOrienteeDirectory<{ ok: true; orientee: any }>('orientee_directory_update', input as any);
+  return {
+    ...result,
+    orientee: fromCallableOrientee(result.orientee),
+  };
 }
 
 export function orienteeDisplayName(record: OrienteeDirectoryRecord) {

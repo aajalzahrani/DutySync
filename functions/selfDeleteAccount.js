@@ -81,7 +81,15 @@ async function deletePrivateRecords(db, records) {
   await settleBulkWriter(writer, writes, enqueueError);
 }
 
-function createSelfDeleteAccountHandler({ db, auth, functions, logger = console }) {
+function createSelfDeleteAccountHandler({
+  db,
+  auth,
+  functions,
+  admin,
+  canonicalEmployeeId,
+  claimEmployeeAuthUidBinding,
+  logger = console,
+}) {
   return async function deleteMyAccount(_data, context) {
     const callerUid = cleanText(context?.auth?.uid);
     if (!callerUid) {
@@ -126,6 +134,20 @@ function createSelfDeleteAccountHandler({ db, auth, functions, logger = console 
           throw safeHttpsError(functions, 'failed-precondition', 'This account has conflicting employee records.');
         }
       }
+    }
+
+    if (employeeDoc) {
+      if (!admin || !canonicalEmployeeId || typeof claimEmployeeAuthUidBinding !== 'function') {
+        throw safeHttpsError(functions, 'internal', 'Account identity binding is unavailable.');
+      }
+      await claimEmployeeAuthUidBinding({
+        db,
+        admin,
+        uid: callerUid,
+        employeeDocumentId: employeeDoc.id,
+        canonicalEmployeeId,
+        HttpsError: functions.https.HttpsError,
+      });
     }
 
     const records = new Map();

@@ -1,0 +1,56 @@
+--- active-b138/scripts/events-ambulatory-code-change-e2e-smoke.js
++++ candidate/scripts/events-ambulatory-code-change-e2e-smoke.js
+@@ -125,11 +125,22 @@
+   assert.match(calendar, /classified\.durationHours === 9 \? '16:00'/);
+ });
+ check('shiftEvents global operational read preserves self-read and denies direct writes', () => {
+-  // GlobalRead is permitted only to currently verified Owner/Operation/LM/Supervisor.
+-  // This is a SHA-pinned SOURCE contract; the real permission proof remains Emulator.
+-  const originalReviewedRules = require('./helpers/reviewed-events-global-read-rules.cjs')
+-    .originalRules(Buffer.from(rules, 'utf8'));
+-  assert.match(originalReviewedRules.toString('utf8'), /allow read: if rehearsalOperationalReader\(\)/);
++  // Keep the historical preimage pinned while checking the currently published
++  // B138 rules separately. The old approved-delta receipt is not a B138 pin.
++  const crypto = require('node:crypto');
++  const {execFileSync} = require('node:child_process');
++  const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase();
++  const delta = require('./b137-approved18/EXACT-APPROVED-DELTA.json')['firestore.rules'];
++  const reviewed = execFileSync('git', ['show', 'b42990349e256642cf1ea98e9ccd55120fe169f7:firestore.rules']);
++  assert.equal(sha(reviewed), delta.historicalSHA256);
++  for (const edit of delta.edits) {
++    const before = Buffer.from(edit.before, 'utf8');
++    assert.deepEqual(reviewed.subarray(edit.offset, edit.offset + before.length), before);
++  }
++  assert.match(reviewed.toString('utf8'), /allow read: if rehearsalOperationalReader\(\)/);
++  const activeB138 = execFileSync('git', ['show', '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:firestore.rules']);
++  assert.deepEqual(Buffer.from(rules.replace(/\r\n/g, '\n')), activeB138,
++    'current rules must match active B138 semantically; this test does not authorize a rules change');
+   const shiftEventMarker = '    match /shiftEvents/{eventId} {';
+   assert.equal(rules.split(shiftEventMarker).length, 2, 'There must be exactly one shiftEvents event match');
+   const match = rules.match(/^    match \/shiftEvents\/\{eventId\} \{\r?\n([\s\S]*?)^    \}/m);
+@@ -144,11 +155,21 @@
+     'Old operational reader is not the approved global-read authority');
+   assert.ok(/match \/\{document=\*\*\} \{\r?\n\s*allow read, write: if false;/.test(rules),
+     'The fallback must deny unknown collections');
+-  assert.ok(rules.includes("collectionId != 'shiftEvents'")
+-    || require('./helpers/r3-rules-consistency-review.cjs').excludesCollection(rules, 'shiftEvents'));
++  assert.doesNotMatch(rules, /match \/\{collectionId\}\//,
++    'No generic collection match may expose shiftEvents');
+ });
+-check('all original composite indexes survive with only the pending protected Booking addition', () => {
+-  require('./helpers/index-evolution-contract.cjs')(JSON.parse(read('firestore.indexes.json')));
++check('published B138 composite indexes preserve the Ambulatory query surface', () => {
++  const {execFileSync} = require('node:child_process');
++  const {indexKey} = require('./firebase-production-release-gate');
++  const current = Buffer.from(read('firestore.indexes.json').replace(/\r\n/g, '\n'));
++  const active = execFileSync('git', ['show', '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:firestore.indexes.json']);
++  assert.deepEqual(current, active, 'index definitions must match the active B138 source');
++  const indexes = JSON.parse(current.toString('utf8')).indexes;
++  const keys = indexes.map(indexKey);
++  assert.equal(new Set(keys).size, keys.length, 'composite indexes must be unique');
++  assert.ok(indexes.some((entry) => entry.collectionGroup === 'shiftEvents'
++    && entry.fields.some((field) => field.fieldPath === 'endDate')),
++  'shiftEvents endDate query must retain its composite index');
+ });
+ 
+ console.log(`AMBULATORY CODE CHANGE END-TO-END SMOKE: ${passed} PASS, 0 FAIL`);

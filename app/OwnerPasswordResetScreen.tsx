@@ -1,4 +1,7 @@
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -7,21 +10,26 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { httpsCallable } from 'firebase/functions';
+import Ionicons from './icons/DutySyncIonicons';
+import { httpsCallable } from './viewAs/guardedFunctions';
 
 import { auth, cloudFunctions } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { PremiumCard, roleKey, ui } from './DutySyncUI';
+import { PremiumCard, roleKey, useDutySyncUI } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
+import { useAppSession } from './session/AppSessionContext';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
 
 export default function OwnerPasswordResetScreen({ navigation, route }: any) {
-  const user = route?.params?.user || {};
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.ownerPassword);
+  const s = appearance.styles;
+  const ui = useDutySyncUI();
+  const session = useAppSession();
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const isOwner = roleKey(user?.role) === 'owner';
   const [employeeIdOrEmail, setEmployeeIdOrEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -71,7 +79,7 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
               Alert.alert('Password reset', 'Temporary password was set. The employee must change it after login.');
             } catch (error: any) {
               console.log('Reset employee password error:', error);
-              Alert.alert('Reset failed', friendlyError(error?.message || 'Could not reset employee password.'));
+              Alert.alert('Reset failed', friendlyError(String(error?.code || '')));
             } finally {
               setSaving(false);
             }
@@ -84,16 +92,16 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={ui.screen} edges={["top", "bottom"]}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <ScrollView contentContainerStyle={[ui.scroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <View style={s.header}>
-            <TouchableOpacity style={s.backBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.85} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={22} color={colors.text} />
-            </TouchableOpacity>
-            <View style={{ flex: 1 }}>
-              <Text style={s.title}>Reset Employee Password</Text>
-              <Text style={s.sub}>No employee list is loaded. Enter Employee ID or email only.</Text>
-            </View>
-          </View>
+        <ScrollView contentContainerStyle={[ui.scroll, s.journeyScroll, { paddingBottom: 150 }]} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <ProfileJourneyHero
+            title="Reset Employee Password"
+            subtitle="Set a temporary password for an employee."
+            eyebrow="OWNER SECURITY"
+            kind="security"
+            tone="amber"
+            onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+            preview={session.isViewAsActive}
+          />
 
           {!isOwner && (
             <PremiumCard>
@@ -104,20 +112,20 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
 
           <PremiumCard>
             <Text style={s.cardTitle}>Temporary Password</Text>
-            <Text style={s.helper}>This action performs one targeted lookup only. No employee list is displayed.</Text>
+            <Text style={s.helper}>Enter an employee ID or email, then set a temporary password.</Text>
             <TextInput
               value={employeeIdOrEmail}
               onChangeText={setEmployeeIdOrEmail}
               placeholder="Employee ID or email"
-              placeholderTextColor={colors.mutedText}
+              placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')}
               style={s.input}
               autoCorrect={false}
               autoCapitalize="none"
             />
-            <TextInput value={password} onChangeText={setPassword} placeholder="Temporary Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
-            <TextInput value={confirm} onChangeText={setConfirm} placeholder="Confirm Temporary Password" placeholderTextColor={colors.mutedText} style={s.input} secureTextEntry />
+            <TextInput value={password} onChangeText={setPassword} placeholder="Temporary Password" placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')} style={s.input} secureTextEntry />
+            <TextInput value={confirm} onChangeText={setConfirm} placeholder="Confirm Temporary Password" placeholderTextColor={appearance.color(colors.mutedText, 'placeholder')} style={s.input} secureTextEntry />
             <TouchableOpacity style={[s.button, (!isOwner || saving) && { opacity: 0.55 }]} onPress={resetPassword} disabled={!isOwner || saving} activeOpacity={0.88}>
-              {saving ? <ActivityIndicator color="#fff" /> : <Text style={s.buttonText}>Reset Password</Text>}
+              {saving ? <ActivityIndicator color={appearance.palette.onCoralAction} /> : <Text style={s.buttonText}>Reset Password</Text>}
             </TouchableOpacity>
           </PremiumCard>
         </ScrollView>
@@ -129,11 +137,12 @@ export default function OwnerPasswordResetScreen({ navigation, route }: any) {
 function friendlyError(message: string) {
   if (message.includes('not-found')) return 'Employee not found. Please check the Employee ID or email.';
   if (message.includes('permission')) return 'Only Owner can reset employee passwords.';
-  if (message.includes('auth')) return 'Firebase Auth could not update this employee.';
-  return message.replace('Firebase Functions: ', '');
+  if (message.includes('auth')) return 'Could not update this employee account.';
+  return 'Could not reset employee password. Please try again.';
 }
 
-const s = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
+  journeyScroll: { width: '100%', maxWidth: 820, alignSelf: 'center', paddingTop: 10 },
   header: { flexDirection: 'row', gap: 12, alignItems: 'center', marginBottom: 18 },
   backBtn: { width: 44, height: 44, borderRadius: 16, backgroundColor: '#fff', alignItems: 'center', justifyContent: 'center', ...shadow.soft },
   title: { color: colors.text, fontSize: 26, fontWeight: '900' },
@@ -142,5 +151,5 @@ const s = StyleSheet.create({
   helper: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 6, marginBottom: 14 },
   input: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15, marginBottom: 12 },
   button: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
-  buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
+  buttonText: { color: colors.navy, fontWeight: '900', fontSize: 15 },
 });

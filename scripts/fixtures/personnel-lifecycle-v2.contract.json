@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 2,
+  "source": "app/PersonnelFileScreen.tsx",
+  "lifecycleSha256": "89570323D0C17E4312BF6781B9B4356DCB83407E651E2F5088A6C36544659A2E",
+  "supersededStaticLifecycleSha256": "451882251C0D2BABB7FFB41E3120B58DA977DC7AC52DC64610DDE30C20902A7E",
+  "reviewReason": "Protected interval had grown to include Control Center access. Real before/after production-effect execution reproduced a cross-identity shared-lock defect and unhandled read rejection. Version2 uses effect-local single flight, identity dependencies, neutral error/retry UI, mounted completion guards and fail-closed control access. No service/API authorization or Hero dimension change.",
+  "requiredBehaviorSuite": "scripts/personnel-lifecycle-behavior-smoke.cjs",
+  "productionApproved": false
+}

@@ -1,0 +1,16 @@
+'use strict';
+const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),ts=require('typescript'),{productionModule}=require('./helpers/production-source-harness.cjs');
+const baseline=process.env.DUTYSYNC_R6_CALENDAR_BASELINE;
+if(!baseline)throw Error('Explicit preserved R5 Calendar source required for before/after parity proof');
+const {colors,shadow}=productionModule('app/theme.ts',{'./roles':{normalizeRole:v=>v}}),{premiumAppearancePalette,PREMIUM_APPEARANCE_ENABLED}=productionModule('app/appearance/premiumAppearancePolicy.ts',{}),after=fs.readFileSync(path.resolve(__dirname,'../app/manpower/ManpowerCalendarCard.tsx'),'utf8'),before=fs.readFileSync(baseline,'utf8');
+function initializer(source,name){const ast=ts.createSourceFile('calendar.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX);for(const statement of ast.statements)if(ts.isVariableStatement(statement))for(const declaration of statement.declarationList.declarations)if(declaration.name.getText(ast)===name)return declaration.initializer.getText(ast);throw Error('Missing style boundary '+name);}
+function evaluate(expression){const context={module:{exports:{}},colors,shadow,StyleSheet:{create:x=>x}};vm.runInNewContext(ts.transpileModule('module.exports=('+expression+');',{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText,context);return context.module.exports;}
+const plain=x=>JSON.parse(JSON.stringify(x)),old=plain(evaluate(initializer(before,'s'))),factory=evaluate(initializer(after,'createStyles')),light=plain(factory(premiumAppearancePalette.light)),dark=plain(factory(premiumAppearancePalette.dark));
+assert.deepEqual(light,old);console.log('PASS every Light style matches preserved R5 values exactly');
+const geometry=styles=>Object.fromEntries(Object.entries(styles).map(([k,v])=>[k,Object.fromEntries(Object.entries(v).filter(([property])=>!/color$/i.test(property)))]));assert.deepEqual(geometry(dark),geometry(old));console.log('PASS Dark keeps every geometry, typography, spacing and elevation value');
+for(const key of ['title','status','date'])assert.equal(dark[key].color,premiumAppearancePalette.dark.text);
+for(const key of ['subtitle','note','pageLabel'])assert.equal(dark[key].color,premiumAppearancePalette.dark.secondary);
+assert.equal(dark.root.backgroundColor,premiumAppearancePalette.dark.surface);assert.equal(dark.day.backgroundColor,premiumAppearancePalette.dark.background);console.log('PASS dark calendar surfaces and primary/secondary labels use semantic tokens');
+assert.equal(PREMIUM_APPEARANCE_ENABLED,true);assert(after.includes('color={palette.text}'));console.log('PASS manual Dark enabled; chevron is theme-aware');
+// Styling must not alter the operational calendar actions.
+const functions=source=>{const ast=ts.createSourceFile('calendar.tsx',source,ts.ScriptTarget.Latest,true,ts.ScriptKind.TSX),result={};function visit(n){if(ts.isFunctionDeclaration(n)&&n.name&&['load','generate','approve','toggle','toggleDelivery'].includes(n.name.text))result[n.name.text]=n.getText(ast);ts.forEachChild(n,visit);}visit(ast);return result;};assert.deepEqual(functions(after),functions(before));console.log('PASS calendar read/approve/delivery actions unchanged');

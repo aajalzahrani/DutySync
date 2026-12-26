@@ -1,0 +1,31 @@
+{
+  "sourceCommit": "4887f62c2a1e2c56ebccbb09f4fb86fac06f3ab9",
+  "scope": "synthetic local fixture; no production consumption savings claimed",
+  "firstEntryActionQueue": {
+    "before": "pending page plus automatic independent range page",
+    "after": "pending page only; range loads on browsing",
+    "syntheticPendingQueryExecutions": 14,
+    "syntheticRangeQueryExecutionsDeferred": 11,
+    "syntheticReturnedRangeDocumentsDeferred": 31,
+    "source": "frozen-candidate-logs/08-events-firestore-operation-budget-smoke-ts.log",
+    "limitation": "The range queries are deferred, not eliminated if the user subsequently browses the range."
+  },
+  "underReview": {
+    "before": "Line Manager pending action queue contained no actionable records; in-range review tracking unavailable as a dedicated tab",
+    "after": "in-memory filter of the existing scoped range dataset",
+    "additionalQueries": 0,
+    "additionalListeners": 0,
+    "source": "events-review-visibility-b138-smoke.ts and firebase-offline-final.log"
+  },
+  "employeeSearch": {
+    "sameGenerationDuplicateRequest": "coalesced",
+    "A_B_A": "new generation is issued; latest valid response controls results",
+    "source": "events-directory-search-generation-final.log",
+    "limitation": "No actual Firestore billing delta measured."
+  },
+  "cacheAndLifecycle": {
+    "verification": "local source and regression tests only",
+    "source": "frozen-candidate-results.json; firebase-offline-final.log"
+  },
+  "productionMeasurements": null
+}

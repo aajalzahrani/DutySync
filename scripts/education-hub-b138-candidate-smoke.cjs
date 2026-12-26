@@ -1,0 +1,26 @@
+'use strict';
+// Offline tests of the actual extracted production helpers; no Firebase or network.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const source = fs.readFileSync(path.join(__dirname,'../functions/educatorHub.js'),'utf8');
+const pure = source.slice(source.indexOf('// BEGIN EDUCATION QUALITY REPORT HELPERS'),source.indexOf('// END EDUCATION QUALITY REPORT HELPERS'));
+const aggregate = new Function(pure+'\nreturn aggregateMonthlyPreceptorMonitoring;')();
+const helper = source.slice(source.indexOf('  function uniqueEffectiveRelationship('),source.indexOf('  async function notifyDailyProgress(',source.indexOf('  function uniqueEffectiveRelationship(')));
+const core = new Function('normalizeEmployeeId','canonicalEmployeeId','clean','cleanEmail','normalizeDailyClinicalArea',helper+'\nreturn {uniqueEffectiveRelationship,applyEffectivePreceptor};')((v)=>String(v||'').trim().toLowerCase(),v=>v,(v)=>String(v||'').trim(),v=>String(v||'').trim().toLowerCase(),v=>['cc','gc','ambulatory'].includes(v)?v:'');
+let n=0; const check=(name,fn)=>{fn();console.log('PASS',++n,name)};
+const make=(recordId, ratings, extra={})=>({directoryId:'synthetic', recordId, schemaVersion:2,preceptorEmployeeId:'p',preceptorName:'P',dateKey:'2026-12-01',ratings, ...extra});
+const full={assignmentQuality:2,statisticsAccuracy:2,preceptorComments:2};
+const mixed={assignmentQuality:2,statisticsAccuracy:1,preceptorComments:1};
+const bad={assignmentQuality:1,statisticsAccuracy:1,preceptorComments:1};
+check('positive score only; misses do not subtract',()=>{const [r]=aggregate([make('a',full,{preceptorAutoProcessedAtMs:100,latePreceptorProcessing:{decision:'unjustified',classification:'missed'}}),make('b',mixed,{preceptorAutoProcessedAtMs:100,latePreceptorProcessing:{decision:'unjustified',classification:'technical_missed'}}),make('c',bad)]);assert.equal(r.score,3);assert.equal(r.maximum,6);assert.equal(r.percentage,50);assert.equal(r.invalidStatistics,2);assert.equal(r.missedEvaluations,1);assert.equal(r.technicalMissedEvaluations,1)});
+check('same canonical record counted once',()=>{const a=make('a',full);assert.equal(aggregate([a,a])[0].totalEvaluations,1)});
+check('exclude unknown or historical rating contracts',()=>{assert.equal(aggregate([make('a',full,{schemaVersion:1}),make('b',{...full,preceptorComments:'not_assessed'})]).length,0)});
+check('ranking desc; zero percent is not no data',()=>{const a=aggregate([make('a',bad),make('b',full,{preceptorEmployeeId:'z',preceptorName:'Z'})]);assert.equal(a[0].percentage,100);assert.equal(a[1].percentage,0)});
+check('historic unclassified late is separate, no fabricated subtype',()=>{const [r]=aggregate([make('a',full,{preceptorAutoProcessedAtMs:1,latePreceptorProcessing:{decision:'unjustified'}})]);assert.equal(r.unclassifiedLate,1);assert.equal(r.score,2);assert.equal(r.missedEvaluations+r.technicalMissedEvaluations,0)});
+const duty={targetArea:'cc',targetShift:'day',matched:true,preceptorEmployeeId:'a',preceptorCandidates:[{employeeId:'a'}]};
+const b={traineeEmployeeId:'t',trainerEmployeeId:'b',trainer:{employeeName:'Replacement',rosterType:'cc',shift:'day',shiftCode:'12D'},context:{targetArea:'cc',targetShift:'day'},status:'matched',attendanceExpected:true,eventCoverageApplied:true};
+check('effective Event replacement wins over stale manual display',()=>{const x=core.applyEffectivePreceptor(duty,b);assert.equal(x.preceptorEmployeeId,'b');assert.equal(x.preceptorCandidates[0].displayName,'Replacement')});
+check('missing or ambiguous relationships never reuse stale A',()=>{for(const rel of [null,{...b,status:'TRAINER_REASSIGNMENT_REQUIRED'},{...b,attendanceExpected:false}])assert.equal(core.applyEffectivePreceptor(duty,rel).preceptorEmployeeId,'');assert.equal(core.uniqueEffectiveRelationship({relationships:[b,b]},'t'),null)});
+check('pinned/attendance duty mismatch fails closed',()=>{assert.equal(core.applyEffectivePreceptor(duty,{...b,context:{targetArea:'gc',targetShift:'day'}}).preceptorEmployeeId,'');assert.equal(core.applyEffectivePreceptor(duty,{...b,context:{targetArea:'cc',targetShift:'night'}}).preceptorEmployeeId,'')});
+console.log(`EDUCATION HUB CANDIDATE: ${n}/${n} PASS`);

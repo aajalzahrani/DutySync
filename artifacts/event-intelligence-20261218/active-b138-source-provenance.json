@@ -1,0 +1,38 @@
+{
+  "checkedUtc": "2026-12-18T20:24:00.429901+00:00",
+  "projectId": "7fec363c-a8f6-43da-981b-4e9499e5cb4e",
+  "channel": "premium-store-candidate",
+  "channelId": "01a253e2-877b-75ca-ba42-0364166fd856",
+  "channelPaused": false,
+  "branchMapping": {
+    "data": [
+      {
+        "branchId": "01a253e2-8594-73f9-9fec-55594eef3a09",
+        "branchMappingLogic": "true"
+      }
+    ],
+    "version": 0
+  },
+  "latestGroup": "f71a0463-5aee-43e8-97bb-b1f48ddd3050",
+  "updates": [
+    {
+      "id": "01a288a1-30a1-756b-9cfa-64cc2be2754f",
+      "platform": "android",
+      "createdAt": "2026-12-18T10:09:54.849Z",
+      "runtimeVersion": "1.28.88",
+      "gitCommitHash": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+      "isGitWorkingTreeDirty": false,
+      "branch": "premium-store-candidate"
+    },
+    {
+      "id": "01a288a1-30a1-7f4b-8db2-a631cdc5fbc4",
+      "platform": "ios",
+      "createdAt": "2026-12-18T10:09:54.849Z",
+      "runtimeVersion": "1.28.88",
+      "gitCommitHash": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+      "isGitWorkingTreeDirty": false,
+      "branch": "premium-store-candidate"
+    }
+  ],
+  "localBaseMatchesPublishedCommit": true
+}

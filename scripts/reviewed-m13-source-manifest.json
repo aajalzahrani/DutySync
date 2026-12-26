@@ -1,0 +1,27 @@
+{
+  "version": "M13-R1",
+  "base": {
+    "functions/index.js": "509CCF9E5FFCF2D84519D43D9CCDE4EC60BCAA8403F56DE1989205EAD3DA4E26",
+    "functions/manpowerOperationalDispatcher.js": "820BD7402023F04EC9FF6BE8A32E90238A16181343FC53353ACCE9074F1995C0",
+    "functions/manpowerOperationalReadModel.js": "B2CD8B5D5339888AE501D5C41EDD50AA2F81107A8EC7A0CC7F9784B2A9210276",
+    "functions/manpowerFeatureAvailability.js": "C2ECF8DF16B662CC28784FCCF5866C4882CF0D5D5F08E4AA853A7035D3F13E30",
+    "functions/shared/domain/manpowerOperationalCycle.js": "C07F56347F753B0803444C91B32FBF6B9554021F2F3BEAA343A75DBCEB970193",
+    "functions/shared/domain/manpowerFeatureRollout.js": "EDA1137449FF98044777F6A28E99A8D17B24E2D8CEE5305990CA71FE07204A50",
+    "functions/shared/domain/manpowerRoutingSnapshot.js": "78DF06D69E180930B90B14A1A68A30B0E5945A9EF8A797582E2196C1BC9D35B0"
+  },
+  "newPaths": [
+    "functions/shared/domain/manpowerImportedWorkweek.js",
+    "functions/shared/domain/manpowerOneDriveCertificationGate.js"
+  ],
+  "new": {
+    "functions/index.js": "6545700EC78DAD2DFA812FDE3F9A6C6388101F228CCB0D74340120848EA9C8BE",
+    "functions/manpowerOperationalDispatcher.js": "A9C2F76D544F20424406F5AB186B9843CBE21CD85C5E5D932A3E1EEAC1C5CF73",
+    "functions/manpowerOperationalReadModel.js": "71A19A6B581E280418B6C8F5C8BA057D494A9537A9F845918BBE5B637C7A06EC",
+    "functions/manpowerFeatureAvailability.js": "43BC34CA8B016C38821B5A1103F195E502B0E42B2C988D4EB2F8325180E5E783",
+    "functions/shared/domain/manpowerOperationalCycle.js": "DA3C4CCD3399AB3B6BC3DF0D972068892B28A9BEFF2AE7CBF29672115407060A",
+    "functions/shared/domain/manpowerFeatureRollout.js": "42DE4C3F7861E702DB213188ABA87C2B9856D9BD7711E7956528BDDCDFED403B",
+    "functions/shared/domain/manpowerRoutingSnapshot.js": "FA41BAF4D0D94495EEA533B7EFC437A6C12D02CC23C756A2D728A34BE901F28A",
+    "functions/shared/domain/manpowerImportedWorkweek.js": "9EA9A7EB48866087B2564967A264E3D526F159674E63FAAA508E6089A04E42B3",
+    "functions/shared/domain/manpowerOneDriveCertificationGate.js": "92BB5BDCE1F1039EBFC115DA185093A2D159DB3908FCA874644EA6981DF13A05"
+  }
+}

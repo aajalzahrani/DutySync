@@ -182,8 +182,8 @@ const editedDraft: EducationalActivityDraft = {
   specificDateKeys: ['2026-09-03', '2026-09-04'],
   timeSlots: [{ key: '0900_1030', startTime: '09:00', endTime: '10:30' }],
   capacity: 24,
-  audienceKeys: ['role:employee', 'specific'],
-  specificEmployees: [selectedEmployee, addedEmployee],
+  audienceKeys: ['specific'],
+  specificEmployees: [selectedEmployee],
   location: 'Updated Education Room',
   instructionKeys: ['bring_id'],
   instructionNotes: 'Updated instructions',
@@ -200,13 +200,13 @@ const reloadedActivity = backend.activityResponse(
 const reloadedPublishedDraft = publishedEducationalActivityDraft(reloadedActivity);
 check(
   reloadedPublishedDraft.specificEmployees.map((person) => person.employeeIdExact).join(',')
-    === '00123,00456',
-  'Saved participant additions reload with exact Employee IDs and leading zeros.',
+    === '00123',
+  'Published edits preserve the locked Target Audience with exact Employee IDs.',
 );
 check(
-  reloadedPublishedDraft.audienceKeys.includes('role:employee')
-    && reloadedPublishedDraft.audienceKeys.includes('specific'),
-  'Saved Target Audience and Specific Employees selection reload together.',
+  reloadedPublishedDraft.audienceKeys.includes('specific')
+    && !reloadedPublishedDraft.audienceKeys.includes('role:employee'),
+  'Published edits preserve the original Target Audience selection.',
 );
 check(reloadedPublishedDraft.capacity === 24, 'Saved published capacity reloads unchanged.');
 check(
@@ -244,8 +244,9 @@ check(
 );
 check(
   details.includes('await bookEducationalSession(activityId, session.id, user);')
-    && details.includes('await load();'),
-  'Successful booking reloads the authoritative activity bundle.',
+    && details.includes('void load(true);')
+    && details.includes('optimisticBooking'),
+  'Successful booking updates immediately and reconciles the authoritative activity bundle in the background.',
 );
 check(
   service.includes("bookEducationalSession', { activityId, sessionId }")
@@ -253,15 +254,16 @@ check(
   'Booking and cancellation use the production callables.',
 );
 check(
-  (service.match(/clearEducationalActivitiesCache\(\);/g) || []).length >= 8,
-  'Mutating Educational Activities operations invalidate shared list caches.',
+  service.includes('invalidateEducationalActivityCaches')
+    && (service.match(/invalidateEducationalActivityCaches\(/g) || []).length >= 10,
+  'Mutating Educational Activities operations invalidate only affected shared caches.',
 );
 
 check(screen.includes("availableState === 'empty'"), 'Available has a legitimate empty state.');
 check(screen.includes("bookingsState === 'error'"), 'My Bookings and Completed preserve an explicit error state.');
 check(screen.includes("speakerState === 'error'"), 'Speaker Activities has an independent error state.');
-check(screen.includes("{ key: 'speaker', label: 'Speaker Activities' }"), 'Speaker Activities remains reachable when its load fails or is empty.');
-check(screen.includes('Promise.allSettled'), 'Available and Speaker loads do not erase each other on one-tab failure.');
+check(screen.includes("{ key: 'speaker', label: 'Speaker' }"), 'Speaker Activities remains reachable when its load fails or is empty.');
+check(screen.includes("activeTab !== 'speaker' || speakerLoaded") && screen.includes('loadSpeakerForTab'), 'Speaker loading is isolated and deferred until its tab is opened.');
 check(screen.includes('No upcoming bookings') && screen.includes('No completed activities'), 'Empty booking results render tab-specific empty states.');
 
 check(service.includes('requireEducationalResponseObject'), 'Callable payloads require an object response.');
@@ -307,11 +309,20 @@ check(
     && editor.includes("['published', 'booking_closed', 'in_progress'].includes(activity.status)"),
   'Opening an active published Activity in the editor enables its permitted controls immediately.',
 );
-check(editor.includes('title="Select Employees"'), 'Published editor opens the employee selector.');
-check(editor.includes('specificEmployees: draft.specificEmployees.filter'), 'Published editor removes selected employees explicitly.');
+check(
+  editor.includes("draft.audiencePolicy === 'live_until_registration_close'")
+    && editor.includes("Target Audience can no longer be changed because registration is closed or the selected access settings are fixed."),
+  'Published editor exposes Target Audience changes only through the explicit Live Audience policy.',
+);
+check(editor.includes('publishedAudienceEditable ? ('), 'Published editor gates the audience picker behind the policy and registration state.');
 check(editor.includes('accessibilityLabel="Attendees per Session"'), 'Published editor exposes attendee capacity.');
 check(editor.includes("setDatePicker('deadline_date')"), 'Published editor exposes Booking Deadline.');
-check(backendSource.includes('Target Audience cannot be narrowed while booking history exists.'), 'Audience narrowing with booking history fails explicitly.');
+check(
+  backendSource.includes("currentPolicies.audiencePolicy !== 'live_until_registration_close'")
+    && backendSource.includes('Target Audience is locked after publication for this Activity.')
+    && backendSource.includes('Target Audience is locked because registration has closed.'),
+  'Published Target Audience changes require Live Audience and an open registration window.',
+);
 check(backendSource.includes('Session dates and times cannot change after booking history exists.'), 'Session regeneration with booking history fails explicitly.');
 check(backendSource.includes('Attendees per Session cannot be lower than the current booking count.'), 'Capacity cannot invalidate current bookings.');
 

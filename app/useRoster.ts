@@ -1,3 +1,4 @@
+import { openScheduleReadForCurrentMode, watchScheduleReadContractChanges } from './versionedScheduleReader';
 import { useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
@@ -377,6 +378,8 @@ function compareRosterRows(a: RosterItem, b: RosterItem) {
 function chooseFromSameSchedule(rows: RosterItem[]): RosterItem | null {
   const work = rows.find(isRealWorkShift);
   if (work) return work;
+  const unslotted = rows.find(row=>["variable","marker"].includes(classifyScheduleCode(row.shiftCode).timingPolicy || ""));
+  if (unslotted) return unslotted;
 
   const vacation = rows.find((r) => r.shiftType === 'VACATION' || isVacationCode(r.shiftCode));
   if (vacation) return vacation;
@@ -422,10 +425,10 @@ function flattenEmployeeRoster(docData: EmployeeRosterDoc): RosterItem[] {
       employeeName: docData.employeeName,
       date: normalizedDate,
       shiftCode: code,
-      shiftType: classification.isOrientee ? resolvedType : shift.type || resolvedType,
-      shiftLabel: shift.label || getShiftLabel(code, rosterType),
-      startTime: shift.startTime ?? resolvedTime.startTime,
-      endTime: shift.endTime ?? resolvedTime.endTime,
+      shiftType: classification.isOrientee || classification.timingPolicy ? resolvedType : shift.type || resolvedType,
+      shiftLabel: classification.timingPolicy ? classification.displayLabel : shift.label || getShiftLabel(code, rosterType),
+      startTime: classification.timingPolicy ? resolvedTime.startTime : shift.startTime ?? resolvedTime.startTime,
+      endTime: classification.timingPolicy ? resolvedTime.endTime : shift.endTime ?? resolvedTime.endTime,
       period: shift.period || docData.period,
       year: shift.year || docData.year,
       sourceFile: docData.sourceFile || '',
@@ -659,11 +662,69 @@ export function getNearestLeaveOrOff(timeline: RosterItem[], targetType: 'OFF' |
   return null;
 }
 
-export function useRoster(employeeId?: string) {
+type HomeRosterInitialDocument<T> = {
+  id: string;
+  data: T;
+};
+
+type HomeRosterDirectUpdate<T> = {
+  id: string;
+  data: T | null;
+};
+
+export function mergeHomeRosterInitialDocuments<T>(
+  target: Map<string, T>,
+  fallbackDocuments: readonly HomeRosterInitialDocument<T>[],
+  directUpdates: readonly HomeRosterDirectUpdate<T>[],
+  shouldInclude: (document: HomeRosterInitialDocument<T>) => boolean,
+) {
+  target.clear();
+  fallbackDocuments.forEach((document) => {
+    if (!shouldInclude(document)) return;
+    if (!target.has(document.id)) target.set(document.id, document.data);
+  });
+  directUpdates.forEach((update) => {
+    if (update.data !== null) target.set(update.id, update.data);
+    else target.delete(update.id);
+  });
+}
+
+type HomeRosterInitialSourcesOptions<T> = {
+  fallbackPromise: Promise<T>;
+  directInitial: Promise<void>;
+  isActive: () => boolean;
+  onReady: (fallback: T) => void | Promise<void>;
+  onFailure: () => void;
+};
+
+export async function awaitHomeRosterInitialSources<T>({
+  fallbackPromise,
+  directInitial,
+  isActive,
+  onReady,
+  onFailure,
+}: HomeRosterInitialSourcesOptions<T>) {
+  try {
+    const [fallback] = await Promise.all([fallbackPromise, directInitial]);
+    if (!isActive()) return { completed: false as const, fallback: null };
+    await onReady(fallback);
+    return { completed: true as const, fallback };
+  } catch (error) {
+    onFailure();
+    throw error;
+  }
+}
+
+export function useRoster(
+  employeeId?: string,
+  options: Readonly<{ includePreviousOperationalDay?: boolean }> = {},
+) {
   const [items, setItems] = useState<RosterItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [scheduleReadEpoch, setScheduleReadEpoch] = useState(0);
 
   const normalizedId = useMemo(() => normalizeEmployeeId(employeeId), [employeeId]);
+  const includePreviousOperationalDay = options.includePreviousOperationalDay === true;
 
   useEffect(() => {
     let mounted = true;
@@ -695,8 +756,11 @@ export function useRoster(employeeId?: string) {
         const now = new Date();
         const operationalSlots = getRosterOperationalShiftSlots(now);
         const today = operationalSlots.calendarDate;
+        const rosterHistoryStartDate = includePreviousOperationalDay
+          ? toIsoDate(addDaysLocal(parseIsoDateLocal(operationalSlots.current.date), -1))
+          : operationalSlots.current.date;
         const upcomingPeriodLookahead = toIsoDate(addDaysLocal(now, 21));
-        const periodCandidates = [today, operationalSlots.current.date, operationalSlots.next.date, upcomingPeriodLookahead]
+        const periodCandidates = [today, rosterHistoryStartDate, operationalSlots.current.date, operationalSlots.next.date, upcomingPeriodLookahead]
           .map((value) => getPeriodForDate(value))
           .reduce<Array<{ period: number; year: number }>>((list, item) => {
             if (!list.some((entry) => entry.period === item.period && entry.year === item.year)) {
@@ -705,11 +769,12 @@ export function useRoster(employeeId?: string) {
             return list;
           }, []);
         const rosterTypes: RosterType[] = ['admin', 'cc', 'gc', 'ambulatory'];
-        const currentUploads = await loadCurrentRosterUploads(now);
+        const reads = await openScheduleReadForCurrentMode(db);
+        const currentUploads = await loadCurrentRosterUploads(now, false, reads);
         if (!mounted) return;
         const cacheScope = buildRosterUploadScope(currentUploads);
-        const cacheKey = `dutysync:roster:v4:${normalizedId}:${cacheScope}`;
-        const cached = await AsyncStorage.getItem(cacheKey);
+        const cacheKey = `dutysync:roster:v4:${normalizedId}:${cacheScope}:${includePreviousOperationalDay ? 'history1' : 'current'}`;
+        const cached = reads.pin ? null : await AsyncStorage.getItem(cacheKey);
         if (!mounted) return;
         if (cached && mounted) {
           hasCachedItems = true;
@@ -723,9 +788,9 @@ export function useRoster(employeeId?: string) {
             rosterTypes.map((type) => `${type}_${normalizedId}_${year}_p${period}`),
           ),
         ]));
-        const docRefs = directIds.map((id) => doc(db, 'employeeRosters', id));
+        const docRefs = directIds.map((id) => reads.documentReference('employeeRosters', id));
         const latestDocs = new Map<string, EmployeeRosterDoc>();
-        const eventDateScope = new Set([operationalSlots.current.date, operationalSlots.next.date]);
+        const eventDateScope = new Set([rosterHistoryStartDate, operationalSlots.current.date, operationalSlots.next.date]);
 
         const recompute = async () => {
           if (!mounted) return;
@@ -736,7 +801,7 @@ export function useRoster(employeeId?: string) {
 
           const baseRows = docs
             .flatMap(flattenEmployeeRoster)
-            .filter((r) => r.date >= operationalSlots.current.date)
+            .filter((r) => r.date >= rosterHistoryStartDate)
             .sort(compareRosterRows);
           const rowDateScope = new Set(baseRows.map((row) => row.date));
           const scheduleImpacts = [
@@ -746,38 +811,54 @@ export function useRoster(employeeId?: string) {
           const rows = applyRosterEventImpacts(baseRows, scheduleImpacts, normalizedId);
 
           setItems(rows);
-          await AsyncStorage.setItem(cacheKey, JSON.stringify(rows));
+          if (!reads.pin) await AsyncStorage.setItem(cacheKey, JSON.stringify(rows));
           setLoading(false);
         };
 
         const directIdSet = new Set(directIds);
-        const fallbackQuery = query(collection(db, 'employeeRosters'), where('employeeIdNormalized', '==', normalizedId), limit(60));
-        const fallbackSnap = await getDocs(fallbackQuery);
-        if (!mounted) return;
-        fallbackSnap.docs.forEach((d) => {
-          const data = d.data() as EmployeeRosterDoc;
-          const include = directIdSet.has(d.id)
-            || rosterDocHasRowsOnOrAfter(data, operationalSlots.current.date)
-            || normalizeScheduleDateKey(data.endDate || '') >= operationalSlots.current.date;
-          if (include && !latestDocs.has(d.id)) latestDocs.set(d.id, data);
-        });
+        const fallbackPromise = reads.readQuery('employeeRosters', where('employeeIdNormalized', '==', normalizedId), limit(60));
+        const initialDirectUpdates: Array<HomeRosterDirectUpdate<EmployeeRosterDoc>> = [];
+        let initialMergeComplete = false;
 
         const directBatch = subscribeInitialSnapshotBatch<(typeof docRefs)[number], DocumentSnapshot>({
           sources: docRefs,
-          subscribe: (ref, next, error) => onSnapshot(ref, next, error),
+          subscribe: (ref, next, error) => reads.subscribeDocument(ref, next, error),
           applySnapshot: (ref, snap) => {
-            if (snap.exists()) latestDocs.set(ref.id, snap.data() as EmployeeRosterDoc);
+            const data = snap.exists() ? snap.data() as EmployeeRosterDoc : null;
+            if (!initialMergeComplete) initialDirectUpdates.push({ id: ref.id, data });
+            if (data) latestDocs.set(ref.id, data);
             else latestDocs.delete(ref.id);
           },
-          onInitialComplete: () => recompute().catch((error) => console.log('useRoster initial recompute error:', error)),
+          onInitialComplete: () => undefined,
           onChange: () => {
+            if (!initialMergeComplete) return;
             recompute().catch((error) => console.log('useRoster recompute error:', error));
           },
           onError: (_ref, error) => console.log('useRoster document listener error:', error),
         });
-        unsubscribers = [directBatch.unsubscribe];
-        await directBatch.initial;
-        if (!mounted) return;
+        unsubscribers = [directBatch.unsubscribe, watchScheduleReadContractChanges(db, reads.pin, () => {
+          if (mounted) setScheduleReadEpoch(epoch => epoch + 1);
+        })];
+        const initialSources = await awaitHomeRosterInitialSources({
+          fallbackPromise,
+          directInitial: directBatch.initial,
+          isActive: () => mounted,
+          onFailure: directBatch.unsubscribe,
+          onReady: async (fallbackSnap) => {
+            mergeHomeRosterInitialDocuments(
+              latestDocs,
+              fallbackSnap.docs.map((d) => ({ id: d.id, data: d.data() as EmployeeRosterDoc })),
+              initialDirectUpdates,
+              ({ id, data }) => directIdSet.has(id)
+                || rosterDocHasRowsOnOrAfter(data, rosterHistoryStartDate)
+                || normalizeScheduleDateKey(data.endDate || '') >= rosterHistoryStartDate,
+            );
+            initialMergeComplete = true;
+            await recompute().catch((error) => console.log('useRoster initial recompute error:', error));
+          },
+        });
+        if (!initialSources.completed) return;
+        const fallbackSnap = initialSources.fallback;
 
         unsubscribers.push(onSnapshot(
           query(
@@ -823,7 +904,7 @@ export function useRoster(employeeId?: string) {
       unsubscribers.forEach((unsub) => unsub?.());
       unsubscribers = [];
     };
-  }, [normalizedId]);
+  }, [includePreviousOperationalDay, normalizedId, scheduleReadEpoch]);
 
   const summary = useMemo(() => {
     const now = new Date();

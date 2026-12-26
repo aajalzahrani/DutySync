@@ -1,10 +1,10 @@
+import { TextInput } from './components/AppearanceTextInput';
 ﻿import React, { useMemo, useReducer } from "react";
 import {
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from "react-native";
 

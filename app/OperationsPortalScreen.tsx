@@ -1,4 +1,8 @@
+import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
+import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import React, { useEffect, useMemo, useState } from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
   Alert,
@@ -7,44 +11,48 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
   useWindowDimensions,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
-import { httpsCallable } from 'firebase/functions';
+import Ionicons from './icons/DutySyncIonicons';
+import { httpsCallable } from './viewAs/guardedFunctions';
 import {
   Timestamp,
-  addDoc,
   collection,
   doc,
   getDocs,
   limit,
   orderBy,
   query,
-  updateDoc,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth, cloudFunctions, db } from './firebaseConfig';
 import { useAppSession } from './session/AppSessionContext';
 import { colors, shadow } from './theme';
+import ActingChairpersonField, { MANPOWER_ACTING_FORM_ENABLED, useChairpersonAssignments, resolveChairpersonDepartment, type ActingChairpersonChoice } from './manpower/ActingChairpersonField';
+import {useManpowerRuntimeRelease} from './manpower/manpowerRuntimeRelease';
+import { createProtectedActingBooking, decideProtectedActingBooking } from './manpower/manpowerBookingService';
 import { formatDateTime, formatHumanDate, PremiumCard, roleKey } from './DutySyncUI';
 import { APP_HOME_FALLBACK, goBackOrFallback } from './navigation/navigationBackPolicy';
 import { getPeriodForDate } from './usePeriodCalculation';
 import { RequestTimelineEvent, makeTimelineEvent } from './requestTimeline';
-import { finalizeSwapDecision } from './swapDecisionService';
+import { finalizeSwapDecision, type SwapOperationReasonCode } from './swapDecisionService';
 import RosterImport from './components/RosterImport';
+import SemanticTextInput from './components/SemanticTextInput';
 import { BOOKING_LEAVE_TYPES, normalizeLeaveTypeName } from './leaveTypes';
-import { buildClientNotificationDocument } from './notifications/notificationDocument';
+import { mutateTrustedWorkflow, workflowVersion } from './notifications/trustedWorkflowService';
+import ProfileJourneyHero from './profile/ProfileJourneyChrome';
+import SwapRejectionReasonPanel from './SwapRejectionReasonPanel';
 
 type PortalQueueKey = 'requests' | 'bookings' | 'swaps' | 'access';
 
 type PortalRequest = {
   id: string;
+  r3Revision?: number;
+  updatedAt?: any;
   employeeId: string;
   employeeName: string;
   requestType: string;
@@ -61,6 +69,9 @@ type PortalRequest = {
 
 type PortalBooking = {
   id: string;
+  r3Revision?: number;
+  updatedAt?: any;
+  manpowerBookingManaged?: boolean;
   employeeId: string;
   employeeName: string;
   employeeEmail?: string;
@@ -88,6 +99,10 @@ type PortalSwap = {
   createdAt?: any;
   updatedAt?: any;
   timeline?: any[];
+  operationReviewReason?: string;
+  operationReviewReasons?: string[];
+  operationReviewHardReasons?: string[];
+  autoApprovalEvaluation?: any;
 };
 
 type PortalAccessRequest = {
@@ -158,8 +173,12 @@ async function waitForPortalAuthReady(timeoutMs = 4000) {
 }
 
 export default function OperationsPortalScreen({ navigation, route }: any) {
-  const { currentUser, signOutSafely, verificationStatus } = useAppSession();
-  const user = currentUser || route?.params?.user || {};
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
+  const session = useAppSession();
+  const { signOutSafely, verificationStatus } = session;
+  const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const currentRole = roleKey(user?.role);
   const isOwner = verificationStatus === 'verified' && OWNER_ACCESS.includes(currentRole);
   const allowed = verificationStatus === 'verified' && PORTAL_ACCESS.includes(currentRole);
@@ -193,6 +212,12 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
   const [loadIssues, setLoadIssues] = useState<string[]>([]);
   const [loadingEmployees, setLoadingEmployees] = useState(false);
   const [employeesLoaded, setEmployeesLoaded] = useState(false);
+  const manpowerRuntime = useManpowerRuntimeRelease(allowed && activeQueue === 'bookings');
+  const actingFormEnabled = manpowerRuntime.configurationAvailable && MANPOWER_ACTING_FORM_ENABLED && allowed && ['owner','operation'].includes(currentRole) && activeQueue === 'bookings';
+  const { config: chairConfig, loading: chairLoading, error: chairError } = useChairpersonAssignments(actingFormEnabled);
+  const [actingBookingEmployee, setActingBookingEmployee] = useState<EmployeeLite | null>(null);
+  const [actingChoices, setActingChoices] = useState<Record<string, ActingChairpersonChoice | null>>({});
+  const actingBookingDepartment = resolveChairpersonDepartment(chairConfig, actingBookingEmployee?.employeeId || '');
   const [bookingSegments, setBookingSegments] = useState<SegmentDraft[]>([
     { id: 'seg-1', vacationType: 'Annual Leave', from: '', to: '' },
   ]);
@@ -347,7 +372,7 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
     if (loadingEmployees || employeesLoaded) return;
     try {
       setLoadingEmployees(true);
-      const snap = await getDocs(query(collection(db, 'employees'), where('isActive', '==', true), limit(700)));
+      const snap = await getDocs(query(collection(db, 'employeeOperationalDirectory'), where('isActive', '==', true), limit(700)));
       const nextEmployees = snap.docs
         .map((item) => normalizeEmployee(item.id, item.data()))
         .sort((a, b) => a.fullName.localeCompare(b.fullName));
@@ -364,41 +389,8 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
 
   async function decideRequest(item: PortalRequest, decision: 'Approved' | 'Rejected') {
     try {
-      const decisionBy = user?.fullName || user?.employeeId || 'Operation';
-      const decisionDate = new Date().toISOString();
-      const timelineEntry = makeTimelineEvent(
-        decision === 'Approved' ? 'approved' : 'rejected',
-        decision,
-        decisionBy,
-      );
-      const baseTimeline = item.timeline?.length
-        ? item.timeline
-        : [{ step: 'submitted', label: 'Submitted', at: item.createdAt || null, by: item.employeeName || item.employeeId || '' }];
-
-      await updateDoc(doc(db, 'requests', item.id), {
-        status: decision,
-        decisionBy,
-        decisionDate,
-        updatedAt: decisionDate,
-        timeline: [...baseTimeline, timelineEntry],
-      });
-
-      const title = decision === 'Approved' ? 'Request Approved' : 'Request Rejected';
-      const message = decision === 'Approved'
-        ? 'Your request has been approved by Operation.'
-        : 'Your request has been rejected by Operation.';
-
-      await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
-        recipientEmployeeId: item.employeeId,
-        title,
-        body: message,
-        type: 'request',
-        requestId: item.id,
-        status: decision,
-        createdAt: Timestamp.now(),
-      }));
-
-      
+      await mutateTrustedWorkflow(session.authUid, {action:decision === 'Approved' ? 'request.approve' : 'request.reject',
+        entityId:item.id,...workflowVersion(item)});
       await loadPortal(true);
     } catch (error) {
       console.log('Portal request decision error:', error);
@@ -408,20 +400,11 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
 
   async function markBookingConfirmed(item: PortalBooking) {
     try {
-      await updateDoc(doc(db, 'bookings', item.id), {
-        status: 'Confirmed',
-        confirmedBy: user?.employeeId || user?.id || '',
-        confirmedAt: Timestamp.now(),
-        updatedAt: Timestamp.now(),
-      });
-      await addDoc(collection(db, 'notifications'), buildClientNotificationDocument({
-        recipientEmployeeId: item.employeeId,
-        title: 'Vacation Booking Confirmed',
-        body: `Your vacation booking for ${item.totalBookingPeriod} has been confirmed.`,
-        type: 'booking',
-        bookingId: item.id,
-        createdAt: Timestamp.now(),
-      }));
+      if (item.manpowerBookingManaged) {
+        await decideProtectedActingBooking(item.id, 'confirm');
+      } else {
+      await mutateTrustedWorkflow(session.authUid, {action:'booking.confirm',entityId:item.id,...workflowVersion(item)});
+      }
             await loadPortal(true);
     } catch (error) {
       console.log('Portal booking confirm error:', error);
@@ -432,22 +415,11 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
   async function cancelBooking(item: PortalBooking) {
     try {
       const now = Timestamp.now();
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'bookings', item.id), {
-        status: 'Cancelled',
-        cancelledBy: user?.employeeId || user?.id || '',
-        cancelledAt: now,
-        updatedAt: now,
-      });
-      batch.set(doc(collection(db, 'notifications')), buildClientNotificationDocument({
-        recipientEmployeeId: item.employeeId,
-        type: 'booking',
-        bookingId: item.id,
-        title: 'Vacation Confirmation Cancelled',
-        body: `Your vacation confirmation for ${item.totalBookingPeriod} has been cancelled.`,
-        createdAt: now,
-      }));
-      await batch.commit();
+      if (item.manpowerBookingManaged) {
+        await decideProtectedActingBooking(item.id, 'cancel');
+      } else {
+      await mutateTrustedWorkflow(session.authUid, {action:'booking.cancel',entityId:item.id,...workflowVersion(item)});
+      }
             await loadPortal(true);
     } catch (error) {
       console.log('Portal booking cancel error:', error);
@@ -457,22 +429,30 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
 
   async function resendBooking(item: PortalBooking) {
     try {
-      await writeBatch(db).set(doc(collection(db, 'notifications')), buildClientNotificationDocument({
-        recipientEmployeeId: item.employeeId,
-        title: 'Vacation Confirmation Resent',
-        body: `Your vacation confirmation for ${item.totalBookingPeriod} has been resent.${item.officialSystemEntryDeadline ? ` Official system entry deadline: ${item.officialSystemEntryDeadline}.` : ''}`,
-        type: 'booking',
-        bookingId: item.id,
-        createdAt: Timestamp.now(),
-      })).commit();
-            Alert.alert('Resent', 'The employee will see the refreshed confirmation.');
+      await mutateTrustedWorkflow(session.authUid, {action:'booking.resend',entityId:item.id,...workflowVersion(item)});
+      await loadPortal(true);
+      Alert.alert('Saved', 'Your update has been saved.');
     } catch (error) {
       console.log('Portal booking resend error:', error);
       Alert.alert('Action failed', 'Could not resend this confirmation.');
     }
   }
 
-  async function createBooking(employee: EmployeeLite) {
+  async function createBooking(employee: EmployeeLite, actingIds?: string[]) {
+    if (actingFormEnabled && (chairLoading || chairError)) {
+      Alert.alert('Department assignment unavailable', 'Reopen Bookings and try again.');
+      return;
+    }
+    const department = resolveChairpersonDepartment(chairConfig, employee.employeeId);
+    if (actingFormEnabled && department && !actingIds) {
+      setActingBookingEmployee(employee);
+      setActingChoices({});
+      return;
+    }
+    if (actingFormEnabled && department && (actingIds?.length !== bookingSegments.length || actingIds?.some((id) => !id))) {
+      Alert.alert('Acting required', 'Select an Acting Department Chairperson for every vacation period.');
+      return;
+    }
     const segments = bookingSegments
       .map((item) => ({
         vacationType: normalizeLeaveTypeName(item.vacationType) || item.vacationType.trim(),
@@ -494,43 +474,31 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
       setCreatingBooking(true);
       const totalDays = calculateTotalDays(segments);
       const totalBookingPeriod = getTotalPeriod(segments);
-      const bookingRef = doc(collection(db, 'bookings'));
-      const batch = writeBatch(db);
-      const now = Timestamp.now();
-      const bookingData = {
-        employeeId: employee.employeeId,
-        employeeName: employee.fullName,
-        employeeEmail: employee.email || '',
-        lineManagerId: employee.lineManagerId || '',
-        segments,
-        totalDays,
-        totalBookingPeriod,
-        periodLabels: getSegmentPeriodLabels(segments),
-        officialSystemEntryDeadline: normalizeDateString(bookingDeadline),
-        status: 'Confirmation Sent',
-        createdBy: user?.employeeId || user?.id || '',
-        sentAt: now,
-        createdAt: now,
-        updatedAt: now,
-      };
-
-      batch.set(bookingRef, bookingData);
-      batch.set(doc(collection(db, 'notifications')), buildClientNotificationDocument({
-        recipientEmployeeId: employee.employeeId,
-        type: 'booking',
-        bookingId: bookingRef.id,
-        title: 'Vacation Confirmation',
-        body: `Your vacation confirmation for ${totalBookingPeriod} is ready.${bookingData.officialSystemEntryDeadline ? ` Please enter it in the official system before ${bookingData.officialSystemEntryDeadline}.` : ''}`,
-        createdAt: now,
-      }));
-      await batch.commit();
+      if (actingFormEnabled && department && actingIds?.length) {
+        const response = await createProtectedActingBooking({
+          employeeDocumentId: employee.id, segments, actingEmployeeDocumentIds: actingIds,
+          officialSystemEntryDeadline: normalizeDateString(bookingDeadline),
+        });
+        setBookingQuery('');
+        setBookingDeadline('');
+        setBookingSegments([{ id: `seg-${Date.now()}`, vacationType: 'Annual Leave', from: '', to: '' }]);
+        setActingBookingEmployee(null);
+        setActingChoices({});
+        await loadPortal(true);
+        setActiveQueue('bookings');
+        setSelectedId(response.bookingId);
+        Alert.alert('Created', 'Booking confirmation was created.');
+        return;
+      }
+      const response = await mutateTrustedWorkflow(session.authUid, {action:'booking.create',employeeDocumentId:employee.id,
+        segments,periodLabels:getSegmentPeriodLabels(segments),officialSystemEntryDeadline:normalizeDateString(bookingDeadline)});
       
       setBookingQuery('');
       setBookingDeadline('');
       setBookingSegments([{ id: `seg-${Date.now()}`, vacationType: 'Annual Leave', from: '', to: '' }]);
       await loadPortal(true);
       setActiveQueue('bookings');
-      setSelectedId(bookingRef.id);
+      setSelectedId(response.entityId);
       Alert.alert('Created', 'Booking confirmation was created and reflected in the app.');
     } catch (error) {
       console.log('Portal create booking error:', error);
@@ -540,9 +508,9 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
     }
   }
 
-  async function decideSwap(item: PortalSwap, decision: 'approved' | 'rejected_by_supervisor') {
+  async function decideSwap(item: PortalSwap, decision: 'approved' | 'rejected_by_supervisor', reasonCode?: SwapOperationReasonCode, reasonNote?: string) {
     try {
-      await finalizeSwapDecision(item.id, decision, verificationStatus);
+      await finalizeSwapDecision(item.id, decision, verificationStatus, reasonCode, reasonNote);
 
       await loadPortal(true);
     } catch (error: any) {
@@ -582,6 +550,10 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
   }
 
   async function handleSignOut() {
+    if (session.isViewAsActive) {
+      Alert.alert('View As is read-only', 'Exit View As before signing out of your real account.');
+      return;
+    }
     await signOutSafely();
     navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
   }
@@ -605,35 +577,63 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
   return (
     <SafeAreaView style={p.screen} edges={['top', 'bottom']}>
       <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-        <View style={p.topBar}>
-          <View>
-            <Text style={p.kicker}>DutySync</Text>
-            <Text style={p.title}>Operations Portal</Text>
-            <Text style={p.sub}>Desktop queue for requests, bookings, approvals, and account access.</Text>
+        {Platform.OS === 'web' ? (
+          <View style={p.topBar}>
+            <View>
+              <Text style={p.kicker}>DutySync</Text>
+              <Text style={p.title}>Operations Portal</Text>
+              <Text style={p.sub}>Desktop queue for requests, bookings, approvals, and account access.</Text>
+            </View>
+            <View style={p.topActions}>
+              <TouchableOpacity style={p.ghostBtn} onPress={() => setRosterModal(true)} activeOpacity={0.88}>
+                <Ionicons name="cloud-upload-outline" size={18} color={appearanceColor(colors.text, 'text')} />
+                <Text style={p.ghostBtnText}>Upload Schedule</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={p.ghostBtn} onPress={() => loadPortal(true)} activeOpacity={0.88}>
+                <Ionicons name="refresh" size={18} color={appearanceColor(colors.text, 'text')} />
+                <Text style={p.ghostBtnText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={p.ghostBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.88} accessibilityRole="button" accessibilityLabel="Go back">
+                <Ionicons name="arrow-back" size={18} color={appearanceColor(colors.text, 'text')} />
+                <Text style={p.ghostBtnText}>Back</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={p.ghostBtn} onPress={() => void handleSignOut()} activeOpacity={0.88}>
+                <Ionicons name="log-out-outline" size={18} color={appearanceColor(colors.text, 'text')} />
+                <Text style={p.ghostBtnText}>Sign out</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-          <View style={p.topActions}>
-            <TouchableOpacity style={p.ghostBtn} onPress={() => setRosterModal(true)} activeOpacity={0.88}>
-              <Ionicons name="cloud-upload-outline" size={18} color={colors.text} />
-              <Text style={p.ghostBtnText}>Upload Schedule</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={p.ghostBtn} onPress={() => loadPortal(true)} activeOpacity={0.88}>
-              <Ionicons name="refresh" size={18} color={colors.text} />
-              <Text style={p.ghostBtnText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={p.ghostBtn} onPress={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)} activeOpacity={0.88} accessibilityRole="button" accessibilityLabel="Go back">
-              <Ionicons name="arrow-back" size={18} color={colors.text} />
-              <Text style={p.ghostBtnText}>Back</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={p.ghostBtn} onPress={() => void handleSignOut()} activeOpacity={0.88}>
-              <Ionicons name="log-out-outline" size={18} color={colors.text} />
-              <Text style={p.ghostBtnText}>Sign out</Text>
-            </TouchableOpacity>
+        ) : (
+          <View style={p.nativeJourneyWrap}>
+            <ProfileJourneyHero
+              title="Operations Portal"
+              subtitle="Requests, bookings, approvals, and protected operational access in one workspace."
+              eyebrow="OPERATIONS WORKSPACE"
+              kind="operation"
+              tone="coral"
+              onBack={() => goBackOrFallback(navigation, APP_HOME_FALLBACK)}
+              preview={session.isViewAsActive}
+            />
+            <View style={p.nativeActions}>
+              <TouchableOpacity style={p.nativeActionBtn} onPress={() => setRosterModal(true)} activeOpacity={0.88} accessibilityRole="button">
+                <Ionicons name="cloud-upload-outline" size={18} color={appearanceColor(colors.navy, 'text')} />
+                <Text style={p.nativeActionText}>Upload Schedule</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={p.nativeActionBtn} onPress={() => loadPortal(true)} activeOpacity={0.88} accessibilityRole="button">
+                <Ionicons name="refresh" size={18} color={appearanceColor(colors.navy, 'text')} />
+                <Text style={p.nativeActionText}>{refreshing ? 'Refreshing' : 'Refresh'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={p.nativeActionBtn} onPress={() => void handleSignOut()} activeOpacity={0.88} accessibilityRole="button">
+                <Ionicons name="log-out-outline" size={18} color={appearanceColor(colors.navy, 'text')} />
+                <Text style={p.nativeActionText}>Sign out</Text>
+              </TouchableOpacity>
+            </View>
           </View>
-        </View>
+        )}
 
         {loading ? (
           <View style={p.loaderWrap}>
-            <ActivityIndicator color={colors.coral} size="large" />
+            <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} size="large" />
           </View>
         ) : (
           <View style={[p.shell, !desktop && p.shellStack]}>
@@ -661,7 +661,7 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
                         activeOpacity={0.88}
                       >
                         <View style={[p.queueTabIcon, active && p.queueTabIconActive]}>
-                          <Ionicons name={tab.icon as any} size={18} color={active ? '#fff' : colors.coral} />
+                          <Ionicons name={tab.icon as any} size={18} color={active ? '#fff' : appearanceColor(colors.coral, 'accent')} />
                         </View>
                         <View style={{ flex: 1 }}>
                           <Text style={[p.queueTabTitle, active && p.queueTabTitleActive]}>{tab.label}</Text>
@@ -680,7 +680,7 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
                   value={bookingQuery}
                   onChangeText={setBookingQuery}
                   placeholder="Search employee by name, ID, or email"
-                  placeholderTextColor={colors.mutedText}
+                  placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                   style={p.searchInput}
                   onFocus={() => {
                     if (!employeesLoaded) void loadEmployees();
@@ -688,14 +688,14 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
                 />
                 {!employeesLoaded ? (
                   <TouchableOpacity style={p.secondaryCta} onPress={() => void loadEmployees()} activeOpacity={0.88} disabled={loadingEmployees}>
-                    {loadingEmployees ? <ActivityIndicator color={colors.text} size="small" /> : <Ionicons name="download-outline" size={18} color={colors.text} />}
+                    {loadingEmployees ? <ActivityIndicator color={appearanceColor(colors.text, 'text')} size="small" /> : <Ionicons name="download-outline" size={18} color={appearanceColor(colors.text, 'text')} />}
                     <Text style={p.secondaryCtaText}>{loadingEmployees ? 'Loading employees' : 'Load active employees'}</Text>
                   </TouchableOpacity>
                 ) : (
                   <>
                     {!bookingQuery.trim() ? (
                       <View style={p.searchHint}>
-                        <Ionicons name="search-outline" size={16} color={colors.mutedText} />
+                        <Ionicons name="search-outline" size={16} color={appearanceColor(colors.mutedText, 'secondary')} />
                         <Text style={p.searchHintText}>Start typing to search employees. The list stays hidden until you search.</Text>
                       </View>
                     ) : (
@@ -716,12 +716,12 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
                                 <Text style={p.employeeName}>{employee.fullName}</Text>
                                 <Text style={p.employeeMeta}>{employee.employeeId}{employee.email ? `  ${employee.email}` : ''}</Text>
                               </View>
-                              <Ionicons name="chevron-forward" size={18} color={colors.mutedText} />
+                              <Ionicons name="chevron-forward" size={18} color={appearanceColor(colors.mutedText, 'secondary')} />
                             </TouchableOpacity>
                           ))
                         ) : (
                           <View style={p.searchHint}>
-                            <Ionicons name="alert-circle-outline" size={16} color={colors.mutedText} />
+                            <Ionicons name="alert-circle-outline" size={16} color={appearanceColor(colors.mutedText, 'secondary')} />
                             <Text style={p.searchHintText}>No matching employee was found for this search.</Text>
                           </View>
                         )}
@@ -743,7 +743,7 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
                       <Text style={p.segmentTitle}>Segment {index + 1}</Text>
                       {bookingSegments.length > 1 && (
                         <TouchableOpacity onPress={() => removeSegment(segment.id)} activeOpacity={0.88}>
-                          <Ionicons name="trash-outline" size={16} color={colors.red} />
+                          <Ionicons name="trash-outline" size={16} color={appearanceColor(colors.red, 'danger')} />
                         </TouchableOpacity>
                       )}
                     </View>
@@ -770,8 +770,31 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
                     </View>
                   </View>
                 ))}
+                {actingFormEnabled && actingBookingDepartment && actingBookingEmployee ? (
+                  <View style={p.segmentCard}>
+                    <View style={p.segmentHead}>
+                      <Text style={p.segmentTitle}>Acting for {actingBookingEmployee.fullName}</Text>
+                      <TouchableOpacity onPress={() => { setActingBookingEmployee(null); setActingChoices({}); }} accessibilityRole="button" accessibilityLabel="Change selected chairperson">
+                        <Ionicons name="close-circle-outline" size={21} color={appearanceColor(colors.coral, 'accent')} />
+                      </TouchableOpacity>
+                    </View>
+                    {bookingSegments.map((segment, index) => (
+                      <ActingChairpersonField
+                        key={segment.id} value={actingChoices[segment.id] || null}
+                        excludeEmployeeId={actingBookingEmployee.employeeId}
+                        onChange={(choice) => setActingChoices((current) => ({ ...current, [segment.id]: choice }))}
+                        heading={`Acting Department Chairperson · Period ${index + 1}`}
+                      />
+                    ))}
+                    <TouchableOpacity style={p.secondaryCta}
+                      onPress={() => void createBooking(actingBookingEmployee, bookingSegments.map((segment) => actingChoices[segment.id]?.documentId || ''))}
+                      disabled={creatingBooking} accessibilityRole="button" accessibilityLabel="Send chairperson vacation confirmation">
+                      {creatingBooking ? <ActivityIndicator color={appearanceColor(colors.coral, 'accent')} /> : <><Ionicons name="checkmark-circle-outline" size={19} color={appearanceColor(colors.coral, 'accent')}/><Text style={p.secondaryCtaText}>Send Confirmation</Text></>}
+                    </TouchableOpacity>
+                  </View>
+                ) : null}
                 <TouchableOpacity style={p.secondaryCta} onPress={addSegment} activeOpacity={0.88}>
-                  <Ionicons name="add" size={18} color={colors.text} />
+                  <Ionicons name="add" size={18} color={appearanceColor(colors.text, 'text')} />
                   <Text style={p.secondaryCtaText}>Add segment</Text>
                 </TouchableOpacity>
               </PremiumCard>
@@ -794,7 +817,7 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
                     value={search}
                     onChangeText={setSearch}
                     placeholder="Filter current queue"
-                    placeholderTextColor={colors.mutedText}
+                    placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                     style={[p.searchInput, p.queueSearch]}
                   />
                 </View>
@@ -843,13 +866,15 @@ export default function OperationsPortalScreen({ navigation, route }: any) {
                               onConfirm={() => void markBookingConfirmed(selectedItem as PortalBooking)}
                               onCancel={() => void cancelBooking(selectedItem as PortalBooking)}
                               onResend={() => void resendBooking(selectedItem as PortalBooking)}
+                              onEdit={['owner','operation'].includes(roleKey(user?.role)) && !session.isViewAsActive && !session.isShowcaseActive && session.verificationStatus === 'verified'
+                                ? () => navigation.navigate('Bookings', { editBookingId: selectedItem.id }) : undefined}
                             />
                           )}
                           {activeQueue === 'swaps' && (
                             <SwapDetail
                               item={selectedItem as PortalSwap}
                               onApprove={() => void decideSwap(selectedItem as PortalSwap, 'approved')}
-                              onReject={() => void decideSwap(selectedItem as PortalSwap, 'rejected_by_supervisor')}
+                              onReject={(code, note) => void decideSwap(selectedItem as PortalSwap, 'rejected_by_supervisor', code, note)}
                             />
                           )}
                           {activeQueue === 'access' && (
@@ -885,36 +910,16 @@ function PortalDateField({
   placeholder?: string;
   style?: any;
 }) {
-  if (Platform.OS === 'web') {
-    return (
-      <View style={[p.segmentInput, style]}>
-        {/* @ts-ignore web intrinsic element */}
-        <input
-          type="date"
-          value={value || ''}
-          onChange={(event: any) => onChangeText(String(event?.target?.value || ''))}
-          placeholder={placeholder}
-          style={{
-            width: '100%',
-            height: 44,
-            border: 'none',
-            outline: 'none',
-            background: 'transparent',
-            color: colors.text,
-            fontWeight: 800,
-            fontSize: 14,
-          }}
-        />
-      </View>
-    );
-  }
-
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
   return (
-    <TextInput
+    <SemanticTextInput
+      semanticType="date"
       value={value}
       onChangeText={onChangeText}
       placeholder={placeholder}
-      placeholderTextColor={colors.mutedText}
+      placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
       style={[p.segmentInput, style]}
     />
   );
@@ -933,47 +938,25 @@ function PortalSelectField({
   placeholder?: string;
   style?: any;
 }) {
-  if (Platform.OS === 'web') {
-    return (
-      <View style={[p.segmentInput, p.selectWrap, style]}>
-        {/* @ts-ignore web intrinsic element */}
-        <select
-          value={value || ''}
-          onChange={(event: any) => onChangeText(String(event?.target?.value || ''))}
-          style={{
-            width: '100%',
-            height: 44,
-            border: 'none',
-            outline: 'none',
-            background: 'transparent',
-            color: colors.text,
-            fontWeight: 700,
-            fontSize: 14,
-            appearance: 'none',
-            paddingRight: 26,
-            cursor: 'pointer',
-          }}
-        >
-          {!value && <option value="">{placeholder || 'Select option'}</option>}
-          {options.map((option) => (
-            <option key={option} value={option}>
-              {option}
-            </option>
-          ))}
-        </select>
-        <Ionicons name="chevron-down" size={16} color={colors.mutedText} style={p.selectIcon} />
-      </View>
-    );
-  }
+  const appearanceColor = useAppearanceColor();
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
+  const normalizedOptions = [
+    { label: placeholder || 'Select option', value: '', disabled: true },
+    ...options.map((option) => ({ label: option, value: option })),
+  ];
 
   return (
-    <TextInput
-      value={value}
-      onChangeText={onChangeText}
-      placeholder={placeholder}
-      placeholderTextColor={colors.mutedText}
-      style={[p.segmentInput, style]}
-    />
+    <View style={[p.segmentInput, p.selectWrap, style]}>
+      <SemanticTextInput
+        value={value}
+        onChangeText={onChangeText}
+        options={normalizedOptions}
+        accessibilityLabel={placeholder || 'Select option'}
+        style={p.semanticSelect}
+      />
+      <Ionicons name="chevron-down" size={16} color={appearanceColor(colors.mutedText, 'secondary')} style={p.selectIcon} />
+    </View>
   );
 }
 
@@ -986,6 +969,8 @@ function RequestDetail({
   onApprove: () => void;
   onReject: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
   return (
     <ScrollView showsVerticalScrollIndicator={false}>
       <Text style={p.detailTitle}>{displayRequestType(item.requestType)}</Text>
@@ -1013,12 +998,16 @@ function BookingDetail({
   onConfirm,
   onCancel,
   onResend,
+  onEdit,
 }: {
   item: PortalBooking;
   onConfirm: () => void;
   onCancel: () => void;
   onResend: () => void;
+  onEdit?: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
   return (
     <ScrollView showsVerticalScrollIndicator={false}>
       <Text style={p.detailTitle}>{item.employeeName}</Text>
@@ -1033,6 +1022,7 @@ function BookingDetail({
         ]}
       />
       <ActionRow>
+        {!!onEdit && item.manpowerBookingManaged && item.status !== 'Cancelled' && <PortalButton title="Edit Booking" tone="navy" onPress={onEdit} />}
         <PortalButton title="Mark Confirmed" tone="sage" onPress={onConfirm} />
         <PortalButton title="Cancel Booking" tone="red" onPress={onCancel} />
         <PortalButton title="Resend Notification" tone="navy" onPress={onResend} />
@@ -1048,8 +1038,11 @@ function SwapDetail({
 }: {
   item: PortalSwap;
   onApprove: () => void;
-  onReject: () => void;
+  onReject: (code: SwapOperationReasonCode, note: string) => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
+  const [rejectOpen, setRejectOpen] = useState(false);
   return (
     <ScrollView showsVerticalScrollIndicator={false}>
       <Text style={p.detailTitle}>Shift Swap Approval</Text>
@@ -1065,8 +1058,16 @@ function SwapDetail({
       />
       <ActionRow>
         <PortalButton title="Approve Swap" tone="sage" onPress={onApprove} />
-        <PortalButton title="Reject Swap" tone="red" onPress={onReject} />
+        <PortalButton title="Reject Swap" tone="red" onPress={() => setRejectOpen((current) => !current)} />
       </ActionRow>
+      {rejectOpen && (
+        <SwapRejectionReasonPanel
+          swap={item}
+          compact
+          onCancel={() => setRejectOpen(false)}
+          onSubmit={(code, note) => { setRejectOpen(false); onReject(code, note); }}
+        />
+      )}
     </ScrollView>
   );
 }
@@ -1080,6 +1081,8 @@ function AccessDetail({
   onApprove: () => void;
   onReject: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
   return (
     <ScrollView showsVerticalScrollIndicator={false}>
       <Text style={p.detailTitle}>{item.fullName}</Text>
@@ -1101,6 +1104,8 @@ function AccessDetail({
 }
 
 function SnapshotCard({ label, value, tone }: { label: string; value: number; tone: 'amber' | 'sage' | 'purple' | 'blue' }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
   const toneMap = {
     amber: { bg: colors.amberSoft, fg: colors.amber },
     sage: { bg: colors.sageSoft, fg: colors.sage },
@@ -1117,6 +1122,8 @@ function SnapshotCard({ label, value, tone }: { label: string; value: number; to
 }
 
 function InfoGrid({ rows }: { rows: Array<{ label: string; value: string }> }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
   return (
     <View style={p.infoGrid}>
       {rows.map((row) => (
@@ -1130,6 +1137,8 @@ function InfoGrid({ rows }: { rows: Array<{ label: string; value: string }> }) {
 }
 
 function ActionRow({ children }: { children: React.ReactNode }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
   return <View style={p.actionRow}>{children}</View>;
 }
 
@@ -1142,6 +1151,8 @@ function PortalButton({
   tone: 'sage' | 'red' | 'navy';
   onPress: () => void;
 }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
   const styleMap = {
     sage: { bg: colors.sage, fg: '#fff' },
     red: { bg: colors.red, fg: '#fff' },
@@ -1156,6 +1167,8 @@ function PortalButton({
 }
 
 function QueueStatusPill({ queue, status }: { queue: PortalQueueKey; status: string }) {
+  const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.operationsPortal);
+  const p = appearance.styles;
   const lower = String(status || '').toLowerCase();
   let bg = colors.amberSoft;
   let fg = colors.amber;
@@ -1214,6 +1227,8 @@ function normalizeRequest(id: string, raw: any): PortalRequest {
   const notes = rawNotes && rawNotes !== employeeId ? rawNotes : '';
   return {
     id,
+    r3Revision: Number.isSafeInteger(raw?.r3Revision) ? raw.r3Revision : 0,
+    updatedAt: raw?.updatedAt ?? null,
     requestType: String(raw?.requestType || raw?.type || (raw?.fromUserId ? 'Shift Swap Request' : 'Vacation Request')),
     employeeId,
     employeeName: String(raw?.employeeName || raw?.fromUserName || raw?.fullName || raw?.name || ''),
@@ -1232,6 +1247,9 @@ function normalizeRequest(id: string, raw: any): PortalRequest {
 function normalizeBooking(id: string, raw: any): PortalBooking {
   return {
     id,
+    r3Revision: Number.isSafeInteger(raw?.r3Revision) ? raw.r3Revision : 0,
+    updatedAt: raw?.updatedAt ?? null,
+    manpowerBookingManaged: raw?.manpowerBookingManaged === true,
     employeeId: String(raw?.employeeId || ''),
     employeeName: String(raw?.employeeName || raw?.employee || 'Employee'),
     employeeEmail: String(raw?.employeeEmail || ''),
@@ -1261,6 +1279,10 @@ function normalizeSwap(id: string, raw: any): PortalSwap {
     createdAt: raw?.createdAt || null,
     updatedAt: raw?.updatedAt || null,
     timeline: Array.isArray(raw?.timeline) ? raw.timeline : [],
+    operationReviewReason: String(raw?.operationReviewReason || ''),
+    operationReviewReasons: Array.isArray(raw?.operationReviewReasons) ? raw.operationReviewReasons.map((value: any) => String(value || '')).filter(Boolean) : [],
+    operationReviewHardReasons: Array.isArray(raw?.operationReviewHardReasons) ? raw.operationReviewHardReasons.map((value: any) => String(value || '')).filter(Boolean) : [],
+    autoApprovalEvaluation: raw?.autoApprovalEvaluation || null,
   };
 }
 
@@ -1366,9 +1388,13 @@ function getInitials(name?: string) {
   return `${parts[0][0] || ''}${parts[parts.length - 1][0] || ''}`.toUpperCase();
 }
 
-const p = StyleSheet.create({
+const baseReviewedStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream, paddingHorizontal: 20, paddingTop: 16, paddingBottom: 16 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 14, marginBottom: 16 },
+  nativeJourneyWrap: { width: '100%', maxWidth: 1040, alignSelf: 'center', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 10 },
+  nativeActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 },
+  nativeActionBtn: { flexGrow: 1, minWidth: 120, minHeight: 48, borderRadius: 17, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  nativeActionText: { color: colors.navy, fontSize: 13.5, fontWeight: '900' },
   kicker: { color: colors.coral, fontSize: 13, fontWeight: '800' },
   title: { color: colors.text, fontSize: 34, fontWeight: '800', letterSpacing: -0.4 },
   sub: { color: colors.mutedText, fontSize: 13, fontWeight: '600', lineHeight: 19, marginTop: 4, maxWidth: 620 },
@@ -1411,7 +1437,8 @@ const p = StyleSheet.create({
   segmentTitle: { color: colors.text, fontSize: 13, fontWeight: '800' },
   segmentRow: { flexDirection: 'row', gap: 10 },
   segmentInput: { minHeight: 44, borderRadius: 14, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, color: colors.text, fontSize: 13, fontWeight: '700' },
-  selectWrap: { justifyContent: 'center' },
+  selectWrap: { justifyContent: 'center', paddingHorizontal: 0 },
+  semanticSelect: { minHeight: 42, borderWidth: 0, backgroundColor: 'transparent', color: colors.text, fontSize: 14, fontWeight: '700', paddingLeft: 12, paddingRight: 34, outlineStyle: 'none', appearance: 'none', cursor: 'pointer' } as any,
   selectIcon: { position: 'absolute', right: 12, top: 14, pointerEvents: 'none' as any },
   segmentHalf: { flex: 1 },
   secondaryCta: { minHeight: 44, borderRadius: 16, backgroundColor: '#fff', borderWidth: 1, borderColor: colors.lightBorder, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 8, marginTop: 12 },

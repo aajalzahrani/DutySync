@@ -1,0 +1,10 @@
+--- historical/functions/shared/domain/scheduleCodes.d.ts
++++ active-b138/functions/shared/domain/scheduleCodes.d.ts
+@@ -15,6 +15,7 @@
+   isNineDuty: boolean;
+   isEducationDuty: boolean;
+   displayLabel: string;
++  timingPolicy?: 'variable' | 'fixed' | 'marker';
+   orientee?: ParsedCanonicalOrienteeCode;
+ };
+ 

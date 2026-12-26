@@ -229,6 +229,125 @@ export function createManagedEmployeeScopeCoordinator(queryBoundary: ManagerScop
   };
 }
 
+export type ProjectedManagerScopeQueryBoundary = (
+  managerId: string,
+) => Promise<EmployeeScopeDocument[]>;
+
+function normalizeProjectedScopeDocument(document: EmployeeScopeDocument) {
+  const raw = document.data || {};
+  const managerIds = Array.isArray(raw.managerIds)
+    ? raw.managerIds.map((value: any) => String(value || '').trim()).filter(Boolean)
+    : [];
+  return {
+    id: document.id,
+    employeeId: String(raw.employeeId || document.id || '').trim(),
+    managerIds,
+    isActive: raw.isActive === true,
+  };
+}
+
+export async function resolveManagedEmployeeIdsFromProjection(
+  user: any,
+  includeSelf: boolean,
+  queryBoundary: ProjectedManagerScopeQueryBoundary,
+) {
+  const id = managerKey(user);
+  if (!id) return [];
+
+  const documents = await queryBoundary(id);
+  const allowed = new Set<string>();
+  if (includeSelf) allowed.add(id);
+
+  documents
+    .map(normalizeProjectedScopeDocument)
+    .filter((employee) => employee.isActive && employee.managerIds.includes(id))
+    .forEach((employee) => {
+      const employeeId = employee.employeeId || employee.id;
+      if (employeeId) allowed.add(employeeId);
+    });
+
+  return Array.from(allowed).filter(Boolean);
+}
+
+export function createProjectedManagedEmployeeScopeCoordinator(
+  queryBoundary: ProjectedManagerScopeQueryBoundary,
+) {
+  const cache = new Map<string, ScopeCacheEntry>();
+
+  function touch(key: string, entry: ScopeCacheEntry) {
+    cache.delete(key);
+    cache.set(key, entry);
+    while (cache.size > MANAGER_SCOPE_CACHE_MAX_ENTRIES) {
+      const oldestKey = cache.keys().next().value as string | undefined;
+      if (!oldestKey) break;
+      cache.delete(oldestKey);
+    }
+  }
+
+  function load(user: any, includeSelf = true) {
+    const id = managerKey(user);
+    if (!id) return Promise.resolve([]);
+    const key = scopeCacheKey(user, includeSelf);
+    const cached = cache.get(key);
+    if (cached?.result) {
+      touch(key, cached);
+      return Promise.resolve([...cached.result]);
+    }
+    if (cached?.inFlight) {
+      touch(key, cached);
+      return cached.inFlight;
+    }
+
+    const entry: ScopeCacheEntry = {};
+    const promise = resolveManagedEmployeeIdsFromProjection(user, includeSelf, queryBoundary)
+      .then((result) => {
+        if (cache.get(key) === entry) {
+          entry.result = Object.freeze([...result]);
+          entry.inFlight = undefined;
+          touch(key, entry);
+        }
+        return [...result];
+      })
+      .catch((error) => {
+        if (cache.get(key) === entry) cache.delete(key);
+        throw error;
+      });
+    entry.inFlight = promise;
+    touch(key, entry);
+    return promise;
+  }
+
+  function refresh(user: any, includeSelf = true) {
+    const id = managerKey(user);
+    if (!id) return Promise.resolve([]);
+    const key = scopeCacheKey(user, includeSelf);
+    const current = cache.get(key);
+    if (current?.inFlight) return current.inFlight;
+    cache.delete(key);
+    return load(user, includeSelf);
+  }
+
+  function clear(user?: any, includeSelf?: boolean) {
+    if (!user) {
+      cache.clear();
+      return;
+    }
+    if (typeof includeSelf === 'boolean') {
+      cache.delete(scopeCacheKey(user, includeSelf));
+      return;
+    }
+    cache.delete(scopeCacheKey(user, true));
+    cache.delete(scopeCacheKey(user, false));
+  }
+
+  return {
+    load,
+    refresh,
+    clear,
+    getCacheSize: () => cache.size,
+  };
+}
+
 export function chunkIds(ids: string[], size = 30) {
   const clean = Array.from(new Set(ids.filter(Boolean)));
   const chunks: string[][] = [];

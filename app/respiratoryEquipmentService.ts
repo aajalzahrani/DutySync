@@ -13,15 +13,14 @@ import {
   query,
   QueryDocumentSnapshot,
   serverTimestamp,
-  setDoc,
   startAfter,
   startAt,
   endAt,
   where,
-  writeBatch,
 } from 'firebase/firestore';
 
 import { db } from './firebaseConfig';
+import { setDoc, writeBatch } from './viewAs/guardedFirestore';
 import {
   EquipmentIdentifierMatch,
   findEquipmentByUniversalIdentifier,
@@ -110,7 +109,7 @@ export type RespiratoryLog = {
 
 export type RespiratoryImportPreview = {
   fileName: string;
-  mode: 'template' | 'legacy';
+  mode: 'template' | 'legacy' | 'device_types';
   devices: RespiratoryDevice[];
   deviceTypes: RespiratoryLookupItem[];
   statuses: RespiratoryLookupItem[];
@@ -447,6 +446,16 @@ export async function getRespiratoryDevice(assetTagOrPropertyOrSerial: string) {
   return result.matches[0]?.device || null;
 }
 
+export async function getRespiratoryDeviceByDocumentId(documentId: string) {
+  const key = cleanText(documentId);
+  if (!key) return null;
+  const snap = await getDoc(doc(db, DEVICE_COLLECTION, key));
+  if (!snap.exists()) return null;
+  const data = snap.data() as RespiratoryDevice;
+  if (data.active === false || isRetiredStatus(data)) return null;
+  return hydrateRespiratoryDeviceIdentity(data, snap.id);
+}
+
 export async function lookupRespiratoryDevices(
   assetTagOrPropertyOrSerial: string,
   localDevices: readonly RespiratoryDevice[] = [],
@@ -532,20 +541,43 @@ export async function searchRespiratoryDevices(searchText: string, maxRows = 25)
     limit(maxRows + 1),
   ));
 
-  const rows = docsToDevices(snap.docs)
+  const pageDocs = snap.docs.slice(0, maxRows);
+  const rows = docsToDevices(pageDocs)
     .filter((device) => device.active !== false)
-    .filter((device) => deviceMatchesSearch(device, normalizedRaw, token))
-    .slice(0, maxRows);
+    .filter((device) => deviceMatchesSearch(device, normalizedRaw, token));
 
   return {
     rows,
-    cursor: null,
+    cursor: pageDocs.length ? pageDocs[pageDocs.length - 1] : null,
     hasMore: snap.docs.length > maxRows,
   };
 }
 
 export async function loadMoreRespiratoryDevices(searchText: string, cursor: QueryDocumentSnapshot<DocumentData> | null, maxRows = 25): Promise<RespiratorySearchPage> {
-  return { rows: [], cursor: null, hasMore: false };
+  const raw = cleanText(searchText);
+  if (!raw || !cursor) return { rows: [], cursor: null, hasMore: false };
+
+  const normalizedRaw = normalizeSearchText(raw);
+  const token = pickDeviceSearchToken(raw);
+  if (!token) return { rows: [], cursor: null, hasMore: false };
+
+  const snap = await getDocs(query(
+    collection(db, DEVICE_COLLECTION),
+    where('searchTokens', 'array-contains', token),
+    startAfter(cursor),
+    limit(maxRows + 1),
+  ));
+
+  const pageDocs = snap.docs.slice(0, maxRows);
+  const rows = docsToDevices(pageDocs)
+    .filter((device) => device.active !== false)
+    .filter((device) => deviceMatchesSearch(device, normalizedRaw, token));
+
+  return {
+    rows,
+    cursor: pageDocs.length ? pageDocs[pageDocs.length - 1] : null,
+    hasMore: snap.docs.length > maxRows,
+  };
 }
 
 export async function loadRespiratoryReportPage(maxRows = 25, cursor: QueryDocumentSnapshot<DocumentData> | null = null): Promise<RespiratorySearchPage> {
@@ -616,6 +648,10 @@ export async function loadRespiratoryReadinessDevices(deviceTypeId: string, stat
 
 export async function loadRespiratoryReadiness(maxPages = 20): Promise<RespiratoryReadinessRow[]> {
   const counts = new Map<string, RespiratoryReadinessRow>();
+  const deviceTypeOrderPromise = getDocs(query(colRef('deviceTypes'), orderBy('sortOrder'), limit(200))).catch((error) => {
+    console.log('Respiratory readiness device-type order lookup failed:', error);
+    return null;
+  });
   let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
   let guard = 0;
 
@@ -666,7 +702,43 @@ export async function loadRespiratoryReadiness(maxPages = 20): Promise<Respirato
     if (snap.docs.length < 450 || !cursor || guard >= maxPages) break;
   } while (true);
 
-  return Array.from(counts.values()).sort((a, b) => a.deviceTypeName.localeCompare(b.deviceTypeName));
+  const deviceTypeOrderSnap = await deviceTypeOrderPromise;
+  const sortOrderById = new Map<string, number>();
+  const sortOrderByName = new Map<string, number>();
+  const canonicalNameById = new Map<string, string>();
+  const canonicalNameByLegacyName = new Map<string, string>();
+
+  deviceTypeOrderSnap?.docs.forEach((docSnap) => {
+    const lookup = docSnap.data() as RespiratoryLookupItem;
+    const lookupId = cleanText(lookup.id) || docSnap.id;
+    const lookupLabel = cleanText(lookup.label);
+    const lookupName = lookupLabel.toLocaleLowerCase();
+    const sortOrder = Number(lookup.sortOrder);
+    if (lookupId && lookupLabel) canonicalNameById.set(lookupId, lookupLabel);
+    if (lookupName && lookupLabel) canonicalNameByLegacyName.set(lookupName, lookupLabel);
+    if (!Number.isFinite(sortOrder)) return;
+    if (lookupId) sortOrderById.set(lookupId, sortOrder);
+    if (lookupName) sortOrderByName.set(lookupName, sortOrder);
+  });
+
+  const readinessRows = Array.from(counts.values()).map((row) => {
+    const legacyNameKey = cleanText(row.deviceTypeName).toLocaleLowerCase();
+    const canonicalName = canonicalNameById.get(row.deviceTypeId)
+      ?? canonicalNameByLegacyName.get(legacyNameKey)
+      ?? row.deviceTypeName;
+    return canonicalName === row.deviceTypeName ? row : { ...row, deviceTypeName: canonicalName };
+  });
+
+  const readinessSortOrder = (row: RespiratoryReadinessRow) =>
+    sortOrderById.get(row.deviceTypeId)
+    ?? sortOrderByName.get(cleanText(row.deviceTypeName).toLocaleLowerCase())
+    ?? Number.MAX_SAFE_INTEGER;
+
+  return readinessRows.sort((a, b) => {
+    const orderDifference = readinessSortOrder(a) - readinessSortOrder(b);
+    if (orderDifference !== 0) return orderDifference;
+    return a.deviceTypeName.localeCompare(b.deviceTypeName);
+  });
 }
 
 export async function exportRespiratoryReportExcel() {
@@ -1007,12 +1079,31 @@ export async function parseRespiratoryImportFile(file: any): Promise<Respiratory
 export function parseRespiratoryWorkbook(workbook: XLSX.WorkBook, fileName = 'Respiratory Equipment.xlsx'): RespiratoryImportPreview {
   const sheetNames = workbook.SheetNames || [];
   const templateEquipmentSheet = findSheet(sheetNames, ['Equipment']);
+  const deviceTypesOnlySheet = findExactSheet(sheetNames, ['Device Types']);
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  if (deviceTypesOnlySheet && !templateEquipmentSheet) {
+    const deviceTypes = parseDeviceTypeRows(sheetToRows(workbook, deviceTypesOnlySheet), errors);
+    if (!deviceTypes.length && !errors.length) errors.push('No respiratory equipment Device Type rows were found.');
+    return {
+      fileName,
+      mode: 'device_types',
+      devices: [],
+      deviceTypes,
+      statuses: [],
+      locations: [],
+      soiledRooms: [],
+      stores: [],
+      errors,
+      warnings,
+    };
+  }
+
   const firstSheet = sheetNames[0];
   const equipmentRows = sheetToRows(workbook, templateEquipmentSheet || firstSheet);
   const mode: 'template' | 'legacy' = templateEquipmentSheet ? 'template' : 'legacy';
 
-  const errors: string[] = [];
-  const warnings: string[] = [];
   const devices: RespiratoryDevice[] = [];
   const seenDevices = new Map<string, number>();
   const seenIdentifiers = new Map<string, number>();
@@ -1113,6 +1204,54 @@ export function parseRespiratoryWorkbook(workbook: XLSX.WorkBook, fileName = 'Re
 
 function findSheet(sheetNames: string[], candidates: string[]) {
   return sheetNames.find((name) => candidates.some((candidate) => name.toLowerCase().includes(candidate.toLowerCase()))) || '';
+}
+
+function findExactSheet(sheetNames: string[], candidates: string[]) {
+  const normalize = (value: string) => value.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const candidateKeys = new Set(candidates.map(normalize));
+  return sheetNames.find((name) => candidateKeys.has(normalize(name))) || '';
+}
+
+function parseDeviceTypeRows(rows: Record<string, any>[], errors: string[]) {
+  const result: RespiratoryLookupItem[] = [];
+  const seenIds = new Set<string>();
+  const seenSortOrders = new Map<number, number>();
+
+  rows.forEach((row, index) => {
+    const excelRow = index + 2;
+    const label = normalizeDeviceTypeName(getField(row, ['Device Type', 'Equipment Type', 'Type', 'Name', 'Label']));
+    if (!label && !rowHasData(row)) return;
+    if (!label) {
+      errors.push(`Row ${excelRow}: Device Type is required.`);
+      return;
+    }
+
+    const id = makeLookupId(label);
+    if (seenIds.has(id)) {
+      errors.push(`Row ${excelRow}: Duplicate Device Type ${label}.`);
+      return;
+    }
+    seenIds.add(id);
+
+    const sortOrder = numberOrDefault(getField(row, TYPE_SORT_ALIASES), index + 1);
+    const previousSortRow = seenSortOrders.get(sortOrder);
+    if (previousSortRow !== undefined) {
+      errors.push(`Row ${excelRow}: Type Sort Order ${sortOrder} is already used in row ${previousSortRow}.`);
+      return;
+    }
+    seenSortOrders.set(sortOrder, excelRow);
+
+    result.push({
+      id,
+      label,
+      category: cleanText(getField(row, CATEGORY_ALIASES)),
+      active: parseBoolean(getField(row, ['Active', 'Equipment Active']), true),
+      sortOrder,
+      notes: cleanText(getField(row, NOTES_ALIASES)),
+    });
+  });
+
+  return result;
 }
 
 function parseLookupRows(rows: Record<string, any>[], aliases: string[]) {

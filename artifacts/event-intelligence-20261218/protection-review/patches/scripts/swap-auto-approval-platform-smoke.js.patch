@@ -1,0 +1,17 @@
+--- historical/scripts/swap-auto-approval-platform-smoke.js
++++ active-b138/scripts/swap-auto-approval-platform-smoke.js
+@@ -88,11 +88,12 @@
+   assertIncludes(portalContracts, "swaps", "Portal swaps capability");
+   assertIncludes(portalWeb, "presentation: 'web'", "Portal web presentation parameter");
+ 
+-  assertIncludes(dashboard, "doc(db, 'systemSignals', 'scheduleChanges')", "Dashboard live refresh signal");
++  assertIncludes(dashboard, 'subscribeScheduleSignals(', 'Dashboard shared live refresh signal');
++  assertIncludes(read('app/versionedScheduleReader.ts'), "onSnapshot(doc(db, 'systemSignals', 'scheduleChanges')", 'Shared root schedule signal');
+   assertIncludes(dashboard, "loadDashboard(true, true)", "Dashboard forced refresh after swap");
+   assertIncludes(dashboard, "scheduleChangeSignalInitializedRef", "Dashboard first schedule signal handling");
+   assertIncludes(suggestions, "dutysync:swap-suggestions:v9", "Smart Suggestions cache version");
+-  assertIncludes(suggestions, "doc(db, 'systemSignals', 'scheduleChanges')", "Smart Suggestions schedule staleness signal");
++  assertIncludes(suggestions, 'subscribeScheduleSignals(', 'Smart Suggestions shared staleness signal');
+   assertIncludes(suggestions, "scheduleChangeSignalInitializedRef", "Smart Suggestions first schedule signal handling");
+   assertIncludes(suggestions, "`${date}_${type}_${option}`", "Smart Suggestions shift-specific candidate index");
+   assertIncludes(suggestions, "`${day}_${type}_context`", "Smart browsing exact-date context prefilter");

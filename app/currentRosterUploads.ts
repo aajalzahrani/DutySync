@@ -1,4 +1,4 @@
-import { doc, getDoc } from 'firebase/firestore';
+import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
 
 import { db } from './firebaseConfig';
 import { buildRosterCacheScope } from './rosterCacheScope';
@@ -23,15 +23,76 @@ export type CurrentRosterUploadMeta = {
 const ROSTER_TYPES: CurrentRosterType[] = ['admin', 'cc', 'gc', 'ambulatory'];
 const CACHE_TTL_MS = 60 * 1000;
 
-let cachedAt = 0;
-let cachedValue: Record<CurrentRosterType, CurrentRosterUploadMeta | null> | null = null;
-let cachedPromise: Promise<Record<CurrentRosterType, CurrentRosterUploadMeta | null>> | null = null;
+type ScheduleReadOperation = Awaited<ReturnType<typeof openScheduleReadForCurrentMode>>;
+
+type CurrentRosterUploads = Record<CurrentRosterType, CurrentRosterUploadMeta | null>;
+
+type CurrentRosterUploadsCacheEntry = {
+  cachedAt: number;
+  cachedValue: CurrentRosterUploads | null;
+  cachedPromise: Promise<CurrentRosterUploads> | null;
+};
 
 function toIsoDate(date: Date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, '0');
   const day = String(date.getDate()).padStart(2, '0');
   return `${year}-${month}-${day}`;
+}
+
+export function getCurrentRosterSelectionContextKey(now: Date) {
+  const todayIso = toIsoDate(now);
+  const currentPeriod = getPeriodForDate(todayIso);
+  const nextPeriod = getPeriodForDate(new Date(currentPeriod.endDate.getTime() + 24 * 60 * 60 * 1000));
+  const previousPeriod = getPeriodForDate(new Date(currentPeriod.startDate.getTime() - 24 * 60 * 60 * 1000));
+
+  return [
+    todayIso,
+    `${currentPeriod.year}_p${currentPeriod.period}`,
+    `${nextPeriod.year}_p${nextPeriod.period}`,
+    `${previousPeriod.year}_p${previousPeriod.period}`,
+  ].join('|');
+}
+
+export function createCurrentRosterUploadsCache(
+  loader: (now: Date, reads?: ScheduleReadOperation) => Promise<CurrentRosterUploads>,
+  getCurrentTime = () => Date.now(),
+  ttlMs = CACHE_TTL_MS,
+) {
+  const entries = new Map<string, CurrentRosterUploadsCacheEntry>();
+
+  return async (now = new Date(), force = false, reads?: ScheduleReadOperation) => {
+    const contextKey = getCurrentRosterSelectionContextKey(now);
+    const currentTime = getCurrentTime();
+    let entry = entries.get(contextKey);
+
+    if (!force && entry?.cachedValue && currentTime - entry.cachedAt < ttlMs) return entry.cachedValue;
+    if (!force && entry?.cachedPromise) return entry.cachedPromise;
+
+    if (!entry) {
+      entry = { cachedAt: 0, cachedValue: null, cachedPromise: null };
+      entries.set(contextKey, entry);
+    }
+
+    const promise = loader(now, reads)
+      .then((value) => {
+        const currentEntry = entries.get(contextKey);
+        if (currentEntry?.cachedPromise === promise) {
+          currentEntry.cachedValue = value;
+          currentEntry.cachedAt = getCurrentTime();
+          currentEntry.cachedPromise = null;
+        }
+        return value;
+      })
+      .catch((error) => {
+        const currentEntry = entries.get(contextKey);
+        if (currentEntry?.cachedPromise === promise) currentEntry.cachedPromise = null;
+        throw error;
+      });
+
+    entry.cachedPromise = promise;
+    return promise;
+  };
 }
 
 function readMillis(value: any) {
@@ -138,32 +199,37 @@ function pickBestMeta(
   )[0] || null;
 }
 
-async function loadCurrentRosterUploadsInternal(now: Date) {
+async function loadCurrentRosterUploadsInternal(now: Date, reads: ScheduleReadOperation) {
   const todayIso = toIsoDate(now);
   const currentPeriod = getPeriodForDate(todayIso);
   const nextPeriod = getPeriodForDate(new Date(currentPeriod.endDate.getTime() + 24 * 60 * 60 * 1000));
   const previousPeriod = getPeriodForDate(new Date(currentPeriod.startDate.getTime() - 24 * 60 * 60 * 1000));
 
-  const topLevelRefs = ROSTER_TYPES.map((rosterType) => doc(db, 'rosterUploads', rosterType));
-  const topLevelSnaps = await Promise.all(topLevelRefs.map((ref) => getDoc(ref)));
-
+  const topLevelIds = ROSTER_TYPES;
   const periodKeys = [currentPeriod, nextPeriod, previousPeriod];
-  const historicalRefs = ROSTER_TYPES.flatMap((rosterType) =>
-    periodKeys.map((periodInfo) => doc(db, 'rosterUploads', `${rosterType}_${periodInfo.year}_p${periodInfo.period}`)),
+  const historicalIds = ROSTER_TYPES.flatMap((rosterType) =>
+    periodKeys.map((periodInfo) => `${rosterType}_${periodInfo.year}_p${periodInfo.period}`),
   );
-  const historicalSnaps = await Promise.all(historicalRefs.map((ref) => getDoc(ref)));
-
-  const latestRefs = topLevelSnaps
-    .map((snap, index) => {
-      if (!snap.exists()) return null;
-      const rosterType = ROSTER_TYPES[index];
-      const uploadKey = String(snap.data()?.latestUploadKey || snap.data()?.uploadKey || '').trim();
-      const parsed = parseUploadKey(uploadKey);
-      if (!uploadKey || !parsed || parsed.rosterType !== rosterType) return null;
-      return doc(db, 'rosterUploads', uploadKey);
-    })
-    .filter(Boolean) as Array<ReturnType<typeof doc>>;
-  const latestSnaps = latestRefs.length ? await Promise.all(latestRefs.map((ref) => getDoc(ref))) : [];
+  const topLevelPromise = Promise.all(topLevelIds.map((id) => reads.readDocument('rosterUploads', id)));
+  const historicalPromise = Promise.all(historicalIds.map((id) => reads.readDocument('rosterUploads', id)));
+  const topLevelAndLatestPromise = topLevelPromise.then(async (topLevelSnaps) => {
+    const latestIds = topLevelSnaps
+      .map((snap, index) => {
+        if (!snap.exists()) return null;
+        const rosterType = ROSTER_TYPES[index];
+        const uploadKey = String(snap.data()?.latestUploadKey || snap.data()?.uploadKey || '').trim();
+        const parsed = parseUploadKey(uploadKey);
+        if (!uploadKey || !parsed || parsed.rosterType !== rosterType) return null;
+        return uploadKey;
+      })
+      .filter((id): id is string => id !== null);
+    const latestSnaps = latestIds.length ? await Promise.all(latestIds.map((id) => reads.readDocument('rosterUploads', id))) : [];
+    return { topLevelSnaps, latestSnaps };
+  });
+  const [{ topLevelSnaps, latestSnaps }, historicalSnaps] = await Promise.all([
+    topLevelAndLatestPromise,
+    historicalPromise,
+  ]);
 
   const byType = new Map<CurrentRosterType, CurrentRosterUploadMeta[]>();
   const pushMeta = (rosterType: CurrentRosterType, raw: any, fallbackDocId = '') => {
@@ -202,24 +268,12 @@ async function loadCurrentRosterUploadsInternal(now: Date) {
   });
 }
 
-export async function loadCurrentRosterUploads(now = new Date(), force = false) {
-  const currentTime = Date.now();
-  if (!force && cachedValue && currentTime - cachedAt < CACHE_TTL_MS) return cachedValue;
-  if (!force && cachedPromise) return cachedPromise;
+const loadCurrentRosterUploadsCached = createCurrentRosterUploadsCache(async (now, reads) => loadCurrentRosterUploadsInternal(now, reads ?? await openScheduleReadForCurrentMode(db)));
 
-  cachedPromise = loadCurrentRosterUploadsInternal(now)
-    .then((value) => {
-      cachedValue = value;
-      cachedAt = Date.now();
-      cachedPromise = null;
-      return value;
-    })
-    .catch((error) => {
-      cachedPromise = null;
-      throw error;
-    });
-
-  return cachedPromise;
+export async function loadCurrentRosterUploads(now = new Date(), force = false, pinned?: ScheduleReadOperation) {
+  const reads = pinned ?? await openScheduleReadForCurrentMode(db);
+  if (reads.pin) return loadCurrentRosterUploadsInternal(now, reads);
+  return loadCurrentRosterUploadsCached(now, force, reads);
 }
 
 export function buildRosterDocIdsForEmployee(

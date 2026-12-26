@@ -73,13 +73,13 @@ export async function searchStaffDirectory(input: string, maxResults = SEARCH_LI
   const rows: StaffDirectoryRecord[] = [];
   const id = normalizeEmployeeDirectoryId(input);
   if (id) {
-    const exact = fromDoc(await getDoc(doc(db, 'employees', id)));
+    const exact = fromDoc(await getDoc(doc(db, 'employeeStaffDirectory', id)));
     if (exact) rows.push(exact);
   }
 
   const token = text.split(' ')[0];
   if (token.length >= 2) {
-    const snap = await getDocs(query(collection(db, 'employees'), where('staffSearchTokens', 'array-contains', token), limit(Math.max(maxResults, SEARCH_LIMIT))));
+    const snap = await getDocs(query(collection(db, 'employeeStaffDirectory'), where('staffSearchTokens', 'array-contains', token), limit(Math.max(maxResults, SEARCH_LIMIT))));
     snap.docs.forEach((item) => {
       const record = fromDoc(item);
       if (record) rows.push(record);
@@ -91,7 +91,7 @@ export async function searchStaffDirectory(input: string, maxResults = SEARCH_LI
 
 export async function loadStaffDirectoryForSchedulingPreview(maxResults = SCHEDULING_PREVIEW_LIMIT) {
   const cappedLimit = Math.max(1, Math.min(maxResults, SCHEDULING_PREVIEW_LIMIT));
-  const snap = await getDocs(query(collection(db, 'employees'), where('staffActive', '==', true), limit(cappedLimit)));
+  const snap = await getDocs(query(collection(db, 'employeeStaffDirectory'), where('staffActive', '==', true), limit(cappedLimit)));
   const rows: StaffDirectoryRecord[] = [];
 
   snap.docs.forEach((item) => {

@@ -1,160 +1,29 @@
 import * as Application from 'expo-application';
-import React, { useState } from 'react';
+import React from 'react';
+import { TextInput } from './components/AppearanceTextInput';
 import {
   ActivityIndicator,
-  Alert,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { collection, getDocs, limit, query, where } from 'firebase/firestore';
-import { onAuthStateChanged, signInWithEmailAndPassword } from 'firebase/auth';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from './icons/DutySyncIonicons';
 
-import { auth, db } from './firebaseConfig';
 import { colors, shadow } from './theme';
-import { hasAcceptedCurrentPolicy } from './policy';
-import { DEMO_USER } from './demoData';
-import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from './employeeAccess';
-import { useAppSession } from './session/AppSessionContext';
-
-const DEFAULT_EMAIL_DOMAIN = 'kfmc.med.sa';
-
-function normalizeLoginEmail(value: string) {
-  const trimmed = value.trim().toLowerCase();
-  if (!trimmed) return '';
-  return trimmed.includes('@') ? trimmed : `${trimmed}@${DEFAULT_EMAIL_DOMAIN}`;
-}
-
-function getPostLoginDestination(user: any) {
-  const role = String(user?.role || '').trim().toLowerCase();
-  if (Platform.OS === 'web' && ['owner', 'operation'].includes(role)) {
-    return { name: 'OperationsPortal', params: { user } };
-  }
-  return { name: 'MainTabs', params: { user, screen: 'HomeTab' } };
-}
-
-async function waitForAuthSessionReady(timeoutMs = 4000) {
-  if (auth.currentUser) {
-    try {
-      await auth.currentUser.getIdToken();
-    } catch {}
-    return auth.currentUser;
-  }
-
-  return await new Promise<any>((resolve, reject) => {
-    const timeout = setTimeout(() => {
-      unsubscribe();
-      reject(new Error('Timed out while preparing the web session.'));
-    }, timeoutMs);
-
-    const unsubscribe = onAuthStateChanged(
-      auth,
-      async (firebaseUser) => {
-        if (!firebaseUser) return;
-        clearTimeout(timeout);
-        unsubscribe();
-        try {
-          await firebaseUser.getIdToken();
-        } catch {}
-        resolve(firebaseUser);
-      },
-      (error) => {
-        clearTimeout(timeout);
-        unsubscribe();
-        reject(error);
-      }
-    );
-  });
-}
+import { useLoginController } from './auth/useLoginController';
+import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+import { adaptLoginAppearance } from './appearance/premiumEntryAppearance';
 
 export default function LoginScreen({ navigation }: any) {
-  const { setSessionUser, signOutSafely } = useAppSession();
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-
-  async function loadEmployeeByEmail(workEmail: string) {
-    const snap = await getDocs(query(collection(db, 'employees'), where('email', '==', workEmail.trim().toLowerCase()), limit(1)));
-    if (snap.empty) return null;
-    const employeeDoc = snap.docs[0];
-    return { id: employeeDoc.id, ...employeeDoc.data() } as any;
-  }
-
-  async function handleLogin() {
-    const workEmail = normalizeLoginEmail(email);
-    if (!workEmail || !password.trim()) {
-      Alert.alert('Missing information', 'Please enter email and password.');
-      return;
-    }
-
-    try {
-      setLoading(true);
-      await signInWithEmailAndPassword(auth, workEmail, password.trim());
-      if (Platform.OS === 'web') {
-        await waitForAuthSessionReady();
-      }
-      const user = await loadEmployeeByEmail(workEmail);
-
-      if (!user) {
-        await signOutSafely();
-        Alert.alert('Login failed', 'Your email is not linked to an employee record. Please contact RCA Operation.');
-        return;
-      }
-      let canonicalId = '';
-      try {
-        canonicalId = canonicalEmployeeId(user.employeeId || user.employeeIdNormalized || user.id);
-      } catch {
-        await signOutSafely();
-        Alert.alert('Login failed', 'This employee record has an invalid Employee ID. Please contact RCA Operation.');
-        return;
-      }
-      user.employeeId = canonicalId;
-      user.employeeIdNormalized = canonicalId;
-      const access = evaluateEffectiveEmployeeAccess(user);
-      if (!access.allowed) {
-        await signOutSafely();
-        if (access.reason === 'source_not_started' && access.effectiveAccessStartDate) {
-          Alert.alert('Access not started', `Your app access starts on ${access.effectiveAccessStartDate}.`);
-        } else {
-          Alert.alert('Account inactive', 'Your account is inactive. Please contact your supervisor or administrator.');
-        }
-        return;
-      }
-
-      await setSessionUser(user, 'verified');
-
-      if (user.mustChangePassword === true) {
-        navigation.reset({ index: 0, routes: [{ name: 'ForceChangePassword', params: { user } }] });
-        return;
-      }
-
-      if (!hasAcceptedCurrentPolicy(user)) {
-        navigation.reset({ index: 0, routes: [{ name: 'PolicyScreen', params: { user, requireAccept: true } }] });
-        return;
-      }
-
-      const next = getPostLoginDestination(user);
-      navigation.reset({ index: 0, routes: [next] });
-    } catch (error: any) {
-      console.log('Login error:', error);
-      Alert.alert('Login failed', getLoginError(error));
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function handleDemo() {
-    await setSessionUser(DEMO_USER, 'verified');
-    navigation.reset({ index: 0, routes: [{ name: 'MainTabs', params: { user: DEMO_USER, screen: 'HomeTab' } }] });
-  }
+  const {palette,resolved}=usePremiumAppearance();
+  const styles=React.useMemo(()=>adaptLoginAppearance(baseStyles,palette,resolved),[palette,resolved]);
+  const { email, setEmail, password, setPassword, loading, handleLogin, handleDemo } = useLoginController(navigation);
 
   const loginAppVersionText = `${Application.nativeApplicationVersion || '1.0.0'} (${Application.nativeBuildVersion || '1'})`;
 
@@ -173,15 +42,15 @@ export default function LoginScreen({ navigation }: any) {
           <View style={styles.card}>
             <Text style={styles.cardTitle}>Sign In</Text>
             <Text style={styles.cardSub}>Use the username or work email</Text>
-            <TextInput value={email} onChangeText={setEmail} placeholder="Username or Work Email" placeholderTextColor={colors.mutedText} style={styles.input} autoCapitalize="none" keyboardType="email-address" returnKeyType="next" />
-            <TextInput value={password} onChangeText={setPassword} placeholder="Password" placeholderTextColor={colors.mutedText} style={styles.input} secureTextEntry returnKeyType="done" onSubmitEditing={handleLogin} />
+            <TextInput value={email} onChangeText={setEmail} placeholder="Username or Work Email" placeholderTextColor={palette.secondary} style={styles.input} autoCapitalize="none" keyboardType="email-address" returnKeyType="next" />
+            <TextInput value={password} onChangeText={setPassword} placeholder="Password" placeholderTextColor={palette.secondary} style={styles.input} secureTextEntry returnKeyType="done" onSubmitEditing={handleLogin} />
             <TouchableOpacity style={styles.button} onPress={handleLogin} disabled={loading} activeOpacity={0.88}>
-              {loading ? <ActivityIndicator color="#fff" /> : <Text style={styles.buttonText}>Sign In</Text>}
+              {loading ? <ActivityIndicator color={palette.onCoralAction} /> : <Text style={styles.buttonText}>Sign In</Text>}
             </TouchableOpacity>
 
             <View style={styles.helpColumn}>
               <TouchableOpacity style={styles.demoBtn} onPress={handleDemo}>
-                <Ionicons name="sparkles-outline" size={17} color={colors.navy} />
+                <Ionicons name="sparkles-outline" size={17} color={resolved==='dark'?palette.text:colors.navy} />
                 <Text style={styles.demoText}>Explore Demo</Text>
               </TouchableOpacity>
               <TouchableOpacity style={styles.helpBtn} onPress={() => navigation.navigate('RequestAccess')}>
@@ -205,15 +74,7 @@ export default function LoginScreen({ navigation }: any) {
   );
 }
 
-function getLoginError(error: any) {
-  const code = String(error?.code || error?.message || '');
-  if (code.includes('invalid-credential') || code.includes('wrong-password')) return 'Invalid email or password.';
-  if (code.includes('user-not-found')) return 'No account was found for this email. Use First time login if your email was imported.';
-  if (code.includes('too-many-requests')) return 'Too many attempts. Please try again later.';
-  return 'Could not sign in. Please check your details.';
-}
-
-const styles = StyleSheet.create({
+const baseStyles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.cream },
   scroll: { flexGrow: 1, paddingHorizontal: 22, paddingTop: 28, paddingBottom: 32, justifyContent: 'center' },
   logoWrap: { alignItems: 'center', marginBottom: 24 },
@@ -226,7 +87,7 @@ const styles = StyleSheet.create({
   cardSub: { color: colors.mutedText, fontSize: 13, fontWeight: '700', lineHeight: 19, marginTop: 5, marginBottom: 16 },
   input: { backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, borderRadius: 18, paddingHorizontal: 15, height: 54, color: colors.text, fontWeight: '800', fontSize: 15, marginBottom: 12 },
   button: { backgroundColor: colors.coral, borderRadius: 18, minHeight: 54, alignItems: 'center', justifyContent: 'center', marginTop: 4, ...shadow.soft },
-  buttonText: { color: '#FFFFFF', fontWeight: '900', fontSize: 15 },
+  buttonText: { color: colors.navy, fontWeight: '900', fontSize: 15 },
   helpColumn: { gap: 10, marginTop: 14 },
   demoBtn: { minHeight: 44, borderRadius: 16, backgroundColor: colors.blueSoft, alignItems: 'center', justifyContent: 'center', flexDirection: 'row', gap: 6, paddingHorizontal: 8 },
   demoText: { color: colors.navy, fontWeight: '900', fontSize: 13, textAlign: 'center' },

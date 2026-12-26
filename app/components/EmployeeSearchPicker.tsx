@@ -1,4 +1,8 @@
+import { useAppearanceColor } from '../appearance/reviewedSurfaceAppearance';
+import { useScreenAppearance } from '../appearance/premiumScreenAppearance';
+import { premiumScreenSlots } from '../appearance/premiumScreenSlots';
 import React, { useMemo, useState } from 'react';
+import { TextInput } from './AppearanceTextInput';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -7,11 +11,10 @@ import {
   Pressable,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '../icons/DutySyncIonicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors, shadow } from '../theme';
 
@@ -50,6 +53,8 @@ function initialOf(name: string) {
 }
 
 export default function EmployeeSearchPicker(props: PickerProps) {
+  const appearanceColor = useAppearanceColor();
+  const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/components/EmployeeSearchPicker.tsx']);
   const insets = useSafeAreaInsets();
   const controlled = typeof props.visible === 'boolean';
   const [internalVisible, setInternalVisible] = useState(false);
@@ -92,7 +97,7 @@ export default function EmployeeSearchPicker(props: PickerProps) {
   const trigger = !controlled ? (
     <TouchableOpacity style={s.trigger} activeOpacity={0.86} onPress={() => setInternalVisible(true)}>
       <View style={s.triggerIcon}>
-        <Ionicons name="search-outline" size={18} color={colors.coral} />
+        <Ionicons name="search-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
       </View>
       <View style={{ flex: 1 }}>
         <Text style={s.triggerLabel}>{props.title || 'Employee'}</Text>
@@ -100,7 +105,7 @@ export default function EmployeeSearchPicker(props: PickerProps) {
           {selectedName || props.placeholder || 'Search by employee name'}
         </Text>
       </View>
-      <Ionicons name="chevron-forward" size={20} color={colors.mutedText} />
+      <Ionicons name="chevron-forward" size={20} color={appearanceColor(colors.mutedText, 'secondary')} />
     </TouchableOpacity>
   ) : null;
 
@@ -123,17 +128,17 @@ export default function EmployeeSearchPicker(props: PickerProps) {
                 accessibilityRole="button"
                 accessibilityLabel="Close employee selector"
               >
-                <Ionicons name="close" size={20} color={colors.text} />
+                <Ionicons name="close" size={20} color={appearanceColor(colors.text, 'text')} />
               </TouchableOpacity>
             </View>
 
             <View style={s.searchBox}>
-              <Ionicons name="search-outline" size={19} color={colors.coral} />
+              <Ionicons name="search-outline" size={19} color={appearanceColor(colors.coral, 'accent')} />
               <TextInput
                 value={query}
                 onChangeText={setQuery}
                 placeholder={props.placeholder || 'Type at least 2 letters of the employee name'}
-                placeholderTextColor={colors.mutedText}
+                placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
                 style={s.input}
                 autoCapitalize="words"
                 autoCorrect={false}
@@ -178,7 +183,7 @@ export default function EmployeeSearchPicker(props: PickerProps) {
   );
 }
 
-const s = StyleSheet.create({
+const baseScreenStyles = StyleSheet.create({
   trigger: {
     minHeight: 64,
     borderRadius: 22,
@@ -255,3 +260,4 @@ const s = StyleSheet.create({
   rolePill: { borderRadius: 999, backgroundColor: colors.coralSoft || 'rgba(255,123,92,0.12)', paddingHorizontal: 10, paddingVertical: 6 },
   roleText: { color: colors.coral || '#FF6B5A', fontSize: 11, fontWeight: '900', textTransform: 'capitalize' },
 });
+const s = baseScreenStyles;
