@@ -60,6 +60,7 @@ import { colors, radius, spacing, typography } from '../theme';
 import { setDoc, writeBatch } from '../viewAs/guardedFirestore';
 import Ionicons from '../icons/DutySyncIonicons';
 import ProfileJourneyHero from '../profile/ProfileJourneyChrome';
+import { useFeatureGates, isScheduleUploadBlocked } from '../ownerFeatureGates';
 
 type Props = {
   visible: boolean;
@@ -326,6 +327,8 @@ export default function RosterImport({ visible, onClose, user }: Props) {
   const appearance = useReviewedSurface(baseReviewedStyles, reviewedSurfaceSpecs.rosterImport);
   const s = appearance.styles;
   const insets = useSafeAreaInsets();
+  const featureGates = useFeatureGates();
+  const uploadBlocked = isScheduleUploadBlocked(featureGates);
   const [loading, setLoading] = useState(false);
   const [lastMessage, setLastMessage] = useState('');
   const [uploadStatuses, setUploadStatuses] = useState<RosterUploadStatus[]>(getEmptyUploadStatuses());
@@ -837,6 +840,25 @@ export default function RosterImport({ visible, onClose, user }: Props) {
             )}
           />
 
+          {uploadBlocked ? (
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 32, minHeight: 260 }}>
+              <Ionicons name="time-outline" size={48} color={colors.navy3} />
+              <Text style={{ color: colors.text, fontSize: 18, fontWeight: '900', marginTop: 16, textAlign: 'center' }}>
+                الخدمة غير متاحة حالياً
+              </Text>
+              <Text style={{ color: '#5F6B7C', fontSize: 14, fontWeight: '600', marginTop: 8, textAlign: 'center', lineHeight: 20 }}>
+                رفع الجداول متاح خارج أوقات العمل فقط.{'\n'}
+                من الساعة {featureGates.scheduleUploadWindowStart} إلى {featureGates.scheduleUploadWindowEnd} الخدمة معلّقة.
+              </Text>
+              <TouchableOpacity
+                onPress={onClose}
+                style={{ marginTop: 24, paddingHorizontal: 28, paddingVertical: 12, borderRadius: 14, backgroundColor: colors.navy3 }}
+                activeOpacity={0.86}
+              >
+                <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '800' }}>إغلاق</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
 
           <ScrollView showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
             {(provider.mode === 'legacy' || provider.mode === 'google') && <View style={s.tabRow}>
@@ -944,6 +966,7 @@ export default function RosterImport({ visible, onClose, user }: Props) {
               <Text style={s.cancelText}>Close</Text>
             </TouchableOpacity>
           </ScrollView>
+          )}
         </View>
         </KeyboardAvoidingView>
       </View>
