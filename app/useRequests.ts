@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   collection,
+  limit,
   onSnapshot,
   orderBy,
   query,
@@ -118,9 +119,10 @@ export function useUserRequests(
         ? query(
             collection(db, 'requests'),
             where('employeeId', '==', employeeId),
-            orderBy('createdAt', 'desc')
+            orderBy('createdAt', 'desc'),
+            limit(100)
           )
-        : query(collection(db, 'requests'), orderBy('createdAt', 'desc'));
+        : query(collection(db, 'requests'), orderBy('createdAt', 'desc'), limit(200));
 
     const unsubscribe = onSnapshot(
       requestsQuery,

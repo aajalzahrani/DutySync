@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   collection,
+  limit,
   onSnapshot,
   query,
   where,
@@ -106,7 +107,8 @@ export function useMySentSwaps(userId: string) {
 
     const q = query(
       collection(db, 'swaps'),
-      where('fromUserId', '==', userId)
+      where('fromUserId', '==', userId),
+      limit(50)
     );
 
     const unsubscribe = onSnapshot(
@@ -143,7 +145,8 @@ export function useMyReceivedSwaps(userId: string) {
 
     const q = query(
       collection(db, 'swaps'),
-      where('toUserId', '==', userId)
+      where('toUserId', '==', userId),
+      limit(50)
     );
 
     const unsubscribe = onSnapshot(
@@ -180,7 +183,8 @@ export function useSupervisorSwapApprovals(enabled: boolean) {
 
     const q = query(
       collection(db, 'swaps'),
-      where('status', '==', 'pending_supervisor')
+      where('status', '==', 'pending_supervisor'),
+      limit(100)
     );
 
     const unsubscribe = onSnapshot(
