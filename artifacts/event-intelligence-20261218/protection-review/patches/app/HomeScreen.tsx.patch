@@ -1,0 +1,44 @@
+--- historical/app/HomeScreen.tsx
++++ active-b138/app/HomeScreen.tsx
+@@ -1,3 +1,4 @@
++import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
+ import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+ import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+ import { resolvePremiumCardTone, resolvePremiumStatusTone } from './appearance/premiumCardTones';
+@@ -96,7 +97,8 @@
+ 
+ const loadBoundedHomeRosterUploadId = createBoundedHomeRosterUploadLookup({
+   readTopLevel: async (rosterType) => {
+-    const snap = await getDoc(doc(db, 'rosterUploads', rosterType));
++    const reads = await openScheduleReadForCurrentMode(db);
++    const snap = await reads.readDocument('rosterUploads', rosterType);
+     if (!snap.exists()) return null;
+     const data: any = snap.data() || {};
+     return {
+@@ -578,9 +580,10 @@
+     const operation = (async () => {
+       if (homeRosterOrienteeMode) setLoadingHomeRosterLink(true);
+       const rosterTypes = ['cc', 'gc', 'admin', 'ambulatory'];
++      const reads = await openScheduleReadForCurrentMode(db);
+       const snaps = await Promise.all(
+         rosterTypes.map((rosterType) =>
+-          getDoc(doc(db, 'rosterDailyCoverage', `${shiftInfo.date}_${rosterType}`))),
++          reads.readDocument('rosterDailyCoverage', `${shiftInfo.date}_${rosterType}`)),
+       );
+       if (requestId !== homeRosterLinkRequestRef.current) return;
+ 
+@@ -1360,11 +1363,11 @@
+   const eventCodeChange = traineeEvent?.impactKind === 'code_change' && !!traineeEvent?.newShiftCode;
+   const code = eventCodeChange ? String(traineeEvent?.newShiftCode || '').trim() : eventUnavailable ? String(traineeEvent?.eventTypeLabel || 'EVENT').toUpperCase() : orienteeLinkedDisplayCode || item?.shiftCode?.trim() || 'OFF';
+   const label = traineeEvent ? `${traineeEvent.eventTypeLabel}${eventCodeChange ? ' · Schedule updated' : eventUnavailable ? ' · Not on duty' : ''}` : item?.shiftLabel || 'Off Duty';
+-  const time = traineeEvent?.hours ? `${traineeEvent.hours}h event impact` : item?.startTime && item?.endTime ? `${item.startTime} - ${item.endTime}` : item?.shiftType === 'VACATION' ? 'Approved leave' : 'No shift today';
++  const time = traineeEvent?.hours ? `${traineeEvent.hours}h event impact` : !traineeEvent && code.toUpperCase() === 'MS' ? 'Timing unverified' : !traineeEvent && code.toUpperCase() === 'GOODLUCK' ? 'Last Working Day' : item?.startTime && item?.endTime ? `${item.startTime} - ${item.endTime}` : item?.shiftType === 'VACATION' ? 'Approved leave' : 'No shift today';
+   const source = traineeEvent ? 'Orientee Events' : item?.rosterSource || (item?.sourceFile ? item.sourceFile.replace(/\.xlsx?$/i, '') : 'Schedule');
+-  const status = traineeEvent ? traineeEvent.eventTypeLabel : item?.shiftType === 'OFF' || !item ? 'Rest day' : item?.shiftType === 'VACATION' ? 'Leave day' : 'Working day';
++  const status = traineeEvent ? traineeEvent.eventTypeLabel : code.toUpperCase() === 'MS' ? 'MidShift' : code.toUpperCase() === 'GOODLUCK' ? 'Last Working Day' : item?.shiftType === 'OFF' || !item ? 'Rest day' : item?.shiftType === 'VACATION' ? 'Leave day' : 'Working day';
+   const isNight = item?.shiftType === 'NIGHT_SHIFT';
+-  const dayKind = traineeEvent ? (eventUnavailable ? 'Orientee event' : eventCodeChange ? 'Code change' : 'Schedule event') : overnightCarry ? 'Overnight shift' : isNight ? 'Night shift' : item?.shiftType === 'VACATION' ? 'Leave' : item?.shiftType === 'OFF' || !item ? 'Off duty' : 'Day shift';
++  const dayKind = traineeEvent ? (eventUnavailable ? 'Orientee event' : eventCodeChange ? 'Code change' : 'Schedule event') : code.toUpperCase() === 'MS' ? 'MidShift' : code.toUpperCase() === 'GOODLUCK' ? 'Last Working Day' : overnightCarry ? 'Overnight shift' : isNight ? 'Night shift' : item?.shiftType === 'VACATION' ? 'Leave' : item?.shiftType === 'OFF' || !item ? 'Off duty' : 'Day shift';
+   const trainerNames = (Array.isArray(trainees) ? trainees : []).map((entry) => ({
+     ...entry,
+     code: linkedOrienteeDisplayCode(entry.code, item?.shiftCode, !!item?.shiftCode),

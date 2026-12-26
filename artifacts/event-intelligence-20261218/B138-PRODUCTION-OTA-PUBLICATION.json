@@ -1,0 +1,24 @@
+{
+  "status": "PUBLISHED",
+  "createdUtc": "2026-12-21T03:42:46.454Z",
+  "projectId": "7fec363c-a8f6-43da-981b-4e9499e5cb4e",
+  "branch": "premium-store-candidate",
+  "channel": "premium-store-candidate",
+  "group": "ea295946-c223-468c-93aa-b04bd3b716c1",
+  "runtime": "1.28.88",
+  "sourceCommit": "1a8c0586fe389d06ace94a98f8de5064ebf5f337",
+  "updates": [
+    {
+      "platform": "android",
+      "id": "01a296b1-d4b6-707e-acb3-db16f6362298",
+      "manifestPermalink": "https://u.expo.dev/update/01a296b1-d4b6-707e-acb3-db16f6362298"
+    },
+    {
+      "platform": "ios",
+      "id": "01a296b1-d4b6-72e7-959c-6ea4f01e0552",
+      "manifestPermalink": "https://u.expo.dev/update/01a296b1-d4b6-72e7-959c-6ea4f01e0552"
+    }
+  ],
+  "publishExitCode": 0,
+  "publishLogSha256": "1CC7968C692455791E0FBC0FD3F252A4E54EE37EA543849B1F9AA517577709EC"
+}

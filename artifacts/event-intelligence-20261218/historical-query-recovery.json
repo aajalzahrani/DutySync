@@ -1,0 +1,84 @@
+{
+  "archivesConsidered": 512,
+  "found": {
+    "app/schedulingRepository.ts": {
+      "archive": "DutySync-9D-Coverage-9O-ExactCurrent-20260920-132424.zip",
+      "entry": "source/app/schedulingRepository.ts",
+      "fingerprint": "09EE754FD47BD8987B2CC443049B0EC1C4DEED6B415FAF61C0C015B3B6120855",
+      "sha256": "75D0FAF944EEA1C9BBDF50F106372A966CFD7063E56FE112653E005D018B8789"
+    },
+    "app/SwapRequestScreen.tsx": {
+      "archive": "DutySync-9D-Coverage-9O-ExactCurrent-20260920-132424.zip",
+      "entry": "source/app/SwapRequestScreen.tsx",
+      "fingerprint": "834B86C3F316E093DA6FF93FF8E6CAC0A457F69230F4398983F3FE181A0E9F49",
+      "sha256": "047C1A2A7AA20B861D945F136961B0568852C70D27F17CD604D807FE58AC1807"
+    },
+    "app/useEmployees.ts": {
+      "archive": "DutySync-9D-Coverage-9O-ExactCurrent-20260920-132424.zip",
+      "entry": "source/app/useEmployees.ts",
+      "fingerprint": "08D3DF4C8F6C2835D7ECA1431AB96DF82619C2A781F328C23D42AD2F8B32C9AB",
+      "sha256": "13A4B96A8F37DDED37AC7768AC9434A8CC9D286210D579DC1FBADB2F9B4EF0C4"
+    },
+    "app/useRoster.ts": {
+      "archive": "DutySync-9D-Coverage-9O-ExactCurrent-20260920-132424.zip",
+      "entry": "source/app/useRoster.ts",
+      "fingerprint": "DEC15179E91E288ED4F2F63414A24D2C8C312C546D1BD984AF0321C1FD3F6EDC",
+      "sha256": "589ECD07E3C78DEF05BE49CDC2E7195D1057A20C3FB9490C3145AFEED825A459"
+    },
+    "app/components/RosterImport.tsx": {
+      "archive": "DutySync-9D-Coverage-9O-ExactCurrent-20260920-132424.zip",
+      "entry": "source/app/components/RosterImport.tsx",
+      "fingerprint": "E7B51AE6AD33613BE4ABFF97F9D4A3D824DD3C4B9A958D9DA548C6D06503C44B",
+      "sha256": "99AE57CCF223FACF3EE8DE1E9D89A73898188459C200611C4C1880376A71DF9C"
+    },
+    "functions/traineeAttendance.js": {
+      "archive": "DutySync-9D-Coverage-9O-ExactCurrent-20260920-132424.zip",
+      "entry": "source/current-dirty-work/functions/traineeAttendance.js",
+      "fingerprint": "F04AC85D0E04290DB1EE71CC8642926942DB0AC73B0442BD581E2F520BA2C4FE",
+      "sha256": "864188FD401FDAAFCA89B7CF5385D6EF3A39C6C8E8C233FA7B6D442963C44F9A"
+    },
+    "functions/educatorSummative.js": {
+      "archive": "DutySync-9D-Coverage-9O-ExactCurrent-20260920-132424.zip",
+      "entry": "source/functions/educatorSummative.js",
+      "fingerprint": "B5659B5F0C83AAD05E8B83BD12AC1103D62EF2C2D1E6B1206E9B39C53904CE11",
+      "sha256": "7B8DF70B8F7B2CBDBCEB380090387B17CE636C26F0A7CD07C54D5908A2D4B831"
+    },
+    "app/personnelFileService.ts": {
+      "archive": "DutySync-AppControlV2-ExactCurrent-20260909-092226.zip",
+      "entry": "DutySync-AppControlV2-ExactCurrent-20260909-092226/app/personnelFileService.ts",
+      "fingerprint": "38AC1A6793E1A8B59E42E6F8B40FE8EC54FAC81200D67AFFB19F356B274CA060",
+      "sha256": "154888ED097A9829B0B73033B18F9395CF378A4B13AE5D36E00AC0EEA4A8E916"
+    },
+    "functions/personnelFilePlatform.js": {
+      "archive": "DutySync-AppWide-Terminology-ExactCurrent-20260930-072247.zip",
+      "entry": "functions/personnelFilePlatform.js",
+      "fingerprint": "0DA6AFB4A993FC67D7C717B3B9AAFB23D65024C1077D26740E37E5231DE446F5",
+      "sha256": "7E58CB0F7700B589A42B99D1541957CFB0621667BB8D7B99FA1401CB0B9B0ECA"
+    },
+    "app/events/eventScheduleContext.ts": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/app/events/eventScheduleContext.ts",
+      "fingerprint": "61ED95CA74EC8E5625F7B80C2EA69E631FDB447B57CB12722788FBC861DFB33F",
+      "sha256": "16BC0C0D40E44FF0A116D312176F5F9178DBFF2A99E251083BE035F7D65AEF10"
+    },
+    "functions/dashboardCoverageRead.js": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/functions/dashboardCoverageRead.js",
+      "fingerprint": "6B7015BC5DD75F1E1AEE0E5F99901C2412A1F73213E0B6354B81219352437121",
+      "sha256": "936E3DC6325A88A1CC8CCD5BE60CD3FCA3653FAB7C23728209B5FE750A8171B1"
+    },
+    "functions/educationCoverageRead.js": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/functions/educationCoverageRead.js",
+      "fingerprint": "40D1472928D71861BC12E8232211267FBEEF285C5C223F5FC2E7D9416D37A487",
+      "sha256": "A248D4ED84F9A2E568117348C250F83A8118C65718AA1FAA7A775DDCD3C877F5"
+    },
+    "functions/educatorHub.js": {
+      "archive": "DutySync-B137-V4-EXACT-CURRENT-SOURCE-20261110-081909.zip",
+      "entry": "SOURCE/functions/educatorHub.js",
+      "fingerprint": "34F1C356FC5DF36FA44E8EE601BD1F5BDE763839679431088D58209986FB9DBB",
+      "sha256": "59F28A73D3820EF2CFD45249C4561B46A4F2B84128EC9F56013F980C2F8DC860"
+    }
+  },
+  "missing": []
+}

@@ -1,0 +1,208 @@
+{
+  "updatedUtc": "2026-12-20T10:21:06.759194+00:00",
+  "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+  "items": [
+    {
+      "item": "FIREBASE_STRICT_LIVE_CONTRACT",
+      "reason": "Available Node24 lifecycle bundles are rehearsal/HOLD, and exact Gen1 v17/v18 publication approval receipts for changed source are absent. The gate cannot accept the observed table as authorized.",
+      "intervention": "Provide or identify the actual production migration and Gen1 v17/v18 publication authorization receipts, or review the exact recovered source and approve a separately frozen production contract."
+    },
+    {
+      "item": "ADDITIONAL_EMULATOR_VISUAL_CASES",
+      "reason": "Additional action-sheet, multi-item, small/large screen and keyboard states were not rendered on this run; no PASS is claimed.",
+      "intervention": "No immediate owner action for local QA; a working isolated Android test client or authenticated QA role fixtures would allow the remaining visual cases. Physical device checks remain separate."
+    },
+    {
+      "item": "DEVICE_AND_REAL_PUSH",
+      "reason": "Emulator and export cannot establish native device or real push behavior.",
+      "intervention": "Run the short physical-device QA checklist on a test Android and iOS device with test accounts before OTA approval."
+    },
+    {
+      "item": "OWNER_REVIEW",
+      "reason": "User explicitly instructed DO NOT PUBLISH.",
+      "intervention": "Review the ZIP and approve only after remaining mandatory gates."
+    }
+  ],
+  "openChecklistItems": [
+    {
+      "id": "B138-8-022",
+      "category": "Locally executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-005",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-009",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-010",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-011",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-015",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-016",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-020",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-021",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-022",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-031",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-10-037",
+      "category": "Native iOS required",
+      "limitation": "No iOS runtime device; iOS export and source interaction smoke do not prove native visual behavior."
+    },
+    {
+      "id": "B138-10-046",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-11-013",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-11-014",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-11-015",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-11-019",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-15-036",
+      "category": "Independent review required",
+      "limitation": "174 deployed versus 170 local; 141 runtime and 25 generation differences are not approved in the B138 strict contract"
+    },
+    {
+      "id": "B138-17-003",
+      "category": "Native iOS required",
+      "limitation": "No iOS/physical device or real push test environment; emulator/demo cannot establish this."
+    },
+    {
+      "id": "B138-17-004",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-005",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-006",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-008",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-013",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-014",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-015",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-017",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-018",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-020",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-021",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-022",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-025",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-027",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-029",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-030",
+      "category": "Emulator executable",
+      "limitation": "No final item-specific verification receipt"
+    },
+    {
+      "id": "B138-17-031",
+      "category": "Real push required",
+      "limitation": "No iOS/physical device or real push test environment; emulator/demo cannot establish this."
+    }
+  ]
+}

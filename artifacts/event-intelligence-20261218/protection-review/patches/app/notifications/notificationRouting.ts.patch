@@ -1,0 +1,24 @@
+--- historical/app/notifications/notificationRouting.ts
++++ active-b138/app/notifications/notificationRouting.ts
+@@ -37,6 +37,7 @@
+   'Events',
+   'EducationalActivityDetails',
+   'TraineeAttendance',
++  'PreceptorChangeRequest',
+   'TimeBalance',
+   'EmployeeManagement',
+   'RequestDetails',
+@@ -393,6 +394,13 @@
+     };
+   }
+ 
++  if (canonicalType === 'attendance' && data.entityType === 'preceptor_change_request') {
++    const requestId = firstId(data.entityId, data.requestId, data.relatedId);
++    if (!/^pcr_[a-f0-9]{40}$/.test(requestId)) return alertFallback(data, canonicalType, 'This request is no longer available.');
++    // The callable rechecks both requester identity and the live Supervisor duty.
++    return { route: 'PreceptorChangeRequest', params: { requestId }, sensitive: true, authorized: true, canonicalType };
++  }
++
+   if (canonicalType === 'attendance' && data.entityType === 'trainee_attendance') {
+     return {
+       route: 'TraineeAttendance',

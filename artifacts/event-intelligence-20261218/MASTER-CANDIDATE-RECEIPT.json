@@ -1,0 +1,115 @@
+{
+  "candidateCommit": "d6a332e3911f7e4dd709e687ca385299ab45464f",
+  "activeHistoricalB138Source": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "delivery": "B138 OTA only after independent review and owner approval",
+  "productionPublished": false,
+  "visualQualified": false,
+  "sourcePatch": "MASTER-CANDIDATE.patch",
+  "files": [
+    {
+      "path": "MASTER-FINAL-REVIEW.md",
+      "size": 3596,
+      "sha256": "6A00B11666AD6185EA0EEFB2AAF058002F28404D7B14486B7F10595606CBD139"
+    },
+    {
+      "path": "FINAL-ACCEPTANCE-CHECKLIST.md",
+      "size": 50343,
+      "sha256": "81581B986D1B6F82D63E25787E99725215011A5D7813075BEE95D9616A215220"
+    },
+    {
+      "path": "RESULT.json",
+      "size": 22969,
+      "sha256": "5C6A49CD441824A90C5A272C6076FC9AA320F18C189355B099A55776775FF557"
+    },
+    {
+      "path": "MASTER-AUDIT-CHECKPOINT.json",
+      "size": 1617,
+      "sha256": "712D7EEA76D819F2709D605EFA90376B278183D424C556F964D6A34124894AB9"
+    },
+    {
+      "path": "DIAGNOSTICS-VIEWAS-REVIEW.json",
+      "size": 1115,
+      "sha256": "2D3D794DA1351BB8731B92D64CADBC9A36538FECE608E56A4B193DEB8AA901A0"
+    },
+    {
+      "path": "SEVEN-REGRESSION-CLASSIFICATION.json",
+      "size": 2006,
+      "sha256": "6CC98241C5A23AA462CEB0DBDF58AEB06D85F3194D19BCA8D4D0727357594F53"
+    },
+    {
+      "path": "MASTER-CANDIDATE.patch",
+      "size": 88738,
+      "sha256": "A31D01406F7514CAFB51140E66237736463F8E273FA80BA427B348116B31DEBF"
+    },
+    {
+      "path": "master-23-regression-final.log",
+      "size": 1282,
+      "sha256": "53C4E7C1EDB0EA6F66AA95635556207C4EFC565B3BF861C3F1F916ADDFB01C38"
+    },
+    {
+      "path": "master-audit-offline-final.log",
+      "size": 202971,
+      "sha256": "00DCEA7BF87CC8F2B237655515C5B4A1F40916C15F6B8E2BA404FA3C4C237352"
+    },
+    {
+      "path": "master-audit-typecheck-final.log",
+      "size": 49,
+      "sha256": "BCCEB88A1263F100D29ACE7034B989FD748BEB2B744B2D7548E118968CA58600"
+    },
+    {
+      "path": "master-final-export-android.log",
+      "size": 3931,
+      "sha256": "2CB8153108F4A94B0B6B614B7555CCD589C170CA767B3ABCFFA47909CD997C88"
+    },
+    {
+      "path": "master-final-export-ios.log",
+      "size": 3248,
+      "sha256": "BE4A0C142D9833C8580C7E36FC028E0DC8AFA84C44F6A80A03C4C3D09B92724A"
+    },
+    {
+      "path": "master-audit-android-local-build.log",
+      "size": 45828,
+      "sha256": "C79DD429D832CFBE14D52C57FC699EC6516CEC4EB0FF11FBB33954D8FA7E5EE9"
+    },
+    {
+      "path": "REVIEWED-LIVE-INFRASTRUCTURE.json",
+      "size": 180745,
+      "sha256": "A4652BD3025294F2DFD4FA617CA1A561E9346C9D3595F3D7EA0098384F954ECB"
+    },
+    {
+      "path": "FIREBASE-LIVE-EVIDENCE-RECOVERY.json",
+      "size": 10107,
+      "sha256": "3FA5116D95521D9DA735701AA01941B77944B8F6918778BFAFEBFD434478D2D3"
+    },
+    {
+      "path": "RELEASE-BLOCKERS.json",
+      "size": 3153,
+      "sha256": "C27C2AEDA4FC9A45E478F8FB1E01CF7E94AAE246050B257CC8A697A48564BC30"
+    },
+    {
+      "path": "MISSING-EVIDENCE.json",
+      "size": 1038,
+      "sha256": "1683CBB8C4C6C5B697924C65FEA7333C9C1C0C00A50125F9BB80A61AAA5521FF"
+    },
+    {
+      "path": "VISUAL-EVIDENCE-INDEX.json",
+      "size": 2286,
+      "sha256": "0FF4B542ECC5C3C585CAF453ECFFC43C0FCCDB7EC3CBD1AA266C072111D54FD4"
+    },
+    {
+      "path": "seven-regressions/results.json",
+      "size": 5677,
+      "sha256": "671B2F3EE61DCFFB2BC3E2944A333D0B19F754B844C5A3AB604B5AB18077495B"
+    },
+    {
+      "path": "master-final-export-android/_expo/static/js/android/index-7ca3f97e4185fa30496cf2464df94fc9.hbc",
+      "size": 12771699,
+      "sha256": "5A1AA0862CB467D923838FAEAA8E26659E0AFBA24C68CF32A3B112FC034F62FC"
+    },
+    {
+      "path": "master-final-export-ios/_expo/static/js/ios/index-e0243f7e6af4d371c47bf08ef8015a3f.hbc",
+      "size": 12750847,
+      "sha256": "BC69A94DDE7641E6DDA5AF8448E262D81BF5F479F75E6152467DBC1661772CC3"
+    }
+  ]
+}

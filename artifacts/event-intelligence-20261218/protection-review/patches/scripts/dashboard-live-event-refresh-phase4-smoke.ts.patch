@@ -1,0 +1,13 @@
+--- active-b138/scripts/dashboard-live-event-refresh-phase4-smoke.ts
++++ candidate/scripts/dashboard-live-event-refresh-phase4-smoke.ts
+@@ -303,8 +303,8 @@
+ ok(dashboardSource.includes('loadDashboardImpactMap(eventDates)'), 'Dashboard load path uses the listener-aware impact map');
+ ok(dashboardSource.includes('liveEventSnapshotReadyDatesRef.current.has(date)'), 'full/light loads reuse live Event listener snapshots when available');
+ ok(dashboardSource.includes('loadConfirmedBookingLeaveImpactMapStrict([date])'), 'targeted Event refresh keeps Booking Leave reconciliation strict');
+-ok(dashboardSource.includes('onOperationalEventCommitted={(eventId, event) => commitOperationalEventToDashboard(eventId, event)}'), 'Quick Code Change commits directly into targeted Dashboard reconciliation');
+-ok(dashboardSource.includes('onOperationalEventCommitted?.(mutation.eventId, mutation.event);'), 'Quick Code Change no longer requests a full Dashboard reload after callable ACK');
++ok(dashboardSource.includes("source: 'dashboard_quick_code_change'") && dashboardSource.includes('navigateAfterCoverageModalDismiss('), 'Quick Code Change opens the shared Events form before the protected commit');
++ok(dashboardSource.includes('commitOperationalEventToDashboard(eventId, event);'), 'committed Event signals retain targeted Dashboard reconciliation');
+ 
+ const listenerStart = dashboardSource.indexOf('const liveEventDatesKey = useMemo');
+ // Scope this legacy-listener invariant to the legacy listener itself. The

@@ -1,0 +1,15 @@
+{
+  "decision": "OWNER_ACCEPTED_MANUAL_QA_DEFERRAL",
+  "authority": "C:/Users/abdul/.codex/attachments/69007fe0-59d7-4e16-a0d2-c91f1f103cd0/Pasted text.txt",
+  "target": "B138 OTA on premium-store-candidate, Android and iOS",
+  "deferred": [
+    "Physical Android QA",
+    "Native iOS QA",
+    "Real Push QA",
+    "Manual interactive notification testing",
+    "Remaining manual visual and interaction scenarios"
+  ],
+  "statusOfDeferredTests": "NOT_RUN",
+  "automatedAndSecurityGatesRemainMandatory": true,
+  "limitation": "The OTA can be verified as published and available; operation on employee devices has not been established by this deferral."
+}

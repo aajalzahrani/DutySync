@@ -1,0 +1,15 @@
+{
+  "status": "VERIFIED",
+  "checkedUtc": "2026-12-21T03:43:53.851030+00:00",
+  "activeGroup": "ea295946-c223-468c-93aa-b04bd3b716c1",
+  "channelMappingUnchanged": true,
+  "androidAndIosActive": true,
+  "runtime": "1.28.88",
+  "sourceCommit": "1a8c0586fe389d06ace94a98f8de5064ebf5f337",
+  "firebaseMetadataUnchanged": true,
+  "firebaseFunctions": 174,
+  "firebaseWritesPerformed": false,
+  "manualDeviceQa": "OWNER_ACCEPTED_MANUAL_QA_DEFERRAL",
+  "employeeDeviceOperationVerified": false,
+  "measurementSchedulesChanged": false
+}

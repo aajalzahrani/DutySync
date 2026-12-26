@@ -1,0 +1,32 @@
+[
+  {
+    "check": "typecheck",
+    "exit": 0,
+    "log": "artifacts\\event-intelligence-20261218\\final-typecheck-20261220.log"
+  },
+  {
+    "check": "master-regression",
+    "exit": 0,
+    "log": "artifacts\\event-intelligence-20261218\\final-master-regression-20261220.log"
+  },
+  {
+    "check": "firebase-offline",
+    "exit": 0,
+    "log": "artifacts\\event-intelligence-20261218\\final-firebase-offline-20261220.log"
+  },
+  {
+    "check": "firebase-strict",
+    "exit": 1,
+    "log": "artifacts\\event-intelligence-20261218\\final-firebase-strict-20261220.log"
+  },
+  {
+    "check": "firebase-smoke",
+    "exit": 0,
+    "log": "artifacts\\event-intelligence-20261218\\final-firebase-smoke-20261220.log"
+  },
+  {
+    "check": "release-verify",
+    "exit": 0,
+    "log": "artifacts\\event-intelligence-20261218\\final-release-verify-20261220.log"
+  }
+]

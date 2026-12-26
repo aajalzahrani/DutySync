@@ -1,0 +1,11 @@
+--- active-b138/package.json
++++ candidate/package.json
+@@ -32,7 +32,7 @@
+     "firebase:release-gate": "node scripts/firebase-production-release-gate.js --mode strict",
+     "firebase:release-gate:offline": "node scripts/firebase-production-release-gate.js --mode offline",
+     "firebase:release-gate:predeploy": "node scripts/firebase-production-release-gate.js --mode predeploy",
+-    "firebase:release-gate:smoke": "node scripts/firebase-production-release-gate-smoke.js"
++    "firebase:release-gate:smoke": "node scripts/firebase-production-release-gate-b138-smoke.js"
+   },
+   "dependencies": {
+     "@expo/metro-runtime": "~6.1.2",

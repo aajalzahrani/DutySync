@@ -1,0 +1,505 @@
+--- historical/app/EventsScreen.tsx
++++ active-b138/app/EventsScreen.tsx
+@@ -1,3 +1,4 @@
++import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
+ import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+ import { useScreenAppearance } from './appearance/premiumScreenAppearance';
+ import { premiumScreenSlots } from './appearance/premiumScreenSlots';
+@@ -137,6 +138,7 @@
+   createEventDeepLinkGuard,
+   initialEventWorkflowState,
+   isActionableEvent,
++  isOwnerOrOperation,
+   resolveDeepLinkedEvent,
+   selectActionableEvents,
+ } from './events/eventWorkflow';
+@@ -345,8 +347,8 @@
+   const [nameSearchMessage, setNameSearchMessage] = useState('');
+   const [filtersVisible, setFiltersVisible] = useState(false);
+   const [loading, setLoading] = useState(canOpenEvents);
+-  const [pendingLoading, setPendingLoading] = useState(initialSection === 'pending' && canOpenEvents);
+-  const [pendingLoaded, setPendingLoaded] = useState(false);
++  const [pendingLoading, setPendingLoading] = useState(initialSection === 'pending' && canOpenEvents && isOwnerOrOperation(currentRole));
++  const [pendingLoaded, setPendingLoaded] = useState(canOpenEvents && !isOwnerOrOperation(currentRole));
+   const [refreshing, setRefreshing] = useState(false);
+   const [error, setError] = useState('');
+   const [pendingError, setPendingError] = useState('');
+@@ -486,12 +488,13 @@
+     setRangeEvents([]);
+     setTodayCache({ events: [], authoritative: false });
+     setPendingEvents([]);
+-    setPendingLoaded(false);
+-    setPendingLoading(defaultEventSectionForRole(currentRole) === 'pending' && canOpenEvents);
++    setPendingLoaded(canOpenEvents && !isOwnerOrOperation(currentRole));
++    setPendingLoading(defaultEventSectionForRole(currentRole) === 'pending' && canOpenEvents && isOwnerOrOperation(currentRole));
++    setPendingError('');
+     setRangeCanLoadMore(false);
+     setPendingCanLoadMore(false);
+     setScopeError('');
+-    // Event-only global action scope follows Operations for Line Manager.
++    // Global operational read scope remains independent of action authority.
+     // Do not make the pending Event feed depend on separate Directory hierarchy.
+     setManagedEmployeeIds([]);
+     setScopeReady(true);
+@@ -733,9 +736,22 @@
+   }
+ 
+   async function loadPendingDataset(asRefresh = false, mode: 'reset' | 'more' = 'reset') {
++    function clearPendingDataset() {
++      pendingLoadSequenceRef.current += 1;
++      setPendingEvents([]);
++      setPendingCanLoadMore(false);
++      setPendingLoaded(canOpenEvents);
++      setPendingError('');
++      setPendingLoading(false);
++      setLoadingMore(false);
++    }
++    // Preserve the explicit access/Supervisor boundary, then enforce action authority.
+     if (!canOpenEvents || currentRole === 'supervisor') {
+-      setPendingEvents([]);
+-      setPendingLoading(false);
++      clearPendingDataset();
++      return;
++    }
++    if (!isOwnerOrOperation(currentRole)) {
++      clearPendingDataset();
+       return;
+     }
+     if (demo) {
+@@ -1412,7 +1428,9 @@
+     filters.duration !== 'all',
+     filters.includeCancelled,
+   ].filter(Boolean).length;
+-  const emptySubtitle = filters.search || filters.eventType !== 'all' || filters.presentationStatus !== 'all' || filters.duration !== 'all'
++  const emptySubtitle = section === 'pending' && !isOwnerOrOperation(currentRole)
++    ? 'Review and closure are handled by Owner or Operation. View Events in Live, Upcoming or History.'
++    : filters.search || filters.eventType !== 'all' || filters.presentationStatus !== 'all' || filters.duration !== 'all'
+     ? 'No Events match the current filters.'
+     : section === 'pending'
+       ? pendingCanLoadMore ? 'Load more to check additional events.' : 'Nothing currently needs your action.'
+@@ -2053,6 +2071,7 @@
+     const prefillEmployeeId = String(prefill.employeeId || '').trim();
+     const prefillEmployeeName = String(prefill.employeeName || prefillEmployeeId || 'Employee').trim();
+     const prefillCode = String(prefill.code || '').trim();
++    const prefillOriginalArea = normalizeEventAreaKey(prefill.originalArea || prefill.area);
+     const prefillEventType = String(prefill.eventType || '').trim().toLowerCase();
+     const prefillHours = String(prefill.hours || '').trim();
+     const prefillAccess = resolveEventPrefillAccess({
+@@ -2082,15 +2101,16 @@
+       employeeId: prefillEmployeeId,
+       employeeName: prefillEmployeeName,
+       shiftCode: prefillCode,
+-      area: prefillArea,
++      area: prefillOriginalArea,
+       sourceDate: toIsoDate(prefillDate),
+       sourceShift: prefillShift,
+-      sourceLabel: String(prefill.source || '').trim().toLowerCase() === 'education_hub' ? 'Education Hub' : 'Dashboard',
++      sourceLabel: String(prefill.source || '').trim().toLowerCase().startsWith('education_hub') ? 'Education Hub' : 'Dashboard',
+       scheduleAssignment: String(prefill.scheduleAssignment || prefillCode || '').trim(),
+     });
+     setEmployeeLookup('');
+     setShowEmployeeSearch(false);
+     setOriginalShiftCode(prefillCode);
++    if (prefillEventType === 'code_change') setNewShiftCode(String(prefill.newShiftCode || '').trim().toUpperCase());
+     if (prefillHours) setHours(prefillHours);
+     setReason(String(prefill.reason || '').trim());
+     setNotes(String(prefill.notes || '').trim());
+@@ -2343,7 +2363,9 @@
+         setSuggestions([]);
+         return;
+       }
+-      const cacheKey = `${startIso}|${shift}|${area}`;
++      const scheduleRead = await openScheduleReadForCurrentMode(db);
++      const generation = scheduleRead.pin?.sequence ?? 'legacy';
++      const cacheKey = `${generation}|${startIso}|${shift}|${area}`;
+       let options = suggestionCacheRef.current.get(cacheKey);
+       if (!options) {
+         options = await coalesceRequest(
+@@ -2354,13 +2376,13 @@
+             shift,
+             area,
+           }, async (date, rosterType) => {
+-            const coverageKey = `${date}:${rosterType}`;
++            const coverageKey = `${generation}:${date}:${rosterType}`;
+             if (coverageDocumentCacheRef.current.has(coverageKey)) {
+               return coverageDocumentCacheRef.current.get(coverageKey) || null;
+             }
+             const coverage = await coalesceRequest(
+               `create-coverage:${createCacheIdentityRef.current}:${coverageKey}`,
+-              () => getCoverageDoc(date, rosterType),
++              () => getCoverageDoc(date, rosterType, scheduleRead),
+             );
+             setBoundedLocalCache(coverageDocumentCacheRef.current, coverageKey, coverage || null, 24);
+             return coverage || null;
+@@ -3619,12 +3641,16 @@
+   const details = error.details || ({} as any);
+   const slot = [details.date, details.shift ? capitalize(details.shift) : ''].filter(Boolean).join(' · ');
+   const target = [details.code, details.group ? String(details.group).toUpperCase() : ''].filter(Boolean).join(' · ');
++  const title = error.mutationCode === 'code_slot_conflict' ? 'That shift code is already in use'
++    : error.mutationCode === 'scope_denied' ? 'Access to this duty is restricted'
++      : error.mutationCode === 'stale_revision' ? 'This Event was updated'
++        : 'The Event could not be saved';
+   return (
+     <View style={s.mutationConflictCard} accessibilityLiveRegion="assertive">
+       <View style={s.mutationConflictIcon}><Ionicons name="shield-outline" size={22} color={appearanceColor(colors.coral, 'accent')} /></View>
+       <View style={{ flex: 1, minWidth: 0 }}>
+-        <Text style={s.mutationConflictKicker}>OPERATIONAL CONFLICT</Text>
+-        <Text style={s.mutationConflictTitle}>This shift changed before you saved</Text>
++        <Text style={s.mutationConflictKicker}>EVENT NEEDS ATTENTION</Text>
++        <Text style={s.mutationConflictTitle}>{title}</Text>
+         <Text style={s.mutationConflictText}>{error.message}</Text>
+         {!!slot && <Text style={s.mutationConflictMeta}>{slot}</Text>}
+         {!!target && <Text style={s.mutationConflictMeta}>{target}</Text>}
+@@ -3759,13 +3785,17 @@
+ 
+ async function loadScopedEmployeeSuggestions(
+   { eventType, startDate, shift, area }: { eventType: string; startDate: string; shift: ShiftKey; area: AreaKey },
+-  loadCoverage: (date: string, rosterType: string) => Promise<any | null> = getCoverageDoc,
++  loadCoverage?: (date: string, rosterType: string) => Promise<any | null>,
+ ) {
++  const read = loadCoverage ?? await (async () => {
++    const pinned = await openScheduleReadForCurrentMode(db);
++    return (date: string, rosterType: string) => getCoverageDoc(date, rosterType, pinned);
++  })();
+   const targetSlots = [{ date: startDate, shift, sourceLabel: 'Selected shift' }];
+ 
+   const rows: EmployeeOption[] = [];
+   for (const slot of targetSlots) {
+-    const docs = await Promise.all(rosterTypesForArea(area).map((rosterType) => loadCoverage(slot.date, rosterType)));
++    const docs = await Promise.all(rosterTypesForArea(area).map((rosterType) => read(slot.date, rosterType)));
+     docs.forEach((coverage: any) => {
+       const sourceRosterType = String(coverage?.rosterType || '').trim().toLowerCase();
+       const staff = getCoverageStaffForSlot(coverage, slot.shift);
+@@ -3793,8 +3823,8 @@
+   return dedupeEmployees(rows).slice(0, 80);
+ }
+ 
+-async function getCoverageDoc(date: string, rosterType: string) {
+-  const snap = await getDoc(doc(db, 'rosterDailyCoverage', `${date}_${rosterType}`));
++async function getCoverageDoc(date: string, rosterType: string, reads: Awaited<ReturnType<typeof openScheduleReadForCurrentMode>>) {
++  const snap = await reads.readDocument('rosterDailyCoverage', `${date}_${rosterType}`);
+   return snap.exists() ? snap.data() : null;
+ }
+ 
+@@ -3981,7 +4011,10 @@
+     prefill.shift || '',
+     prefill.code || '',
+     prefill.area || '',
++    prefill.originalArea || '',
+     prefill.eventType || '',
++    prefill.newShiftCode || '',
++    prefill.reason || '',
+     prefill.hours || '',
+     prefill.coverageClaimId || '',
+   ].join('|');
+
+--- active-b138/app/EventsScreen.tsx
++++ candidate/app/EventsScreen.tsx
+@@ -14,6 +14,7 @@
+   RefreshControl,
+   ScrollView,
+   StyleSheet,
++  TextInput as NativeTextInput,
+   Text,
+   TouchableOpacity,
+   View,
+@@ -103,6 +104,7 @@
+   eventOperationalSlotForSection,
+   operationalSlotOrdinal,
+   selectEventsForSection,
++  selectUnderReviewEvents,
+   sortHistoryEvents,
+   sortOperationalEvents,
+   sortPendingEvents,
+@@ -238,7 +240,7 @@
+ const HIT_SLOP_8 = { top: 8, bottom: 8, left: 8, right: 8 };
+ 
+ function defaultEventSectionForRole(role: string): EventSection {
+-  return role === 'owner' || role === 'operation' || role === 'line_manager' ? 'pending' : 'events';
++  return role === 'owner' || role === 'operation' ? 'pending' : role === 'line_manager' ? 'review' : 'events';
+ }
+ 
+ type EventTimelineRelation = 'current' | 'earlier' | 'upcoming' | 'history';
+@@ -301,6 +303,7 @@
+     ? getTabScreenContentBottomPadding({ bottomInset: insets.bottom, includesBottomSafeArea: true })
+     : 32;
+   const currentRole = roleKey(user?.role);
++  const actorUid = String(auth.currentUser?.uid || session.currentUser?.uid || user?.uid || '');
+   const demo = isDemoUser(user);
+   const actingSupervisorRequested = !demo && currentRole === 'employee' && route?.params?.actingSupervisor === true;
+   const actingEmployeeId = session.viewerEmployeeId || user?.employeeIdNormalized || user?.employeeId || user?.id || '';
+@@ -455,6 +458,7 @@
+ 
+   useEffect(() => {
+     const sessionIdentity = [
++      actorUid,
+       currentRole,
+       normalizeCanonicalEmployeeId(user?.employeeId),
+       demo ? 'demo' : 'live',
+@@ -499,12 +503,16 @@
+     setManagedEmployeeIds([]);
+     setScopeReady(true);
+ 
+-  }, [currentRole, demo, user?.employeeId]);
++  }, [actorUid, currentRole, demo, user?.employeeId]);
+ 
+   useEffect(() => {
+     // Global read does not depend on the separate manager decision scope.
++    // The native action queue needs only its pending dataset. Defer the
++    // independent range page until browsing starts; portal summaries still
++    // require it immediately.
++    if (section === 'pending' && !isPortalPresentation) return;
+     void loadRangeDataset(false, 'reset');
+-  }, [range.startDate, range.endDate, currentRole, user?.employeeId, exactSearchEmployeeId]);
++  }, [section, isPortalPresentation, range.startDate, range.endDate, currentRole, user?.employeeId, exactSearchEmployeeId]);
+ 
+   useEffect(() => {
+     if (section !== 'pending' || currentRole === 'supervisor' || !scopeReady) return;
+@@ -1240,6 +1248,7 @@
+ 
+   const sectionRows = useMemo(() => {
+     if (section === 'pending') return sortPendingEvents(applyEventFilters(pendingEvents as any, filters), operationalContext) as ShiftEvent[];
++    if (section === 'review') return applyEventFilters(selectUnderReviewEvents(rangeEvents, range, operationalContext) as any, filters) as ShiftEvent[];
+     const ranged = selectEventsForSection(rangeEvents as any, section === 'history' ? 'history' : section === 'upcoming' ? 'upcoming' : 'events', range, operationalContext) as ShiftEvent[];
+     const filtered = applyEventFilters(ranged as any, filters) as ShiftEvent[];
+     return section === 'history'
+@@ -1296,11 +1305,13 @@
+       setNameSearchMatches(candidates);
+       setNameSearchMessage(candidates.length ? '' : 'No names found. Try the first letters of a name.');
+     } catch {
+-      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current) {
++      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current
++        && sessionAtStart === sessionIdentityRef.current) {
+         setNameSearchMessage('Name search is unavailable. Please try again.');
+       }
+     } finally {
+-      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current) setNameSearchLoading(false);
++      if (sequence === nameSearchSequenceRef.current && screenMountedRef.current
++        && sessionAtStart === sessionIdentityRef.current) setNameSearchLoading(false);
+     }
+   }
+ 
+@@ -1319,6 +1330,19 @@
+   function submitEventsSearch() {
+     if (normalizeExactEmployeeSearch(filters.search)) applyExactEmployeeIdSearch();
+     else void findEmployeeByName();
++  }
++
++  function showMyEvents() {
++    const employeeId = normalizeIndexedEmployeeSearchId(user?.employeeId);
++    if (!employeeId || !canOpenEvents) return;
++    nameSearchSequenceRef.current += 1;
++    setNameSearchLoading(false);
++    setNameSearchMatches([]);
++    setNameSearchMessage('');
++    setSelectedNameSearch(null);
++    setFilters((current) => ({ ...current, search: employeeId }));
++    setExactSearchEmployeeId(employeeId);
++    selectSection('events');
+   }
+ 
+   function toggleBulkSelection(item: ShiftEvent) {
+@@ -1417,7 +1441,7 @@
+     : '—';
+   const isSectionLoading = section === 'pending' ? pendingLoading : loading;
+   const sectionError = section === 'pending' ? (scopeError || pendingError) : error;
+-  const emptyTitle = section === 'pending' ? (pendingCanLoadMore ? 'More events to review' : 'You are all caught up') : section === 'history' ? 'No History results' : section === 'upcoming' ? 'No upcoming events' : 'No live events';
++  const emptyTitle = section === 'pending' ? (pendingCanLoadMore ? 'More events to review' : 'You are all caught up') : section === 'review' ? 'No events under review' : section === 'history' ? 'No History results' : section === 'upcoming' ? 'No upcoming events' : 'No live events';
+   const activeFilterCount = [
+     filters.eventType !== 'all',
+     filters.presentationStatus !== 'all',
+@@ -1428,7 +1452,9 @@
+     filters.duration !== 'all',
+     filters.includeCancelled,
+   ].filter(Boolean).length;
+-  const emptySubtitle = section === 'pending' && !isOwnerOrOperation(currentRole)
++  const emptySubtitle = section === 'review'
++    ? rangeCanLoadMore ? 'Load more to check this period.' : 'No events are awaiting review in this period.'
++    : section === 'pending' && !isOwnerOrOperation(currentRole)
+     ? 'Review and closure are handled by Owner or Operation. View Events in Live, Upcoming or History.'
+     : filters.search || filters.eventType !== 'all' || filters.presentationStatus !== 'all' || filters.duration !== 'all'
+     ? 'No Events match the current filters.'
+@@ -1446,11 +1472,14 @@
+         ) : (
+           <EventCard
+             item={row.item}
++            inTimeline
+             actionRequired={!session.isViewAsActive && canTakeEventAction(row.item, currentRole, user?.employeeId, managedEmployeeIds)}
+             onPress={() => bulkSelectionMode ? toggleBulkSelection(row.item) : openEventDetails(row.item)}
+             onLongPress={canBulkSelect ? () => toggleBulkSelection(row.item) : undefined}
+             selectionMode={bulkSelectionMode}
+             selected={bulkSelectedIds.includes(row.item.id)}
++            featured={section === 'pending' && !bulkSelectionMode && !session.isViewAsActive
++              && isOwnerOrOperation(currentRole) && row.item.id === sectionRows[0]?.id}
+           />
+         )}
+         contentContainerStyle={[ui.scroll, { paddingBottom: tabContentBottom }]}
+@@ -1470,6 +1499,8 @@
+                 canCreate={canCreateEvent}
+                 onNewEvent={openNewEventModal}
+                 operationalContext={operationalContext}
++                section={section}
++                canAct={isOwnerOrOperation(currentRole)}
+               />
+             )}
+ 
+@@ -1478,15 +1509,16 @@
+             ) : (
+               <>
+                 <View style={s.workspaceCard}>
+-                  <View style={s.segmentedTabs}>
++                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.segmentedTabs} accessibilityLabel="Event sections">
+                     {[
+                       { key: 'pending', label: pendingLoaded
+                         ? `Needs Action (${pendingEvents.length}${pendingCanLoadMore ? '+' : ''})`
+                         : 'Needs Action' },
++                      { key: 'review', label: 'Under Review' },
+                       { key: 'events', label: 'Live' },
+                       { key: 'upcoming', label: 'Upcoming' },
+                       { key: 'history', label: 'History' },
+-                    ].map((item) => (
++                    ].filter((item) => item.key === 'review' ? !isOwnerOrOperation(currentRole) : item.key !== 'pending' || isOwnerOrOperation(currentRole)).map((item) => (
+                       <TouchableOpacity
+                         key={item.key}
+                         style={[s.segmentedTab, section === item.key && s.segmentedTabActive]}
+@@ -1497,13 +1529,20 @@
+                         <Text style={[s.segmentedTabText, section === item.key && s.segmentedTabTextActive]}>{item.label}</Text>
+                       </TouchableOpacity>
+                     ))}
+-                  </View>
++                  </ScrollView>
+ 
+                   <View style={s.filterHead}>
+                     <TouchableOpacity style={s.dateButton} onPress={() => setFiltersVisible(true)} activeOpacity={0.88} hitSlop={HIT_SLOP_8}>
+                       <Ionicons name="options-outline" size={18} color={appearanceColor(colors.coral, 'accent')} />
+                       <Text style={s.dateButtonText}>{activeFilterCount ? `Filters (${activeFilterCount})` : 'Filters'}</Text>
+                     </TouchableOpacity>
++                    {!!normalizeIndexedEmployeeSearchId(user?.employeeId) && canOpenEvents && (
++                      <TouchableOpacity accessibilityRole="button" accessibilityLabel="Show my Events"
++                        style={s.myEventsButton} onPress={showMyEvents} activeOpacity={0.86} hitSlop={HIT_SLOP_8}>
++                        <Ionicons name="person-outline" size={16} color={appearanceColor(colors.navy, 'text')} />
++                        <Text style={s.myEventsButtonText}>My Events</Text>
++                      </TouchableOpacity>
++                    )}
+                     {canBulkSelect && (
+                       <TouchableOpacity
+                         accessibilityRole="button"
+@@ -1566,7 +1605,7 @@
+                   )}
+                   <View style={s.searchShell}>
+                     <Ionicons name="search-outline" size={17} color={appearanceColor(colors.mutedText, 'secondary')} />
+-                    <TextInput
++                    <NativeTextInput
+                       style={s.searchInput}
+                       value={filters.search}
+                       onChangeText={(search) => {
+@@ -2037,7 +2076,7 @@
+   }, [selectedEmployee?.employeeId, eventType, startIso, durationDays, shift, area, newShiftCode, code, hours, reason, notes]);
+ 
+   useEffect(() => {
+-    const identity = normalizeCanonicalEmployeeId(user?.employeeId);
++    const identity = `${String(auth.currentUser?.uid || user?.uid || '')}|${normalizeCanonicalEmployeeId(user?.employeeId)}`;
+     if (createCacheIdentityRef.current === identity) return;
+     createCacheIdentityRef.current = identity;
+     suggestionCacheRef.current.clear();
+@@ -2048,7 +2087,7 @@
+     employeeLookupSequenceRef.current += 1;
+     scheduleContextSequenceRef.current += 1;
+     traineeCoverageSequenceRef.current += 1;
+-  }, [user?.employeeId]);
++  }, [user?.uid, user?.employeeId]);
+ 
+   useEffect(() => {
+     if (!visible) {
+@@ -3510,15 +3549,29 @@
+   canCreate,
+   onNewEvent,
+   operationalContext,
++  section,
++  canAct,
+ }: {
+   navigation: any;
+   showBack: boolean;
+   canCreate: boolean;
+   onNewEvent: () => void;
+   operationalContext: EventsOperationalContext;
++  section: EventSection;
++  canAct: boolean;
+ }) {
+   const s = useScreenAppearance(baseScreenStyles,premiumScreenSlots['app/EventsScreen.tsx']);
+   const isNight = operationalContext.shift === 'night';
++  const focus = section === 'pending'
++    ? canAct ? { title: 'Your actions', detail: 'Review what needs you now' }
++      : { title: 'Events to review', detail: 'Follow the current decisions' }
++    : section === 'review'
++      ? { title: 'Under review', detail: 'Follow decisions in this period' }
++    : section === 'history'
++      ? { title: 'Event history', detail: 'See what was completed' }
++      : section === 'upcoming'
++        ? { title: 'Coming up', detail: 'See the next changes' }
++        : { title: 'Live events', detail: 'Follow changes as they happen' };
+   return (
+     <LinearGradient
+       colors={[colors.navy3, colors.navy, '#173E74']}
+@@ -3561,9 +3614,9 @@
+ 
+       <View style={s.heroContentRow}>
+         <View style={s.heroCopy}>
+-          <Text style={s.heroKicker}>SHIFT OPERATIONS</Text>
+-          <Text style={s.heroTitle}>Shift Events</Text>
+-          <Text style={s.heroSubtitle}>Changes, approvals & schedule impact</Text>
++          <Text style={s.heroKicker}>EVENT INTELLIGENCE</Text>
++          <Text style={s.heroTitle}>{focus.title}</Text>
++          <Text style={s.heroSubtitle}>{focus.detail}</Text>
+         </View>
+ 
+         <EventWorkspaceHeroGraphic night={isNight} />
+@@ -4198,7 +4251,7 @@
+ }
+ 
+ const baseScreenStyles = StyleSheet.create({
+-  eventsHero: { borderRadius: 28, padding: 15, marginBottom: 12, minHeight: 206, overflow: 'hidden', ...shadow.soft },
++  eventsHero: { borderRadius: 28, padding: 14, marginBottom: 10, minHeight: 182, overflow: 'hidden', ...shadow.soft },
+   heroOrbLarge: { position: 'absolute', width: 214, height: 214, borderRadius: 107, right: -90, top: -104 },
+   heroOrbLargeDay: { backgroundColor: 'rgba(245,166,35,0.14)' },
+   heroOrbLargeNight: { backgroundColor: 'rgba(102,81,199,0.20)' },
+@@ -4212,12 +4265,12 @@
+   heroBrandText: { color: 'rgba(255,255,255,0.86)', fontSize: 11.5, fontWeight: '900' },
+   heroCreateButton: { minHeight: 36, borderRadius: 13, backgroundColor: 'rgba(255,111,97,0.90)', paddingHorizontal: 11, flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: 1, borderColor: 'rgba(255,181,171,0.24)' },
+   heroCreateTitle: { color: colors.white, fontSize: 12.5, fontWeight: '900' },
+-  heroContentRow: { minHeight: 104, flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
++  heroContentRow: { minHeight: 84, flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 2 },
+   heroCopy: { flex: 1, minWidth: 0, paddingRight: 3 },
+   heroKicker: { color: '#FFB0A6', fontSize: 9.5, lineHeight: 13, fontWeight: '900', letterSpacing: 0.9 },
+   heroTitle: { color: colors.white, fontSize: 31, lineHeight: 35, fontWeight: '900', letterSpacing: -0.9, marginTop: 2 },
+   heroSubtitle: { color: 'rgba(255,255,255,0.68)', fontSize: 11.5, lineHeight: 16, fontWeight: '700', marginTop: 3, maxWidth: 190 },
+-  heroVisual: { width: 124, height: 96, flexShrink: 0, position: 'relative', alignItems: 'center', justifyContent: 'center' },
++  heroVisual: { width: 112, height: 82, flexShrink: 0, position: 'relative', alignItems: 'center', justifyContent: 'center' },
+   heroVisualOrbitOuter: { position: 'absolute', width: 108, height: 82, borderRadius: 42, borderWidth: 1, borderColor: 'rgba(169,216,255,0.18)' },
+   heroVisualOrbitInner: { position: 'absolute', width: 78, height: 58, borderRadius: 30, borderWidth: 1, borderColor: 'rgba(255,255,255,0.10)' },
+   heroShiftCard: { position: 'absolute', width: 56, height: 42, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.11)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.13)', padding: 7 },
+@@ -4246,11 +4299,13 @@
+   heroPulseDotActive: { left: '48%', width: 6, height: 6, borderRadius: 3, backgroundColor: 'rgba(255,111,97,0.92)' },
+   heroPulseDotLast: { right: 4 },
+   workspaceCard: { backgroundColor: colors.white, borderRadius: 22, borderWidth: 1, borderColor: colors.lightBorder, padding: 11, marginBottom: 14, ...shadow.soft },
+-  segmentedTabs: { flexDirection: 'row', gap: 4, borderRadius: 17, backgroundColor: colors.cream2, padding: 3, marginBottom: 13 },
+-  segmentedTab: { flex: 1, minHeight: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
++  segmentedTabs: { flexDirection: 'row', gap: 5, borderRadius: 17, backgroundColor: colors.cream2, padding: 3, marginBottom: 13, alignItems: 'center' },
++  segmentedTab: { minHeight: 40, borderRadius: 14, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12 },
+   segmentedTabActive: { backgroundColor: colors.navy, ...shadow.soft },
+   segmentedTabText: { color: eventExperienceColors.mutedText, fontSize: 13.5, fontWeight: '900', textAlign: 'center' },
+   segmentedTabTextActive: { color: colors.white },
++  myEventsButton: { minHeight: 38, borderRadius: 13, backgroundColor: colors.cream2, paddingHorizontal: 10, flexDirection: 'row', alignItems: 'center', gap: 5 },
++  myEventsButtonText: { color: colors.navy, fontSize: 12, fontWeight: '900' },
+   rangeSearchRow: { flexDirection: 'row', marginTop: 8 },
+   rangePill: { minHeight: 38, borderRadius: 15, paddingHorizontal: 11, backgroundColor: colors.cream2, flexDirection: 'row', alignItems: 'center', gap: 7, flexWrap: 'wrap' },
+   shiftIdentityChip: { alignSelf: 'flex-start', minHeight: 30, borderRadius: 999, borderWidth: 1, paddingHorizontal: 9, paddingVertical: 5, flexDirection: 'row', alignItems: 'center', gap: 5 },
+@@ -4297,7 +4352,7 @@
+   reviewSummaryKicker: { color: colors.purple, fontSize: 9, fontWeight: '900', letterSpacing: 0.9 },
+   reviewSummaryTitle: { color: colors.text, fontSize: 15.5, lineHeight: 19, fontWeight: '900', marginTop: 2 },
+   reviewSummarySub: { color: eventExperienceColors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 2 },
+-  filterHead: { flexDirection: 'row', gap: 10, alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
++  filterHead: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center', marginBottom: 12 },
+   dateButton: { flex: 1, minHeight: 48, borderRadius: 18, backgroundColor: colors.cream2, borderWidth: 1, borderColor: colors.lightBorder, paddingHorizontal: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
+   dateButtonText: { color: colors.text, fontSize: 12.5, fontWeight: '900', flexShrink: 1 },
+   newButton: { minHeight: 48, borderRadius: 18, backgroundColor: colors.navy, paddingHorizontal: 14, flexDirection: 'row', alignItems: 'center', gap: 6 },

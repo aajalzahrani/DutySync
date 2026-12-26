@@ -1,0 +1,42 @@
+--- historical/functions/shared/domain/scheduleCodes.js
++++ active-b138/functions/shared/domain/scheduleCodes.js
+@@ -7,7 +7,7 @@
+   "SL", "TO", "PL", "BL", "STL", "EXL", "UL", "DL", "ML", "PTL",
+   "MTL", "MTEL", "ACL", "MX", "GSO", "BLS", "NRP", "ACLS", "PALS",
+ ]);
+-const NINE_DUTY_EXACT_CODES = new Set(["ED", "P1", "P7", "P11", "P15", "RH1", "BR1", "C1", "OR"]);
++const NINE_DUTY_EXACT_CODES = new Set(["ED", "P1", "P5", "P7", "P11", "P15", "RH1", "BR1", "C1", "OR"]);
+ const EDUCATION_WEEKEND_MIN_9D_DAYS = 3;
+ const SUPERVISOR_DAY_CODES = new Set(["DS", "AD", "PD", "GDS"]);
+ const SUPERVISOR_NIGHT_CODES = new Set(["NS", "AN", "PN", "GNS"]);
+@@ -426,6 +426,21 @@
+   const rosterType = normalizeRosterType(options.rosterType || options.sourceRosterType);
+   if (!code) return baseResult(code);
+ 
++  // Owner-confirmed roster semantics. Recognition is not a timed assignment.
++  if (code === "MS") return classified(code, {
++    classification: "mid_shift", category: "mid_shift", area: standardArea(rosterType),
++    durationHours: 12, isWorking: true, displayLabel: "MidShift", timingPolicy: "variable",
++  });
++  if (code === "P5" || code === "P17") return classified(code, {
++    classification: "clinic", category: "pft", area: "ambulatory", shift: "day",
++    durationHours: code === "P5" ? 9 : 12, isWorking: true, isNineDuty: code === "P5",
++    displayLabel: "PFT", timingPolicy: "fixed",
++  });
++  if (code === "GOODLUCK") return classified(code, {
++    classification: "last_working_day", category: "last_working_day",
++    displayLabel: "Last Working Day", timingPolicy: "marker",
++  });
++
+   if (OUT_OF_SERVICE_CODES.has(code)) {
+     return classified(code, {
+       classification: "out_of_service",
+@@ -655,7 +670,7 @@
+ 
+ function isCoverageCode(code, options) {
+   const result = classifyScheduleCode(code, options);
+-  return result.isWorking && !result.isOrientee && !result.isOutOfService;
++  return result.isWorking && result.timingPolicy !== "variable" && !result.isOrientee && !result.isOutOfService;
+ }
+ 
+ function getShiftForCode(code, options) {

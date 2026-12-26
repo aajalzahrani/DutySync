@@ -1,0 +1,183 @@
+--- historical/functions/index.js
++++ active-b138/functions/index.js
+@@ -48,6 +48,7 @@
+   isValidExpoPushToken,
+   maskPushToken,
+   notificationEligibility,
++  notificationDocumentId,
+   registerDevice,
+   updateOwnedDevice,
+ } = require('./notificationReliability');
+@@ -223,6 +224,8 @@
+   todayIsoRiyadh,
+   isEducation9DCode,
+   scheduleDailyProgressTimeoutTask: enqueueDailyClinicalProgressTimeoutTask,
++  loadEffectivePreceptorAuthority: (dateKey) => traineeAttendanceHandler.loadEffectivePreceptorAuthority(dateKey),
++  assertEffectivePreceptorAuthority: (transaction, relationship) => traineeAttendanceHandler.assertEffectivePreceptorAuthority(transaction, relationship),
+ });
+ 
+ const educationalActivityFunctions = createEducationalActivitiesFunctions({
+@@ -287,6 +290,7 @@
+   createNotificationOnce,
+   scheduleAutoCheckoutTask: enqueueTraineeAttendanceAutoCheckoutTask,
+   scheduleBreakTimeoutTask: enqueueTraineeAttendanceBreakTimeoutTask,
++  verifyEducatorHubReadAccess: (context) => educatorHubHandler({ action: "access" }, context),
+ });
+ const traineeAttendanceCallable = createTraineeAttendanceCallable({
+   handler: traineeAttendanceHandler,
+@@ -305,6 +309,7 @@
+   canonicalEmployeeId,
+   evaluateEmployeeAccess,
+   isEducation9DCode,
++  verifyEducatorHubAccess: (context) => educatorHubHandler({ action: "access" }, context),
+ });
+ const educatorSummativeCallable = createEducatorSummativeCallable({
+   handler: educatorSummativeHandler,
+@@ -1269,7 +1274,7 @@
+   };
+ });
+ 
+-exports.createSwapRequest = functions.https.onCall(async (requestOrData, responseOrContext) => {
++exports.createSwapRequest = onCall({ memory: '512MiB', concurrency: 4, cpu: 1, timeoutSeconds: 60, maxInstances: 20, minInstances: 0 }, async (requestOrData, responseOrContext) => {
+   const { payload, context } = normalizeCallableInvocation(requestOrData, responseOrContext);
+   const requestShape = String(payload.requestShape || 'single').trim().toLowerCase();
+   const discoveryOnly = payload.discoveryOnly === true;
+@@ -3027,11 +3032,54 @@
+     if (!after || String(after.status || "active").toLowerCase() === "inactive") return null;
+ 
+     const before = change.before.exists ? (change.before.data() || {}) : {};
+-    const beforeTrainerKey = normalizeTrainerAssignmentText(before.trainerEmployeeIdNormalized || before.trainerEmployeeId || before.trainerName).toLowerCase();
++    // A confirmed weekend request commits the Orientee notification with the
++    // assignment itself. Verify that evidence before suppressing a duplicate.
++    const requestId = String(after.preceptorChangeRequestId || '');
++    if (/^pcr_[a-f0-9]{40}$/.test(requestId)) {
++      const key = `preceptor-change:${requestId}:approved`;
++      const [request, notice] = await Promise.all([
++        db.collection('educatorHub').doc('preceptorChanges').collection('requests').doc(requestId).get(),
++        db.collection('notifications').doc(notificationDocumentId(key)).get(),
++      ]);
++      const r = request.data() || {}, n = notice.data() || {};
++      if (r.status === 'approved' && r.assignmentDocumentId === context.params.assignmentId && r.assignmentRevision === after.revision &&
++          r.replacementEmployeeId === after.trainerEmployeeIdNormalized && r.traineeEmployeeId === after.orienteeEmployeeIdNormalized &&
++          notice.exists && n.eventKey === key && n.recipientEmployeeId === r.traineeEmployeeId) {
++        // The earlier Preceptor and new Preceptor receive a separate, deduplicated
++        // notice. Use the established notification authority rather than aliases.
++        const current = await db.collection('orienteeManualAssignments').doc(context.params.assignmentId).get();
++        if (!current.exists || current.data()?.revision !== after.revision) return null;
++        for (const target of [{ id: r.preceptorEmployeeId, assigned: false }, { id: r.replacementEmployeeId, assigned: true }]) {
++          if (!target.id || target.id === r.traineeEmployeeId) continue;
++          const recipient = await getEmployeeForPush(target.id);
++          if (!recipient || !isEligibleNotificationRecipient(recipient.data || {}, new Date())) continue;
++          const title = target.assigned ? 'New Preceptor Assignment' : 'Preceptor Assignment Updated';
++          const body = target.assigned ? `You have a new Orientee assignment for ${r.date}. Check your current assignments.` : `An Orientee assignment for ${r.date} has changed. Check your current assignments.`;
++          await createNotificationOnce({ db, admin, eventKey: `preceptor-change:${requestId}:${target.assigned ? 'assigned' : 'released'}:${target.id}`,
++            recipientEmployeeId: target.id, type: 'trainer_updated', title, body, pushTitle: title, pushBody: body,
++            entityType: 'orientee_manual_assignment', entityId: context.params.assignmentId, targetRoute: 'Alerts',
++            data: { assignmentId: context.params.assignmentId, relatedId: context.params.assignmentId, category: 'orientee', eventDate: r.date,
++              delivery: { inApp: true, push: true }, shouldPush: true, priority: 'normal' } });
++        }
++        return null;
++      }
++    }
++    const priorityIds = after.educatorPriorityVersion === 1
++      ? require('./eventTraineeCoverage').educatorSupersededCoverageEventIds(after) : null;
++    const priority = !!priorityIds?.size;
++    if (priority) {
++      // Retried/out-of-order trigger deliveries must not announce an obsolete choice.
++      const current = await db.collection("orienteeManualAssignments").doc(context.params.assignmentId).get();
++      if (!current.exists || current.data()?.status !== 'active'
++        || current.data()?.revision !== after.revision
++        || current.data()?.lastClientRequestId !== after.lastClientRequestId) return null;
++    }
++    const beforeTrainerKey = normalizeTrainerAssignmentText(priority ? after.educatorPreviousTrainerEmployeeId
++      : before.trainerEmployeeIdNormalized || before.trainerEmployeeId || before.trainerName).toLowerCase();
+     const afterTrainerKey = normalizeTrainerAssignmentText(after.trainerEmployeeIdNormalized || after.trainerEmployeeId || after.trainerName).toLowerCase();
+     if (!afterTrainerKey || beforeTrainerKey === afterTrainerKey) return null;
+     const orienteeCode = normalizeTrainerAssignmentText(after.orienteeCode || after.shiftCode).toUpperCase();
+-    if (!orienteeCode.startsWith('O')) return null;
++    if (!orienteeCode.startsWith('O') && !(priority && /^9O[LRSH]/.test(orienteeCode))) return null;
+ 
+     const recipientId = await findOrienteeNotificationRecipient(after);
+     if (!recipientId) {
+@@ -3047,7 +3095,7 @@
+     await createNotificationOnce({
+       db,
+       admin,
+-      eventKey: `trainer_updated:${recipientId}:${context.params.assignmentId}:${afterTrainerKey}`,
++      eventKey: `trainer_updated:${recipientId}:${context.params.assignmentId}:${priority ? `${after.revision}:` : ''}${afterTrainerKey}`,
+       recipientEmployeeId: recipientId,
+       type: 'trainer_updated',
+       title: 'Preceptor Updated',
+@@ -3071,6 +3119,33 @@
+         trainerName: newTrainerDisplayName,
+       },
+     });
++    if (priority) {
++      // Match the established Event coverage recipient pattern. Existing ordinary
++      // manual assignments keep their historical trainee-only notification path.
++      const date = normalizeDateString(after.date);
++      const trainerIds = [
++        { id: eventRecipientId(after.educatorPreviousTrainerEmployeeId), action: 'released' },
++        { id: eventRecipientId(after.trainerEmployeeIdNormalized || after.trainerEmployeeId), action: 'assigned' },
++      ];
++      for (const target of trainerIds) {
++        if (!target.id || target.id === recipientId) continue;
++        const targetRecipient = await getEmployeeForPush(target.id);
++        if (!targetRecipient || !isEligibleNotificationRecipient(targetRecipient.data || {}, new Date())) continue;
++        const title = target.action === 'assigned' ? 'New Preceptor Assignment' : 'Preceptor Assignment Updated';
++        const body = target.action === 'assigned'
++          ? `You have a new orientee assignment for ${date}. Check your current assignments.`
++          : `An orientee assignment for ${date} has changed. Check your current assignments.`;
++        await createNotificationOnce({
++          db, admin,
++          eventKey: `trainer_updated:${target.id}:${context.params.assignmentId}:${after.revision}:${target.action}`,
++          recipientEmployeeId: target.id, type: 'trainer_updated', title, body,
++          pushTitle: title, pushBody: body,
++          entityType: 'orientee_manual_assignment', entityId: context.params.assignmentId, targetRoute: 'Alerts',
++          data: { assignmentId: context.params.assignmentId, relatedId: context.params.assignmentId,
++            category: 'orientee', eventDate: date, delivery: { inApp: true, push: true }, shouldPush: true, priority: 'normal' },
++        });
++      }
++    }
+     return null;
+   });
+ 
+@@ -3185,13 +3260,32 @@
+   const currentSnapshot = await db.collection("shiftEvents").doc(eventId).get();
+   if (!currentSnapshot.exists || coverageRowsFingerprint(currentSnapshot.data() || {}, ACTIVE_EVENT_STATUSES) !== next) return;
+   const plans = buildEventTraineeCoverageNotificationPlan({ eventId, before, after, activeStatuses: ACTIVE_EVENT_STATUSES });
++  const coverageByDocument = new Map();
+   for (const plan of plans) {
+-    // No notification from unverified Event rows. Ensure active coverage was
+-    // actually persisted by the authoritative Event transaction.
+-    if (plan.coverageDocumentId && plan.action === "assigned") {
+-      const coverageSnap = await db.collection("traineeEventTrainerCoverage").doc(plan.coverageDocumentId).get();
+-      const state = coverageSnap.exists ? coverageSnap.data() || {} : {};
+-      if (!(Array.isArray(state.layers) && state.layers.some((layer) =>
++    // No new query or listener: reuse the committed coverage point read and
++    // consult the exact override assignment only when the server stored a pointer.
++    if (plan.coverageDocumentId) {
++      if (!coverageByDocument.has(plan.coverageDocumentId)) {
++        const coverageSnap = await db.collection("traineeEventTrainerCoverage").doc(plan.coverageDocumentId).get();
++        const state = coverageSnap.exists ? coverageSnap.data() || {} : {};
++        let suppressed = false;
++        const assignmentId = state.educatorPriorityAssignmentId;
++        if (typeof assignmentId === 'string' && /^[A-Za-z0-9_-]{1,180}$/.test(assignmentId)) {
++          const assignmentSnap = await db.collection("orienteeManualAssignments").doc(assignmentId).get();
++          const assignment = assignmentSnap.exists ? assignmentSnap.data() || {} : {};
++          suppressed = assignment.status === 'active' && assignment.date === state.date
++            && assignment.orienteeKey === state.orienteeKey
++            && canonicalEmployeeId(assignment.orienteeEmployeeIdNormalized || assignment.orienteeEmployeeId) === canonicalEmployeeId(state.traineeEmployeeId)
++            && require('./eventTraineeCoverage').educatorSupersededCoverageEventIds(assignment)?.has(eventId) === true
++            && !(Array.isArray(state.layers) && state.layers.some((layer) => layer?.sourceEventId === eventId
++              && Number.isSafeInteger(layer.educatorAssignmentRevision) && layer.educatorAssignmentRevision === assignment.revision));
++        }
++        coverageByDocument.set(plan.coverageDocumentId, { state, suppressed });
++      }
++      const { state, suppressed } = coverageByDocument.get(plan.coverageDocumentId);
++      if (suppressed) continue;
++      // Ensure active coverage was actually persisted by the authoritative Event transaction.
++      if (plan.action === "assigned" && !(Array.isArray(state.layers) && state.layers.some((layer) =>
+         String(layer.sourceEventId || "") === eventId
+         && String(layer.replacementTrainerEmployeeId || "") === plan.replacementTrainerEmployeeId))) {
+         throw new Error("event_trainee_coverage_commit_not_visible");

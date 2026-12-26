@@ -1,0 +1,53 @@
+{
+  "diff": [
+    {
+      "role": "owner",
+      "changes": {}
+    },
+    {
+      "role": "operation",
+      "changes": {}
+    },
+    {
+      "role": "line_manager",
+      "changes": {
+        "defaultSection": {
+          "before": "live",
+          "after": "under_review"
+        },
+        "pendingVisibility": {
+          "before": "scoped range only",
+          "after": "under_review in scoped range"
+        }
+      }
+    },
+    {
+      "role": "supervisor",
+      "changes": {
+        "pendingVisibility": {
+          "before": "scoped range only",
+          "after": "under_review in scoped range"
+        }
+      }
+    },
+    {
+      "role": "educator",
+      "changes": {}
+    },
+    {
+      "role": "preceptor",
+      "changes": {}
+    },
+    {
+      "role": "trainee",
+      "changes": {}
+    },
+    {
+      "role": "read_only",
+      "changes": {}
+    }
+  ],
+  "authorizationChanged": false,
+  "querySurfaceChanged": false,
+  "note": "Line Manager gained an in-memory tracking view over its existing scoped range dataset; no Rules, callable, query or mutation change."
+}

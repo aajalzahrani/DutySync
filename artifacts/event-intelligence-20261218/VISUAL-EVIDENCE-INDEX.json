@@ -1,0 +1,64 @@
+{
+  "screenshots": [
+    {
+      "file": "b138-final-login.png",
+      "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+      "environment": "Pixel 9 Android emulator, B138 local debug client + candidate Metro, synthetic Demo",
+      "state": "B138 login"
+    },
+    {
+      "file": "b138-final-events.png",
+      "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+      "environment": "Pixel 9 Android emulator, B138 local debug client + candidate Metro, synthetic Demo",
+      "state": "Under Review empty state"
+    },
+    {
+      "file": "b138-final-live.png",
+      "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+      "environment": "Pixel 9 Android emulator, B138 local debug client + candidate Metro, synthetic Demo",
+      "state": "Light Live nonempty event card"
+    },
+    {
+      "file": "b138-final-detail.png",
+      "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+      "environment": "Pixel 9 Android emulator, B138 local debug client + candidate Metro, synthetic Demo",
+      "state": "Light event detail and journey"
+    },
+    {
+      "file": "b138-final-live-dark.png",
+      "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+      "environment": "Pixel 9 Android emulator, B138 local debug client + candidate Metro, synthetic Demo",
+      "state": "Dark Live nonempty event card"
+    },
+    {
+      "file": "b138-final-history-dark.png",
+      "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+      "environment": "Pixel 9 Android emulator, B138 local debug client + candidate Metro, synthetic Demo",
+      "state": "Dark History nonempty cards"
+    }
+  ],
+  "physicalDeviceVerified": false,
+  "iosVisualVerified": false,
+  "currentCandidateCommit": "bbf1ba328a23e89a5e870d05802263f6fd530e9e",
+  "currentSourceCaptureStatus": "FAILED_TO_RENDER",
+  "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+  "realPushVerified": false,
+  "additionalEmulatorAttempt": {
+    "result": "BLOCKED_LOCAL_DEBUG_LOADING",
+    "error": "Loading from 10.0.2.2:8081; null Android UI root",
+    "alternatives": [
+      "Direct launcher",
+      "Metro endpoint HTTP 200 from emulator",
+      "Local app force-stop",
+      "Isolated app data clear",
+      "Software graphics emulator",
+      "Reinstall existing local Debug APK"
+    ],
+    "evidence": [
+      "final-remaining-metro.log",
+      "final-remaining-metro-sw.log",
+      "final-reinstall-metro.log",
+      "final-reinstall-screen.png"
+    ]
+  }
+}

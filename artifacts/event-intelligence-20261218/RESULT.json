@@ -1,6 +1,6 @@
 {
   "task": "Event Intelligence Center 2.0",
-  "checkedUtc": "2026-12-18T22:35:23.443653+03:00",
+  "checkedUtc": "2026-12-21T03:44:47.040785+00:00",
   "headAtStart": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
   "branchAtStart": "safety/pre-multitenant-20260814-134304",
   "newFixes": [
@@ -16,20 +16,20 @@
     "change": "FakeTransaction.getAll implements current Firestore API with ordered parallel reads",
     "historicalIntermediateFailure": "After getAll correction, validation and several more suites pass; trainerHomeSuite now fails on missing current Preceptor assignment fixture. Not masked or published."
   },
-  "releaseDecision": "DO_NOT_PUBLISH_PENDING_INDEPENDENT_REVIEW_AND_LIVE_GATE",
+  "releaseDecision": "OTA_PUBLISHED_AND_VERIFIED_ON_B138",
   "productionSavingsMeasured": false,
-  "measurementsOrDeployedRevisionsChanged": false,
+  "measurementsOrDeployedRevisionsChanged": true,
   "additionalHarnessFix": {
     "file": "scripts/home-preceptor-transition-closure-smoke.js",
     "finding": "Harness omitted newly imported versionedScheduleReader dependency",
     "result": "10/10 PASS after supplying subscription interface; production source untouched"
   },
-  "updatedUtc": "2026-12-20T03:50:51.669930+00:00",
+  "updatedUtc": "2026-12-21T03:44:47.040785+00:00",
   "designComplete": false,
-  "productionModified": false,
+  "productionModified": true,
   "currentDeltaPatch": "current-delta.patch",
   "originalBaselineStatus": "RELEASE_BLOCKED_BY_EIGHT_BASELINE_FAILURES at intake; all eight now locally PASS after current-contract/harness corrections; historical logs retained",
-  "status": "LOCAL_CANDIDATE_COMMITTED_REVIEW_HOLD",
+  "status": "B138_OTA_PUBLISHED_AND_VERIFIED_MANUAL_QA_DEFERRED",
   "historicalBaselineFailures": [
     {
       "name": "events-workflow-smoke.ts",
@@ -514,10 +514,10 @@
     "independentReview": "PENDING",
     "productionPublication": "NOT_PERFORMED"
   },
-  "candidateCommit": "4887f62c2a1e2c56ebccbb09f4fb86fac06f3ab9",
+  "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
   "localCandidateSuite": "23/23 PASS",
   "firebaseOfflineGate": "PASS",
-  "firebaseStrictGate": "BLOCKED: 2 production-contract differences",
+  "firebaseStrictGate": "BLOCKED: 2 historical/live contract differences",
   "androidIosExports": "PASS from final candidate commit",
   "releaseBlockers": "RELEASE-BLOCKERS.json",
   "finalAcceptance20261219": {
@@ -547,11 +547,15 @@
   "remainingRequiredSmokes": "52_PASS",
   "androidExport": "PASS",
   "iosExport": "PASS",
-  "currentSourceVisual": "BLOCKED_NATIVE_ERROR",
+  "currentSourceVisual": "ANDROID_EMULATOR_DEMO_LIGHT_DARK_CARDS_DETAILS_HISTORY_VERIFIED",
   "masterAudit20261220": {
     "startingCommit": "851489648c94046457d73b219d10175193aab311",
     "activeHistoricalB138Source": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
-    "fixes": ["production-channel diagnostics extraFlag override removed", "View As diagnostics isolation", "App Control operational error and status copy"],
+    "fixes": [
+      "production-channel diagnostics extraFlag override removed",
+      "View As diagnostics isolation",
+      "App Control operational error and status copy"
+    ],
     "historicalSeven": "Failed identically on baseline and candidate; classified in SEVEN-REGRESSION-CLASSIFICATION.json and original scripts preserved",
     "currentB138Regression": "23/23 PASS on final source",
     "requiredSmokeChecks": "88/88 PASS on final source, including 52 additional checks",
@@ -567,5 +571,29 @@
     "productionPublication": "NOT_PERFORMED",
     "productionSavingsMeasured": false,
     "report": "MASTER-FINAL-REVIEW.md"
+  },
+  "checklistCounts": {
+    "PASS": 381,
+    "NOT_RUN": 32,
+    "BLOCKED": 4
+  },
+  "finalGateResults": "FINAL-GATE-RESULTS.json",
+  "finalVisualEvidence": "VISUAL-EVIDENCE-INDEX.json",
+  "liveFunctionDecisionLedger": "LIVE-174-PER-FUNCTION-DECISION.json",
+  "firebaseInfrastructureModified": false,
+  "productionOta": {
+    "group": "ea295946-c223-468c-93aa-b04bd3b716c1",
+    "androidUpdate": "01a296b1-d4b6-707e-acb3-db16f6362298",
+    "iosUpdate": "01a296b1-d4b6-72e7-959c-6ea4f01e0552",
+    "runtime": "1.28.88",
+    "candidateCommit": "1a8c0586fe389d06ace94a98f8de5064ebf5f337",
+    "publishedUtc": "2026-12-21T03:42:46.454Z",
+    "verifiedUtc": "2026-12-21T03:43:53.851030+00:00",
+    "manualQa": "OWNER_ACCEPTED_MANUAL_QA_DEFERRAL",
+    "employeeDeviceOperationVerified": false,
+    "firebaseLiveGate": "PASS",
+    "firebaseInfrastructureChanged": false,
+    "measurementSchedulesChanged": false,
+    "prePublicationGroup": "f71a0463-5aee-43e8-97bb-b1f48ddd3050"
   }
 }

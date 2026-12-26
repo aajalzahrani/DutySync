@@ -1,0 +1,10 @@
+{
+  "android": {
+    "path": "_expo/static/js/android/index-7ca3f97e4185fa30496cf2464df94fc9.hbc",
+    "sha256": "6B84C5A95D6FB2EDF01BEC5C7A7F4E97964F29A8AD67A882C75AD360F55A7201"
+  },
+  "ios": {
+    "path": "_expo/static/js/ios/index-f2d4c1a22661f5e48e0ccdaf849775a0.hbc",
+    "sha256": "DE9598B83A48C25080AD05355F4673220ED8BE67F2547363427EF725FD111843"
+  }
+}

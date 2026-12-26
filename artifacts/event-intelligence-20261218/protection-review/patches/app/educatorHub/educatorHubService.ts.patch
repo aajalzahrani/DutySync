@@ -1,0 +1,89 @@
+--- historical/app/educatorHub/educatorHubService.ts
++++ active-b138/app/educatorHub/educatorHubService.ts
+@@ -25,6 +25,7 @@
+   TraineeEventOverviewReport,
+   TraineeEventReportPeriod,
+ } from './educatorHubTypes';
++import type { EffectiveEducationTrainerMatch, EffectiveEducationTrainerAuthority, VerifiedEducationTrainerCandidate } from '../educationOperations/educationEffectiveTrainerView';
+ import type {
+   DailyClinicalDashboardData,
+   DailyClinicalHomeData,
+@@ -227,6 +228,31 @@
+   return callEducatorHub<{ trainee: OrienteeHubRecord; items: TraineeEventItem[] }>('trainee_event_list', input as any);
+ }
+ 
++export async function loadEducationAssignmentAuthority(dateKey: string): Promise<EffectiveEducationTrainerAuthority> {
++  const scope = educatorCoverageScope();
++  if (!scope || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) throw new Error('Current preceptor matches are unavailable.');
++  const callable = httpsCallable(cloudFunctions, 'traineeAttendanceApi');
++  const result: any = await callable({ action: 'education_effective_matches', dateKey });
++  if (scope !== educatorCoverageScope()) throw new Error('Current preceptor matches are unavailable.');
++  const data = result?.data;
++  if (data?.contractVersion !== 1 || data?.dateKey !== dateKey || !Array.isArray(data.items) || data.items.length > 250) {
++    throw new Error('Current preceptor matches could not be verified.');
++  }
++  // Old deployed servers lack this projection. Never fall back to Dashboard
++  // guesses; deny new assignments until the authoritative response is available.
++  const eligibleTrainers: VerifiedEducationTrainerCandidate[] = Array.isArray(data.eligibleTrainers)
++    && data.eligibleTrainers.length <= 640
++    && data.eligibleTrainers.every((member: any) => member && typeof member.employeeId === 'string'
++      && member.employeeId.length > 0 && typeof member.employeeName === 'string'
++      && (member.shift === 'day' || member.shift === 'night'))
++    ? data.eligibleTrainers as VerifiedEducationTrainerCandidate[] : [];
++  return { items: data.items as EffectiveEducationTrainerMatch[], eligibleTrainers };
++}
++
++export async function loadEffectiveEducationTrainerMatches(dateKey: string): Promise<EffectiveEducationTrainerMatch[]> {
++  return (await loadEducationAssignmentAuthority(dateKey)).items;
++}
++
+ export async function loadTraineeEventDayStatus(dateKey: string) {
+   return callEducatorHubRead<{ dateKey: string; items: TraineeEventItem[] }>(`trainee_event_day_status:${dateKey}${viewAsCacheSuffix()}`, 'trainee_event_day_status', { dateKey });
+ }
+@@ -334,6 +360,14 @@
+ export async function loadTraineeReviewDetails(trainerReviewId: string) { return callEducatorHubRead<{ item: TraineeReviewDetailsItem }>(`trainer_review_details:${trainerReviewId}${viewAsCacheSuffix()}`, 'trainer_review_details', { trainerReviewId }); }
+ export async function markTraineeReviewViewed(trainerReviewId: string) { return callEducatorHub<{ ok: true; viewedAtMs: number }>('trainer_review_view', { trainerReviewId }); }
+ 
++export async function loadDailyClinicalOwnHistory(month: string) {
++  return callEducatorHub<{ month: string; items: Pick<DailyClinicalProgressRecord, 'id' | 'dateKey' | 'status' | 'trainerName' | 'trainerEmployeeId' | 'trackLabel' | 'area'>[] }>('daily_progress_own_history', { month });
++}
++export type MonthlyMonitoringRow = { preceptorEmployeeId: string; preceptorName: string; totalEvaluations: number; validAssignments: number; invalidAssignments: number; justifiedEvaluations: number; invalidEvaluations: number; invalidStatistics: number; missedEvaluations: number; technicalMissedEvaluations: number; unclassifiedLate: number; justifiedLate: number; score: number; maximum: number; percentage: number | null; entries: { dateKey: string; directoryId: string; recordId: string; orienteeName: string; educatorName: string; ratings: Record<string, number>; feedback: string; latePreceptorProcessing: { decision: string; classification?: string; comment?: string } | null; source: string; manualNote: string; monitoringKind?: string; counted?: boolean }[] };
++export async function loadMonthlyPreceptorMonitoring(month: string, ownOnly: boolean) {
++  return callEducatorHub<{ month: string; rows: MonthlyMonitoringRow[] }>(ownOnly ? 'preceptor_monitoring_own' : 'preceptor_monitoring_month', { month });
++}
++
+ export async function loadDailyClinicalProgressHome(dateKey = '') {
+   const cleanDateKey = String(dateKey || '').trim();
+   return callEducatorHubRead<DailyClinicalHomeData>(`daily_progress_home:${cleanDateKey || 'today'}${viewAsCacheSuffix()}`, 'daily_progress_home', cleanDateKey ? { dateKey: cleanDateKey } : {});
+@@ -412,11 +446,10 @@
+   ratings?: Record<string, string>;
+   criterionComments?: Record<string, string>;
+   preceptorQuality?: { assignmentQuality: 1 | 2; statisticsAccuracy: 1 | 2; preceptorComments: 1 | 2; feedback: string };
+-  latePreceptorProcessing?: { decision: 'justified' | 'unjustified'; comment: string };
++  latePreceptorProcessing?: { decision: 'justified' | 'unjustified'; comment?: string; classification?: 'technical_missed' | 'missed' };
+ }) {
+-  // This app always uses the strict v3 monitoring contract. The legacy and v2 actions stay
+-  // server-side only so already-released app versions can finish pending reviews.
+-  const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_educator_decide_v3', input as any);
++  // v4 supports optional late comments and explicit missed categories; earlier server contracts remain available.
++  const result = await callEducatorHub<{ ok: true; record: DailyClinicalProgressRecord }>('daily_progress_educator_decide_v4', input as any);
+   educatorHubReadInFlight.clear();
+   return result;
+ }
+@@ -451,3 +484,16 @@
+ export async function loadEducationQualityReport(input: { startDate: string; endDate: string }) {
+   return callEducatorHub<import('./educationQualityTypes').EducationQualityReport>('education_quality_report', input);
+ }
++
++export async function saveManualPreceptorMonitoring(input: { month: string; directoryId: string; recordId: string; manualNote: string; preceptorQuality: { assignmentQuality: 1 | 2; statisticsAccuracy: 1 | 2; preceptorComments: 1 | 2; feedback: string } }) {
++  return callEducatorHub<{ ok: true; idempotent: boolean }>('preceptor_monitoring_manual_save', input);
++}
++
++export type ExternalMonitoringContext = { dateKey: string; preceptorEmployeeId: string; preceptorName: string; proof: string };
++export type ExternalMonitoringInput = { month: string; directoryId: string; dateKey: string };
++export async function previewExternalPreceptorMonitoring(input: ExternalMonitoringInput) {
++  return callEducatorHub<ExternalMonitoringContext>('preceptor_monitoring_external_preview', input);
++}
++export async function saveExternalPreceptorMonitoring(input: ExternalMonitoringInput & { proof: string; monitoringKind: 'evaluation' | 'missed' | 'technical_missed'; manualNote: string; confirmedOutsideDutySync: boolean; preceptorQuality?: { assignmentQuality: 1 | 2; statisticsAccuracy: 1 | 2; preceptorComments: 1 | 2; feedback: string } }) {
++  return callEducatorHub<{ ok: true; idempotent: boolean }>('preceptor_monitoring_external_save', input);
++}

@@ -1,0 +1,14 @@
+--- historical/scripts/trainee-attendance-control-weekend-smoke.js
++++ active-b138/scripts/trainee-attendance-control-weekend-smoke.js
+@@ -49,8 +49,9 @@
+ });
+ check('weekend server access derives 9D eligibility from five effective operational day snapshots', () => {
+   has(hub, 'applyOperationalLocksToDutySnapshot');
+-  has(hub, 'loadEffectiveEducation9DIds(dateKey)');
+-  has(hub, 'Promise.all(weekDateKeys.map((dateKey) => loadEffectiveEducation9DIds(dateKey)))');
++  require('./consumption-weekend-view-behavior.cjs');
++  has(hub, 'loadEffectiveEducation9DIds(dateKey, view)');
++  has(hub, 'Promise.all(weekDateKeys.map((dateKey) => loadEffectiveEducation9DIds(dateKey, view)))');
+   has(hub, 'education9DDays >= EDUCATION_WEEKEND_MIN_9D_DAYS');
+   assert(!hub.includes('collectWeekendDutyIdsFromDutySnapshot'));
+ });

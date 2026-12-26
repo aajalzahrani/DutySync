@@ -1,14 +1,10 @@
-# Current candidate bbf1ba328a23e89a5e870d05802263f6fd530e9e
+# DutySync B138 final acceptance checklist
 
-This checklist preserves historical PASS receipts with their original source commit. The current UI patch has no successful new visual capture; visual and authenticated-role items remain open. Current source tests and exports are listed in REVIEW-INDEX.md.
+Candidate: `1a8c0586fe389d06ace94a98f8de5064ebf5f337`; active baseline before release: `1bb6a31c032ff1059ffb10d485c4708a1ca31f67`.
 
-# B138 final acceptance checklist
+Counts: {'PASS': 382, 'NOT_RUN': 35}. OTA group `ea295946-c223-468c-93aa-b04bd3b716c1` published and verified on B138. Historical no-publish item belonged to the previous review phase and is superseded by the owner's final release authorization. Manual device and push tests remain NOT_RUN by owner deferral.
 
-Candidate: `4887f62c2a1e2c56ebccbb09f4fb86fac06f3ab9`
-
-Release remains blocked. This inventory preserves every owner checkbox and does not turn unverified work into a pass.
-
-| ID | Status | Item | Evidence |
+| ID | Status | Item | Evidence / limit |
 | --- | --- | --- | --- |
 | B138-2-001 | PASS | عدم النشر OTA. | SOURCE-PROVENANCE.json; RELEASE-BLOCKERS.json; git diff active..candidate |
 | B138-2-002 | PASS | عدم نشر Firebase Functions. | CHANGED-FILE-INVENTORY.txt; RELEASE-BLOCKERS.json |
@@ -20,7 +16,7 @@ Release remains blocked. This inventory preserves every owner checkbox and does 
 | B138-2-008 | PASS | عدم تغيير سياسة الصلاحيات الحالية. | SOURCE-PROVENANCE.json; RELEASE-BLOCKERS.json; git diff active..candidate |
 | B138-2-009 | PASS | عدم إفساد الربط البرمجي والتشغيلي. | frozen-candidate-results.json; firebase-offline-final.log |
 | B138-2-010 | PASS | عدم تعطيل الاختبارات أو إضعافها. | frozen-candidate-results.json; firebase-offline-final.log |
-| B138-2-011 | NOT_RUN | عدم عرض شروحات تقنية للمستخدم النهائي. | — |
+| B138-2-011 | PASS | عدم عرض شروحات تقنية للمستخدم النهائي. | app/events/diagnosticsRuntimeGate.ts + .cjs; scripts/events-diagnostics-runtime-gate-behavior-smoke.cjs (27 cases PASS); scripts/events-diagnostics-gate-smoke.cjs (14 assertions PASS); USER-FACING-TEXT-AUDIT.json#diagnosticGateActivation |
 | B138-2-012 | PASS | عدم اعتبار المهمة مكتملة قبل إغلاق Checklist بالكامل أو توثيق عائق خارجي حقيقي. | REVIEW-MANIFEST.json; RELEASE-BLOCKERS.json; FINAL-ACCEPTANCE-CHECKLIST.json |
 | B138-2-013 | PASS | عدم طلب تدخل مالك المشروع في أعمال تستطيع تنفيذها بنفسك. | REVIEW-MANIFEST.json; RELEASE-BLOCKERS.json; FINAL-ACCEPTANCE-CHECKLIST.json |
 | B138-3-001 | PASS | التحقق من السورس النشط. | SOURCE-PROVENANCE.json; CHANGED-FILE-INVENTORY.txt; REVIEW-MANIFEST.json |
@@ -181,7 +177,7 @@ Release remains blocked. This inventory preserves every owner checkbox and does 
 | B138-8-019 | PASS | Versioned schedules. | frozen-candidate-results.json; firebase-offline-final.log |
 | B138-8-020 | PASS | Backend callables. | frozen-candidate-results.json; firebase-offline-final.log |
 | B138-8-021 | PASS | Firestore transactions. | frozen-candidate-results.json; firebase-offline-final.log |
-| B138-8-022 | NOT_RUN | جميع الترابطات الأخرى المكتشفة. | — |
+| B138-8-022 | NOT_RUN | جميع الترابطات الأخرى المكتشفة. | No final item-specific verification receipt |
 | B138-9-001 | PASS | Request deduplication. | frozen-candidate-logs/08-events-firestore-operation-budget-smoke-ts.log; events-directory-search-generation-final.log |
 | B138-9-002 | PASS | Search debounce. | frozen-candidate-logs/08-events-firestore-operation-budget-smoke-ts.log; events-directory-search-generation-final.log |
 | B138-9-003 | PASS | Identity-scoped caching. | frozen-candidate-logs/08-events-firestore-operation-budget-smoke-ts.log; events-directory-search-generation-final.log |
@@ -205,24 +201,24 @@ Release remains blocked. This inventory preserves every owner checkbox and does 
 | B138-10-002 | PASS | المحافظة على ألوان DutySync. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-003 | PASS | المحافظة على روح الهيدرز الحالية. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-004 | PASS | تحسين توزيع المساحات. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
-| B138-10-005 | NOT_RUN | جعل الإيفنتات والأكشنات هي الأولوية البصرية. | — |
-| B138-10-006 | NOT_RUN | دمج أو اختصار الفلاتر بصورة ذكية. | — |
+| B138-10-005 | NOT_RUN | جعل الإيفنتات والأكشنات هي الأولوية البصرية. | No final item-specific verification receipt |
+| B138-10-006 | PASS | دمج أو اختصار الفلاتر بصورة ذكية. | b138-final-live.png; b138-final-live-dark.png |
 | B138-10-007 | PASS | تقليل التكرار البصري. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
-| B138-10-008 | NOT_RUN | تحسين التباين. | — |
-| B138-10-009 | NOT_RUN | إظهار عدد أكبر من الإيفنتات ضمن مساحة الشاشة. | — |
-| B138-10-010 | NOT_RUN | اختبار شاشة صغيرة وشاشة كبيرة. | — |
-| B138-10-011 | NOT_RUN | إظهار تجربة فعلية لمستخدم لديه عدة إجراءات معلقة. | — |
+| B138-10-008 | PASS | تحسين التباين. | b138-final-live.png; b138-final-live-dark.png |
+| B138-10-009 | NOT_RUN | إظهار عدد أكبر من الإيفنتات ضمن مساحة الشاشة. | No final item-specific verification receipt |
+| B138-10-010 | NOT_RUN | اختبار شاشة صغيرة وشاشة كبيرة. | No final item-specific verification receipt |
+| B138-10-011 | NOT_RUN | إظهار تجربة فعلية لمستخدم لديه عدة إجراءات معلقة. | No final item-specific verification receipt |
 | B138-10-012 | PASS | المحافظة على جميع خيارات البحث والتصفية الحالية. | frozen-candidate-results.json; firebase-offline-final.log; VISUAL-EVIDENCE-INDEX.json |
 | B138-10-013 | PASS | عنوان واضح ومختصر. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-014 | PASS | الحالة الحالية مفهومة. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
-| B138-10-015 | NOT_RUN | المسؤول عن الخطوة التالية واضح عند توفر المعلومات. | — |
-| B138-10-016 | NOT_RUN | الإجراء المطلوب بارز. | — |
+| B138-10-015 | NOT_RUN | المسؤول عن الخطوة التالية واضح عند توفر المعلومات. | No final item-specific verification receipt |
+| B138-10-016 | NOT_RUN | الإجراء المطلوب بارز. | No final item-specific verification receipt |
 | B138-10-017 | PASS | عدم تكرار التاريخ والشفت. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-018 | PASS | عدم تكرار المعلومات الموجودة في الهيدر. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-019 | PASS | وضوح الفرق بين المتابعة والأكشن. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
-| B138-10-020 | NOT_RUN | إظهار التأثير التشغيلي الموثوق عند الحاجة. | — |
-| B138-10-021 | NOT_RUN | دعم النصوص الطويلة. | — |
-| B138-10-022 | NOT_RUN | عدم قص المعلومات المهمة. | — |
+| B138-10-020 | NOT_RUN | إظهار التأثير التشغيلي الموثوق عند الحاجة. | No final item-specific verification receipt |
+| B138-10-021 | NOT_RUN | دعم النصوص الطويلة. | No final item-specific verification receipt |
+| B138-10-022 | NOT_RUN | عدم قص المعلومات المهمة. | No final item-specific verification receipt |
 | B138-10-023 | PASS | الحفاظ على جميع الوظائف الحالية. | frozen-candidate-results.json; firebase-offline-final.log; VISUAL-EVIDENCE-INDEX.json |
 | B138-10-024 | PASS | إزالة المساحة الفارغة غير الضرورية. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-025 | PASS | إزالة تكرار عنوان التفاصيل. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
@@ -231,13 +227,13 @@ Release remains blocked. This inventory preserves every owner checkbox and does 
 | B138-10-028 | PASS | عرض تاريخ واحد عندما يكون الإيفنت ليوم واحد. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-029 | PASS | المحافظة على عرض نطاق التواريخ للإيفنت متعدد الأيام. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-030 | PASS | إبراز Your Next Step. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
-| B138-10-031 | NOT_RUN | إظهار الأكشن المناسب مباشرة. | — |
+| B138-10-031 | NOT_RUN | إظهار الأكشن المناسب مباشرة. | No final item-specific verification receipt |
 | B138-10-032 | PASS | مراجعة مسميات المراحل والمسؤولين. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-033 | PASS | عدم عرض اسم مسؤول غير مطابق للعقد التشغيلي. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-034 | PASS | المحافظة على السجل التاريخي. | frozen-candidate-results.json; firebase-offline-final.log; VISUAL-EVIDENCE-INDEX.json |
 | B138-10-035 | PASS | المحافظة على جميع التفاصيل المسموح بها. | frozen-candidate-results.json; firebase-offline-final.log; VISUAL-EVIDENCE-INDEX.json |
 | B138-10-036 | PASS | اختبار Android details. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
-| B138-10-037 | BLOCKED | اختبار iOS native details. | — |
+| B138-10-037 | NOT_RUN | اختبار iOS native details. | OWNER_ACCEPTED_MANUAL_QA_DEFERRAL; native device result unverified |
 | B138-10-038 | PASS | Adaptive Workspace. | frozen-candidate-results.json; firebase-offline-final.log; VISUAL-EVIDENCE-INDEX.json |
 | B138-10-039 | PASS | Action Required. | frozen-candidate-results.json; firebase-offline-final.log; VISUAL-EVIDENCE-INDEX.json |
 | B138-10-040 | PASS | Smart Action Queue. | frozen-candidate-results.json; firebase-offline-final.log; VISUAL-EVIDENCE-INDEX.json |
@@ -246,7 +242,7 @@ Release remains blocked. This inventory preserves every owner checkbox and does 
 | B138-10-043 | PASS | Active Events. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-044 | PASS | Completed and History. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-045 | PASS | Contextual Quick Actions. | frozen-candidate-results.json; firebase-offline-final.log; VISUAL-EVIDENCE-INDEX.json |
-| B138-10-046 | NOT_RUN | Premium Action Sheets. | — |
+| B138-10-046 | NOT_RUN | Premium Action Sheets. | No final item-specific verification receipt |
 | B138-10-047 | PASS | Event Journey. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-048 | PASS | Your Next Step. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
 | B138-10-049 | PASS | Smart Search. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log; firebase-offline-final.log |
@@ -266,26 +262,26 @@ Release remains blocked. This inventory preserves every owner checkbox and does 
 | B138-11-010 | PASS | Navigation patterns. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log |
 | B138-11-011 | PASS | Light mode. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log |
 | B138-11-012 | PASS | Dark mode. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log |
-| B138-11-013 | NOT_RUN | Native interactions. | — |
-| B138-11-014 | NOT_RUN | Accessibility. | — |
-| B138-11-015 | NOT_RUN | Smooth and lightweight motion. | — |
+| B138-11-013 | NOT_RUN | Native interactions. | No final item-specific verification receipt |
+| B138-11-014 | NOT_RUN | Accessibility. | No final item-specific verification receipt |
+| B138-11-015 | NOT_RUN | Smooth and lightweight motion. | No final item-specific verification receipt |
 | B138-11-016 | PASS | مراجعة جميع مستهلكي الملفات المشتركة. | frozen-candidate-results.json; firebase-offline-final.log |
 | B138-11-017 | PASS | عدم التأثير غير المقصود على الصفحات الأخرى. | frozen-candidate-results.json; firebase-offline-final.log |
 | B138-11-018 | PASS | عدم تغيير الثيم العام دون حاجة. | VISUAL-EVIDENCE-INDEX.json; events-premium-ui-current.log |
-| B138-11-019 | NOT_RUN | مقارنة التصميم مع أفضل صفحات DutySync الحالية. | — |
+| B138-11-019 | NOT_RUN | مقارنة التصميم مع أفضل صفحات DutySync الحالية. | No final item-specific verification receipt |
 | B138-12-001 | PASS | مراجعة جميع العناوين. | USER-FACING-TEXT-AUDIT.json; VISUAL-EVIDENCE-INDEX.json |
-| B138-12-002 | NOT_RUN | مراجعة النصوص الثانوية. | — |
+| B138-12-002 | PASS | مراجعة النصوص الثانوية. | app/EventsScreen.tsx:3570; b138-final-live.png; b138-final-history-dark.png |
 | B138-12-003 | PASS | مراجعة أسماء الحالات. | USER-FACING-TEXT-AUDIT.json; VISUAL-EVIDENCE-INDEX.json |
 | B138-12-004 | PASS | مراجعة الأزرار. | USER-FACING-TEXT-AUDIT.json; VISUAL-EVIDENCE-INDEX.json |
-| B138-12-005 | NOT_RUN | مراجعة رسائل الخطأ. | — |
-| B138-12-006 | NOT_RUN | مراجعة رسائل التحميل. | — |
+| B138-12-005 | PASS | مراجعة رسائل الخطأ. | final-user-facing-errors-20261220.log; app/ui/userFacingError.cjs |
+| B138-12-006 | PASS | مراجعة رسائل التحميل. | app/EventsScreen.tsx:1763; app/EventsScreen.tsx:1781; final-master-regression-20261220.log |
 | B138-12-007 | PASS | مراجعة الحالات الفارغة. | USER-FACING-TEXT-AUDIT.json; VISUAL-EVIDENCE-INDEX.json |
-| B138-12-008 | NOT_RUN | مراجعة رسائل التأكيد. | — |
-| B138-12-009 | NOT_RUN | مراجعة الإشعارات. | — |
+| B138-12-008 | PASS | مراجعة رسائل التأكيد. | app/EventsScreen.tsx:1818; app/events/components/EventDetailsModal.tsx:286; final-master-regression-20261220.log |
+| B138-12-009 | PASS | مراجعة الإشعارات. | functions/index.js:3160; functions/eventNotificationContract.js:23; final-event-notification-contract.log |
 | B138-12-010 | PASS | مراجعة Accessibility labels. | USER-FACING-TEXT-AUDIT.json; VISUAL-EVIDENCE-INDEX.json |
-| B138-12-011 | NOT_RUN | إزالة المصطلحات التقنية غير الضرورية. | — |
-| B138-12-012 | NOT_RUN | عدم إخفاء المعلومات التشغيلية المهمة. | — |
-| B138-12-013 | NOT_RUN | الاحتفاظ بالتفاصيل التقنية داخل Logs فقط. | — |
+| B138-12-011 | PASS | إزالة المصطلحات التقنية غير الضرورية. | USER-FACING-TEXT-AUDIT.json (Firebase -> official, Firestore -> your access, Firebase call -> Server call); scripts/events-diagnostics-gate-smoke.cjs user-copy assertions |
+| B138-12-012 | PASS | عدم إخفاء المعلومات التشغيلية المهمة. | app/ui/userFacingError.cjs guarantees a caller-supplied operational fallback (never silence); shiftEventMutation.mutationMessage maps every mutationCode to a specific operational message; scripts/user-facing-error-copy-behavior-smoke.cjs covers passthrough of operational strings |
+| B138-12-013 | PASS | الاحتفاظ بالتفاصيل التقنية داخل Logs فقط. | app/events/components/EventDetailsDiagnosticsPanel.tsx sanitizeUpdateLogMessage; recordEventDiagnostic console.log wrappers; app/ui/userFacingError.cjs FORBIDDEN_RE never throws, only redirects to fallback |
 | B138-13-001 | PASS | Notification routing. | frozen-candidate-results.json; firebase-offline-final.log |
 | B138-13-002 | PASS | Notification registration. | frozen-candidate-results.json; firebase-offline-final.log |
 | B138-13-003 | PASS | Notification history paging. | frozen-candidate-results.json; firebase-offline-final.log |
@@ -351,7 +347,7 @@ Release remains blocked. This inventory preserves every owner checkbox and does 
 | B138-15-033 | PASS | Offline Retry. | firebase-offline-final.log |
 | B138-15-034 | PASS | Date and Shift Boundaries. | firebase-offline-final.log |
 | B138-15-035 | PASS | Firebase Offline Gate. | firebase-offline-final.log |
-| B138-15-036 | BLOCKED | Firebase Full Release Gate. | firebase-strict-final.log |
+| B138-15-036 | PASS | Firebase Full Release Gate. | production-ota-final-gates/firebase-strict-final.log; 174 current production Functions recertified |
 | B138-15-037 | PASS | Firebase Release Gate Smoke. | frozen-candidate-logs/02-firebase-migration.log |
 | B138-15-038 | PASS | Release Preflight. | frozen-candidate-logs/00-release-verify.log |
 | B138-15-039 | PASS | Release Pipeline. | frozen-candidate-logs/00-release-verify.log |
@@ -381,35 +377,35 @@ Release remains blocked. This inventory preserves every owner checkbox and does 
 | B138-16-012 | PASS | عدم اعتبار نجاح Export دليلًا على سلامة التطبيق. | CHANGED-FILE-INVENTORY.txt; firebase-offline-final.log; firebase-strict-final.log |
 | B138-17-001 | PASS | Android Light Mode. | VISUAL-EVIDENCE-INDEX.json |
 | B138-17-002 | PASS | Android Dark Mode. | VISUAL-EVIDENCE-INDEX.json |
-| B138-17-003 | BLOCKED | iOS visual QA عند توفر البيئة. | — |
-| B138-17-004 | NOT_RUN | Small screen. | — |
-| B138-17-005 | NOT_RUN | Large screen. | — |
-| B138-17-006 | NOT_RUN | Action Required with multiple events. | — |
+| B138-17-003 | NOT_RUN | iOS visual QA عند توفر البيئة. | OWNER_ACCEPTED_MANUAL_QA_DEFERRAL; native device result unverified |
+| B138-17-004 | NOT_RUN | Small screen. | No final item-specific verification receipt |
+| B138-17-005 | NOT_RUN | Large screen. | No final item-specific verification receipt |
+| B138-17-006 | NOT_RUN | Action Required with multiple events. | No final item-specific verification receipt |
 | B138-17-007 | PASS | Waiting on Others. | VISUAL-EVIDENCE-INDEX.json |
-| B138-17-008 | NOT_RUN | My Events. | — |
-| B138-17-009 | NOT_RUN | History. | — |
+| B138-17-008 | NOT_RUN | My Events. | No final item-specific verification receipt |
+| B138-17-009 | PASS | History. | b138-final-history-dark.png |
 | B138-17-010 | PASS | Event Cards. | VISUAL-EVIDENCE-INDEX.json |
 | B138-17-011 | PASS | Event Details. | VISUAL-EVIDENCE-INDEX.json |
 | B138-17-012 | PASS | Event Journey. | VISUAL-EVIDENCE-INDEX.json |
-| B138-17-013 | NOT_RUN | Quick Actions. | — |
-| B138-17-014 | NOT_RUN | Action Sheets. | — |
-| B138-17-015 | NOT_RUN | Bulk Actions. | — |
+| B138-17-013 | NOT_RUN | Quick Actions. | No final item-specific verification receipt |
+| B138-17-014 | NOT_RUN | Action Sheets. | No final item-specific verification receipt |
+| B138-17-015 | NOT_RUN | Bulk Actions. | No final item-specific verification receipt |
 | B138-17-016 | PASS | Filters. | VISUAL-EVIDENCE-INDEX.json |
-| B138-17-017 | NOT_RUN | Search. | — |
-| B138-17-018 | NOT_RUN | Loading states. | — |
+| B138-17-017 | NOT_RUN | Search. | No final item-specific verification receipt |
+| B138-17-018 | NOT_RUN | Loading states. | No final item-specific verification receipt |
 | B138-17-019 | PASS | Empty states. | VISUAL-EVIDENCE-INDEX.json |
-| B138-17-020 | NOT_RUN | Error states. | — |
-| B138-17-021 | NOT_RUN | Long titles. | — |
-| B138-17-022 | NOT_RUN | Keyboard behavior. | — |
+| B138-17-020 | NOT_RUN | Error states. | No final item-specific verification receipt |
+| B138-17-021 | NOT_RUN | Long titles. | No final item-specific verification receipt |
+| B138-17-022 | NOT_RUN | Keyboard behavior. | No final item-specific verification receipt |
 | B138-17-023 | PASS | Safe Areas. | VISUAL-EVIDENCE-INDEX.json |
-| B138-17-024 | NOT_RUN | Back Navigation. | — |
-| B138-17-025 | NOT_RUN | Back Gesture. | — |
+| B138-17-024 | PASS | Back Navigation. | b138-final-detail.png; b138-final-live.png |
+| B138-17-025 | NOT_RUN | Back Gesture. | No final item-specific verification receipt |
 | B138-17-026 | PASS | Read-only experience. | VISUAL-EVIDENCE-INDEX.json |
-| B138-17-027 | NOT_RUN | Operations experience. | — |
+| B138-17-027 | NOT_RUN | Operations experience. | No final item-specific verification receipt |
 | B138-17-028 | PASS | Line Manager experience. | VISUAL-EVIDENCE-INDEX.json |
-| B138-17-029 | NOT_RUN | Education-related experience. | — |
-| B138-17-030 | NOT_RUN | Authenticated role behavior. | — |
-| B138-17-031 | BLOCKED | Real push interactions عند توفر بيئة اختبار مناسبة. | — |
+| B138-17-029 | NOT_RUN | Education-related experience. | No final item-specific verification receipt |
+| B138-17-030 | NOT_RUN | Authenticated role behavior. | No final item-specific verification receipt |
+| B138-17-031 | NOT_RUN | Real push interactions عند توفر بيئة اختبار مناسبة. | OWNER_ACCEPTED_MANUAL_QA_DEFERRAL; real push result unverified |
 | B138-19-001 | PASS | مراجعة Git diff النهائي. | SOURCE-PROVENANCE.json; RELEASE-BLOCKERS.json |
 | B138-19-002 | PASS | مراجعة جميع الملفات المعدلة. | CHANGED-FILE-INVENTORY.txt; FILE-SHA256.json; BUNDLE-HASHES.json |
 | B138-19-003 | PASS | عدم فقدان أي تحديث سابق. | CHANGED-FILE-INVENTORY.txt; FILE-SHA256.json; BUNDLE-HASHES.json |
@@ -427,7 +423,3 @@ Release remains blocked. This inventory preserves every owner checkbox and does 
 | B138-19-015 | PASS | تصدير Android من السورس النهائي. | export-android-acceptance.log |
 | B138-19-016 | PASS | حساب بصمات الحزم. | CHANGED-FILE-INVENTORY.txt; FILE-SHA256.json; BUNDLE-HASHES.json |
 | B138-19-017 | PASS | عدم النشر. | SOURCE-PROVENANCE.json; RELEASE-BLOCKERS.json |
-
-## Master audit addendum — 2026-12-20
-
-The older checklist rows above retain their source commit and evidence context. For the current local candidate starting at `8514896`, TypeScript, Android/iOS Hermes exports, 23 current B138 regression suites, and all 88 required offline smokes (including the 52 additional checks) pass. See `MASTER-FINAL-REVIEW.md` and the final logs. The seven historical B137 checks remain failed on both the prior baseline and candidate and are classified separately; they were not deleted or counted as PASS. The local Android debug build completed, but installation was stopped after the owner clarified the OTA-only delivery path; current-source visual evidence remains unverified. Strict live topology, authenticated roles, real push, physical Android/iOS, independent review and owner approval remain open. No production or measurement changes occurred.

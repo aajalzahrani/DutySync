@@ -1,0 +1,655 @@
+--- historical/app/OperationsDashboardScreen.tsx
++++ active-b138/app/OperationsDashboardScreen.tsx
+@@ -1,3 +1,5 @@
++import { subscribeScheduleSignals } from './versionedScheduleReader';
++import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
+ import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
+ import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
+ import { premiumDarkCardTones, resolvePremiumStatusTone } from './appearance/premiumCardTones';
+@@ -103,10 +105,7 @@
+ import {
+   selectEducationOrienteesForCoverageDay,
+ } from './dashboard/educationCalendarContext';
+-import { initialEventWorkflowState } from './events/eventWorkflow';
+-import { selectAvailableShiftCodeTargets, selectCodeChangeEligibilityAssignments } from './events/shiftCodeAvailability';
+-import { loadEventScheduleContext } from './events/eventScheduleContext';
+-import { createOperationalShiftEvent, ShiftEventOperationalMutationError } from './events/shiftEventMutation';
++import { selectAvailableShiftCodeTargets } from './events/shiftCodeAvailability';
+ import { currentShiftEventCommitSequence, subscribeToCommittedShiftEvents } from './events/committedShiftEventSignal';
+ import { reconcileServerEventImpacts, upsertCommittedImpact, type DashboardPendingEventAck } from './dashboard/liveEventAckReconciliation';
+ import { loadDashboardCoverageProjection, invalidateDashboardProjection, ensureDashboardProjectionSession, setDashboardProjectionInterest, acceptEmbeddedDashboardProjection, dashboardProjectionLeaseRemaining, subscribeToDashboardCoverageRevisions, DashboardProjectionStaleError, type DashboardCoverageProjection, type DashboardProjectionSlot } from './dashboard/dashboardCoverageService';
+@@ -146,6 +145,9 @@
+   selectAvailableEducationTrainersForOrientee,
+ } from './educationOperations/educationTrainerDomain';
+ import type { EducationTrainerCandidate as TrainerCandidate } from './educationOperations/educationTrainerDomain';
++import { applyEffectiveEducationTrainerMatches, type EffectiveEducationTrainerAuthority } from './educationOperations/educationEffectiveTrainerView';
++import { loadEducationAssignmentAuthority } from './educatorHub/educatorHubService';
++import { educationAssignmentFailureMessage } from './educationOperations/educationAssignmentError';
+ import {
+   loadOrienteeManualAssignmentsForDate,
+   saveOrienteeManualAssignmentVerified,
+@@ -426,8 +428,8 @@
+ 
+   useEffect(() => {
+     if (demo) return undefined;
+-    return onSnapshot(
+-      doc(db, 'systemSignals', 'scheduleChanges'),
++    return subscribeScheduleSignals(
++      db,
+       snapshot => {
+         const isInitialSnapshot = !scheduleChangeSignalInitializedRef.current;
+         scheduleChangeSignalInitializedRef.current = true;
+@@ -2218,7 +2220,6 @@
+             }
+             void loadDashboard(true, true);
+           }}
+-          onOperationalEventCommitted={(eventId, event) => commitOperationalEventToDashboard(eventId, event)}
+           onClose={() => selectCoverageTile(null)}
+         />
+         <OfficialScheduleExportModal
+@@ -2680,8 +2681,9 @@
+ async function loadScheduleStatus() {
+   try {
+     const rosterTypes = ['cc', 'gc', 'ambulatory', 'admin'];
++    const reads = await openScheduleReadForCurrentMode(db);
+     const uploadSnaps = await Promise.all(
+-      rosterTypes.map((rosterType) => getDoc(doc(db, 'rosterUploads', rosterType)))
++      rosterTypes.map((rosterType) => reads.readDocument('rosterUploads', rosterType))
+     );
+ 
+     const uploads = uploadSnaps
+@@ -2746,7 +2748,8 @@
+ async function loadOnCallForwardWeek(context: DashboardContext) {
+   const startDate = parseIsoDateLocal(context.riyadhCalendarDateKey);
+   const dates = Array.from({ length: 7 }, (_, index) => toIsoDate(addDays(startDate, index)));
+-  const snaps = await Promise.all(dates.map((date) => getDoc(doc(db, 'onCallDaily', date))));
++  const reads = await openScheduleReadForCurrentMode(db);
++  const snaps = await Promise.all(dates.map((date) => reads.readDocument('onCallDaily', date)));
+   return snaps.map((snap, index) => snap.exists() ? { date: dates[index], ...snap.data() } : { date: dates[index], onCallName: '' });
+ }
+ 
+@@ -2938,7 +2941,6 @@
+   clinicManpowerSlots,
+   rosterUploadId,
+   onChanged,
+-  onOperationalEventCommitted,
+   onClose,
+   settings,
+ }: {
+@@ -2951,7 +2953,6 @@
+   clinicManpowerSlots: Record<string, ManpowerDailyCoverage | null>;
+   rosterUploadId: string;
+   onChanged: CoverageAdjustChangeHandler;
+-  onOperationalEventCommitted: (eventId: string, event: any) => void;
+   onClose: () => void;
+   settings: any;
+ }) {
+@@ -2975,6 +2976,8 @@
+   const exactLoadStatsRequestRef = useRef(createLoadStatsRequestTracker());
+   const pendingNavigationRef = useRef<{ screen: string; params: any } | null>(null);
+   const [manualAssignments, setManualAssignments] = useState<OrienteeManualAssignment[]>([]);
++  const [effectiveMatches, setEffectiveMatches] = useState<({ dateKey: string } & EffectiveEducationTrainerAuthority) | null>(null);
++  const matchReadRef = useRef(0);
+   const [assignOrientee, setAssignOrientee] = useState<OrienteeDetailRow | null>(null);
+   const [pendingOrienteeAssignment, setPendingOrienteeAssignment] = useState<{ row: OrienteeDetailRow; trainer: OnDutyStaffMember } | null>(null);
+   const [trainerSearch, setTrainerSearch] = useState('');
+@@ -2982,8 +2985,6 @@
+   const [quickCodeChangeMember, setQuickCodeChangeMember] = useState<OnDutyStaffMember | null>(null);
+   const [quickCodeChangeTarget, setQuickCodeChangeTarget] = useState<QuickCodeChangeTarget | null>(null);
+   const [quickCodeChangeReason, setQuickCodeChangeReason] = useState('');
+-  const [quickCodeChangeConflict, setQuickCodeChangeConflict] = useState<ShiftEventOperationalMutationError | null>(null);
+-  const [savingQuickCodeChange, setSavingQuickCodeChange] = useState(false);
+   const [matchRefreshKey, setMatchRefreshKey] = useState(0);
+   const [refreshingMatches, setRefreshingMatches] = useState(false);
+   const [matchesRefreshMessage, setMatchesRefreshMessage] = useState('');
+@@ -3045,9 +3046,12 @@
+     return dayOrientees.length ? dayOrientees : relevantOrientees;
+   }, [currentSelected, relevantOrientees, selectedArea]);
+ 
++  const effectiveMatchesForSelected = !limitedTrainerDetails && currentSelected?.date && effectiveMatches?.dateKey === currentSelected.date
++    ? effectiveMatches.items : null;
+   const orienteeDetailRows = useMemo(
+-    () => buildOrienteeDetailsRows(currentSelected, manualAssignments),
+-    [currentSelected, manualAssignments, matchRefreshKey],
++    () => limitedTrainerDetails ? buildOrienteeDetailsRows(currentSelected, manualAssignments)
++      : applyEffectiveEducationTrainerMatches(buildOrienteeDetailsRows(currentSelected, manualAssignments), effectiveMatchesForSelected),
++    [currentSelected, manualAssignments, matchRefreshKey, limitedTrainerDetails, effectiveMatchesForSelected],
+   );
+   const orienteeStatusProjection = useMemo(() => selectOrienteeStatusProjection(orienteeDetailRows), [orienteeDetailRows]);
+   const matchedOrientees = orienteeStatusProjection.summary.matched;
+@@ -3098,7 +3102,6 @@
+       setQuickCodeChangeMember(null);
+       setQuickCodeChangeTarget(null);
+       setQuickCodeChangeReason('');
+-      setSavingQuickCodeChange(false);
+       setMatchRefreshKey(0);
+     }
+   }, [selected?.date, selected?.shift, selected?.area]);
+@@ -3178,14 +3181,23 @@
+     if (refreshingMatches) return;
+     if (!currentSelected?.date) {
+       setManualAssignments([]);
++      setEffectiveMatches(null);
+       setMatchRefreshKey((value) => value + 1);
+       setMatchesRefreshMessage('No date selected.');
+       return;
+     }
++    const requestId = ++matchReadRef.current;
++    const dateKey = currentSelected.date;
++    setEffectiveMatches(null);
+     setRefreshingMatches(true);
+     setMatchesRefreshMessage('Refreshing matches...');
+     try {
+-      const assignments = await readManualAssignmentsForDate(currentSelected.date, currentSelected);
++      const [assignments, verified] = await Promise.all([
++        readManualAssignmentsForDate(dateKey, currentSelected),
++        limitedTrainerDetails ? Promise.resolve(null) : loadEducationAssignmentAuthority(dateKey),
++      ]);
++      if (requestId !== matchReadRef.current) return;
++      setEffectiveMatches(verified ? { dateKey, ...verified } : null);
+       setManualAssignments(assignments);
+       setMatchRefreshKey((value) => value + 1);
+       const now = new Date();
+@@ -3194,32 +3206,44 @@
+       setMatchesRefreshMessage(`Matches refreshed ${hh}:${mm}`);
+     } catch (error) {
+       console.log('Orientee manual assignments refresh error:', error);
+-      setMatchesRefreshMessage('Could not refresh matches.');
+-      Alert.alert('Refresh failed', 'Could not refresh preceptor matches. Please try again.');
++      if (requestId === matchReadRef.current) {
++        setEffectiveMatches(null);
++        setMatchesRefreshMessage('Current preceptor assignments could not be verified.');
++        Alert.alert('Refresh failed', 'Could not verify current preceptor matches. Please try again.');
++      }
+     } finally {
+-      setRefreshingMatches(false);
++      if (requestId === matchReadRef.current) setRefreshingMatches(false);
+     }
+   }
+ 
+   useEffect(() => {
+-    let mounted = true;
+-    async function loadManualAssignments() {
++    const requestId = ++matchReadRef.current;
++    async function loadMatches() {
++      setEffectiveMatches(null); // Fail closed during a coverage date/shift change.
+       if (!currentSelected?.date) {
+-        setManualAssignments([]);
++        setManualAssignments([]); setEffectiveMatches(null);
+         return;
+       }
+       try {
+-        const assignments = await readManualAssignmentsForDate(currentSelected.date, currentSelected);
+-        if (!mounted) return;
++        const dateKey = currentSelected.date;
++        const [assignments, verified] = await Promise.all([
++          readManualAssignmentsForDate(dateKey, currentSelected),
++          limitedTrainerDetails ? Promise.resolve(null) : loadEducationAssignmentAuthority(dateKey),
++        ]);
++        if (requestId !== matchReadRef.current) return;
+         setManualAssignments(assignments);
++        setEffectiveMatches(verified ? { dateKey, ...verified } : null);
+       } catch (error) {
+-        console.log('Orientee manual assignments load error:', error);
+-        if (mounted) setManualAssignments([]);
++        console.log('Orientee preceptor authority load error:', error);
++        if (requestId === matchReadRef.current) {
++          setManualAssignments([]); setEffectiveMatches(null);
++          setMatchesRefreshMessage('Current preceptor assignments could not be verified.');
++        }
+       }
+     }
+-    void loadManualAssignments();
+-    return () => { mounted = false; };
+-  }, [currentSelected?.date, currentSelected?.shift, currentSelected?.area]);
++    void loadMatches();
++    return () => { matchReadRef.current += 1; };
++  }, [currentSelected?.date, currentSelected?.shift, currentSelected?.area, currentSelected?.coverageDay, limitedTrainerDetails]);
+ 
+   useEffect(() => {
+     let mounted = true;
+@@ -3293,17 +3317,29 @@
+       });
+   }, [rawStaff, search]);
+ 
+-  const matchedOrienteesByStaffKey = useMemo(
+-    () => buildEducationMatchedOrienteesByStaffKey(
+-      staff,
+-      selectedArea,
+-      staffCardOrientees,
+-      currentSelected?.shift,
+-      manualAssignments,
+-      currentSelected,
+-    ),
+-    [staff, selectedArea, staffCardOrientees, currentSelected?.shift, currentSelected, manualAssignments, matchRefreshKey],
+-  );
++  const matchedOrienteesByStaffKey = useMemo(() => {
++    if (limitedTrainerDetails) return buildEducationMatchedOrienteesByStaffKey(
++      staff, selectedArea, staffCardOrientees, currentSelected?.shift, manualAssignments, currentSelected,
++    );
++    const grouped = new Map<string, OrienteeStaffMember[]>();
++    const staffById = new Map<string, string[]>();
++    for (const member of staff) {
++      const memberKey = staffKey(member);
++      grouped.set(memberKey, []);
++      const id = normalizeAdjustmentEmployeeId(member.employeeIdNormalized || member.employeeId || '');
++      if (id && !member.isExcluded) staffById.set(id, [...(staffById.get(id) || []), memberKey]);
++    }
++    for (const row of orienteeDetailRows) {
++      if (!row.hasTrainer || !(row as any).authorityVerified || (row as any).attendanceExpected === false) continue;
++      const id = normalizeAdjustmentEmployeeId(row.trainerEmployeeId || '');
++      if (!id || !row.entry) continue;
++      for (const memberKey of staffById.get(id) || []) {
++        grouped.get(memberKey)?.push({ ...row.entry, orienteeCode: row.orienteeCode });
++      }
++    }
++    return grouped;
++  }, [staff, selectedArea, staffCardOrientees, currentSelected?.shift, currentSelected, manualAssignments,
++    matchRefreshKey, limitedTrainerDetails, orienteeDetailRows]);
+ 
+   const staffListExtraData = useMemo(
+     () => staff
+@@ -3607,12 +3643,15 @@
+   }
+ 
+   function getAvailableTrainersForOrientee(row: OrienteeDetailRow | null) {
+-    return selectAvailableEducationTrainersForOrientee(row, currentSelected);
++    return selectAvailableEducationTrainersForOrientee(
++      row, currentSelected,
++      currentSelected?.date && effectiveMatches?.dateKey === currentSelected.date ? effectiveMatches.eligibleTrainers : null,
++    );
+   }
+ 
+   const availableTrainersForAssignOrientee = useMemo(
+     () => getAvailableTrainersForOrientee(assignOrientee),
+-    [assignOrientee, orienteeDetailRows, currentSelected],
++    [assignOrientee, orienteeDetailRows, currentSelected, effectiveMatches],
+   );
+ 
+   const filteredTrainersForAssignOrientee = useMemo(() => {
+@@ -3645,10 +3684,7 @@
+     if (savingOrienteeAssignment) return;
+     const nextTrainerKey = String(trainer.employeeIdNormalized || trainer.employeeId || trainer.employeeName || '').trim().toLowerCase();
+     const currentTrainerKey = String(
+-      row.manualAssignment?.trainerEmployeeIdNormalized
+-      || row.manualAssignment?.trainerEmployeeId
+-      || row.manualAssignment?.trainerName
+-      || '',
++      row.trainerEmployeeId || '',
+     ).trim().toLowerCase();
+     if (nextTrainerKey && nextTrainerKey === currentTrainerKey) {
+       setPendingOrienteeAssignment(null);
+@@ -3684,9 +3720,16 @@
+         revisionError.code = 'trainer-assignment/revision-unverified';
+         throw revisionError;
+       }
++      const verifiedRow = row as OrienteeDetailRow & { educatorCanOverrideEvent?: boolean; eventCoverageRevision?: number; eventCoverageFingerprint?: string };
+       const persistedAssignment = actingSupervisorAccess
+         ? await saveOrienteeManualAssignmentVerified(docId, assignment, { dashboardAction: true, expectedRevision: priorRevision })
+-        : await saveOrienteeManualAssignmentVerified(docId, assignment, { expectedRevision: priorRevision });
++        : await saveOrienteeManualAssignmentVerified(docId, assignment, {
++          expectedRevision: priorRevision,
++          ...(verifiedRow.educatorCanOverrideEvent === true ? {
++            educatorPriority: true, expectedEventCoverageRevision: verifiedRow.eventCoverageRevision,
++            expectedEventCoverageFingerprint: verifiedRow.eventCoverageFingerprint,
++          } : {}),
++        });
+ 
+       setManualAssignments((prev) => {
+         const without = prev.filter((item) => item.orienteeKey !== row.key && item.id !== docId);
+@@ -3696,6 +3739,9 @@
+       setPendingOrienteeAssignment(null);
+       setAssignOrientee(null);
+       setTrainerSearch('');
++      // Refresh the authoritative projection immediately; the local manual
++      // assignment write is not a substitute for Home's server decision.
++      await refreshOrienteeMatchesWithFeedback();
+     } catch (error) {
+       console.log('Orientee manual assignment save error:', error);
+       const errorRecord = error && typeof error === 'object' ? (error as { code?: unknown; name?: unknown }) : null;
+@@ -3710,9 +3756,7 @@
+             ? 'This assignment changed. Refresh preceptor matches before retrying.'
+           : diagnosticCode === 'functions/not-found'
+             ? 'Orientee is no longer in the current duty roster. Refresh matches.'
+-          : diagnosticCode === 'functions/failed-precondition'
+-            ? 'Preceptor is not available on this duty. Refresh matches.'
+-          : 'Could not assign preceptor to this orientee.';
++          : educationAssignmentFailureMessage(error);
+       Alert.alert(
+         'Assignment failed',
+         `${customerMessage}\n\nDiagnostic code: ${diagnosticCode}`,
+@@ -3724,6 +3768,12 @@
+ 
+   function confirmOrienteeManualAssignment(row: OrienteeDetailRow, trainer: OnDutyStaffMember) {
+     if (savingOrienteeAssignment) return;
++    const candidateId = normalizeAdjustmentEmployeeId(trainer.employeeIdNormalized || trainer.employeeId || '');
++    if (!candidateId || !availableTrainersForAssignOrientee.some((item) =>
++      normalizeAdjustmentEmployeeId(item.employeeIdNormalized || item.employeeId || '') === candidateId)) {
++      Alert.alert('Refresh required', 'Preceptor eligibility changed. Refresh matches before assigning.');
++      return;
++    }
+     const isCurrent = (trainer as TrainerCandidate).__currentTrainer;
+     if (isCurrent) {
+       return;
+@@ -3733,7 +3783,6 @@
+ 
+   function closeActiveCoverageOverlay() {
+     if (quickCodeChangeMember) {
+-      if (savingQuickCodeChange) return true;
+       setQuickCodeChangeMember(null);
+       setQuickCodeChangeTarget(null);
+       setQuickCodeChangeReason('');
+@@ -3825,116 +3874,56 @@
+     setQuickCodeChangeMember(member);
+     setQuickCodeChangeTarget(preferred);
+     setQuickCodeChangeReason('');
+-    setQuickCodeChangeConflict(null);
+   }
+ 
+-  async function saveQuickCodeChange() {
+-    if (!currentSelected || !quickCodeChangeMember || !quickCodeChangeTarget || savingQuickCodeChange) return;
++  function continueQuickCodeChangeInEvents() {
++    if (!currentSelected || !quickCodeChangeMember || !quickCodeChangeTarget || !canQuickCodeChange) return;
+     const employeeId = String(quickCodeChangeMember.employeeId || quickCodeChangeMember.employeeIdNormalized || '').trim();
+     const employeeName = String(quickCodeChangeMember.employeeName || employeeId || 'Staff').trim();
+     const originalShiftCode = normalizeAssignableShiftCode(quickCodeChangeMember.shiftCode);
+     const newShiftCode = normalizeAssignableShiftCode(quickCodeChangeTarget.code);
+     const originalArea = dashboardEventAreaKey(currentSelected.area, quickCodeChangeMember);
++    const targetShift = getTileDefaultShift(currentSelected) === 'night' ? 'night' : 'day';
+     const reason = quickCodeChangeReason.trim();
+-    const targetShift = getTileDefaultShift(currentSelected) === 'night' ? 'night' : 'day';
+-
+-    setQuickCodeChangeConflict(null);
+-    if (!employeeId && !employeeName) {
+-      Alert.alert('Missing employee', 'Could not identify this staff member.');
++
++    if (!employeeId) { Alert.alert('Missing employee', 'Could not identify this staff member.'); return; }
++    if (!newShiftCode) { Alert.alert('Missing code', 'Select the new shift code.'); return; }
++    if (originalShiftCode === newShiftCode && originalArea === quickCodeChangeTarget.area) {
++      Alert.alert('No change selected', 'Pick a different code or area before continuing.');
+       return;
+     }
+-    if (!newShiftCode) {
+-      Alert.alert('Missing code', 'Select the new shift code.');
++    if (isDemoUser(user)) { Alert.alert('Demo mode', 'Demo data is read-only.'); return; }
++    if (actingSupervisorAccess && (!actingSelectionAllowed || quickCodeChangeTarget.area !== actingSupervisorAccess.area)) {
++      Alert.alert('Unavailable', 'This action is outside your assigned shift.');
+       return;
+     }
+-    if (originalShiftCode === newShiftCode && originalArea === quickCodeChangeTarget.area) {
+-      Alert.alert('No change selected', 'Pick a different code or area before saving.');
+-      return;
+-    }
+-    if (isDemoUser(user)) {
+-      Alert.alert('Demo mode', 'Demo data is read-only.');
+-      return;
+-    }
+-
+-    const initialWorkflow = initialEventWorkflowState('code_change');
+-    try {
+-      setSavingQuickCodeChange(true);
+-      if (actingSupervisorAccess) {
+-        // The Acting employee cannot query a colleague's unrestricted roster.
+-        // The server mutation revalidates both Acting slot/employee scope and code locks.
+-        if (!actingSelectionAllowed || quickCodeChangeTarget.area !== actingSupervisorAccess.area) {
+-          Alert.alert('Unavailable', 'This action is outside your assigned shift.');
+-          return;
+-        }
+-      } else {
+-        const freshContext = await loadEventScheduleContext({ employeeId, dates: [currentSelected.date] });
+-        const freshAssignment = selectCodeChangeEligibilityAssignments(freshContext, [currentSelected.date])[0];
+-        if (!freshAssignment?.isWorking) {
+-          Alert.alert('Code Change unavailable', 'Code Change is only available while the employee is scheduled to work.');
+-          return;
+-        }
+-        const freshTargets = selectAvailableShiftCodeTargets({
+-          days: freshContext.days,
+-          shift: targetShift,
+-          excludedEmployeeId: employeeId,
+-          includeSupervisor: true,
+-          includeAmbulatoryCodeChange: true,
+-        });
+-        const targetStillAvailable = freshTargets.some((target) =>
+-          target.area === quickCodeChangeTarget.area && target.code === newShiftCode);
+-        if (!targetStillAvailable) {
+-          Alert.alert('Code no longer available', 'This code is no longer available. Choose another available code.');
+-          return;
+-        }
+-      }
+-      const mutation = await createOperationalShiftEvent({
++
++    // Dashboard, 9D Educator Hub and ordinary staff Events must share the
++    // same coverage preview / required replacement preceptor / atomic commit.
++    // Do NOT write an Event in this Quick Code Change sheet.
++    const allowedEmployeeIds = rawStaff.map((member) => String(member.employeeIdNormalized || member.employeeId || '').trim()).filter(Boolean);
++    setQuickCodeChangeMember(null);
++    setQuickCodeChangeTarget(null);
++    setQuickCodeChangeReason('');
++    navigateAfterCoverageModalDismiss(actingSupervisorAccess ? 'Events' : 'EventsTab', {
++      user,
++      actingSupervisor: !!actingSupervisorAccess,
++      actingAllowedEmployeeIds: actingSupervisorAccess ? allowedEmployeeIds : undefined,
++      eventPrefill: {
++        source: 'dashboard_quick_code_change',
+         employeeId,
+-        employeeIdNormalized: normalizeAdjustmentEmployeeId(employeeId),
+         employeeName,
+-        lineManagerId: String((quickCodeChangeMember as any).lineManagerId || '').trim(),
+-        lineManagerName: String((quickCodeChangeMember as any).lineManagerName || '').trim(),
++        date: currentSelected.date,
++        shift: targetShift,
++        originalArea,
++        area: quickCodeChangeTarget.area,
++        code: originalShiftCode,
+         eventType: 'code_change',
+-        eventTypeLabel: 'Code Change',
+-        status: initialWorkflow.status,
+-        startDate: currentSelected.date,
+-        endDate: currentSelected.date,
+-        affectedDates: [currentSelected.date],
+-        durationDays: 1,
+-        shift: targetShift,
+-        area: quickCodeChangeTarget.area,
+-        originalArea,
+-        originalShiftCode,
+         newShiftCode,
+-        code: '',
+-        hours: 0,
+         reason,
+-        notes: '',
+-        affectsCoverage: true,
+-        requiresOperationApproval: initialWorkflow.requiresOperationApproval,
+-        requiresHrEntry: false,
+-        hrEntryStatus: 'not_required',
+-        closurePath: 'operation_closure',
+-        source: 'dashboard_quick_code_change',
+-        scheduleImpactStatus: 'active',
+-        followUpStatus: 'not_started',
+         scheduleAssignment: String(quickCodeChangeMember.shiftLabel || quickCodeChangeMember.categoryLabel || quickCodeChangeMember.areaLabel || originalShiftCode || '').trim(),
+-      }, !!actingSupervisorAccess);
+-      onOperationalEventCommitted?.(mutation.eventId, mutation.event);
+-      setQuickCodeChangeMember(null);
+-      setQuickCodeChangeTarget(null);
+-      setQuickCodeChangeReason('');
+-      setQuickCodeChangeConflict(null);
+-      Alert.alert('Applied', 'Code change was saved and applied without an approval step.');
+-    } catch (error) {
+-      console.log('Quick code change save error:', error);
+-      if (error instanceof ShiftEventOperationalMutationError) {
+-        setQuickCodeChangeConflict(error);
+-      } else {
+-        Alert.alert('Save failed', 'Could not save this code change.');
+-      }
+-    } finally {
+-      setSavingQuickCodeChange(false);
+-    }
++      },
++    });
+   }
+ 
+   function openSelectedLoadStatsEditor() {
+@@ -4230,17 +4219,17 @@
+                   </View>
+                   <View style={s.sheetSummaryPill}>
+                     <Text style={s.sheetSummaryLabel}>Matched</Text>
+-                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails ? '—' : matchedOrientees.toFixed(0)}</Text>
++                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails || !effectiveMatchesForSelected ? '—' : matchedOrientees.toFixed(0)}</Text>
+                   </View>
+                 </View>
+                 <View style={s.sheetSummaryRow}>
+                   <View style={s.sheetSummaryPill}>
+                     <Text style={s.sheetSummaryLabel}>Unmatched</Text>
+-                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails ? '—' : unmatchedOrientees.toFixed(0)}</Text>
++                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails || !effectiveMatchesForSelected ? '—' : unmatchedOrientees.toFixed(0)}</Text>
+                   </View>
+                   <View style={s.sheetSummaryPill}>
+                     <Text style={s.sheetSummaryLabel}>Unassigned</Text>
+-                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails ? '—' : unassignedOrientees.toFixed(0)}</Text>
++                    <Text style={s.sheetSummaryValue}>{limitedTrainerDetails || !effectiveMatchesForSelected ? '—' : unassignedOrientees.toFixed(0)}</Text>
+                   </View>
+                   <View style={s.sheetSummaryPill}>
+                     <Text style={s.sheetSummaryLabel}>Total</Text>
+@@ -4262,10 +4251,14 @@
+                   <Text style={s.recheckMatchesText}>{refreshingMatches ? 'Refreshing Matches...' : 'Refresh Matches'}</Text>
+                 </TouchableOpacity>
+                 {matchesRefreshMessage ? <Text style={s.recheckMatchesStatus}>{matchesRefreshMessage}</Text> : null}
++                {!limitedTrainerDetails && !effectiveMatchesForSelected ? <Text style={s.recheckMatchesStatus}>Current preceptor matches are not verified. Refresh to retry.</Text> : null}
+                 {orienteeDetailRows.length ? (
+                   <View style={s.loadStatsGrid}>
+                     {orienteeDetailRows.map((row, index) => {
+-                      const canOpenTrainerPicker = canManageOrientees && ['matched', 'manual', 'unmatched', 'unassigned'].includes(row.status);
++                      const verifiedRow = row as typeof row & { authorityVerified?: boolean; eventCoverageApplied?: boolean; eventCoverageActive?: boolean; educatorCanOverrideEvent?: boolean; selfAttendanceAllowed?: boolean; attendanceExpected?: boolean };
++                      const canOpenTrainerPicker = canManageOrientees && verifiedRow.authorityVerified === true
++                        && (!verifiedRow.eventCoverageActive || verifiedRow.educatorCanOverrideEvent === true) && !verifiedRow.selfAttendanceAllowed
++                        && verifiedRow.attendanceExpected !== false && ['matched', 'manual', 'unmatched', 'unassigned'].includes(row.status);
+                       const isChangeTrainer = row.status === 'matched' || row.status === 'manual';
+                       const isMatchedTrainer = !limitedTrainerDetails && (row.status === 'matched' || row.status === 'manual');
+                       const isMissingTrainer = !limitedTrainerDetails && (row.status === 'unmatched' || row.status === 'unassigned');
+@@ -4283,7 +4276,7 @@
+                         >
+                           <View style={[s.orienteeDetailTop, isEducationTile && s.educationOrienteeDetailTop]}>
+                             <Text style={[s.loadAreaName, isEducationTile && s.educationMatchName]} numberOfLines={2}>{index + 1}. {row.orienteeName} - {linkedOrienteeDisplayCode(row.orienteeCode, row.trainerCode, row.hasTrainer && (row.status === 'matched' || row.status === 'manual'))}</Text>
+-                            <Text style={[s.orienteeStatusPill, isEducationTile && s.educationStatusPill, limitedTrainerDetails ? s.orienteeStatusUnassigned : row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{limitedTrainerDetails ? 'NOT AVAILABLE' : row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS PRECEPTOR' : 'UNASSIGNED'}</Text>
++                            <Text style={[s.orienteeStatusPill, isEducationTile && s.educationStatusPill, limitedTrainerDetails ? s.orienteeStatusUnassigned : row.status === 'matched' || row.status === 'manual' ? s.orienteeStatusMatched : row.status === 'unmatched' ? s.orienteeStatusUnmatched : s.orienteeStatusUnassigned]}>{limitedTrainerDetails ? 'NOT AVAILABLE' : !verifiedRow.authorityVerified ? 'NOT VERIFIED' : verifiedRow.attendanceExpected === false ? 'EVENT' : verifiedRow.eventCoverageApplied ? 'EVENT COVERAGE' : verifiedRow.selfAttendanceAllowed ? 'SELF ATTENDANCE' : row.status === 'manual' ? 'ASSIGNED' : row.status === 'matched' ? 'MATCHED' : row.status === 'unmatched' ? 'NEEDS PRECEPTOR' : 'UNASSIGNED'}</Text>
+                           </View>
+                           <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Preceptor: {limitedTrainerDetails ? 'Names unavailable' : `${row.trainerName}${row.trainerCode ? ` (${row.trainerCode})` : ''}`}</Text>
+                           <Text style={[s.loadAreaMetric, isEducationTile && s.educationMatchMetric]}>Target: {row.targetAreaLabel} {row.targetShiftLabel}</Text>
+@@ -4452,12 +4445,15 @@
+                       </Text>
+                       <View style={s.trainerConfirmLine}>
+                         <Text style={s.trainerConfirmLabel}>Orientee</Text>
+-                        <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.row.orienteeName || 'Orientee'} ({linkedOrienteeDisplayCode(pendingOrienteeAssignment.row.orienteeCode || '-', pendingOrienteeAssignment.trainer.shiftCode, true)})</Text>
++                        <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.row.orienteeName || 'Orientee'} · Roster code: {pendingOrienteeAssignment.row.orienteeCode || '-'}</Text>
+                       </View>
+                       <View style={s.trainerConfirmLine}>
+                         <Text style={s.trainerConfirmLabel}>Preceptor</Text>
+                         <Text style={s.trainerConfirmValue}>{pendingOrienteeAssignment.trainer.employeeName || 'Preceptor'} ({pendingOrienteeAssignment.trainer.shiftCode || '-'})</Text>
+                       </View>
++                      <Text style={s.trainerConfirmMeta}>
++                        Proposed display code: {linkedOrienteeDisplayCode(pendingOrienteeAssignment.row.orienteeCode || '-', pendingOrienteeAssignment.trainer.shiftCode, true)}
++                      </Text>
+                       <Text style={s.trainerConfirmMeta}>
+                         {formatShortDate(currentSelected?.date || '')} | {pendingOrienteeAssignment.row.targetAreaLabel} {pendingOrienteeAssignment.row.targetShiftLabel}
+                       </Text>
+@@ -4626,12 +4622,7 @@
+                 <View style={s.actionSheet}>
+                   <TouchableOpacity
+                     style={s.actionSheetClose}
+-                    onPress={() => {
+-                      if (savingQuickCodeChange) return;
+-                      setQuickCodeChangeMember(null);
+-                      setQuickCodeChangeConflict(null);
+-                    }}
+-                    disabled={savingQuickCodeChange}
++                    onPress={() => setQuickCodeChangeMember(null)}
+                     activeOpacity={0.85}
+                     hitSlop={HIT_SLOP_10}
+                   >
+@@ -4641,7 +4632,7 @@
+                     <Ionicons name="swap-horizontal-outline" size={30} color={appearanceColor(colors.coral, 'accent')} />
+                   </View>
+                   <Text style={s.actionTitle}>Quick Code Change</Text>
+-                  <Text style={s.actionSub}>Apply a Code Change directly to schedule views and tracking.</Text>
++                  <Text style={s.actionSub}>Continue in Events to verify the schedule and arrange preceptor coverage before saving.</Text>
+                   <PremiumCard style={s.quickCodeInfoCard}>
+                     <FieldRow label="Employee" value={quickCodeChangeMember.employeeName || 'Staff'} />
+                     <FieldRow label="Schedule date" value={formatShortDate(currentSelected?.date || '')} />
+@@ -4663,8 +4654,7 @@
+                             <TouchableOpacity
+                               key={target.key}
+                               style={[s.codePill, selectedTarget && s.codePillActive]}
+-                              onPress={() => { setQuickCodeChangeTarget(target); setQuickCodeChangeConflict(null); }}
+-                              disabled={savingQuickCodeChange}
++                              onPress={() => setQuickCodeChangeTarget(target)}
+                               activeOpacity={0.86}
+                               hitSlop={HIT_SLOP_8}
+                             >
+@@ -4680,46 +4670,29 @@
+                       <Text style={s.emptyText}>No code options available for this shift.</Text>
+                     </View>
+                   )}
+-                  {!!quickCodeChangeConflict && (
+-                    <View style={s.quickConflictCard} accessibilityLiveRegion="assertive">
+-                      <View style={s.quickConflictIcon}><Ionicons name="shield-outline" size={21} color={appearanceColor(colors.coral, 'accent')} /></View>
+-                      <View style={{ flex: 1, minWidth: 0 }}>
+-                        <Text style={s.quickConflictKicker}>OPERATIONAL CONFLICT</Text>
+-                        <Text style={s.quickConflictTitle}>This shift changed before you saved</Text>
+-                        <Text style={s.quickConflictText}>{quickCodeChangeConflict.message}</Text>
+-                        {!!quickCodeChangeConflict.details?.code && <Text style={s.quickConflictMeta}>{quickCodeChangeConflict.details.code} · {String(quickCodeChangeConflict.details.group || '').toUpperCase()}</Text>}
+-                      </View>
+-                    </View>
+-                  )}
+                   <Text style={s.addStaffTitle}>Reason (optional)</Text>
+                   <TextInput
+                     value={quickCodeChangeReason}
+-                    onChangeText={(value) => { setQuickCodeChangeReason(value); setQuickCodeChangeConflict(null); }}
++                    onChangeText={setQuickCodeChangeReason}
+                     placeholder="Add context if helpful"
+                     placeholderTextColor={appearanceColor(colors.mutedText, 'secondary')}
+                     style={[s.addStaffInput, { minHeight: 72, textAlignVertical: 'top', paddingTop: 12 }]}
+                     multiline
+-                    editable={!savingQuickCodeChange}
+                   />
+                   <View style={s.actionGrid}>
+                     <TouchableOpacity
+-                      style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonPrimary, savingQuickCodeChange && s.actionButtonDisabled]}
+-                      onPress={saveQuickCodeChange}
+-                      disabled={savingQuickCodeChange || !quickCodeChangeTarget}
+-                      activeOpacity={savingQuickCodeChange ? 1 : 0.88}
++                      style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonPrimary, !quickCodeChangeTarget && s.actionButtonDisabled]}
++                      onPress={continueQuickCodeChangeInEvents}
++                      disabled={!quickCodeChangeTarget}
++                      activeOpacity={0.88}
+                       hitSlop={HIT_SLOP_8}
+                     >
+-                      {savingQuickCodeChange ? <ActivityIndicator color="#FFFFFF" /> : <Text style={s.actionButtonPrimaryText}>Apply Code Change</Text>}
++                      <Text style={s.actionButtonPrimaryText}>Continue in Events</Text>
+                     </TouchableOpacity>
+                     <TouchableOpacity
+-                      style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonCancel, savingQuickCodeChange && s.actionButtonDisabled]}
+-                      onPress={() => {
+-                        if (savingQuickCodeChange) return;
+-                        setQuickCodeChangeMember(null);
+-                        setQuickCodeChangeConflict(null);
+-                      }}
+-                      disabled={savingQuickCodeChange}
+-                      activeOpacity={savingQuickCodeChange ? 1 : 0.88}
++                      style={[s.actionButton, compactModal && s.compactActionButton, s.actionButtonCancel]}
++                      onPress={() => setQuickCodeChangeMember(null)}
++                      activeOpacity={0.88}
+                       hitSlop={HIT_SLOP_8}
+                     >
+                       <Text style={s.actionButtonCancelText}>Cancel</Text>
+@@ -5899,12 +5872,6 @@
+   supervisorPillBadgeActive: { backgroundColor: 'rgba(255,255,255,0.18)' },
+   supervisorPillBadgeText: { color: colors.purple, fontSize: 11.5, lineHeight: 15, fontWeight: '900', letterSpacing: 0.25 },
+   supervisorPillBadgeTextActive: { color: '#fff' },
+-  quickConflictCard: { borderRadius: 18, borderWidth: 0, backgroundColor: '#FFF0EC', padding: 12, flexDirection: 'row', alignItems: 'flex-start', gap: 10, marginBottom: 10 },
+-  quickConflictIcon: { width: 40, height: 40, borderRadius: 14, backgroundColor: colors.coralSoft, alignItems: 'center', justifyContent: 'center' },
+-  quickConflictKicker: { color: colors.coral, fontSize: 10.5, lineHeight: 14, fontWeight: '900', letterSpacing: 0.8 },
+-  quickConflictTitle: { color: colors.text, fontSize: 13.5, lineHeight: 17, fontWeight: '900', marginTop: 2 },
+-  quickConflictText: { color: colors.mutedText, fontSize: 12.5, lineHeight: 18, fontWeight: '700', marginTop: 3 },
+-  quickConflictMeta: { color: colors.coral, fontSize: 11.5, lineHeight: 15, fontWeight: '900', marginTop: 5 },
+   addStaffActions: { flexDirection: 'row', gap: 10 },
+   smallCancelBtn: { flex: 1, minHeight: 44, borderRadius: 14, backgroundColor: colors.cream2, alignItems: 'center', justifyContent: 'center' },
+   smallCancelText: { color: colors.text, fontSize: 12, fontWeight: '900' },

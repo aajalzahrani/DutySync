@@ -1,0 +1,142 @@
+{
+  "createdUtc": "2026-12-20T03:51:47.130963+00:00",
+  "readOnly": true,
+  "currentBuilds": [
+    {
+      "name": "dutysyncWorkbookPortalB138",
+      "buildId": "807b3e44-21db-48df-88a9-06dedf235561",
+      "buildStatus": "SUCCESS",
+      "buildCreatedUtc": "2026-12-17T04:52:56.101464469Z",
+      "buildSource": "gs://gcf-sources-440521834388-us-central1/dutysyncWorkbookPortalB138-a8381b5c-6a47-47b5-88cf-1a3329cf79e4/version-17/function-source.zip#0",
+      "sourceArchiveSha256": "59487E52CAD3CCCDDA5FE01BD6BE16ABA4EB1DE25D7F89F345FB12BDCA94CE4F",
+      "selectedFileHashes": [
+        {
+          "file": "index.js",
+          "sha256": "D73DA7E39166B03003A33504B138CC1F50B2DFC66BB25D0FAA3B24DCABA670F5"
+        },
+        {
+          "file": "portal-handler.cjs",
+          "sha256": "F44AD6E234B908219EE28BEE19BFF81660551FF8789AEC7E822F5C1852029F66"
+        },
+        {
+          "file": "googleDriveScheduleSync.js",
+          "sha256": "C14DB3B713396E9AE78984E63256FD7AEC749B17D4C2CF1A6B49815749A4D296"
+        }
+      ],
+      "functionIam": [
+        {
+          "members": [
+            "allUsers"
+          ],
+          "role": "roles/cloudfunctions.invoker"
+        }
+      ],
+      "runIam": [],
+      "receiptReference": "DUTYSYNC-B138-PORTAL-GEN1-FALLBACK-RESULT.json"
+    },
+    {
+      "name": "googleDriveScheduleSyncApi",
+      "buildId": "c7f2448a-6f51-42e8-9cda-6f6ade0e1a9b",
+      "buildStatus": "SUCCESS",
+      "buildCreatedUtc": "2026-12-12T17:00:05.507736301Z",
+      "buildSource": "gs://gcf-v2-sources-440521834388-us-central1/services/googledriveschedulesyncapi/1797094802.684077-a115e9d6ffa44a2980d3ad580eb71672.zip#1797094804171672",
+      "sourceArchiveSha256": "C481503157E752379554D54A4234459640E1B1FBA0A63680645BFE6B9920E022",
+      "selectedFileHashes": [
+        {
+          "file": "index.js",
+          "sha256": "DE1D28799C2758CF40553E0E37E1946447BB56DAE402124D3DC6FFA47D6677DA"
+        },
+        {
+          "file": "googleDriveScheduleSync.js",
+          "sha256": "C14DB3B713396E9AE78984E63256FD7AEC749B17D4C2CF1A6B49815749A4D296"
+        }
+      ],
+      "functionIam": [],
+      "runIam": [
+        {
+          "members": [
+            "allUsers"
+          ],
+          "role": "roles/run.invoker"
+        }
+      ],
+      "receiptReference": "DUTYSYNC-B138-CODEX-RELEASE-RESULT.json"
+    },
+    {
+      "name": "processGoogleDrivePortalReceiptB138",
+      "buildId": "524d723b-1ecc-4cad-bceb-0efad080fe1f",
+      "buildStatus": "SUCCESS",
+      "buildCreatedUtc": "2026-12-17T04:51:49.594377399Z",
+      "buildSource": "gs://gcf-sources-440521834388-us-central1/processGoogleDrivePortalReceiptB138-51f9fa3f-7bc0-45e7-8c0a-5dc826ec1a0f/version-18/function-source.zip#0",
+      "sourceArchiveSha256": "C99CF28A1430ED9D635ADE92031676B76FC55EE25F1E614A2EAD28BCE64BE3A4",
+      "selectedFileHashes": [
+        {
+          "file": "index.js",
+          "sha256": "E8FF6FAD88C8D1A4D5C17E553AB661B3565DCD850911E5254F9E810A4D65400B"
+        },
+        {
+          "file": "receiptRawEntry.cjs",
+          "sha256": "5934F3D52E84AC768E78ADF53818B5E8D44D6B5DDC75F2A860F3038BC9BF9951"
+        },
+        {
+          "file": "googleDriveScheduleSync.js",
+          "sha256": "C14DB3B713396E9AE78984E63256FD7AEC749B17D4C2CF1A6B49815749A4D296"
+        }
+      ],
+      "functionIam": [],
+      "runIam": [],
+      "receiptReference": "DutySync-B138-PortalReceipt-04f51eae9d30/RESULT.json"
+    },
+    {
+      "name": "processGoogleDriveScheduleSync",
+      "buildId": "e99fd769-64b7-4853-9bec-ebc33de19ea6",
+      "buildStatus": "SUCCESS",
+      "buildCreatedUtc": "2026-12-12T17:01:42.988767886Z",
+      "buildSource": "gs://gcf-v2-sources-440521834388-us-central1/services/processgoogledriveschedulesync/1797094900.368316-c741b264aa7a4f33aa8da064d3ce7d33.zip#1797094901840196",
+      "sourceArchiveSha256": "61226443C04BD7C39196182D6F1069D732B5A9C117A11EC2DE513547C9D9D5A0",
+      "selectedFileHashes": [
+        {
+          "file": "index.js",
+          "sha256": "F36AF290FA710543A0F94D7E3EE87A07C133B608FB843450ABB845232599562C"
+        },
+        {
+          "file": "googleDriveScheduleSync.js",
+          "sha256": "C14DB3B713396E9AE78984E63256FD7AEC749B17D4C2CF1A6B49815749A4D296"
+        }
+      ],
+      "functionIam": [],
+      "runIam": [
+        {
+          "members": [
+            "serviceAccount:440521834388-compute@developer.gserviceaccount.com"
+          ],
+          "role": "roles/run.invoker"
+        }
+      ],
+      "receiptReference": "DUTYSYNC-B138-CODEX-RELEASE-RESULT.json"
+    }
+  ],
+  "finding": "All four exact current source archives recovered via Cloud Build pinned source object. Prior approval receipts precede Gen1 versions 17/18; full intervening deployment authorization remains unverified. No live contract updated.",
+  "securityNotes": [
+    "Portal Cloud Function allows allUsers at transport; current handler requires bearer principal before workbook processing and prior receipt records 401/403 probes.",
+    "Google Drive callable Cloud Run allows allUsers at transport; current source uses Firebase onCall and owner assertion.",
+    "Schedule worker Cloud Run invoker is compute service account only.",
+    "Receipt Firestore trigger has no public invoker binding."
+  ],
+  "gen1CurrentVersusApprovedV4Source": {
+    "dutysyncWorkbookPortalB138": {
+      "changed": 15,
+      "added": 8,
+      "removed": 0,
+      "baseline": "DutySync-B138-PortalReceipt-04f51eae9d30/test-portal-v4",
+      "currentVersion": "17"
+    },
+    "processGoogleDrivePortalReceiptB138": {
+      "changed": 33,
+      "added": 81,
+      "removed": 0,
+      "baseline": "DutySync-B138-PortalReceipt-04f51eae9d30/test-receipt-v4",
+      "currentVersion": "18"
+    }
+  }
+}

@@ -1,0 +1,1912 @@
+{
+  "checkedUtc": "2026-12-20T10:52:59.993067+00:00",
+  "project": "staff-request-app",
+  "readOnly": true,
+  "count": 25,
+  "rows": [
+    {
+      "name": "activatePlanBaselineDraft",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/6e809a6e-3896-44a8-81c2-ed282354bd3b",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "activatePlanBaselineDraft",
+          "environmentVariables": {
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796754881477808",
+              "object": "services/activateplanbaselinedraft/1796754880.482919-7d629f1660654dcbb4e8601071b962f7.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-09T07:44:08.983358544Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-callable": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "794b6602e4194536807d9ee5f8e5047b54262bd9"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/activatePlanBaselineDraft",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.3333",
+          "availableMemory": "512Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/activatePlanBaselineDraft",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/activateplanbaselinedraft",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 180,
+          "uri": "https://activateplanbaselinedraft-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T18:35:39.852923017Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/activatePlanBaselineDraft"
+      },
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZYmGjemQg=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiI5YgqWQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "closeStartedSwapRequests",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/d7c02b19-bd7d-45bf-b6dd-d8b4bdbccef0",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "closeStartedSwapRequests",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796755842942022",
+              "object": "services/closestartedswaprequests/1796755841.867443-4960a38c4ede4feeac26a0400f8da876.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-05T21:49:13.848216845Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-closeStartedSwapRequests-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/closestartedswaprequests-029614",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "13e0cd8929d742984e5037a6ab7040592ed9c7ca"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/closeStartedSwapRequests",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/closeStartedSwapRequests",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/closestartedswaprequests",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://closestartedswaprequests-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T18:52:19.099189968Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/closeStartedSwapRequests"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiI84hvuo=",
+        "version": 1
+      }
+    },
+    {
+      "name": "dailyEventFollowUpReminders",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/105f7483-fac6-4f3b-a700-cfb0884d3d06",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "dailyEventFollowUpReminders",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796758828117922",
+              "object": "services/dailyeventfollowupreminders/1796758827.072884-f317f6f76cee40af999e4b6d78b05340.zip"
+            }
+          }
+        },
+        "createTime": "2026-06-25T10:38:42.209391655Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-dailyEventFollowUpReminders-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/dailyeventfollowupreminders-587149",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "ab3af159752b82516cade9bbd2d14f1456a180d1"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/dailyEventFollowUpReminders",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/dailyEventFollowUpReminders",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/dailyeventfollowupreminders",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://dailyeventfollowupreminders-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T19:41:45.617917663Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/dailyEventFollowUpReminders"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJID4IGw=",
+        "version": 1
+      }
+    },
+    {
+      "name": "dailyOrienteeEducationMatchingReminder",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/f597e48d-4022-4584-8fcc-72bd95cd80b3",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "dailyOrienteeEducationMatchingReminder",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796758358181578",
+              "object": "services/dailyorienteeeducationmatchingreminder/1796758357.162894-342a34aa11014c1daf2a6592f798945e.zip"
+            }
+          }
+        },
+        "createTime": "2026-07-06T06:47:09.316762697Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-dailyOrienteeEducationMatchingReminder-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/dailyorienteeeducationmatchingreminder-240600",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "7867c67ab169e9633c2fe9d8063c4272c7361f2e"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/dailyOrienteeEducationMatchingReminder",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/dailyOrienteeEducationMatchingReminder",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/dailyorienteeeducationmatchingreminder",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://dailyorienteeeducationmatchingreminder-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T19:33:48.423883098Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/dailyOrienteeEducationMatchingReminder"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJGTik_U=",
+        "version": 1
+      }
+    },
+    {
+      "name": "dailyPersonnelWorkflowNotifications",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/44f40e9a-51ce-4176-8465-14b280cb1b32",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "dailyPersonnelWorkflowNotifications",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796759098359261",
+              "object": "services/dailypersonnelworkflownotifications/1796759097.167731-ae157ee6fa8f4550a1b9d7cdc303e171.zip"
+            }
+          }
+        },
+        "createTime": "2026-09-28T03:57:05.351782910Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-dailyPersonnelWorkflowNotifications-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/dailypersonnelworkflownotifications-336701",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "43e4ac89851b766bb53663a7dc9231653fd85d2d"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/dailyPersonnelWorkflowNotifications",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/dailyPersonnelWorkflowNotifications",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/dailypersonnelworkflownotifications",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://dailypersonnelworkflownotifications-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T19:46:13.476271889Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/dailyPersonnelWorkflowNotifications"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJJCIgN0=",
+        "version": 1
+      }
+    },
+    {
+      "name": "educationalAutoEnrollmentTask",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/2fe582cc-010b-4bbf-8aec-eb2baec960d0",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "educationalAutoEnrollmentTask",
+          "environmentVariables": {
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796755066235567",
+              "object": "services/educationalautoenrollmenttask/1796755065.237455-aabc2870368a4a7ba526b5c02f9a3a1b.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-06T19:42:45.997263727Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-taskqueue": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "eeb1deb3a0dfba699252610646a85b4d583fae6f"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/educationalAutoEnrollmentTask",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/educationalAutoEnrollmentTask",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/educationalautoenrollmenttask",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://educationalautoenrollmenttask-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T18:38:49.286376813Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/educationalAutoEnrollmentTask"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiI6Eqkdc=",
+        "version": 1
+      }
+    },
+    {
+      "name": "educationalMandatoryAnnouncementTask",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/e213ab00-49e3-417b-b883-35f854dd4120",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "educationalMandatoryAnnouncementTask",
+          "environmentVariables": {
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796760457290558",
+              "object": "services/educationalmandatoryannouncementtask/1796760456.141806-fb1841b50801498782679a64c6f3c5b8.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-06T20:59:25.669969235Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-taskqueue": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "eeb1deb3a0dfba699252610646a85b4d583fae6f"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/educationalMandatoryAnnouncementTask",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/educationalMandatoryAnnouncementTask",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/educationalmandatoryannouncementtask",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://educationalmandatoryannouncementtask-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T20:08:49.536177995Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/educationalMandatoryAnnouncementTask"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiJOKYrLQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "educationalSessionReminderTask",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/fbbfe327-f216-494a-a7a0-70f272a4091e",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "educationalSessionReminderTask",
+          "environmentVariables": {
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796760637754802",
+              "object": "services/educationalsessionremindertask/1796760636.61089-00f0e663437c4153b36e19c96094b270.zip"
+            }
+          }
+        },
+        "createTime": "2026-07-26T14:29:59.462317523Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-taskqueue": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "eeb1deb3a0dfba699252610646a85b4d583fae6f"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/educationalSessionReminderTask",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/educationalSessionReminderTask",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/educationalsessionremindertask",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://educationalsessionremindertask-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T20:11:44.983295258Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/educationalSessionReminderTask"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiJO1d_5I=",
+        "version": 1
+      }
+    },
+    {
+      "name": "importScheduleManually",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/354b2cce-cdc7-42b2-b3fb-2d07d6460c3f",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "importScheduleManually",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "http",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1797082301929978",
+              "object": "services/importschedulemanually/1797082300.768395-9c54851ac6254deb90ab1fc66c5ee8a3.zip"
+            }
+          }
+        },
+        "createTime": "2026-06-17T11:24:39.332750581Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-callable": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "329511c13b6ea8fa9526793f4634246cef9d7b3e"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/importScheduleManually",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.5833",
+          "availableMemory": "1024Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/importScheduleManually",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "revision": "importschedulemanually-b138-cf-e43a56a0",
+          "service": "projects/staff-request-app/locations/us-central1/services/importschedulemanually",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 540,
+          "uri": "https://importschedulemanually-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T18:43:51.711843984Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/importScheduleManually"
+      },
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZUcVJmZ8o=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiI7IHRzQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "issueManpowerNeededAt1300",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/1fbd070d-0a8e-4a51-ab7b-d56ee95bf1b0",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "issueManpowerNeededAt1300",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796759602835922",
+              "object": "services/issuemanpowerneededat1300/1796759601.725055-b79ccafb4b7c41369e64cf5fb87936d7.zip"
+            }
+          }
+        },
+        "createTime": "2026-10-26T07:39:47.357691486Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-issueManpowerNeededAt1300-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/issuemanpowerneededat1300-445939",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "5ee10d48621b7140acaac6ed0dd64e35f13d961b"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/issueManpowerNeededAt1300",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/issueManpowerNeededAt1300",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "revision": "issuemanpowerneededat1300-safe-9251af3f56e0",
+          "service": "projects/staff-request-app/locations/us-central1/services/issuemanpowerneededat1300",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://issuemanpowerneededat1300-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T19:55:52.059574804Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/issueManpowerNeededAt1300"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJK8XWXc=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadOperationsPulseReadModel",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/69c88dd7-c201-4b09-965b-a3ff3bb5a3b9",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "loadOperationsPulseReadModel",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "http",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796811653718524",
+              "object": "services/loadoperationspulsereadmodel/1796811651.507709-3211088675864039aadf8def1f57d780.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-08T22:21:24.331330226Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-callable": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "794b6602e4194536807d9ee5f8e5047b54262bd9"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/loadOperationsPulseReadModel",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "availableCpu": "0.3333",
+          "availableMemory": "512Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/loadOperationsPulseReadModel",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/loadoperationspulsereadmodel",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 120,
+          "uri": "https://loadoperationspulsereadmodel-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T20:14:57.018657288Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/loadOperationsPulseReadModel"
+      },
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZYkI7gI1o=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJPg6G5A=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadPlanBaselineControl",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/710c5772-53da-4bb1-a7e5-58894da723bc",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "loadPlanBaselineControl",
+          "environmentVariables": {
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796735227325226",
+              "object": "services/loadplanbaselinecontrol/1796735226.765288-e22b8d054145422a81787464f6da64ef.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-09T07:43:07.875182432Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-callable": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "794b6602e4194536807d9ee5f8e5047b54262bd9"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/loadPlanBaselineControl",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.3333",
+          "availableMemory": "512Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/loadPlanBaselineControl",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/loadplanbaselinecontrol",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 180,
+          "uri": "https://loadplanbaselinecontrol-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T13:08:11.683641413Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/loadPlanBaselineControl"
+      },
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZYmGe7EX0=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiHwMA_hI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadStatsReminder0400",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/e67463d7-273a-44a9-aa6c-e624d2a20012",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "loadStatsReminder0400",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796757994707848",
+              "object": "services/loadstatsreminder0400/1796757993.633864-f1783688355e4b25bbb735f6659bd6b6.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-12T10:24:28.832995151Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-loadStatsReminder0400-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/loadstatsreminder0400-357535",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "eeb1deb3a0dfba699252610646a85b4d583fae6f"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/loadStatsReminder0400",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/loadStatsReminder0400",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "revision": "loadstatsreminder0400-safe-9251af3f56e0",
+          "service": "projects/staff-request-app/locations/us-central1/services/loadstatsreminder0400",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://loadstatsreminder0400-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T19:27:54.854601588Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/loadStatsReminder0400"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJE9NEUA=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadStatsReminder0645",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/9969e379-df04-4a1c-b135-9b5822801e41",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "loadStatsReminder0645",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796758591701032",
+              "object": "services/loadstatsreminder0645/1796758590.592724-89ff7fb814a64d9fa8cd7a0d280c0052.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-12T10:25:19.325149067Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-loadStatsReminder0645-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/loadstatsreminder0645-147036",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "eeb1deb3a0dfba699252610646a85b4d583fae6f"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/loadStatsReminder0645",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/loadStatsReminder0645",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "revision": "loadstatsreminder0645-safe-9251af3f56e0",
+          "service": "projects/staff-request-app/locations/us-central1/services/loadstatsreminder0645",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://loadstatsreminder0645-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T19:37:47.636011928Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/loadStatsReminder0645"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJHKrhvQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadStatsReminder1600",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/18ada2bd-2239-4c00-8b94-7f2ed2a82da6",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "loadStatsReminder1600",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796759913825146",
+              "object": "services/loadstatsreminder1600/1796759912.681463-6f938abc92b24cc68e4103b27f8246a1.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-12T10:25:19.580366537Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-loadStatsReminder1600-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/loadstatsreminder1600-618998",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "eeb1deb3a0dfba699252610646a85b4d583fae6f"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/loadStatsReminder1600",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/loadStatsReminder1600",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "revision": "loadstatsreminder1600-safe-9251af3f56e0",
+          "service": "projects/staff-request-app/locations/us-central1/services/loadstatsreminder1600",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://loadstatsreminder1600-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T20:00:13.960822405Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/loadStatsReminder1600"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJMGnPoI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "loadStatsReminder1845",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/055836b3-e5bf-44c1-8d99-1d2dc559339e",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "loadStatsReminder1845",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796760205674629",
+              "object": "services/loadstatsreminder1845/1796760204.540352-cad053093a224e0da8d379d101c20554.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-12T10:25:19.580255105Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-loadStatsReminder1845-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/loadstatsreminder1845-252339",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "eeb1deb3a0dfba699252610646a85b4d583fae6f"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/loadStatsReminder1845",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/loadStatsReminder1845",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "revision": "loadstatsreminder1845-safe-9251af3f56e0",
+          "service": "projects/staff-request-app/locations/us-central1/services/loadstatsreminder1845",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://loadstatsreminder1845-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T20:04:38.497098194Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/loadStatsReminder1845"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJNK98Nw=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processDailyClinicalProgressTimeoutTask",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/9f1e3019-8982-40af-8817-236e3babf9fc",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "processDailyClinicalProgressTimeoutTask",
+          "environmentVariables": {
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1797393830455517",
+              "object": "services/processdailyclinicalprogresstimeouttask/1797393830.067704-58699f60629b4021b1ee54296f2bacbd.zip"
+            }
+          }
+        },
+        "createTime": "2026-10-02T08:54:55.296866354Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-taskqueue": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "0205462a4435abfd1f2240f12307699a63245b38"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/processDailyClinicalProgressTimeoutTask",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/processDailyClinicalProgressTimeoutTask",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "revision": "processdailyclinicalprogresstimeouttask-ed48-1f9454d0",
+          "service": "projects/staff-request-app/locations/us-central1/services/processdailyclinicalprogresstimeouttask",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://processdailyclinicalprogresstimeouttask-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T20:18:16.277746637Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/processDailyClinicalProgressTimeoutTask"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiJQR558Y=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processOneDriveScheduleSyncQueue",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/d16aec9b-a4a7-4873-8560-a8030a675b38",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "processOneDriveScheduleSyncQueue",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1797066242006158",
+              "object": "services/processonedriveschedulesyncqueue/1797066241.177474-2a0f365d46d4426393b2af1fc4c2db60.zip"
+            }
+          }
+        },
+        "createTime": "2026-06-10T06:52:58.809214921Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-processOneDriveScheduleSyncQueue-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/processonedriveschedulesyncqueue-554294",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "329511c13b6ea8fa9526793f4634246cef9d7b3e"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/processOneDriveScheduleSyncQueue",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.5833",
+          "availableMemory": "1024Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/processOneDriveScheduleSyncQueue",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "revision": "processonedriveschedulesyncqueue-b138-cf-e43a56a0",
+          "service": "projects/staff-request-app/locations/us-central1/services/processonedriveschedulesyncqueue",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 300,
+          "uri": "https://processonedriveschedulesyncqueue-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T19:50:28.826822789Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/processOneDriveScheduleSyncQueue"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJJ-zqTo=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processPushDeliveryReceipts",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/2b515c2e-b89e-44c6-9a68-a88319d3ae71",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "processPushDeliveryReceipts",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796757376704196",
+              "object": "services/processpushdeliveryreceipts/1796757375.609683-84459a0116d440ff9faec88547b04cc5.zip"
+            }
+          }
+        },
+        "createTime": "2026-07-14T10:38:51.284757615Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-processPushDeliveryReceipts-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/processpushdeliveryreceipts-374128",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "7be84a6080072b571c2a34a9662a8b626425fc7c"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/processPushDeliveryReceipts",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/processPushDeliveryReceipts",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/processpushdeliveryreceipts",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://processpushdeliveryreceipts-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T19:17:34.729809501Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/processPushDeliveryReceipts"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJClBc1M=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processScheduledBroadcastTask",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/6820e158-43bd-46bf-afae-9ca26896d955",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "processScheduledBroadcastTask",
+          "environmentVariables": {
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796761225594603",
+              "object": "services/processscheduledbroadcasttask/1796761224.38552-b9621042f61148eb95055f52cf411ba3.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-31T05:33:12.904009601Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-taskqueue": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "3487474751ff91761120df1d6cb345f5a318fd79"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/processScheduledBroadcastTask",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/processScheduledBroadcastTask",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/processscheduledbroadcasttask",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://processscheduledbroadcasttask-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T20:21:27.943473495Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/processScheduledBroadcastTask"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiJQ_8KfI=",
+        "version": 1
+      }
+    },
+    {
+      "name": "processTraineeAttendanceAutoCheckoutTask",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/55b8646c-9052-4d71-8c85-11787addba98",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "processTraineeAttendanceAutoCheckoutTask",
+          "environmentVariables": {
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1797346614395350",
+              "object": "services/processtraineeattendanceautocheckouttask/1797346613.976715-4e668d7eb15a44b6a98386658488571c.zip"
+            }
+          }
+        },
+        "createTime": "2026-09-18T19:22:26.124093632Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-taskqueue": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "5ee10d48621b7140acaac6ed0dd64e35f13d961b"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/processTraineeAttendanceAutoCheckoutTask",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/processTraineeAttendanceAutoCheckoutTask",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "revision": "processtraineeattendanceautocheckouttask-ed138-45c74c66",
+          "service": "projects/staff-request-app/locations/us-central1/services/processtraineeattendanceautocheckouttask",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://processtraineeattendanceautocheckouttask-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T20:25:37.293796724Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/processTraineeAttendanceAutoCheckoutTask"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "etag": "BwZiJRqCsOQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "reconcileDailyClinicalProgressTimeouts",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/09b43763-054d-429e-b8fd-6686ea427a30",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "reconcileDailyClinicalProgressTimeouts",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1797393884429932",
+              "object": "services/reconciledailyclinicalprogresstimeouts/1797393884.112522-3d9419bcd34d4b03bb5ce6e3b0f26117.zip"
+            }
+          }
+        },
+        "createTime": "2026-10-02T08:56:06.086126758Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-reconcileDailyClinicalProgressTimeouts-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/reconciledailyclinicalprogresstimeouts-370139",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "0205462a4435abfd1f2240f12307699a63245b38"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/reconcileDailyClinicalProgressTimeouts",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.1666",
+          "availableMemory": "256Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/reconcileDailyClinicalProgressTimeouts",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "revision": "reconciledailyclinicalprogresstimeouts-ed48-1f9454d0",
+          "service": "projects/staff-request-app/locations/us-central1/services/reconciledailyclinicalprogresstimeouts",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 60,
+          "uri": "https://reconciledailyclinicalprogresstimeouts-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T19:13:06.558877934Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/reconcileDailyClinicalProgressTimeouts"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJBj9fCQ=",
+        "version": 1
+      }
+    },
+    {
+      "name": "saveOperationsCapacityPeriod",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/a70817e5-6c34-4089-bdcb-654487a42135",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "saveOperationsCapacityPeriod",
+          "environmentVariables": {
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796761916726224",
+              "object": "services/saveoperationscapacityperiod/1796761915.60741-823f24d9ea9f4d92ad2a9a3871dc28ce.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-09T07:44:08.989931683Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-callable": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "794b6602e4194536807d9ee5f8e5047b54262bd9"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/saveOperationsCapacityPeriod",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.3333",
+          "availableMemory": "512Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/saveOperationsCapacityPeriod",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/saveoperationscapacityperiod",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 180,
+          "uri": "https://saveoperationscapacityperiod-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T20:33:03.550132978Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/saveOperationsCapacityPeriod"
+      },
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZYmGjh-eg=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJTndMwY=",
+        "version": 1
+      }
+    },
+    {
+      "name": "stageEducationalSessionReminders",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/0e90994a-f2f3-4940-869a-9595aa7e7533",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "stageEducationalSessionReminders",
+          "environmentVariables": {
+            "GOOGLE_FUNCTION_SIGNATURE_TYPE": "cloudevent",
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796757619310733",
+              "object": "services/stageeducationalsessionreminders/1796757618.259472-5dd2f21825fd48ccbaacbbc241e16f0d.zip"
+            }
+          }
+        },
+        "createTime": "2026-07-26T14:31:00.628400943Z",
+        "environment": "GEN_2",
+        "eventTrigger": {
+          "eventType": "google.cloud.pubsub.topic.v1.messagePublished",
+          "pubsubTopic": "projects/staff-request-app/topics/firebase-schedule-stageEducationalSessionReminders-us-central1",
+          "retryPolicy": "RETRY_POLICY_DO_NOT_RETRY",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "trigger": "projects/staff-request-app/locations/us-central1/triggers/stageeducationalsessionreminders-722924",
+          "triggerRegion": "us-central1"
+        },
+        "labels": {
+          "deployment-scheduled": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "eeb1deb3a0dfba699252610646a85b4d583fae6f"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/stageEducationalSessionReminders",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.3333",
+          "availableMemory": "512Mi",
+          "environmentVariables": {
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/stageEducationalSessionReminders",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceCount": 3000,
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/stageeducationalsessionreminders",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 540,
+          "uri": "https://stageeducationalsessionreminders-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T19:21:38.772618168Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/stageEducationalSessionReminders"
+      },
+      "functionIam": {
+        "etag": "ACAB"
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "serviceAccount:staff-request-app@appspot.gserviceaccount.com"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJDiOU3s=",
+        "version": 1
+      }
+    },
+    {
+      "name": "stagePlanBaselineOverride",
+      "description": {
+        "buildConfig": {
+          "automaticUpdatePolicy": {},
+          "build": "projects/440521834388/locations/us-central1/builds/3f13b4fb-54ca-48bc-8a96-75f12992ac7b",
+          "dockerRepository": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts",
+          "entryPoint": "stagePlanBaselineOverride",
+          "environmentVariables": {
+            "GOOGLE_NODE_RUN_SCRIPTS": ""
+          },
+          "runtime": "nodejs24",
+          "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+          "source": {
+            "storageSource": {
+              "bucket": "run-sources-staff-request-app-us-central1",
+              "generation": "1796762112263971",
+              "object": "services/stageplanbaselineoverride/1796762111.144821-b1f6024228374dc9a26962e6866de89d.zip"
+            }
+          }
+        },
+        "createTime": "2026-08-09T07:44:08.924938459Z",
+        "environment": "GEN_2",
+        "labels": {
+          "deployment-callable": "true",
+          "deployment-tool": "cli-firebase",
+          "firebase-functions-hash": "794b6602e4194536807d9ee5f8e5047b54262bd9"
+        },
+        "name": "projects/staff-request-app/locations/us-central1/functions/stagePlanBaselineOverride",
+        "satisfiesPzi": true,
+        "serviceConfig": {
+          "allTrafficOnLatestRevision": true,
+          "availableCpu": "0.3333",
+          "availableMemory": "512Mi",
+          "environmentVariables": {
+            "DUTYSYNC_MANPOWER_RELEASE": "enabled",
+            "EVENTARC_CLOUD_EVENT_SOURCE": "projects/staff-request-app/locations/us-central1/functions/stagePlanBaselineOverride",
+            "FIREBASE_CONFIG": "{\"projectId\":\"staff-request-app\",\"storageBucket\":\"staff-request-app.firebasestorage.app\"}",
+            "GCLOUD_PROJECT": "staff-request-app",
+            "LOG_EXECUTION_ID": "true"
+          },
+          "ingressSettings": "ALLOW_ALL",
+          "maxInstanceRequestConcurrency": 1,
+          "service": "projects/staff-request-app/locations/us-central1/services/stageplanbaselineoverride",
+          "serviceAccountEmail": "staff-request-app@appspot.gserviceaccount.com",
+          "timeoutSeconds": 180,
+          "uri": "https://stageplanbaselineoverride-7g3bsunxka-uc.a.run.app"
+        },
+        "state": "ACTIVE",
+        "updateTime": "2026-12-08T20:36:18.782285144Z",
+        "upgradeInfo": {
+          "upgradeState": "REDIRECT_FUNCTION_UPGRADE_TRAFFIC_SUCCESSFUL"
+        },
+        "url": "https://us-central1-staff-request-app.cloudfunctions.net/stagePlanBaselineOverride"
+      },
+      "functionIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/cloudfunctions.invoker"
+          }
+        ],
+        "etag": "BwZYmGg84kc=",
+        "version": 1
+      },
+      "runIam": {
+        "bindings": [
+          {
+            "members": [
+              "allUsers"
+            ],
+            "role": "roles/run.invoker"
+          }
+        ],
+        "etag": "BwZiJUTrYFA=",
+        "version": 1
+      }
+    }
+  ]
+}

@@ -1,0 +1,17 @@
+--- active-b138/scripts/daily-statistics-9ol-9p-linkage-v100-smoke.js
++++ candidate/scripts/daily-statistics-9ol-9p-linkage-v100-smoke.js
+@@ -74,9 +74,11 @@
+ });
+ 
+ check('manual preceptor assignment remains a supported same-day override', () => {
+-  assert.match(hub, /orienteeManualAssignments/);
+-  assert.match(hub, /preceptorEmployeeId: manualTrainerId/);
+-  assert.match(hub, /trainerMatchStatus: manualTrainerId \? 'matched' : 'unassigned'/);
++  const attendance = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'functions', 'traineeAttendance.js'), 'utf8');
++  assert.match(attendance, /orienteeManualAssignments/);
++  assert.match(hub, /readEffectivePreceptorAuthority\(dateKey\)/);
++  assert.match(hub, /uniqueEffectiveRelationship\(authority, trainee\.orienteeId \|\| actor\.employeeId\)/);
++  assert.match(hub, /assertEffectivePreceptorAuthority\(transaction, submissionResolution\.effectiveRelationship\)/);
+ });
+ 
+ console.log(`\nDAILY STATISTICS 9OL -> 9P LINKAGE v1.0.0: ${pass}/${pass} PASS`);

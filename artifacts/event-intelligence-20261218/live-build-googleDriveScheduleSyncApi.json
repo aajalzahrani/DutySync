@@ -1,0 +1,158 @@
+{
+  "artifacts": {
+    "oci": [
+      {
+        "file": "/workspace/oci_output/",
+        "registryPath": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/googledriveschedulesyncapi:latest"
+      }
+    ]
+  },
+  "createTime": "2026-12-12T17:00:05.507736301Z",
+  "finishTime": "2026-12-12T17:00:28.905004Z",
+  "id": "c7f2448a-6f51-42e8-9cda-6f6ade0e1a9b",
+  "logUrl": "https://console.cloud.google.com/cloud-build/builds;region=us-central1/c7f2448a-6f51-42e8-9cda-6f6ade0e1a9b?project=440521834388",
+  "name": "projects/440521834388/locations/us-central1/builds/c7f2448a-6f51-42e8-9cda-6f6ade0e1a9b",
+  "options": {
+    "env": [
+      "CNB_APP_DIR=/workspace",
+      "CNB_ANALYZED_PATH=/layers/analyzed.toml",
+      "CNB_BUILDPACKS_DIR=/cnb/buildpacks",
+      "CNB_GROUP_PATH=/layers/group.toml",
+      "CNB_LAYERS_DIR=/layers",
+      "CNB_PLAN_PATH=/layers/plan.toml",
+      "CNB_PLATFORM_DIR=/platform",
+      "CNB_PLATFORM_API=0.11",
+      "CNB_NO_COLOR=true",
+      "CNB_USER_ID=33",
+      "CNB_GROUP_ID=33",
+      "CNB_SKIP_RESTORE=true",
+      "CNB_REPORT_PATH=/workspace/report.toml"
+    ],
+    "logStreamingOption": "STREAM_OFF",
+    "logging": "CLOUD_LOGGING_ONLY",
+    "pool": {},
+    "requestedVerifyOption": "BEST_EFFORT",
+    "workerRelease": "legacy"
+  },
+  "projectId": "staff-request-app",
+  "queueTtl": "360s",
+  "results": {
+    "buildStepImages": [
+      ""
+    ],
+    "buildStepOutputs": [
+      "eyJmZXRjaCI6eyJzdGF0dXMiOiJTVUNDRVNTIiwic291cmNlVHlwZSI6IlppcEFyY2hpdmUiLCJsb2NhdGlvbiI6ImdzOi8vZ2NmLXYyLXNvdXJjZXMtNDQwNTIxODM0Mzg4LXVzLWNlbnRyYWwxL3NlcnZpY2VzL2dvb2dsZWRyaXZlc2NoZWR1bGVzeW5jYXBpLzE3OTcwOTQ4MDIuNjg0MDc3LWExMTVlOWQ2ZmZhNDRhMjk4MGQzYWQ1ODBlYjcxNjcyLnppcCIsInRvdGFsRHVyYXRpb25NcyI6MTY0LCJkb3dubG9hZER1cmF0aW9uTXMiOjgxLCJ1bnppcER1cmF0aW9uTXMiOjgyLCJkb3dubG9hZEJ5dGVzIjoxNzgxMTk3LCJmaWxlc0NvdW50IjozNTl9LCJtZXRyaWNzIjp7ImMiOnsiMjEiOjEsIjI2IjoyfX0sImVycm9yIjp7ImJ1aWxkcGFja0lkIjoiIiwiYnVpbGRwYWNrVmVyc2lvbiI6IiIsImVycm9yVHlwZSI6Ik9LIiwiY2Fub25pY2FsQ29kZSI6Ik9LIiwiZXJyb3JJZCI6IiIsImVycm9yTWVzc2FnZSI6IiJ9LCJtZXRhZGF0YSI6eyJtIjp7IjEwIjoiY29sZCIsIjgiOiJucG0ifX0sInN0YXRzIjpbeyJidWlsZHBhY2tJZCI6Imdvb2dsZS5ub2RlanMucnVudGltZSIsImJ1aWxkcGFja1ZlcnNpb24iOiIxLjAuMCIsInRvdGFsRHVyYXRpb25NcyI6MTMzOSwidXNlckR1cmF0aW9uTXMiOjB9LHsiYnVpbGRwYWNrSWQiOiJnb29nbGUubm9kZWpzLm5wbSIsImJ1aWxkcGFja1ZlcnNpb24iOiIxLjEuMSIsInRvdGFsRHVyYXRpb25NcyI6NzE2NiwidXNlckR1cmF0aW9uTXMiOjY5OTJ9LHsiYnVpbGRwYWNrSWQiOiJnb29nbGUubm9kZWpzLmZ1bmN0aW9ucy1mcmFtZXdvcmsiLCJidWlsZHBhY2tWZXJzaW9uIjoiMC45LjQiLCJ0b3RhbER1cmF0aW9uTXMiOjI0MjIsInVzZXJEdXJhdGlvbk1zIjoyMjgwfSx7ImJ1aWxkcGFja0lkIjoiZ29vZ2xlLnV0aWxzLmxhYmVsLWltYWdlIiwiYnVpbGRwYWNrVmVyc2lvbiI6IjAuMC4yIiwidG90YWxEdXJhdGlvbk1zIjowLCJ1c2VyRHVyYXRpb25NcyI6MH1dLCJ3YXJuaW5ncyI6bnVsbCwiY3VzdG9tSW1hZ2UiOmZhbHNlfQ=="
+    ],
+    "buildStepResults": {
+      "build": {}
+    },
+    "images": [
+      {
+        "artifactRegistryPackage": "projects/staff-request-app/locations/us-central1/repositories/gcf-artifacts/packages/googledriveschedulesyncapi/versions/sha256:5fcb981bc2e3fe069bfd2b6df9c7d36e7b5c4e6cd15b4e1ad1dfdac9ccb4ceaf",
+        "digest": "sha256:5fcb981bc2e3fe069bfd2b6df9c7d36e7b5c4e6cd15b4e1ad1dfdac9ccb4ceaf",
+        "name": "us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/googledriveschedulesyncapi:latest",
+        "ociMediaType": "IMAGE_MANIFEST",
+        "pushTiming": {}
+      }
+    ],
+    "resourceUsage": {
+      "averageCpuUtilization": 0.55657727,
+      "averageMemoryUtilization": 0.100696795,
+      "peakCpuUtilization": 0.7744582,
+      "peakMemoryUtilization": 0.13236049,
+      "totalCpuDuration": "23.909999999s"
+    }
+  },
+  "serviceAccount": "projects/staff-request-app/serviceAccounts/440521834388-compute@developer.gserviceaccount.com",
+  "sourceProvenance": {},
+  "startTime": "2026-12-12T17:00:06.011831280Z",
+  "status": "SUCCESS",
+  "steps": [
+    {
+      "args": [
+        "-c",
+        "/bin/shim $SHIM_FETCH_ARGS && /bin/shim $SHIM_PRE_ARGS && /bin/shim --phase=build --tag=\"$TAG\" \"$IMAGE_URL\" && /bin/shim $SHIM_POST_ARGS"
+      ],
+      "entrypoint": "/bin/bash",
+      "env": [
+        "CNB_RUN_IMAGE=us-central1-docker.pkg.dev/serverless-runtimes/google-24/scratch/nodejs24:nodejs24_20261202a_24_22_1_RC00",
+        "TAG=us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/googledriveschedulesyncapi:latest",
+        "IMAGE_URL=us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/googledriveschedulesyncapi:latest",
+        "SHIM_FETCH_ARGS=--phase=fetch --type=ZipArchive --location=gs://gcf-v2-sources-440521834388-us-central1/services/googledriveschedulesyncapi/1797094802.684077-a115e9d6ffa44a2980d3ad580eb71672.zip --dest_dir=/workspace --timeout_gcs=false",
+        "GOOGLE_RUNTIME=nodejs24",
+        "GOOGLE_LABEL_BUILDER_VERSION=nodejs_20261202_RC00",
+        "GOOGLE_LABEL_BUILDER_IMAGE=us-central1-docker.pkg.dev/serverless-runtimes/google-24-full/builder/nodejs:nodejs_20261202_RC00",
+        "GOOGLE_LABEL_RUN_IMAGE=us-central1-docker.pkg.dev/serverless-runtimes/google-24/scratch/nodejs24:nodejs24_20261202a_24_22_1_RC00",
+        "GOOGLE_LABEL_SOURCE=gs://gcf-v2-sources-440521834388-us-central1/services/googledriveschedulesyncapi/1797094802.684077-a115e9d6ffa44a2980d3ad580eb71672.zip#1797094804171672",
+        "GOOGLE_USE_SERVERLESS_RUNTIMES_TARBALLS=true",
+        "X_GOOGLE_USE_ZSTD_FOR_EXTRACTION=true",
+        "GOOGLE_RUNTIME_IMAGE_REGION=us-central1",
+        "GOOGLE_RUNTIME_VERSION=24.22.1",
+        "X_GOOGLE_SKIP_RUNTIME_LAUNCH=true",
+        "GOOGLE_BUILD_ENV=prod",
+        "GOOGLE_BUILD_UNIVERSE=gdu",
+        "GOOGLE_TPC_TARBALL_PROJECT=",
+        "GOOGLE_TPC_HOSTNAME=",
+        "X_GOOGLE_SET_NODE_HEAP_SIZE=true",
+        "GOOGLE_LABEL_BUILD_ID=c7f2448a-6f51-42e8-9cda-6f6ade0e1a9b",
+        "GOOGLE_LABEL_BASE_IMAGE=us-central1-docker.pkg.dev/serverless-runtimes/google-24/runtimes/nodejs24",
+        "GOOGLE_LABEL_FUNCTION_TARGET=googleDriveScheduleSyncApi",
+        "GOOGLE_FUNCTION_TARGET=googleDriveScheduleSyncApi",
+        "GOOGLE_FUNCTION_SIGNATURE_TYPE=http",
+        "SHIM_PRE_ARGS=--phase=pre --app_image_unique=us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/googledriveschedulesyncapi:latest --app_image_stable=us-central1-docker.pkg.dev/staff-request-app/gcf-artifacts/googledriveschedulesyncapi:latest --env_var_names=BUILDER_OUTPUT,GOOGLE_RUNTIME,GOOGLE_LABEL_BUILDER_VERSION,GOOGLE_LABEL_BUILDER_IMAGE,GOOGLE_LABEL_RUN_IMAGE,GOOGLE_LABEL_SOURCE,GOOGLE_USE_SERVERLESS_RUNTIMES_TARBALLS,X_GOOGLE_USE_ZSTD_FOR_EXTRACTION,GOOGLE_RUNTIME_IMAGE_REGION,GOOGLE_RUNTIME_VERSION,X_GOOGLE_SKIP_RUNTIME_LAUNCH,GOOGLE_BUILD_ENV,GOOGLE_BUILD_UNIVERSE,GOOGLE_TPC_TARBALL_PROJECT,GOOGLE_TPC_HOSTNAME,X_GOOGLE_SET_NODE_HEAP_SIZE,GOOGLE_LABEL_BUILD_ID,GOOGLE_LABEL_BASE_IMAGE,GOOGLE_LABEL_FUNCTION_TARGET,GOOGLE_FUNCTION_TARGET,GOOGLE_FUNCTION_SIGNATURE_TYPE --experimental_skip_retag_cache",
+        "SHIM_POST_ARGS=--phase=post --oci_report=/workspace/report.toml --oci_output_dir=/workspace/oci_output/"
+      ],
+      "id": "build",
+      "name": "us-central1-docker.pkg.dev/serverless-runtimes/google-24-full/builder/nodejs:nodejs_20261202_RC00",
+      "pullTiming": {
+        "endTime": "2026-12-12T17:00:06.864204789Z",
+        "startTime": "2026-12-12T17:00:06.861711405Z"
+      },
+      "status": "SUCCESS",
+      "timing": {
+        "endTime": "2026-12-12T17:00:28.511562026Z",
+        "startTime": "2026-12-12T17:00:06.861711405Z"
+      }
+    }
+  ],
+  "substitutions": {
+    "_GOOGLE_BUILD_ENV": "prod",
+    "_GOOGLE_BUILD_UNIVERSE": "gdu",
+    "_GOOGLE_FUNCTION_SIGNATURE_TYPE": "http",
+    "_GOOGLE_FUNCTION_TARGET": "googleDriveScheduleSyncApi",
+    "_GOOGLE_LABEL_BASE_IMAGE": "us-central1-docker.pkg.dev/serverless-runtimes/google-24/runtimes/nodejs24",
+    "_GOOGLE_LABEL_BUILDER_IMAGE": "us-central1-docker.pkg.dev/serverless-runtimes/google-24-full/builder/nodejs:nodejs_20261202_RC00",
+    "_GOOGLE_LABEL_BUILDER_VERSION": "nodejs_20261202_RC00",
+    "_GOOGLE_LABEL_FUNCTION_TARGET": "googleDriveScheduleSyncApi",
+    "_GOOGLE_LABEL_RUN_IMAGE": "us-central1-docker.pkg.dev/serverless-runtimes/google-24/scratch/nodejs24:nodejs24_20261202a_24_22_1_RC00",
+    "_GOOGLE_LABEL_SOURCE": "gs://gcf-v2-sources-440521834388-us-central1/services/googledriveschedulesyncapi/1797094802.684077-a115e9d6ffa44a2980d3ad580eb71672.zip#1797094804171672",
+    "_GOOGLE_RUNTIME": "nodejs24",
+    "_GOOGLE_RUNTIME_IMAGE_REGION": "us-central1",
+    "_GOOGLE_RUNTIME_VERSION": "24.22.1",
+    "_GOOGLE_TPC_HOSTNAME": "",
+    "_GOOGLE_TPC_TARBALL_PROJECT": "",
+    "_GOOGLE_USE_SERVERLESS_RUNTIMES_TARBALLS": "true",
+    "_X_GOOGLE_SET_NODE_HEAP_SIZE": "true",
+    "_X_GOOGLE_SKIP_RUNTIME_LAUNCH": "true",
+    "_X_GOOGLE_USE_ZSTD_FOR_EXTRACTION": "true"
+  },
+  "tags": [
+    "p-run",
+    "r-nodejs24",
+    "v-nodejs24_20261202a_24_22_1_RC00",
+    "b-nodejs_20261202_RC00",
+    "t-function",
+    "service_googledriveschedulesyncapi"
+  ],
+  "timeout": "1800s",
+  "timing": {
+    "BUILD": {
+      "endTime": "2026-12-12T17:00:28.511739897Z",
+      "startTime": "2026-12-12T17:00:06.238661394Z"
+    },
+    "PUSH": {
+      "endTime": "2026-12-12T17:00:28.624138966Z",
+      "startTime": "2026-12-12T17:00:28.511827276Z"
+    }
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "checkedUtc": "2026-12-20T10:21:06.759194+00:00",
+  "activeB138SourceCommit": "1bb6a31c032ff1059ffb10d485c4708a1ca31f67",
+  "activeOtaGroup": "f71a0463-5aee-43e8-97bb-b1f48ddd3050",
+  "activeSourceReceipt": "active-b138-source-provenance.json",
+  "candidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+  "runtimeVersion": "1.28.88",
+  "androidVersionCode": 138,
+  "iosBuildNumber": "138",
+  "easProjectId": "7fec363c-a8f6-43da-981b-4e9499e5cb4e",
+  "channel": "premium-store-candidate",
+  "branchMapping": {
+    "data": [
+      {
+        "branchId": "01a253e2-8594-73f9-9fec-55594eef3a09",
+        "branchMappingLogic": "true"
+      }
+    ],
+    "version": 0
+  },
+  "candidatePublished": false,
+  "finalCandidateCommit": "f0c862e69283c97449179decd36fe87108aaebb9",
+  "externalUiPatchReviewed": "artifacts/event-intelligence-20261218/EXTERNAL-UI-REVIEW.json",
+  "liveInfrastructureEvidence": "artifacts/event-intelligence-20261218/REVIEWED-LIVE-INFRASTRUCTURE.json"
+}

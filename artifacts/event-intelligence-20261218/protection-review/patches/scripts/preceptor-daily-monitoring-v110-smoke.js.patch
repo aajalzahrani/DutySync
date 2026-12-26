@@ -1,0 +1,49 @@
+--- historical/scripts/preceptor-daily-monitoring-v110-smoke.js
++++ active-b138/scripts/preceptor-daily-monitoring-v110-smoke.js
+@@ -18,6 +18,7 @@
+ const V1='daily_progress_educator_decide';
+ const V2='daily_progress_educator_decide_v2';
+ const V3='daily_progress_educator_decide_v3';
++const V4='daily_progress_educator_decide_v4';
+ const Q={assignmentQuality:2,statisticsAccuracy:1,preceptorComments:2,feedback:'Verify all clinical statistics against source observations.'};
+ const L={decision:'justified',comment:'Reviewed documented exceptional circumstances and accepted the reason.'};
+ const resolve=(a,body,auto=false,req=true,decision='approve')=>core.resolveEducationQualityApprovalContract(a,body,req,decision,HttpsError,auto);
+@@ -35,7 +36,7 @@
+  const ops=[];
+  const ref=id=>({id});
+  const deps={
+-  DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION:V3,DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION:V2,
++  DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION:V3,DAILY_PROGRESS_EDUCATOR_MONITOR_V4_ACTION:V4,DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION:V2,
+   // These unit fixtures are trusted historical records; the Emulator floor
+   // suite independently verifies missing, forged and current provenance.
+   readDailyProgressApprovalContract:async()=>({ref:ref('contract'),policy:{minimumVersion:1,revision:1}}),
+@@ -107,7 +108,7 @@
+  await check('Historical stars not relabeled Justified / Valid in current rate',()=>{const item={type:'daily_statistics',status:'finalized',directoryId:'D',preceptorEmployeeId:'P',preceptorName:'P',educatorEmployeeId:'E',educatorName:'E',quality:{assignmentQuality:2,statisticsAccuracy:1,preceptorComments:'not_assessed'},qualitySchemaVersion:1};const g=core.aggregateEducationQualityEvidence([item],[]).preceptor[0];assert.equal(g.qualityReviews,1);assert.equal(g.historicalQualityReviews,1);assert.equal(g.quality.assignmentQuality.rated,0);});
+  await check('Unreviewed auto transitions count separately without false unjustified label',()=>{const item={type:'daily_statistics',status:'finalized',directoryId:'D',preceptorEmployeeId:'P',preceptorName:'P',preceptorAutoProcessed:true,quality:null};const g=core.aggregateEducationQualityEvidence([item],[]).preceptor[0];assert.equal(g.lateProcessing.notRecorded,1);assert.equal(g.lateProcessing.unjustified,0);});
+  await check('Normal reviews never enter Late Preceptor Processing totals',()=>{const item={type:'daily_statistics',status:'finalized',directoryId:'D',preceptorEmployeeId:'P',preceptorName:'P',preceptorAutoProcessed:false,quality:{assignmentQuality:2,statisticsAccuracy:2,preceptorComments:2},qualitySchemaVersion:2};const g=core.aggregateEducationQualityEvidence([item],[]).preceptor[0];assert.equal(g.lateProcessing.autoProcessed,0);assert.equal(g.quality.assignmentQuality.rate,100);});
+- await check('Client always invokes strict V3 without fallback',()=>{assert.match(service,/'daily_progress_educator_decide_v3', input as any/);assert.doesNotMatch(service,/'daily_progress_educator_decide_v2', input as any/);});
++ await check('Client always invokes strict V4 without fallback',()=>{assert.match(service,/'daily_progress_educator_decide_v4', input as any/);assert.doesNotMatch(service,/'daily_progress_educator_decide_v2', input as any/);});
+  await check('Client only displays auto-processing review inside its quality card',()=>{
+   assert.match(ui,/record\.preceptorAutoProcessed === true/);
+   assert.match(ui,/requiresLateReview \? <View style=\{s\.qualityLateSection\}>/);
+@@ -127,12 +128,18 @@
+   assert.match(ui,/onChangeText=\{setLateComment\}/);
+ });
+  await check('New UI removes Not Assessed selection and gives criterion-specific words',()=>{assert.doesNotMatch(ui,/Not Assessed|not_assessed/);for(const word of ['Assignment Justification','Unjustified','Justified','Invalid','Valid'])assert(ui.includes(word));});
+- await check('New UI requires late decision and nonempty comment before approval',()=>{assert.match(ui,/lateComplete/);assert.match(ui,/!qualityComplete\|\|!lateComplete/);assert.match(ui,/latePreceptorProcessing: \{ decision: lateDecision, comment: lateComment\.trim\(\) \}/);});
++ await check('New UI requires late decision and category when unjustified; comment optional',()=>{assert.match(ui,/lateComplete/);assert.match(ui,/!qualityComplete\|\|!lateComplete/);assert.match(ui,/latePreceptorProcessing: \{ decision: lateDecision, comment: lateComment\.trim\(\)/);assert.match(ui,/Comment · Optional/);assert.match(ui,/lateClassification/);});
+  await check('Quality detail cannot be added to generic Orientee/Preceptor record DTO',()=>{const block=backend.slice(backend.indexOf('  function dailyProgressRecordDto('),backend.indexOf('  function dailyProgressQueueDto('));assert(!block.includes('latePreceptorProcessing:'));assert(!block.includes('preceptorQualityReviewState:'));});
+  await check('Reports remain access controlled, not View As or raw direct Firestore',()=>{assert.match(backend,/if \(actor\.viewAsPreview\) throw new HttpsError/);assert.match(backend,/if \(action === 'education_quality_report'\) return handleEducationQualityReport/);assert(!/VIEW_AS_READ_ACTIONS = new Set\([^\n]*education_quality_report/.test(backend));});
+  await check('Reports present late counts only after verified auto processing',()=>{assert.match(reports,/item\.lateProcessing\.autoProcessed > 0/);assert.match(reports,/entry\.preceptorAutoProcessed \?/);assert(!reports.includes('not assessed'));});
+  await check('Server does not allow V3 quality contract on Return',()=>reject(()=>resolve(V3,{preceptorQuality:Q},false,true,'return')));
+  await check('Published report status labels and evidence mapping survive rebase',()=>{const types=fs.readFileSync(path.join(root,'app/educatorHub/educationQualityTypes.ts'),'utf8');assert.match(types,/export function educationQualityEvidenceStatusLabel\(/);for(const label of ['Awaiting Orientee','Awaiting Preceptor','Awaiting Educator','Returned to Orientee','Returned to Preceptor','Completed','Status unavailable'])assert(types.includes(label));assert.match(reports,/educationQualityEvidenceStatusLabel\(entry\.type, entry\.status\)/);});
+- await check('Only expected new Callable action is added; no new Function exported',()=>{assert.match(backend,/DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION/);assert.match(backend,/if \(\[DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION, DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION, DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION\]/);});
++ await check('Only expected new Callable action is added; no new Function exported',()=>{assert.match(backend,/DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION/);assert.match(backend,/if \(\[DAILY_PROGRESS_EDUCATOR_LEGACY_ACTION, DAILY_PROGRESS_EDUCATOR_QUALITY_ACTION, DAILY_PROGRESS_EDUCATOR_MONITOR_ACTION, DAILY_PROGRESS_EDUCATOR_MONITOR_V4_ACTION\]/);});
++ await check('V4 justified accepts empty comment',()=>{const result=resolve(V4,{preceptorQuality:Q,latePreceptorProcessing:{decision:'justified'}},true);assert.equal(result.lateReview.comment,'');assert.equal(result.lateReview.classification,null);});
++ await check('V4 unjustified must have one of two categories',()=>{for(const classification of [undefined,'other',''])reject(()=>resolve(V4,{preceptorQuality:Q,latePreceptorProcessing:{decision:'unjustified',classification}},true));});
++ await check('V4 justified rejects a hidden category',()=>reject(()=>resolve(V4,{preceptorQuality:Q,latePreceptorProcessing:{decision:'justified',classification:'missed'}},true)));
++ await check('V4 direct auto-forward finalizes and stores subtype without comment',async()=>{const x=transaction({educatorComment:'',preceptorQuality:Q,latePreceptorProcessing:{decision:'unjustified',classification:'technical_missed'}},AUTO,V4);await x.result;const q=x.ops.find(o=>o.ref==='privateQuality');assert.equal(q.patch.latePreceptorProcessing.classification,'technical_missed');assert.equal(q.patch.latePreceptorProcessing.comment,'');});
++ await check('V4 return and re-review finalizes with missed subtype',async()=>{const x=transaction({educatorComment:'',preceptorQuality:Q,latePreceptorProcessing:{decision:'unjustified',classification:'missed'}},{...NORMAL,preceptorAutoProcessedAtMs:1000,trainerApprovedAtMs:1100,trainerRatings:{communication:'meets'}},V4);await x.result;assert.equal(x.ops.find(o=>o.ref==='privateQuality').patch.latePreceptorProcessing.classification,'missed');});
++ await check('V4 invalid subtype never writes',async()=>{const x=transaction({preceptorQuality:Q,latePreceptorProcessing:{decision:'unjustified'}},AUTO,V4);await assert.rejects(x.result,e=>e.code==='invalid-argument');assert.equal(x.ops.length,0);});
+  console.log('DUTYSYNC PRECEPTOR DAILY MONITORING v1.1.1: '+passed+'/'+passed+' PASS');
+ })().catch(e=>{console.error(e);process.exitCode=1});

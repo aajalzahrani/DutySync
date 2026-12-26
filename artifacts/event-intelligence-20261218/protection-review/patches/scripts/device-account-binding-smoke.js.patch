@@ -1,0 +1,24 @@
+--- active-b138/scripts/device-account-binding-smoke.js
++++ candidate/scripts/device-account-binding-smoke.js
+@@ -3,6 +3,7 @@
+ const assert = require("node:assert/strict");
+ const fs = require("node:fs");
+ const path = require("node:path");
++const { execFileSync } = require("node:child_process");
+ const {
+   DEVICE_ACCOUNT_BINDINGS_COLLECTION,
+   DeviceAccountBindingError,
+@@ -247,8 +248,11 @@
+   const rules = source("firestore.rules");
+   check("device binding registry is server-only and excluded from the signed-in catch-all", () => {
+     assert.ok(rules.includes("match /deviceAccountBindings/{document=**}"));
+-    assert.ok(rules.includes("collectionId != 'deviceAccountBindings'")
+-      || require('./helpers/r3-rules-consistency-review.cjs').excludesCollection(rules, 'deviceAccountBindings'));
++    assert.match(rules, /match \/deviceAccountBindings\/\{document=\*\*\} \{\r?\n\s*allow read, write: if false;/);
++    assert.doesNotMatch(rules, /match \/\{collectionId\}\//);
++    assert.match(rules, /match \/\{document=\*\*\} \{\r?\n\s*allow read, write: if false;/);
++    assert.equal(rules.replace(/\r\n/g, '\n'), execFileSync('git', ['show',
++      '1bb6a31c032ff1059ffb10d485c4708a1ca31f67:firestore.rules']).toString('utf8'));
+   });
+ 
+   console.log(`DUTYSYNC DEVICE ACCOUNT BINDING SMOKE: ${passed} checks passed`);

@@ -1,0 +1,15 @@
+--- active-b138/app/notifications/NotificationResponseCoordinator.tsx
++++ candidate/app/notifications/NotificationResponseCoordinator.tsx
+@@ -156,7 +156,11 @@
+         ? await resolveNotificationResponseRecord(pending.notificationId) : null;
+       if (!sessionCurrent()) return;
+       if (!record || String(record.recipientAuthUid||'')!==authUid) {
+-        await removePendingIfResponse(pending.responseId);
++        // A resolved denial must not leave the same OS response queued for
++        // another replay after a sign-in change or app restart.
++        await markResponseHandled(pending.responseId);
++        await removePendingIfResponse(pending.responseId);
++        await (Notifications as any).clearLastNotificationResponseAsync?.().catch?.(() => null);
+         return;
+       }
+       pending=normalizePendingNotification({...record,notificationId:record.id,
