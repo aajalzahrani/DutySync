@@ -442,7 +442,8 @@ service cloud.firestore {
       allow create, update: if rehearsalAccess()
         && currentAccessPrincipal().data.role in ['owner', 'operation']
         && settingId in ['coverage', 'loadStatsIdealHours', 'requestPolicy',
-          'resource_rcaDirectory', 'resource_leaveCommunication', 'resource_about'];
+          'resource_rcaDirectory', 'resource_leaveCommunication', 'resource_about',
+          'ownerFeatureGates'];
       allow create: if rehearsalAccess()
         && currentAccessPrincipal().data.role in ['owner', 'operation']
         && settingId == 'oneDriveScheduleSync' && legacyScheduleWrite()
