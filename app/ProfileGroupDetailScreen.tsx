@@ -3,6 +3,7 @@ import { useReviewedSurface } from './appearance/reviewedSurfaceAppearance';
 import { reviewedSurfaceSpecs } from './appearance/reviewedSurfaceSpecs';
 import * as Application from 'expo-application';
 import { LinearGradient } from 'expo-linear-gradient';
+import { useFeatureGates, saveFeatureGates } from './ownerFeatureGates';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { TextInput } from './components/AppearanceTextInput';
@@ -292,6 +293,7 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
   const normalizedRole = normalizeRole(user?.role);
   const verifiedForManagement = demo || session.verificationStatus === 'verified';
   const ownerOnly = verifiedForManagement && normalizedRole === 'owner';
+  const featureGates = useFeatureGates();
   const primaryOwner = ownerOnly && (() => {
     try { return canonicalEmployeeId(user?.employeeIdNormalized || user?.employeeId || user?.id) === '7838'; }
     catch { return false; }
@@ -1298,7 +1300,54 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
         );
       case 'owner':
         if (!ownerOnly) return <EmptyBox title="Access restricted" subtitle="This section is available to the Owner role only." />;
-        return renderRowList([
+        return (
+          <>
+            <View style={{ marginBottom: 18, padding: 16, backgroundColor: '#FFF9F2', borderRadius: 18, borderWidth: 1, borderColor: '#F5E6D0' }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+                <Ionicons name="toggle-outline" size={18} color="#B9443A" />
+                <Text style={{ color: colors.text, fontSize: 16, fontWeight: '900' }}>التحكم بالاستهلاك</Text>
+              </View>
+
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F0E0CC' }}>
+                <View style={{ flex: 1, marginRight: 12 }}>
+                  <Text style={{ color: colors.text, fontSize: 14, fontWeight: '800' }}>تعليق رفع الجداول</Text>
+                  <Text style={{ color: '#5F6B7C', fontSize: 12, fontWeight: '600', marginTop: 2 }}>من {featureGates.scheduleUploadWindowStart} إلى {featureGates.scheduleUploadWindowEnd}</Text>
+                </View>
+                <Switch
+                  value={featureGates.scheduleUploadWindowEnabled}
+                  onValueChange={(v) => saveFeatureGates({ scheduleUploadWindowEnabled: v })}
+                  trackColor={{ false: '#D1D5DB', true: '#F97316' }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
+
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: '#F0E0CC' }}>
+                <View style={{ flex: 1, marginRight: 12 }}>
+                  <Text style={{ color: colors.text, fontSize: 14, fontWeight: '800' }}>Smart Swap</Text>
+                  <Text style={{ color: '#5F6B7C', fontSize: 12, fontWeight: '600', marginTop: 2 }}>البحث الذكي عن بدائل المناوبات</Text>
+                </View>
+                <Switch
+                  value={featureGates.smartSwapEnabled}
+                  onValueChange={(v) => saveFeatureGates({ smartSwapEnabled: v })}
+                  trackColor={{ false: '#D1D5DB', true: '#10B981' }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
+
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 12 }}>
+                <View style={{ flex: 1, marginRight: 12 }}>
+                  <Text style={{ color: colors.text, fontSize: 14, fontWeight: '800' }}>تقليل تحديث الداشبورد</Text>
+                  <Text style={{ color: '#5F6B7C', fontSize: 12, fontWeight: '600', marginTop: 2 }}>يتحدث كل ٣ ساعات بدل اللحظي</Text>
+                </View>
+                <Switch
+                  value={featureGates.dashboardThrottleEnabled}
+                  onValueChange={(v) => saveFeatureGates({ dashboardThrottleEnabled: v })}
+                  trackColor={{ false: '#D1D5DB', true: '#F97316' }}
+                  thumbColor="#FFFFFF"
+                />
+              </View>
+            </View>
+            {renderRowList([
           {
             key: 'executive-showcase',
             title: 'Executive Showcase',
@@ -1349,7 +1398,9 @@ export default function ProfileGroupDetailScreen({ navigation, route }: any) {
             icon: 'shield-checkmark-outline',
             onPress: () => navigation.navigate('ProfileGroupDetail', { groupKey: 'personnelFileControls', user }),
           },
-        ]);
+        ])}
+          </>
+        );
       case 'contactUs':
         if (demo || session.isViewAsActive || session.isShowcaseActive) return <EmptyBox title="Support is unavailable in this mode." />;
         return <TechnicalSupportPanel mode="requester" initialRequestId={String(route?.params?.requestId || '')} />;

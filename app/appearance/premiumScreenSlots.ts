@@ -55,14 +55,6 @@ export const premiumScreenSlots:Record<string,AppearanceSlots>={
     input:'staffSearchInput addStaffInput',selected:'modalTabActive codePillActive',selectedText:'modalTabTextActive codePillTextActive',
     accent:'exportEyebrow weekEyebrow portalKicker recheckMatchesText',divider:'divider sheetHandle',danger:'actionButtonDangerText',
   }),
-  'app/operationsPulse/OperationsPulseContent.tsx':slots({
-    surface:'iconButton filterChip mapDay miniKpi loadCard requestTile domainFact shiftDaysPill reliabilityMetric sourceUnavailableIcon inlineSourceError inlineEmpty skeletonCard customDateButton rangeMetric loadPanel capacityPanel groupCapacityPill eventTypePill eventReportRow eventSlotPill peopleFact sourceHealthItem',
-    raised:'todayButton rangeSignal miniKpi shiftDaysPill',
-    text:'contextTitle filterChipText mapDayText briefTitle briefValue rangeSignalTitle miniKpiLabel waterfallLabel domainTitle domainFactValue clinicLabel sourceUnavailableTitle inlineEmptyTitle loadingTitle errorTitle customDateButtonText planSourceTitle sectionLead loadStatValue groupCapacityValue eventTypeCount eventReportTitle eventSlotText peopleFactValue sourceHealthValue',
-    secondary:'contextSub contextUpdatingText contextEyebrow constellationFactLabel trackLabel sectionSubtitle legendText briefKicker briefLabel briefSub rangeSignalHint rangeSignalDate metricBarLabel miniKpiNote compactMetricLabel flowStatLabel eventDriverSub totalImpactLabel domainFactLabel partialNote outlookLabel shiftDaysText reliabilityLabel sourceUnavailableMessage footerMetaText inlineEmptySub loadingSub errorSub customDateLabel planSourceText rangeMetricLabel rangeMetricNote miniKicker loadStatLabel groupCapacityKey eventTypeLabel eventReportMeta peopleFactLabel sourceHealthLabel',
-    selected:'filterChipSelected mapDaySelected customDateButtonActive',selectedText:'filterChipTextSelected mapDayTextSelected',
-    accent:'todayButtonText eventReportExpandText',danger:'negativeText inlineSourceErrorText',success:'positiveText',
-  }),
   'app/AlertsScreen.tsx':slots({
     surface:'alertCard emptyCard skeletonCard errorCard',raised:'segmentedControl infoBanner actionCue',
     text:'sectionTitle alertTitle emptyTitle errorTitle',secondary:'segmentText infoText sectionMeta alertMessage alertTime awarenessText emptyText errorText',

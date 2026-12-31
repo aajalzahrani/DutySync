@@ -176,8 +176,8 @@ export function useEmployees(activeOnly = true, localRows?: Employee[]) {
       return undefined;
     }
     const q = activeOnly
-      ? query(collection(db, 'employeeDirectory'), where('isActive', '==', true))
-      : query(collection(db, 'employeeDirectory'));
+      ? query(collection(db, 'employeeDirectory'), where('isActive', '==', true), limit(300))
+      : query(collection(db, 'employeeDirectory'), limit(300));
     const performance = startPerformancePhase('employees', 'listener-initial');
     let initialSettled = false;
 

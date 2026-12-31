@@ -8,6 +8,7 @@ import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { auth, db } from '../firebaseConfig';
 import { clearDeletedAccountLocalData } from '../accountDeletionService';
 import { canonicalEmployeeId, evaluateEffectiveEmployeeAccess } from '../employeeAccess';
+import { startFeatureGatesListener } from '../ownerFeatureGates';
 import { isDemoUser } from '../demoData';
 import { DEMO_PERSONAS } from '../demo/demoRepository';
 import { resetDemoState } from '../demo/demoStore';
@@ -370,6 +371,8 @@ export function AppSessionProvider({ initialUser, initialStatus, children }: { i
       await AsyncStorage.removeItem('currentUser').catch(() => null);
     });
   }, [clearShowcaseRuntime, setSessionUser]);
+
+  useEffect(() => startFeatureGatesListener(), []);
 
   useEffect(() => onAuthStateChanged(auth, (authUser) => {
     if (previewOwnerUidRef.current && authUser?.uid !== previewOwnerUidRef.current) {

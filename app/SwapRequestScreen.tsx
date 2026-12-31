@@ -29,6 +29,7 @@ import { useEmployees } from './useEmployees';
 import EmployeeSearchPicker from './components/EmployeeSearchPicker';
 import type { Employee } from './useEmployees';
 import { SwapCandidate, useSwapSuggestions } from './useSwapSuggestions';
+import { useFeatureGates } from './ownerFeatureGates';
 import { normalizeEmployeeId } from './useRoster';
 import { classifyScheduleCode } from './scheduleCodeContract';
 import { getDemoEmployees, isDemoUser } from './demoData';
@@ -237,7 +238,8 @@ export default function SwapRequestScreen({ navigation, route }: any) {
   const user = session.viewerUser || session.currentUser || route?.params?.user || {};
   const demo = isDemoUser(user);
   const demoEmployees = useMemo(() => demo ? getDemoEmployees() as Employee[] : undefined, [demo]);
-  const [mode, setMode] = useState<SwapMode>('smart');
+  const featureGates = useFeatureGates();
+  const [mode, setMode] = useState<SwapMode>(featureGates.smartSwapEnabled ? 'smart' : 'manual');
   const [smartShape, setSmartShape] = useState<SmartShape>('single');
   const employeeRowsOverride = useMemo<Employee[] | undefined>(() => demo ? demoEmployees : (mode === 'smart' ? [] : undefined), [demo, demoEmployees, mode]);
   const { employees } = useEmployees(true, employeeRowsOverride);
@@ -615,9 +617,16 @@ export default function SwapRequestScreen({ navigation, route }: any) {
           </LinearGradient>
 
           <View style={s.modeTabs}>
-            <ModeTab label="Smart Shifter" icon="sparkles-outline" active={mode === 'smart'} onPress={openSmartMode} />
+            {featureGates.smartSwapEnabled && <ModeTab label="Smart Shifter" icon="sparkles-outline" active={mode === 'smart'} onPress={openSmartMode} />}
             <ModeTab label="Manual Swap" icon="person-outline" active={mode === 'manual'} onPress={openManualMode} />
           </View>
+
+          {!featureGates.smartSwapEnabled && (
+            <View style={{ alignItems: 'center', padding: 16, marginTop: 4, backgroundColor: '#FFF5F3', borderRadius: 14, borderWidth: 1, borderColor: '#FFE0DA' }}>
+              <Ionicons name="pause-circle-outline" size={28} color="#B9443A" />
+              <Text style={{ color: '#B9443A', fontSize: 13, fontWeight: '800', marginTop: 6, textAlign: 'center' }}>Smart Swap معلّق مؤقتاً</Text>
+            </View>
+          )}
 
           {mode === 'smart' && <ShapeSelector value={smartShape} onChange={chooseShape} />}
 

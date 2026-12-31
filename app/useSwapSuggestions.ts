@@ -9,6 +9,7 @@ import { RosterType, normalizeEmployeeId } from './useRoster';
 import { getDemoEmployees, isDemoUser } from './demoData';
 import { classifyScheduleCode } from './scheduleCodeContract';
 import { LinkedSwapLegInput, validateSmartSwapCandidates } from './swapDecisionService';
+import { getCachedFeatureGates } from './ownerFeatureGates';
 
 export type SwapCandidate = {
   employeeId: string;
@@ -269,6 +270,12 @@ export function useSwapSuggestions(
   }, [date, linkedLegKey, linkedPrimaryLeg, requesterDate]);
 
   const loadSuggestions = useCallback(async () => {
+    if (!getCachedFeatureGates().smartSwapEnabled) {
+      setCandidates([]);
+      setLoading(false);
+      setLoadError(false);
+      return;
+    }
     const requestId = ++loadRequestRef.current;
     setLoadError(false);
     setFromCache(false);

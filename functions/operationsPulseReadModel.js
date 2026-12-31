@@ -1747,18 +1747,16 @@ function createOperationsPulseReadModel({ functions, functionsV1, admin, db, nor
         const normalized = typeof normalizeCallableInvocation === "function"
           ? normalizeCallableInvocation(requestOrData, responseOrContext)
           : { payload: requestOrData || {}, context: responseOrContext || {} };
-        return loadCallable(normalized.payload || {}, normalized.context || {});
+        const payload = normalized.payload || {};
+        const context = normalized.context || {};
+        if (payload?.action === 'operational_slot') {
+          try { return await require('./manpowerOperationalReadModel').runRead({db,payload,context}); }
+          catch (error) { throw new functions.https.HttpsError(
+            error.code === 'unauthenticated' ? 'unauthenticated' : error.code === 'permission_denied' ? 'permission-denied'
+              : error.code === 'invalid_request' ? 'invalid-argument' : 'failed-precondition', 'Staffing needs are unavailable.'); }
+        }
+        throw new functions.https.HttpsError('unavailable', 'Operations Pulse has been retired.');
       }),
-    syncOperationsPulseOnShiftEventWrite: functionsV1.runWith({ timeoutSeconds: 300, memory: "256MB", failurePolicy: true }).firestore.document("shiftEvents/{eventId}").onWrite(onShiftEventWrite),
-    syncOperationsPulseOnLoadStatsWrite: functionsV1.runWith({ timeoutSeconds: 300, memory: "256MB", failurePolicy: true }).firestore.document("loadStatsShifts/{loadStatsId}").onWrite(onLoadStatsWrite),
-    syncOperationsPulseOnRequestWrite: functionsV1.runWith({ timeoutSeconds: 300, memory: "256MB", failurePolicy: true }).firestore.document("requests/{requestId}").onWrite(onRequestWrite),
-    syncOperationsPulseOnSwapWrite: functionsV1.runWith({ timeoutSeconds: 300, memory: "256MB", failurePolicy: true }).firestore.document("swaps/{swapId}").onWrite(onSwapWrite),
-    syncOperationsPulseOnBookingWrite: functionsV1.runWith({ timeoutSeconds: 300, memory: "256MB", failurePolicy: true }).firestore.document("bookings/{bookingId}").onWrite(onBookingWrite),
-    syncOperationsPulseOnEducationalActivityWrite: functionsV1.runWith({ timeoutSeconds: 300, memory: "256MB", failurePolicy: true }).firestore.document("educationalActivities/{activityId}").onWrite(onEducationalActivityWrite),
-    syncOperationsPulseOnRosterUploadWrite: functionsV1.runWith({ timeoutSeconds: 300, memory: "256MB", failurePolicy: true }).firestore.document("rosterUploads/{uploadId}").onWrite(onRosterUploadWrite),
-    syncOperationsPulseOnPlanBaselineWrite: functionsV1.runWith({ timeoutSeconds: 300, memory: "256MB", failurePolicy: true }).firestore.document("rosterPlanBaselinePeriods/{periodKey}").onWrite(onPlanBaselinePeriodWrite),
-    syncOperationsPulseOnCapacityWrite: functionsV1.runWith({ timeoutSeconds: 300, memory: "256MB", failurePolicy: true }).firestore.document("operationsCapacityPeriods/{periodKey}").onWrite(onCapacityPeriodWrite),
-    syncOperationsPulseOnCoverageSettingsWrite: functionsV1.runWith({ timeoutSeconds: 300, memory: "256MB", failurePolicy: true }).firestore.document("settings/coverage").onWrite(onCoverageSettingsWrite),
   };
 
   return {

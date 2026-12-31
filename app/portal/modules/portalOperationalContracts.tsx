@@ -13,7 +13,6 @@ export const portalModuleScreens: Partial<Record<PortalModuleKey, React.LazyExot
   education: React.lazy(() => import('../../EducationalActivityManagementScreen')),
   alerts: React.lazy(() => import('../../AlertsScreen')),
   access: React.lazy(() => import('../../AccessRequestsScreen')),
-  reports: React.lazy(() => import('../../ReportsScreen')),
 };
 
 export type PortalAction = { title: string; route: string; icon: string; ownerOrOperation?: boolean; ownerOnly?: boolean };

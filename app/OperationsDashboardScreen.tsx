@@ -1,5 +1,6 @@
 import { subscribeScheduleSignals } from './versionedScheduleReader';
 import { openScheduleReadForCurrentMode } from './versionedScheduleReader';
+import { getDashboardRefreshInterval, useFeatureGates } from './ownerFeatureGates';
 import { useAppearanceColor } from './appearance/reviewedSurfaceAppearance';
 import { usePremiumAppearance } from './appearance/PremiumAppearanceContext';
 import { premiumDarkCardTones, resolvePremiumStatusTone } from './appearance/premiumCardTones';
@@ -240,7 +241,9 @@ export default function OperationsDashboardScreen({ navigation, route }: any) {
   const actingSupervisorAccess = useActingSupervisorAccess(actingRosterItems, actingSupervisorRequested);
   const requiresAuthorizedCoverage = !demo;
   const isOwnerUser = currentRole === 'owner';
-  const refreshCooldownMs = isOwnerUser ? OWNER_REFRESH_TTL : TWO_HOURS;
+  const featureGates = useFeatureGates();
+  const baseRefreshCooldownMs = isOwnerUser ? OWNER_REFRESH_TTL : TWO_HOURS;
+  const refreshCooldownMs = getDashboardRefreshInterval(featureGates, baseRefreshCooldownMs);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [loadError, setLoadError] = useState('');
